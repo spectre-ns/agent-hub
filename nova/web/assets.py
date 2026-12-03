@@ -6470,7 +6470,7 @@ CHAT_JS = r"""
   // under an agent's answer: ONE "Keep…" button that shows the ways to keep it (as a record of a type that can be made
   // from it, or as a comment on a record the person finds by typing its key or name)
   function keepBar(m, c, ctx) {
-    if (m.role !== "agent" || m.error || !String(m.body || "").trim() || !m.id) return null;
+    if (m.role !== "agent" || m.error || m.notice || !String(m.body || "").trim() || !m.id) return null;  // a note of Nova's (the agent gave no answer) is not one to keep
     const bar = node("div", "chat-keep");
     const id = "ko-" + String(m.id).replace(/[^\w-]/g, "");
     const was = (Array.isArray(m.parts) ? m.parts : []).some((p) => p && p.kind === "kept");

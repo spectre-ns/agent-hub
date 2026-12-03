@@ -1022,8 +1022,11 @@ class LiteLLM:
         body = {"model": model, "messages": _openai_messages(system, rs, ollama=False),
                 "metadata": {"trace_user_id": ctx.get("agent", ""), "session_id": ctx.get("chat", ""),
                              "tags": [f"chat:{ctx.get('chat', '')}"]}}
-        if tools:
-            body["tools"] = _functions(tools)
+        held = [] if tools else ctx.get("held_tools") or []
+        if tools or held:
+            body["tools"] = _functions(tools or held)
+        if held:  # the conversation has tool calls in it, so tools are declared: and not to be used
+            body["tool_choice"] = "none"
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
         resp = _post(self.url + "/v1/chat/completions", body, headers, self.timeout)
         msg = ((resp.get("choices") or [{}])[0]).get("message") or {}
@@ -1194,14 +1197,19 @@ class Anthropic:
                 msgs[-1]["content"] += blocks
             elif blocks:
                 msgs.append({"role": role, "content": blocks})
+        if msgs:  # the conversation so far is cached too: each round of an answer re-reads it, a prefix of the last
+            msgs[-1]["content"][-1] = {**msgs[-1]["content"][-1], "cache_control": {"type": "ephemeral"}}
         body = {"model": model, "max_tokens": ANSWER_TOKENS,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 "messages": msgs, "output_config": {"effort": level or self.effort_for(model)}}
         if self.thinking_for(model):
             body["thinking"] = self.thinking_for(model)
-        if tools:
+        held = [] if tools else ctx.get("held_tools") or []
+        if tools or held:  # tool calls in the conversation need the tools declared, even when none may be called now
             body["tools"] = [{"name": t["name"], "description": t["description"], "input_schema": t["schema"]}
-                             for t in tools]
+                             for t in tools or held]
+        if held:
+            body["tool_choice"] = {"type": "none"}
         resp = self._message(body, thinking)
         stop = resp.get("stop_reason")
         if stop == "refusal":
@@ -1576,11 +1584,14 @@ class ModelGateway:
         return {**out, "model": spec}
 
     def chat(self, agent: dict, system: str, messages: list[dict], tools: list[dict], ctx: dict | None = None,
-             thinking=None, audit=None, level: str | None = None) -> dict:
+             thinking=None, audit=None, level: str | None = None, held: list[dict] | None = None) -> dict:
         """``{"text", "calls", "model"}``: the agent's next move in a chat (:mod:`nova.chat`). ``messages``:
         the conversation (``person``, ``agent`` and ``tool`` messages); ``tools``: ``{name, description, schema}``.
         The calls are data: ``{id, name, args}``, ``args`` None when the model gave no object. Its stand-in is the
-        pack's ``chat``. ``level``: the thinking level the person chose for the chat (:meth:`level`)."""
+        pack's ``chat``. ``level``: the thinking level the person chose for the chat (:meth:`level`). ``held``: the
+        tools the model may not call this time (``tools`` is empty: it must answer in words) whose calls are in the
+        conversation; Claude and the proxy refuse a conversation with tool calls in it and no tools declared, so they
+        are declared and told not to be used (``tool_choice`` none)."""
         spec = self.spec_of(agent)
         backend, model = self.backend(spec, agent)
         if thinking is not None:
@@ -1589,7 +1600,8 @@ class ModelGateway:
         sent = self._sent(spec, agent, level)
         try:
             out = backend.chat(model, system, rounds(messages), tools,
-                               {**(ctx or {}), "agent": agent.get("id", ""), "messages": messages}, thinking=thinking,
+                               {**(ctx or {}), "agent": agent.get("id", ""), "messages": messages,
+                                **({"held_tools": held} if held and not tools else {})}, thinking=thinking,
                                **({"level": level} if level else {}))
         except ModelError as exc:
             self._told(audit, sent, "chat", error=exc)

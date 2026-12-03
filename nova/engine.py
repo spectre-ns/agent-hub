@@ -4412,7 +4412,8 @@ class Engine:
         subject): the step must name the tool (``internet``), the item must be the agent's and a draft a person
         decides on (``web_access.work_barred``), the address of a page read must have been seen (in a search result,
         in a page read, or in the step's own words), and there are at most ``MAX_CALLS`` calls and ``MAX_TOTAL``
-        characters in a step."""
+        characters in a step. A refusal says ``refused``; one because the step's calls or characters are spent says
+        ``spent`` too (the caller stops asking)."""
         from . import mcp
         from .hub import Denied
         hub = self.hub
@@ -4436,16 +4437,18 @@ class Engine:
         problems = mcp.check_args(spec["schema"], args)
         if problems:
             return {"body": "the arguments have problems: " + "; ".join(problems), "error": True}
-        refusal = None
+        refusal, spent = None, False
         if not self._internet_reserve(item):  # the call is counted before it is made, so it holds however calls arrive
             left = self._internet_state(self.item(item_id))
             refusal = (f"you have made {web_access.MAX_CALLS} calls in this step, which is all it has"
                        if left["calls"] >= web_access.MAX_CALLS else "you have read as much as this step allows")
+            spent = True
         elif spec["kind"] == "fetch" and str(args.get("url") or "").rstrip(".,;:") not in state["urls"]:
             refusal = ("that address was not in a search result, a page you read, or this step's own words, so it is "
                        "not read: search for it, or read a page that names it")
         if refusal:
-            return web_access.refused(hub, member, None, subject, str(name), args, cause, refusal)
+            said = web_access.refused(hub, member, None, subject, str(name), args, cause, refusal)
+            return {**said, "spent": True} if spent else said  # "spent": the step has read all it may: stop asking
         got = web_access.run(hub, member, None, subject, spec, args, cause, pages=self._pages_of(item))
         body = self._internet_keep(item, state, str(got.get("body") or ""))
         return {"body": body, "error": bool(got.get("error"))}

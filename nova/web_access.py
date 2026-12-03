@@ -1109,7 +1109,7 @@ def refused(hub, agent: dict, person: dict | None, cid: str, name: str, args, ca
     kind = "search" if name == "web_search" else "fetch" if name == "web_fetch" else "mcp"
     what = _asked({"kind": kind}, args) if kind != "mcp" else {"tool": str(name)[:80], "args_digest": digest(args)}
     track(hub, agent, person, cid, kind, cause, "refused", what=what, reason=why)
-    return {"body": why, "error": True}
+    return {"body": why, "error": True, "refused": True}
 
 
 LIMIT = 8000   # characters of one result, with its frame

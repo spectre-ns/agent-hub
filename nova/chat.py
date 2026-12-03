@@ -43,6 +43,7 @@ Anything else goes back to the model as an error, and nothing is run.
 
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import re
@@ -57,8 +58,11 @@ from .hub import Denied, HubError, Invalid, NotFound
 
 MAX_CALLS = 100        # tool calls in one answer: a backstop against a model calling in a loop, not a budget
 CONTEXT_MARGIN = 0.9   # of a model's window a request may fill (what is counted is an estimate)
-HOSTED_CHARS_PER_TOKEN = 4   # to estimate what a hosted model reads (its own tokenizer counts the real number)
-LOCAL_CHARS_PER_TOKEN = 2    # and a small local model, whose tokenizer takes more tokens for the same text
+TRIM_TO = 0.7          # of that, a conversation that would not fit is trimmed down to: the trim then stays put for many rounds
+HOSTED_CHARS_PER_TOKEN = 2.5   # to estimate what Claude reads: its newer tokenizer takes 1 to 1.35 times the tokens
+LOCAL_CHARS_PER_TOKEN = 2      # and a small local model's. A call's own usage (and a refusal for size) corrects both
+LAST_ROUND = ("(No more tools are available for this answer: you have used all you may. Answer now, in words, from what "
+              "you have already found, and say what you could not look up. Do not ask to use a tool.)")
 LEFT_OUT = ("(Earlier messages of this conversation are left out here, to fit the model's context window. The "
             "person's first message is kept above.)")
 RESULT_CHARS = 4000    # of one tool's result, for a model on the premises (a small local model's room)
@@ -284,7 +288,7 @@ class Chat:
     @staticmethod
     def _msg(m: dict) -> dict:
         return {k: m.get(k) for k in ("id", "n", "role", "body", "tool", "args", "refs", "error", "at", "thinking",
-                                      "parts")}
+                                      "parts", "notice")}
 
     def _stale(self, cid: str, busy: dict) -> bool:
         if cid in _RUNNING:
@@ -432,6 +436,7 @@ class Chat:
         with the first message that call made: its words, else its first tool call, else the failure. Thinking that
         goes round in a loop stops the call, and the turn fails, saying so."""
         from .models import Looped, ModelError, NotAllowed, NotReady, chat_system
+        first = True  # the meter is told what is being sent before the first call only: later calls tell it once, after
         c = self.db.chats.get(cid)
         agent_id, made, spec, level = c["agent"], 0, None, None
         thought = None  # the last call's thinking, until a message carries it
@@ -447,23 +452,39 @@ class Chat:
             while True:
                 offer = Offer(self.hub, person, agent)
                 offer.pages = pages
-                tools = self.tools(offer) if made < MAX_CALLS else []
+                offered = self.tools(offer)
+                tools = offered if made < MAX_CALLS else []
                 system = chat_system(agent, person, self.hub.practice.get("name") or "the practice",
                                      self._rules(agent, offer), self._menu(offer))
                 thought = _Thought(self, cid)
-                history, fit = self._fit(cid, spec, len(system) + len(json.dumps(tools, default=str)))
-                self._context(cid, fit)  # what is being sent, for the meter, until the model says what it read
-                out = self.gateway.chat(agent, system, history, tools, {"chat": cid},
-                                        thinking=thought.thinking, audit=self._sent(agent, cid, cause),
-                                        **({"level": level} if level else {}))
+                fixed = len(system) + len(json.dumps(offered, default=str))
+                history, fit = self._fit(cid, spec, fixed)
+                if not tools:  # the last round: it is told, after the results it has, that it must answer with them
+                    history = history + [{"id": "last-round", "role": "person", "body": LAST_ROUND}]
+                if first:  # what is being sent, for the meter, until the model says what it read
+                    self._context(cid, fit)
+                    first = False
+
+                def ask():
+                    return self.gateway.chat(agent, system, history, tools, {"chat": cid}, thinking=thought.thinking,
+                                             audit=self._sent(agent, cid, cause),
+                                             **({"level": level} if level else {}), **({} if tools else {"held": offered}))
+                try:
+                    out = ask()
+                except ModelError as exc:  # a request the model's window does not hold: learn its size, fit once more
+                    if not self._learn(cid, fit, exc):
+                        raise
+                    history, fit = self._fit(cid, spec, fixed)
+                    if not tools:
+                        history = history + [{"id": "last-round", "role": "person", "body": LAST_ROUND}]
+                    out = ask()
                 spec = out.get("model") or spec
                 self._context(cid, fit, out.get("usage"))
                 room = self.room(spec)
                 calls = out["calls"][:MAX_CALLS - made] if tools else []
                 text = (out.get("text") or "").strip()
                 if not calls:
-                    msg = self._add(cid, "agent", text or ("I used as many tools as I may for one answer: ask me "
-                                                            "to go on." if made >= MAX_CALLS else "(no answer)"),
+                    msg = self._add(cid, "agent", text or self._unanswered(cid, made >= MAX_CALLS), notice=not text,
                                     thinking=thought.done("answered"), parts=sources.merge(turn_parts, text))
                     self.hub.track.append(agent, "chat.answered", f"chat:{cid}", cause=cause,
                                           data={"chat": cid, "message": msg["id"], "calls": made, "model": spec,
@@ -558,7 +579,7 @@ class Chat:
                 continue
         return {"types": types, "workflows": flows, "unseen": unseen}
 
-    def _window(self, spec) -> tuple[int, int, int]:
+    def _window(self, spec) -> tuple[int, int, float]:
         """``(window, room, chars_per_token)`` of the model ``spec``: the tokens a request to it may hold, those kept
         free for its answer and thinking, and how many characters are taken for a token (a model here or one
         the gateway cannot place is given the smaller window and the harder count)."""
@@ -579,7 +600,9 @@ class Chat:
     def _fit(self, cid: str, spec=None, fixed: int = 0) -> tuple[list[dict], dict]:
         """``(messages, info)``: the conversation the model ``spec`` is given, all of it (every message of the
         person's and the agent's and every tool's result, whole) when it fits the model's context window with
-        ``fixed`` characters (the system prompt and the tools) and room for the answer. When it does not:
+        ``fixed`` characters (the system prompt and the tools) and room for the answer. When it does not it is trimmed
+        down to :data:`TRIM_TO` of what fits, so that the trim stays as it is for many rounds (the model's cache of
+        the conversation, and Ollama's, keep hitting) instead of moving with every message:
 
         1. the tool results of earlier turns, the oldest first, become a one-line stand-in (:func:`_standin`: the
            message stays, with its tool and arguments, so the calls and their results still pair for every
@@ -589,69 +612,120 @@ class Chat:
         3. last the current turn's own tool results (everything since the person's latest message), the oldest
            first, become stand-ins as well.
 
+        What was trimmed is kept on the chat (``context``: up to which message each went) and applied as it was while
+        the model is the same, so only a conversation that grows past the window is trimmed again. A window the
+        model's own refusal or usage showed smaller, and the characters a token was seen to be, are kept there too.
+
         ``info``: ``used`` (the estimate, in tokens), ``window``, ``model`` and ``trimmed`` (which of ``results``,
-        ``messages`` and ``current`` were done). Counts only, as the track has them; never words."""
+        ``messages`` and ``current`` stand), and what :meth:`_context` keeps. Counts only; never words."""
         window, room, per = self._window(spec)
-        avail = int((window - room) * CONTEXT_MARGIN) * per - fixed
+        name = (spec or "standin").partition("/")[2] or spec or "standin"
+        seen = (self.db.chats.get(cid) or {}).get("context") or {}
+        if seen.get("model") != name:
+            seen = {}
+        if isinstance(seen.get("limit"), int) and seen["limit"] > 0:
+            window = min(window, seen["limit"])  # what the model's own refusal said it holds
+        if isinstance(seen.get("chars_per_token"), (int, float)):
+            per = min(per, float(seen["chars_per_token"]))  # the smaller: a count too high is the one that fails
+        avail = int((window - room) * CONTEXT_MARGIN * per) - fixed
+        rows = self.db.chat_messages.find({"chat": cid}, sort=[("n", 1)],
+                                          fields=["id", "n", "role", "body", "tool", "args", "error"])
         msgs = [{k: m[k] for k in ("id", "role", "body", "tool", "args", "error") if m.get(k) is not None}
-                for m in self.db.chat_messages.find({"chat": cid}, sort=[("n", 1)])]
+                for m in rows]
+        ns = [m["n"] for m in rows]
         while msgs and msgs[0]["role"] != "person":
             msgs.pop(0)
+            ns.pop(0)
+        stood, gone = int(seen.get("standin_to") or 0), int(seen.get("dropped_to") or 0)  # as they were trimmed
+        turn = max([i for i, m in enumerate(msgs) if m["role"] == "person"] or [0])  # the current turn starts here
+        mark = {"id": "left-out", "role": "agent", "body": LEFT_OUT}
+        cut = min(bisect.bisect_right(ns, gone, 1), turn) if gone else 1  # the oldest messages, as they were left out
+        if cut > 1:
+            msgs, ns, turn = [msgs[0], mark] + msgs[cut:], [ns[0], 0] + ns[cut:], turn - cut + 2
+        for i, m in enumerate(msgs):
+            if m["role"] == "tool" and ns[i] <= stood:
+                msgs[i] = {**m, "body": _standin(m)}
         sizes = [_size(m) for m in msgs]
         total = sum(sizes)
-        turn = max([i for i, m in enumerate(msgs) if m["role"] == "person"] or [0])  # the current turn starts here
-        trimmed: list[str] = []
 
         def stand(i: int) -> None:
-            nonlocal total
+            nonlocal total, stood
             msgs[i] = {**msgs[i], "body": _standin(msgs[i])}
             total += _size(msgs[i]) - sizes[i]
             sizes[i] = _size(msgs[i])
+            stood = max(stood, ns[i])
 
         def old(i: int) -> bool:
             return msgs[i]["role"] == "tool" and not (msgs[i].get("body") or "").startswith(STAND_IN)
 
-        if total > avail:  # 1. earlier turns' results
-            for i in range(turn):
+        if total > avail:
+            target = int(avail * TRIM_TO)
+            for i in range(turn):  # 1. earlier turns' results
+                if total <= target:
+                    break
                 if old(i):
                     stand(i)
-                    if "results" not in trimmed:
-                        trimmed.append("results")
-                    if total <= avail:
-                        break
-        if total > avail and turn > 1:  # 2. the oldest messages, never the first
-            gone = 1
-            while gone < turn and (total + len(LEFT_OUT) > avail or msgs[gone]["role"] != "person"):
-                total -= sizes[gone]
-                gone += 1
-            if gone > 1:
-                trimmed.append("messages")
-                msgs = [msgs[0], {"id": "left-out", "role": "agent", "body": LEFT_OUT}] + msgs[gone:]
-                sizes = [sizes[0], len(LEFT_OUT)] + sizes[gone:]
-                total += len(LEFT_OUT)
-                turn -= gone - 2
-        if total > avail:  # 3. this turn's own results
-            for i in range(turn + 1, len(msgs)):
+            marked = msgs[1] is mark if len(msgs) > 1 else False
+            base = 2 if marked else 1
+            if total > target and turn > base:  # 2. the oldest messages, never the first
+                cut, extra = base, 0 if marked else len(LEFT_OUT)
+                while cut < turn and (total + extra > target or msgs[cut]["role"] != "person"):
+                    total -= sizes[cut]
+                    cut += 1
+                if cut > base:
+                    gone = max(gone, ns[cut - 1])
+                    total += extra
+                    head = 2 if marked else 1
+                    msgs = msgs[:head] + ([] if marked else [mark]) + msgs[cut:]
+                    sizes = sizes[:head] + ([] if marked else [len(LEFT_OUT)]) + sizes[cut:]
+                    ns = ns[:head] + ([] if marked else [0]) + ns[cut:]
+                    turn -= cut - 2
+            for i in range(turn + 1, len(msgs)):  # 3. this turn's own results
+                if total <= target:
+                    break
                 if old(i):
                     stand(i)
-                    if "current" not in trimmed:
-                        trimmed.append("current")
-                    if total <= avail:
-                        break
-        name = (spec or "standin").partition("/")[2] or spec or "standin"
-        return msgs, {"used": -(-(total + fixed) // per), "window": window, "model": name, "trimmed": trimmed}
+        trimmed = [k for k, on in (
+            ("results", any(m["role"] == "tool" and m["body"].startswith(STAND_IN) for m in msgs[:turn])),
+            ("messages", len(msgs) > 1 and msgs[1].get("id") == "left-out"),
+            ("current", any(m["role"] == "tool" and m["body"].startswith(STAND_IN) for m in msgs[turn + 1:]))) if on]
+        chars = total + fixed
+        return msgs, {"used": int(-(-chars // per)), "window": window, "model": name, "trimmed": trimmed,
+                      "chars": chars, "standin_to": stood, "dropped_to": gone,
+                      "observed": seen.get("chars_per_token"), "limit": seen.get("limit")}
 
     def _context(self, cid: str, fit: dict, usage: dict | None = None) -> None:
         """What the chat's model was given by its last call, for the meter on the chat: the tokens it read (what the
-        model says it used, else the estimate), its window and whether anything was left out. Numbers only."""
-        used, source = fit["used"], "estimate"
+        model says it used, else the estimate), its window and whether anything was left out; and what the next call
+        needs of this one (how the conversation was trimmed, how many characters a token was seen to be, the window
+        the model said it holds). Numbers only."""
+        used, source, observed = fit["used"], "estimate", fit.get("observed")
         if isinstance(usage, dict) and isinstance(usage.get("input_tokens"), int):
             used = sum(usage[k] for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
                        if isinstance(usage.get(k), int))
             source = "usage"
+            if used > 0:
+                observed = min(8.0, max(1.0, fit["chars"] / used))
         self.db.chats.update({"_id": cid}, {"$set": {"context": {
             "used": used, "window": fit["window"], "model": fit["model"], "trimmed": fit["trimmed"],
-            "source": source, "at": utcnow()}}})
+            "source": source, "at": utcnow(), "standin_to": fit["standin_to"], "dropped_to": fit["dropped_to"],
+            **({"chars_per_token": observed} if observed else {}), **({"limit": fit["limit"]} if fit.get("limit") else {})}}})
+
+    def _learn(self, cid: str, fit: dict, exc: Exception) -> bool:
+        """Whether ``exc`` is the model's refusal of a request longer than its window (Claude's "prompt is too long:
+        N tokens > M maximum"); if so, what it says is kept (the window, and how many characters a token was), for
+        :meth:`_fit` to fit the request again."""
+        got = re.search(r"([\d,]+)\s+tokens?\s*>\s*([\d,]+)\s+maximum", str(exc))
+        if not got:
+            return False
+        n, m = (int(g.replace(",", "")) for g in got.groups())
+        if n <= 0 or m <= 0 or n <= m:
+            return False
+        self.db.chats.update({"_id": cid}, {"$set": {"context": {
+            "used": n, "window": min(fit["window"], m), "model": fit["model"], "trimmed": fit["trimmed"],
+            "source": "usage", "at": utcnow(), "standin_to": fit["standin_to"], "dropped_to": fit["dropped_to"],
+            "chars_per_token": min(8.0, max(1.0, fit["chars"] / n)), "limit": m}}})
+        return True
 
     # ------------------------------------------------------------------------------------------------ the tools
     def tools(self, offer: Offer) -> list[dict]:
@@ -734,8 +808,25 @@ class Chat:
 
     @staticmethod
     def _told(exc) -> dict:
-        return {"body": str(exc) + (": " + "; ".join(exc.problems) if getattr(exc, "problems", None) else ""),
-                "error": True}
+        """A refusal as the model is told it: the message once, and the problems that say more than it does (an
+        ``Invalid`` without any has its own message as its one problem)."""
+        extra = [p for p in getattr(exc, "problems", None) or [] if p != str(exc)]
+        return {"body": str(exc) + (": " + "; ".join(extra) if extra else ""), "error": True}
+
+    def _unanswered(self, cid: str, capped: bool) -> str:
+        """What the person is told when the model ends its turn without a word: what it looked up in this turn (each
+        call's tool and main argument), and that they may ask for more, so a turn's findings are not lost with it."""
+        last = self.db.chat_messages.find_one({"chat": cid, "role": "person"}, sort=[("n", -1)])
+        rows = self.db.chat_messages.find({"chat": cid, "role": "tool", "n": {"$gt": (last or {}).get("n", 0)}},
+                                          sort=[("n", 1)], fields=["tool", "args"])
+        looked = [" ".join(x for x in (m.get("tool") or "a tool", _main_arg(m.get("args"))) if x) for m in rows]
+        if not looked:
+            return "(no answer)"
+        shown = "; ".join(looked[:15]) + (f"; and {len(looked) - 15} more" if len(looked) > 15 else "")
+        return (("I used as many tools as I may for one answer, and have not yet put what I found into words. "
+                 if capped else "I looked things up but did not put what I found into words. ")
+                + f"What I looked up: {shown}. Ask me to go on and I will answer from it, or tell me what to look at "
+                  "next.")
 
     def _extension(self, ext, person, agent, offer, cid, spec, name, args, cause) -> dict:
         """A call to a tool an extension owns (``CHAT_EXTENSIONS``). One it offered this person is checked here against
@@ -976,14 +1067,19 @@ def _size(m: dict) -> int:
     return len(m.get("body") or "") + (len(json.dumps(m["args"], default=str)) if m.get("args") else 0) + 40
 
 
-def _standin(m: dict) -> str:
-    """What a tool's result is put as when it is not repeated: the tool and its main argument, and how to get it
-    again. The message keeps its tool, arguments and error flag, so it is as well formed as the result it stands for."""
-    args = m.get("args") if isinstance(m.get("args"), dict) else {}
+def _main_arg(args) -> str:
+    """The one argument of a tool call that says what it was about (an address, a query, a record), short; or none."""
+    args = args if isinstance(args, dict) else {}
     key = next((k for k in ("url", "query", "ref", "key", "text", "type", "workflow", "id") if args.get(k)), None)
     if key is None:
         key = next((k for k, v in args.items() if isinstance(v, str) and v), None)
-    main = " ".join(str(args[key]).split())[:120] if key else ""
+    return " ".join(str(args[key]).split())[:120] if key else ""
+
+
+def _standin(m: dict) -> str:
+    """What a tool's result is put as when it is not repeated: the tool and its main argument, and how to get it
+    again. The message keeps its tool, arguments and error flag, so it is as well formed as the result it stands for."""
+    main = _main_arg(m.get("args"))
     return f"{STAND_IN}{m.get('tool') or 'a tool'}{' ' + main if main else ''} \u2014 its result is not repeated; " \
            f"call it again if you need it)"
 

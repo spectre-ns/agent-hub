@@ -726,3 +726,24 @@ def test_the_meter_shows_how_much_of_the_models_window_the_last_call_used_and_wh
         got = _run(_doc(script, ChatPages._chat_page_html(None, False, "list"), cfg), width, 800, "/chat")
         assert got["text"] == "Context 182k / 1M tokens (18%) \u00b7 older tool results left out", got["text"]
         assert got["bar"] == "18%" and got["near"] == "" and got["spill"] <= 0
+
+
+def test_the_keep_bar_is_under_an_answer_and_not_under_nova_s_note_that_there_was_none():
+    script = SCRIPT + """
+(async () => {
+  try {
+    await until(() => document.querySelector(".cp-item"), "the list");
+    document.querySelector(".cp-item").click();
+    await until(() => document.querySelectorAll(".chat-msg").length >= 3, "the messages");
+    await wait(100);
+    out.bars = document.querySelectorAll(".chat-keep").length;
+    out.texts = [...document.querySelectorAll(".chat-msg")].map((m) => !!m.querySelector(".chat-keep"));
+    say();
+  } catch (e) { out.error = e.message; say(); }
+})();
+"""
+    messages = MESSAGES[:2] + [{"id": "cm-9", "n": 9, "role": "agent", "notice": True,
+                                "body": "I used as many tools as I may for one answer. What I looked up: read X. Ask me to go on."}]
+    cfg = {"cid": CID, "messages": messages, "chats": CHATS, "agents": AGENTS, "facts": FACTS, "draft": part()}
+    got = _run(_doc(script, ChatPages._chat_page_html(None, False, "list"), cfg), 1024, 800, "/chat")
+    assert got["bars"] == 1 and got["texts"][-1] is False and got["texts"][-2] is True

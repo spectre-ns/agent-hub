@@ -130,7 +130,7 @@ SHAPES = {
                                 "resolved_at resolved_by kept"),
     # talking to an agent (chat.py): a conversation is its person's
     "chats": ("id", "id person agent title at updated_at busy n resources thinking thinking_level archived context"),
-    "chat_messages": ("id", "id chat n role body tool args refs error at thinking parts"),
+    "chat_messages": ("id", "id chat n role body tool args refs error at thinking parts notice"),
     # a change to the practice's set-up an agent drafted in a chat (nova/config_chat.py): the exact text that would be
     # proposed, kept with the conversation; nothing in force and no proposal until its person files it
     "config_drafts": ("df-<12 hex>", "id chat person agent cause what target title summary own source base_sha "

@@ -698,7 +698,7 @@ def reading(monkeypatch):
         return {"body": "Result. See https://found.example/a and https://found.example/b. " + eng.pad[0], "error": False}
     monkeypatch.setattr(web_access, "run", run)
     monkeypatch.setattr(web_access, "refused", lambda hub, m, cid, subject, name, args, cause, text: {
-        "body": text, "error": True})
+        "body": text, "error": True, "refused": True})
     return eng, rows, ran
 
 
@@ -722,6 +722,7 @@ def test_a_step_reads_at_most_max_calls_calls_and_a_limited_number_of_characters
     assert not any(d["error"] for d in done[:most])
     assert all(d["error"] and d["body"] == f"you have made {most} calls in this step, which is all it has"
                for d in done[most:])
+    assert all(d.get("spent") and d.get("refused") for d in done[most:])  # and it says the step has read all it may
     assert rows["i1"]["internet_seen"]["calls"] == most   # refused calls are not counted past the cap
     rows["i1"].update(step_started_at="t1")  # the step visited again starts afresh
     assert not eng.internet(BOT, "i1", "search", {"query": "again"})["error"]
@@ -735,6 +736,7 @@ def test_a_step_reads_at_most_so_many_characters_in_all_and_the_last_result_is_c
     assert len(ran) == 5 and [d["error"] for d in done] == [False] * 5 + [True] * 3
     assert sum(len(d["body"]) for d in done[:5]) == web_access.MAX_TOTAL == rows["i1"]["internet_seen"]["chars"]
     assert done[5]["body"] == "you have read as much as this step allows"
+    assert all(d.get("spent") for d in done[5:]) and not any(d.get("spent") for d in done[:5])
     assert rows["i1"]["internet_seen"]["calls"] == 5   # the ones refused for the characters are not counted
 
 
@@ -875,6 +877,41 @@ def test_the_model_makes_at_most_research_calls_calls_whatever_it_asks_for():
     assert RESEARCH_CALLS == web_access.MAX_CALLS == 100
     assert len(got) == RESEARCH_CALLS and len(client.made) == RESEARCH_CALLS
     assert len(gateway.seen) == 1  # the calls were all made, so it asks no more
+
+
+class _Spending(Client):
+    """A hub that refuses the calls from the ``at``-th on: because the step's reads are spent (``spent``), or for another
+    reason each time (``refused`` only)."""
+
+    def __init__(self, at, spent=True):
+        super().__init__()
+        self.at, self.spent, self.asked = at, spent, 0
+
+    def internet(self, iid, name, args):
+        self.asked += 1
+        if self.asked < self.at:
+            return super().internet(iid, name, args)
+        return {"body": "you have read as much as this step allows", "error": True, "refused": True,
+                **({"spent": True} if self.spent else {})}
+
+
+def test_a_model_that_keeps_calling_after_the_step_s_reads_are_spent_is_stopped_at_once():
+    endless = [{"text": "", "calls": [call("search", query=str(n))]} for n in range(RESEARCH_CALLS)]
+    runner, client, gateway, sent = _runner(endless, _Spending(at=3))
+    got = runner._research({"id": "bot", "name": "Bot"}, "i1", _ctx(), sent)
+    assert [r["error"] for r in got] == [False, False, True] and client.asked == 3
+    assert len(gateway.seen) == 3  # not the ninety-odd rounds more a looping model would make of refusals as data
+
+
+def test_a_model_that_is_refused_twice_in_a_row_is_stopped_but_one_refusal_between_reads_is_not():
+    endless = [{"text": "", "calls": [call("search", query=str(n))]} for n in range(RESEARCH_CALLS)]
+    runner, client, gateway, sent = _runner(endless, _Spending(at=2, spent=False))
+    got = runner._research({"id": "bot", "name": "Bot"}, "i1", _ctx(), sent)
+    assert [r["error"] for r in got] == [False, True, True] and len(gateway.seen) == 3
+    both = [{"text": "", "calls": [call("search", query="a"), call("search", query="b")]}, {"text": "", "calls": []}]
+    runner, client, gateway, sent = _runner(both, Client())
+    client.internet = lambda iid, name, args: {"body": "x", "error": args["query"] == "a", "refused": args["query"] == "a"}
+    assert len(runner._research({"id": "bot", "name": "Bot"}, "i1", _ctx(), sent)) == 2
 
 
 def test_a_step_with_no_internet_tools_reads_nothing_and_a_refused_call_sends_the_step_to_a_person():
