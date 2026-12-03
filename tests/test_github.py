@@ -353,10 +353,11 @@ def test_a_story_in_a_project_whose_flow_has_no_such_move_is_left_alone_and_the_
     sync(gh, T0)
     assert read(gh, ops)["status"] == "in-progress" and read(gh, ops)["github_state"] == "review-requested"
     before = (notes(gh), len(gh.engine.runs(record=f"PullRequest/{prs(gh)[4]['id']}")), prs(gh)[4].get("told"))
-    p.update(updated_at="2026-12-01T15:00:00Z", title=f"{gh.key_of(ops)} x again")   # changed again: the next poll
+    p.update(updated_at="2026-12-01T15:00:00Z", requested_reviewers=[],
+             reviews=[review("dana-r", "APPROVED", "2026-12-01T14:30:00Z")])   # changed again: the next poll follows
     gh._fake.version += 1
     sync(gh, T0 + timedelta(minutes=3))
-    assert prs(gh)[4]["title"].endswith("x again")
+    assert prs(gh)[4]["review"] == "approved"
     assert (notes(gh), len(gh.engine.runs(record=f"PullRequest/{prs(gh)[4]['id']}")) - 1, prs(gh)[4].get("told")) == before
     assert read(gh, ops)["status"] == "in-progress"
 
@@ -504,7 +505,7 @@ def test_a_comment_goes_to_the_comments_path_only_is_signed_and_is_kept_on_the_p
     sync(gh)
     ref = f"PullRequest/{prs(gh)[20]['id']}"
     out = gh._lib.send.send_comment(gh, ref, "Please add a test.", actor=gh.member("kim"))
-    assert out == {"sent": True, "why": "", "real": True}
+    assert out == {"sent": True, "why": "", "real": True, "id": 1}
     (path, body), = gh._fake.posted
     assert path == f"/repos/{OPS}/issues/20/comments" and body["body"].startswith("Please add a test.") and "Nova" in body["body"]
     row, = read(gh, ref)["comments_sent"]
