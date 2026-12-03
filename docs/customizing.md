@@ -69,7 +69,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
 | `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
-| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher and a planner with internet access, and a pull request reviewer; the assistant, researcher, reviewer and planner on hosted Claude) |
+| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
 | `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
 
 This is a complete overlay:
@@ -268,7 +268,7 @@ to a record a person has taken on from there (a published page, say). A person t
 
 **How hard it thinks.** Beside the message box, **Thinking** sets how hard the agent's model thinks in this conversation, from its next answer: the agent's default (its profile's `thinking`, named in the list) or Low, Medium or High (Off and On for a model on Ollama), never above the profile's `max_thinking`; a level above it is refused, saying the practice limits it. The choice is kept with the conversation, and each answer's event on the track says the level it was asked at. A model with no thinking setting (one behind LiteLLM) shows no control.
 
-**Skills in a chat.** A skill that says `chat = true` is how its agent talks with a person (a planner that asks one
+**Skills in a chat.** A skill that says `chat = true` is how its agent talks with a person (a researcher that answers a question briefly, or plans a piece of work one
 question at a time and gives the whole plan at the end, say): its instructions are said to the agent in every chat, with
 or without internet access. An agent's other skills are for the steps that name them. An agent with internet access
 that has no skill saying `chat = true` is told all of its skills, as before; one that has some is told only those. The
@@ -281,9 +281,9 @@ to 8,000, or the hosted model's 24,000); a longer result is cut, and says so. Th
 message, but never what either of you said. A conversation is yours: nobody else lists or reads it, and nothing in it
 changes the agent. To change how an agent behaves, change its profile or skills, which are reviewed and approved.
 
-**The `openteams` overlay's models.** The practice decided on hosted Claude for four agents, listed in the overlay's
-`[[models.hosted]]` tables: the planner (`projects-planner`) on `anthropic/claude-opus-5-5`, and the assistant, the researcher
-and the pull request reviewer on `anthropic/claude-haiku-5-5`. The project agent and the configuration assistant stay on Nova's
+**The `openteams` overlay's models.** The practice decided on hosted Claude for three agents, listed in the overlay's
+`[[models.hosted]]` table: the researcher (`projects-researcher`, which plans as well), the assistant and the pull request
+reviewer, all on `anthropic/claude-opus-5-5`. The project agent and the configuration assistant stay on Nova's
 default model. The server must allow it too. The demo builds with no key (it needs no model), but to talk with these agents,
 start the server with the key in its environment and the flag set, for example
 `set -a; . ~/.config/nova/anthropic.env; set +a; NOVA_ALLOW_EXTERNAL_MODELS=1 nova serve` (the file holds
@@ -292,11 +292,13 @@ model is not one the practice allows it and names `NOVA_ALLOW_EXTERNAL_MODELS=1`
 up on this server and names `ANTHROPIC_API_KEY`. A workflow step the assistant has goes to a person with the same words. Nothing
 is sent and no other model answers in its place.
 
-**A planning agent, as the `openteams` overlay has one.** The overlay's planner (`projects-planner`) plans a piece of work
-with you in a chat and reads the web as it does (web search and page fetch: it is named in the pack's `[internet] agents`,
-with no `[internet.only]` limit). An agent that reads outside words writes nothing, so its role (`projects-planner`) only
-reads projects, their work and the wiki, its profile has no `direct_writes`, and it makes, changes or moves no record and
-starts no workflow. Its skill says `chat = true`, so it is told how to plan in every chat. You plan in short turns: the goal
+**A researcher that plans, as the `openteams` overlay has one.** The overlay's researcher (`projects-researcher`) answers
+your questions from the web and Nova, and plans a piece of work with you in a chat when you ask (web search and page fetch: it
+is named in the pack's `[internet] agents`, with no `[internet.only]` limit). An agent that reads outside words writes
+nothing, so its role (`projects-researcher`) only reads projects, their work, the wiki and the client directory, its profile
+has no `direct_writes`, and it makes, changes or moves no record and starts no workflow. Its skill says `chat = true`, so it
+is told how to answer and how to plan in every chat: a question gets a short answer with its sources, and a plan is the
+longer page below. You plan in short turns: the goal
 and who it is for, how it will work, the stages in order, what is out of scope, the risks, what is still open and how the
 whole is checked, reading the wiki page, project or issue you name first and saying which it used, and reading the web where
 the plan needs facts, citing each page by its full address. When you say the planning is complete (and not before), it
@@ -304,7 +306,7 @@ tells you to keep the plan with "Keep as a wiki page" and gives the whole plan a
 then Goal, Design (with its decisions), Stages (each a `### Stage N: title` heading, grouped under a phase line when there
 are more than five), Out of scope, Risks, Open questions, Verification and Sources (each source once). It never says it
 saved a page. "Keep…" under the answer, then "Keep as a wiki page", opens a new page with the plan in it: you make it, a draft in your own
-name, with a note that it was kept from the planner after it read the web and should be checked, and the page is marked so,
+name, with a note that it was kept from the researcher after it read the web and should be checked, and the page is marked so,
 which Nova alone sets. "Plan an epic from this page" (docs/projects.md) then starts from that page.
 
 **A pull request reviewer, as the same overlay has one.** `pr-reviewer` reads a pull request for a person who asks about one,
@@ -1040,7 +1042,7 @@ module the pack or overlay now names, reach a hub that is running only through t
 policy owner. A hub set up fresh has them already, because `init` does all of it.
 
 To bring a running hub up to an overlay that has gained modules and agents (the `openteams` overlay is the example: it gained
-`wiki-epic`, `wiki-research` and `github`, and the agents `projects-planner` and `pr-reviewer`):
+`wiki-epic`, `wiki-research` and `github`, and the agent `pr-reviewer`):
 
 1. `nova pack review --as <owner>`, then `nova pack upgrade --as <another owner>`. Approve what it proposes in the web app, each by
    a policy owner other than the one who upgraded.
@@ -1061,12 +1063,15 @@ To bring a running hub up to an overlay that has gained modules and agents (the 
    nova member approve-profile pr-reviewer <version> --as <another owner>   # the version the last command printed
    ```
 
-   The planner is the same with `projects-planner` for the role and the skill; it reads the web, so its profile has no
-   direct writes (a hub that added it with `--direct-writes yes` takes them off with `--direct-writes no`). An
+   The reviewer reads the web, so its profile has no direct writes (a hub that added it with `--direct-writes yes` takes
+   them off with `--direct-writes no`). An
    agent the hub has that gained a role and a skill (the researcher: `wiki-researcher` and `wiki-research`) is given them with
    `nova member roles projects-researcher --role projects-researcher --role wiki-researcher` (every role it holds) and
    `nova member profile projects-researcher --skill projects-researcher --skill wiki-research` (every skill it takes), each
    approved the same way. An agent that reads the web must also be named in the pack's `[internet] agents`.
+   A hub that was set up with the overlay's earlier separate planner (`projects-planner`) has the researcher plan in its
+   place: give the researcher the new model with `nova member profile projects-researcher --model anthropic/claude-opus-5-5`
+   (with the skills as above), approve it, and switch the planner off with `nova member disable projects-planner --reason ...`.
 
 Until step 4 is done, the work these agents do has no agent to take it: it falls to a person or waits.
 

@@ -760,8 +760,9 @@ calls, and only at addresses it has already seen. The one exception is an automa
 words unread, which the approving owners are told of (on the module's page and in `nova module review` before they
 sign, and again at install and upgrade).
 
-**A planning agent.** In the `openteams` overlay a planner (internet access, a role that only reads projects, their work
-and the wiki) plans a piece of work with a person, reading the web where the plan needs facts. It writes nothing: when they
+**A researcher that plans.** In the `openteams` overlay the researcher (internet access, a role that only reads projects,
+their work, the wiki and the client directory) answers questions from the web and Nova, and plans a piece of work with a
+person when asked, reading the web where the plan needs facts. It writes nothing: when they
 say the plan is complete it gives the whole plan as one answer that is the page, and the person keeps it with "Keep as a
 wiki page", a draft in their own name marked as written after the web was read. "Plan an epic from this page" starts from
 it. The same overlay has a pull request reviewer that reads a pull request through GitHub's own server for

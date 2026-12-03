@@ -25,7 +25,7 @@
 # block or an agent's profile. It only drafts: the person files the draft as a proposal in their own name, and another policy
 # owner approves it. An existing hub gets the agent by the upgrade 3-config-assistant (its profile proposed, not assumed).
 # 4: the demo walks the whole path for a practice that runs wiki-epic, wiki-research and github: a researcher's kept
-# answer, a planner's plan as draft wiki pages, an epic planned from the plan, an epic of stories that pull requests in
+# answer, a plan made with the researcher as draft wiki pages, an epic planned from the plan, an epic of stories that pull requests in
 # every state follow, an epic one story from closing, and a question waiting for research. Nothing else changes.
 version = "4"
 

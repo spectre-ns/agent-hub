@@ -917,8 +917,8 @@ def test_a_pack_whose_review_agent_has_no_internet_access_is_not_loaded(tmp_path
     toml = (src / "pack.toml").read_text()
     loaded = packmod.load(str(d), run_code=False, run_modules=False)                      # as it ships: fine
     assert "pr-reviewer" in web_access.agent_ids(loaded)
-    cut = (toml.replace('agents = ["projects-researcher", "projects-planner", "pr-reviewer"]',
-                        'agents = ["projects-researcher", "projects-planner"]')
+    cut = (toml.replace('agents = ["projects-researcher", "pr-reviewer"]',
+                        'agents = ["projects-researcher"]')
            .replace('pr-reviewer = ["mcp:github"]\n', "")
            .replace('agents = ["pr-reviewer"]', 'agents = ["projects-researcher"]'))
     assert cut != toml

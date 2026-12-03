@@ -2,12 +2,12 @@
 requests that follow them, their review and the epic's closing. No model and no network: the models are stand-ins and
 GitHub is the module's own stand-in (``stand_in = true``).
 
-What they rely on: the overlay loads with every module it names; the planner (internet access, a role that only reads)
-reads the web in a chat with a person, writes nothing, and gives the whole plan as its answer, which the person keeps as
-a draft wiki page marked as written after the web was read; it cannot make or move an issue, make or publish a page or
-reach a project the person cannot; an agent that writes directly (a test's own) changes a page only while it is a draft;
-the researcher (internet access) writes nothing in a chat and holds the role of the research step; the demo has a researcher's
-kept answer, the planner's plan, an epic planned from it with its breakdown waiting, a question waiting for research,
+What they rely on: the overlay loads with every module it names; the researcher (internet access, a role that only reads)
+reads the web in a chat with a person, writes nothing, and gives the whole plan as its answer when asked to plan, which
+the person keeps as a draft wiki page marked as written after the web was read; it cannot make or move an issue, make or
+publish a page or reach a project the person cannot; there is no separate planner agent; an agent that writes directly (a
+test's own) changes a page only while it is a draft; the researcher holds the role of the research step; the demo has a
+researcher's kept answer, the researcher's plan, an epic planned from it with its breakdown waiting, a question waiting for research,
 pull requests in every state with their stories moved as GitHub's word says, and an epic one story from closing, which
 closes by itself when the last is finished; and the review agent's run on the pull request with a review asked for ends
 posted under the stand-in, with its findings in no record."""
@@ -29,7 +29,7 @@ from test_internet_isolation import fakes, internet_on, scripted  # noqa: F401  
 from test_source_agents import _post
 
 ETHAN, NOAH, OLIVIA, PRIYA, SOPHIE = "ethan", "noah", "olivia", "priya", "sophie"
-PLANNER, RESEARCHER, REVIEWER = "projects-planner", "projects-researcher", "pr-reviewer"
+RESEARCHER, REVIEWER = "projects-researcher", "pr-reviewer"
 WRITER = "page-writer"   # a test's own agent that writes directly (no agent of the overlay does)
 PLAN = "Plan: faster plugin loading"
 RESEARCH = "How other libraries load plugins"
@@ -61,7 +61,7 @@ def status(h, ref):
 
 
 def standin(h, who):
-    """The member answers with the test's stand-in model: the planner, the researcher and the reviewer name a hosted one."""
+    """The member answers with the test's stand-in model: the researcher and the reviewer name a hosted one."""
     h.db.members.set(who, {"profile": {**h.member(who)["profile"], "model": "standin"}})
 
 
@@ -74,9 +74,24 @@ def test_the_overlay_loads_with_every_module_it_names_and_the_hub_installs_them(
     p = packmod.load("openteams")  # the code runs: the review's rule on unread words reads the github module's table
     assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
     assert p.modules[-1].module is not None and hasattr(p.modules[-1].module, "demo_pulls")
-    assert set(p.internet["agents"]) == {RESEARCHER, PLANNER, REVIEWER}
-    assert PLANNER not in p.internet.get("only", {})   # the planner has both web tools, search and fetch
+    assert set(p.internet["agents"]) == {RESEARCHER, REVIEWER}
+    assert RESEARCHER not in p.internet.get("only", {})   # the researcher has both web tools, search and fetch
     assert p.practice["github"]["stand_in"] is True and p.practice["github"]["repo"][0]["project"] == "COMM"
+
+
+def test_there_is_one_researcher_on_opus_and_no_planner_as_a_member_a_role_a_skill_a_model_or_a_web_agent():
+    p = packmod.load("openteams")
+    gone = "projects-planner"
+    assert gone not in [m["id"] for m in p.members] and gone not in [r["id"] for r in p.roles]
+    assert gone not in p.all_skills() and gone not in p.grants and gone not in p.internet["agents"]
+    assert not [m for m in p.members if gone in (m.get("roles") or []) or gone in (m.get("profile") or {}).get("skills", [])]
+    assert not [t for t in p.models["hosted"] if gone in t["agents"]]
+    on = {a: t["models"][0] for t in p.models["hosted"] for a in t["agents"]}
+    assert on == {a: "anthropic/claude-opus-5-5" for a in ("projects-researcher", "projects-assistant", "pr-reviewer")}
+    (researcher,) = [m for m in p.members if m["id"] == RESEARCHER]
+    assert researcher["profile"]["model"] == "anthropic/claude-opus-5-5" and researcher["sponsor"] == "jacob"
+    assert researcher["roles"] == [RESEARCHER, "wiki-researcher"]
+    assert p.grants[RESEARCHER] == {"read": ["projects", "project-work", "wiki", "directory", "relationships"]}
 
 
 def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_buttons_by_their_labels():
@@ -86,13 +101,13 @@ def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_b
         "projects-assistant": "Triages issues and drafts stories, release notes and sprint summaries",
         "projects-agent": "Works the issues assigned to it",
         "config-assistant": "Explains how the organisation is set up and drafts changes to it",
-        "projects-researcher": "Looks things up on the web and in Nova, and answers here",
-        "projects-planner": "Plans work with you, reading the web, then gives you the plan to keep as a wiki page",
+        "projects-researcher": "Looks things up on the web and in Nova, plans work with you, and answers here",
         "pr-reviewer": "Reads a pull request you name and says what it found"}
     assert len(set(titles.values())) == len(titles)
     words = {k: v.instructions for k, v in p.all_skills().items()}
     assert 'choose "Comment on this pull request"' in words["pr-reviewer"] and '"Send to GitHub"' in words["pr-reviewer"]
-    assert 'with Publish on the page' in words["projects-planner"] and '"Plan an epic from this page"' in words["projects-planner"]
+    assert 'with Publish on the page' in words["projects-researcher"]
+    assert '"Plan an epic from this page"' in words["projects-researcher"]
 
 
 def test_the_hub_has_the_modules_their_types_and_workflows(team):
@@ -124,19 +139,20 @@ def test_what_the_github_module_adds_to_the_projects_types_and_views_came_with_t
     assert not [n for n in team.db.notices.find({}) if "could not be written" in json.dumps(n, default=str)]
 
 
-# ----------------------------------------------------------------------------------------------------- the planner
-def test_the_planner_is_a_web_agent_whose_role_only_reads_and_the_pack_is_the_record_of_it(team):
-    planner = team.member(PLANNER)
-    assert "direct_writes" not in planner["profile"] and planner["roles"] == [PLANNER]
-    assert team.is_web_agent(planner) and not team.writes_directly(planner)
-    assert team.may_read(planner, "WikiPage") and team.may_read(planner, "Story")
+# ---------------------------------------------------------------------------------------- the researcher, planning
+def test_the_researcher_is_a_web_agent_whose_role_only_reads_and_the_pack_is_the_record_of_it(team):
+    agent = team.member(RESEARCHER)
+    assert "direct_writes" not in agent["profile"] and agent["roles"] == [RESEARCHER, "wiki-researcher"]
+    assert team.is_web_agent(agent) and not team.writes_directly(agent)
+    assert team.may_read(agent, "WikiPage") and team.may_read(agent, "Story")
+    assert team.may_read(agent, "Organization")   # it keeps the reach it had: the client directory too
     for rtype in ("WikiPage", "Story", "Epic"):
-        assert not team.may_write(planner, rtype), rtype
-    assert not team.can(planner, "starter", "workflow:wiki-epic-plan")   # it plans the page; a lead plans the epic
+        assert not team.may_write(agent, rtype), rtype
+    assert not team.can(agent, "starter", "workflow:wiki-epic-plan")   # it plans the page; a lead plans the epic
     web_access.check_pack(team.pack)                                     # the web agents' check passes
     # no agent of the overlay writes directly
     assert [m["id"] for m in team.members("agent") if (m.get("profile") or {}).get("direct_writes")] == []
-    assert planner["profile"]["skills"] == ["projects-planner"]
+    assert agent["profile"]["skills"] == ["projects-researcher", "wiki-research"]
 
 
 PLAN_ANSWER = """# Plan: a status page
@@ -178,12 +194,12 @@ Open the page: every check is on it.
 - https://example.org/nova"""
 
 
-def test_the_planner_reads_the_web_and_its_last_answer_is_the_page_a_person_keeps_as_a_marked_draft(team, fakes,
-                                                                                                   internet_on):
-    """The planner searches and fetches in a chat and is given no tool that writes; its last answer is the whole plan,
-    and the person keeps it with "Keep as a wiki page": a draft in the person's name, marked as written after the web
-    was read (``meta.kept``), with the note to check it. The planner itself writes nothing."""
-    offer = Offer(team, team.member(ETHAN), team.member(PLANNER))
+def test_the_researcher_plans_reading_the_web_and_its_last_answer_is_the_page_a_person_keeps_as_a_marked_draft(
+        team, fakes, internet_on):
+    """The researcher searches and fetches in a chat and is given no tool that writes; asked to plan, its last answer is
+    the whole plan, and the person keeps it with "Keep as a wiki page": a draft in the person's name, marked as written
+    after the web was read (``meta.kept``), with the note to check it. The researcher itself writes nothing."""
+    offer = Offer(team, team.member(ETHAN), team.member(RESEARCHER))
     names = {t["name"] for t in chat_of(team).tools(offer)} | set(offer.web)
     assert {"web_search", "web_fetch"} <= names and not {"create", "update", "move", "start"} & names
     for what in ("create", "update", "move", "start"):
@@ -193,14 +209,14 @@ def test_the_planner_reads_the_web_and_its_last_answer_is_the_page_a_person_keep
                               {"name": "web_fetch", "args": {"url": "https://example.org/nova"}}]},
              {"text": PLAN_ANSWER})
     chat = chat_of(team)
-    cid = chat.start(team.member(ETHAN), PLANNER)["id"]
+    cid = chat.start(team.member(ETHAN), RESEARCHER)["id"]
     chat.say(team.member(ETHAN), cid, "The planning is complete: give me the plan.")
     msgs = chat.messages(team.member(ETHAN), cid)
     lines = [m for m in msgs if m["role"] == "tool"]
     assert [m["tool"] for m in lines] == ["web_search", "web_fetch"] and not [m for m in lines if m.get("error")]
     mid = [m for m in msgs if m["role"] == "agent"][-1]["id"]
-    assert len(team.records.search("WikiPage", limit=None)) == pages          # the planner made nothing
-    assert not team.db.events.exists({"actor": PLANNER, "action": {"$in": ["record.created", "record.updated"]}})
+    assert len(team.records.search("WikiPage", limit=None)) == pages          # the researcher made nothing
+    assert not team.db.events.exists({"actor": RESEARCHER, "action": {"$in": ["record.created", "record.updated"]}})
     # the person keeps it: the form the keep bar opens, then the person's own create
     seeded = keep.seed(team, chat, team.member(ETHAN), mid, team.record_type("WikiPage"))
     assert seeded["title"] == "Plan: a status page" and seeded["owner"] == ETHAN
@@ -209,30 +225,41 @@ def test_the_planner_reads_the_web_and_its_last_answer_is_the_page_a_person_keep
     assert st in (302, 303), out[:300]
     page = one(team, "WikiPage", title="Plan: a status page")
     assert page["status"] == "draft" and page["owner"] == ETHAN
-    assert page["body"].startswith("> Kept from a conversation with Project planner on ")
+    assert page["body"].startswith("> Kept from a conversation with Project researcher on ")
     assert keep.CHECK_WORDS in page["body"] and page["body"].count("## Sources") == 1
     for heading in ("Goal", "Design", "Stages", "Out of scope", "Risks", "Open questions", "Verification", "Sources"):
         assert f"## {heading}" in page["body"], heading
     mark = team.records.read("WikiPage", page["id"])["meta"]["kept"]
-    assert mark["by"] == PLANNER and mark["outside"] is True
+    assert mark["by"] == RESEARCHER and mark["outside"] is True
     made = [e["actor"] for e in team.db.events.find({"subject": ref_of(page), "action": "record.created"})]
     assert made == [ETHAN] and team.track.verify()["ok"]
 
 
-def test_the_planner_is_told_its_skill_and_the_rules_of_an_agent_that_reads_the_web(team):
-    """Its whole behaviour is its chat skill (``chat = true``), said with a web agent's rules: it changes nothing in
-    Nova, and its answer is all it writes; the skill names the keep bar's button and never says it saved a page."""
-    standin(team, PLANNER)
-    assert team.skill(PLANNER).chat is True and team.skill(RESEARCHER).chat is True and team.skill(REVIEWER).chat is True
-    assert team.member(PLANNER)["title"] == ("Plans work with you, reading the web, then gives you the plan to keep as a "
-                                             "wiki page")
-    seen, cid, _ = _talk(team, ETHAN, PLANNER, "Let us plan something.", {"text": "What is the goal?"})
+def test_the_researcher_is_told_one_skill_that_answers_and_plans_and_the_rules_of_an_agent_that_reads_the_web(team):
+    """Its whole behaviour in a chat is its chat skill (``chat = true``), said with a web agent's rules: it changes
+    nothing in Nova, and its answer is all it writes. The one skill says plainly that it does both, keeps the short
+    answer for a question and the plan's page for a plan, names the keep bar's button and never says it saved a page."""
+    standin(team, RESEARCHER)
+    assert team.skill(RESEARCHER).chat is True and team.skill(REVIEWER).chat is True
+    assert team.member(RESEARCHER)["title"] == ("Looks things up on the web and in Nova, plans work with you, and "
+                                                "answers here")
+    seen, cid, _ = _talk(team, ETHAN, RESEARCHER, "Let us plan something.", {"text": "What is the goal?"})
     system = seen[0]["system"]
-    skill = team.skill(PLANNER)
+    skill = team.skill(RESEARCHER)
     assert f"{skill.title}: {skill.instructions[:80]}" in system
     assert "cannot change anything in Nova" in system and "Your answer here is all you write." in system
-    assert '"Keep as a wiki page"' in skill.instructions
-    assert "Never say you saved, made, published or changed a page" in skill.instructions
+    words = skill.instructions
+    assert words.startswith("You do two things in this chat") and "you plan a piece of work with" in words
+    assert '"Keep as a wiki page"' in words
+    assert "Never say you saved, made, published or changed a page" in words
+    # a question is answered shortly, with its sources; a plan is the page, and the two write-ups do not collide
+    assert "Keep it short: what you found, where, and how sure you are." in words
+    assert "A plan is not this write-up" in words and "(not of a plan)" in words
+    assert "`## Sources`" in words and "How deep to go" in words and "`### Stage N: title`" in words
+    # the guidance for a plan came over whole
+    for part in ("Design: name each part and what it owns", "When the work replaces something that already exists",
+                 "Out of scope says both", "Verification says what is checked at every stage"):
+        assert part in words, part
 
 
 def test_a_web_agent_is_told_its_chat_skill_and_not_its_step_skill_unless_none_says_chat(team):
@@ -251,22 +278,22 @@ def test_a_web_agent_is_told_its_chat_skill_and_not_its_step_skill_unless_none_s
     assert step_words in seen[0]["system"]
 
 
-def test_a_chat_with_the_planner_offers_nothing_to_make_or_move_and_the_work_and_the_wiki_to_read(team):
-    offer = Offer(team, team.member(ETHAN), team.member(PLANNER))
+def test_a_chat_with_the_researcher_offers_nothing_to_make_or_move_and_the_work_and_the_wiki_to_read(team):
+    offer = Offer(team, team.member(ETHAN), team.member(RESEARCHER))
     for what in ("create", "update", "move", "start"):
         assert offer.having(what) == [], what
-    assert "wiki-epic-plan" not in offer.having("start")   # the lead starts "Plan an epic from this page", not the planner
+    assert "wiki-epic-plan" not in offer.having("start")   # the lead starts "Plan an epic from this page", not the researcher
     assert {"Story", "Project", "WikiPage"} <= set(offer.having("search"))   # it reads the work and the wiki
 
 
-def test_the_planner_cannot_make_or_move_an_issue_nor_make_or_publish_a_page(team):
-    standin(team, PLANNER)
+def test_the_researcher_cannot_make_or_move_an_issue_nor_make_or_publish_a_page(team):
+    standin(team, RESEARCHER)
     stories, pages = len(team.records.search("Story", limit=None)), len(team.records.search("WikiPage", limit=None))
-    created = team.db.events.count({"actor": PLANNER, "action": "record.created"})
+    created = team.db.events.count({"actor": RESEARCHER, "action": "record.created"})
     draft = ref_of(one(team, "WikiPage", title=RESEARCH))
     proj = one(team, "Project", code="PLAT")
     seen, cid, msgs = _talk(
-        team, ETHAN, PLANNER, "Make a story and a page, and publish the page.",
+        team, ETHAN, RESEARCHER, "Make a story and a page, and publish the page.",
         {"calls": [{"name": "create", "args": {"type": "Story", "fields": {
             "title": "Sneaked in", "project": ref_of(proj)}}},
                    {"name": "create", "args": {"type": "WikiPage", "fields": {"title": "Sneaked", "owner": ETHAN}}},
@@ -277,7 +304,7 @@ def test_the_planner_cannot_make_or_move_an_issue_nor_make_or_publish_a_page(tea
     assert [m["tool"] for m in lines] == ["create", "create", "move", "start"] and all(m.get("error") for m in lines), lines
     assert len(team.records.search("Story", limit=None)) == stories
     assert len(team.records.search("WikiPage", limit=None)) == pages and status(team, draft) == "draft"
-    assert team.db.events.count({"actor": PLANNER, "action": "record.created"}) == created
+    assert team.db.events.count({"actor": RESEARCHER, "action": "record.created"}) == created
 
 
 @pytest.fixture
@@ -391,23 +418,23 @@ def test_a_person_still_moves_and_edits_the_pages_an_agent_that_writes_directly_
     assert _page(team, ref)["status"] == "archived"
 
 
-def test_the_planner_reaches_a_private_project_only_with_a_person_who_may_too(team):
-    standin(team, PLANNER)
+def test_the_researcher_reaches_a_private_project_only_with_a_person_who_may_too(team):
+    standin(team, RESEARCHER)
     private = next(r for r in team.records.search("Story", limit=None)
                    if r["title"] == "Stand up the new pipeline in staging")   # in the Lakeshore engagement
     ref = ref_of(private)
-    assert PLANNER in one(team, "Project", code="LAKE")["members"]
-    # Priya is on the engagement and so is the planner: it reads the story for her
-    _, cid, _ = _talk(team, PRIYA, PLANNER, "What is in the staging story?", {"calls": [{"name": "read", "args": {"ref": ref}}]},
+    assert RESEARCHER in one(team, "Project", code="LAKE")["members"]
+    # Priya is on the engagement and so is the researcher: it reads the story for her
+    _, cid, _ = _talk(team, PRIYA, RESEARCHER, "What is in the staging story?", {"calls": [{"name": "read", "args": {"ref": ref}}]},
                       {"text": "It is the pipeline."})
     (line,) = tool_lines(team, PRIYA, cid)
     assert not line.get("error") and line["refs"] == [ref] and private["title"] in line["body"]
-    # Noah is not: the planner may not read it for him, though it is a member of the project
-    _, cid, _ = _talk(team, NOAH, PLANNER, "What is in the staging story?", {"calls": [{"name": "read", "args": {"ref": ref}}]},
+    # Noah is not: the researcher may not read it for him, though it is a member of the project
+    _, cid, _ = _talk(team, NOAH, RESEARCHER, "What is in the staging story?", {"calls": [{"name": "read", "args": {"ref": ref}}]},
                       {"text": "I cannot see it."})
     (line,) = tool_lines(team, NOAH, cid)
     assert line.get("error") and not line.get("refs") and private["title"] not in line["body"]
-    _, cid, _ = _talk(team, NOAH, PLANNER, "Find the staging story.", {"calls": [{"name": "search", "args": {
+    _, cid, _ = _talk(team, NOAH, RESEARCHER, "Find the staging story.", {"calls": [{"name": "search", "args": {
         "type": "Story", "text": "staging"}}]}, {"text": "Nothing."})
     (line,) = tool_lines(team, NOAH, cid)
     assert private["title"] not in line["body"] and ref not in line["body"]
@@ -454,13 +481,13 @@ def test_the_demo_has_a_researchers_kept_answer_as_a_draft_page(team):
     assert (page["parent"] or {}).get("reference") == ref_of(one(team, "WikiPage", title="Delivery handbook"))
 
 
-def test_the_demo_has_the_planners_plan_kept_by_the_lead_from_its_answer(team):
+def test_the_demo_has_the_researchers_plan_kept_by_the_lead_from_its_answer(team):
     page = one(team, "WikiPage", title=PLAN)
     assert page["status"] == "draft" and page["owner"] == OLIVIA
     assert [e["actor"] for e in team.db.events.find({"subject": ref_of(page), "action": "record.created"})] == [OLIVIA]
     mark = team.records.read("WikiPage", page["id"])["meta"]["kept"]
-    assert mark["by"] == PLANNER and mark["outside"] is True              # kept from the planner, after the web
-    assert page["body"].startswith("> Kept from a conversation with Project planner on ")
+    assert mark["by"] == RESEARCHER and mark["outside"] is True              # kept from the researcher, after the web
+    assert page["body"].startswith("> Kept from a conversation with Project researcher on ")
     assert keep.CHECK_WORDS in page["body"] and "# Plan" not in page["body"]
     for heading in ("Goal", "Design", "Stages", "Out of scope", "Risks", "Open questions", "Verification", "Sources"):
         assert f"## {heading}" in page["body"], heading
@@ -633,7 +660,7 @@ def test_the_review_agents_run_on_the_pull_request_with_a_review_asked_for_ends_
     assert team.is_web_agent(reviewer) and not team.writes_directly(reviewer)
 
 
-def test_the_reviewer_is_given_githubs_read_only_tools_and_the_planner_the_web_and_none_of_them(team, monkeypatch):
+def test_the_reviewer_is_given_githubs_read_only_tools_and_the_researcher_the_web_and_none_of_them(team, monkeypatch):
     monkeypatch.setenv(web_access.ENV, "1")
     web_access.forget_tools()
     server = next(s for s in team.pack.internet["mcp"] if s["id"] == "github")
@@ -644,9 +671,7 @@ def test_the_reviewer_is_given_githubs_read_only_tools_and_the_planner_the_web_a
                         lambda srv: [{"name": t, "description": t} for t in srv["tools"] + ["add_issue_comment"]])
     names = {t["name"] for t in web_access.chat_tools(team, team.member(REVIEWER))}
     assert {f"mcp_github_{t}" for t in server["tools"]} <= names and "mcp_github_add_issue_comment" not in names
-    assert {t["name"] for t in web_access.chat_tools(team, team.member(PLANNER))} == {"web_search", "web_fetch"}
-    assert not {n for n in (t["name"] for t in web_access.chat_tools(team, team.member(RESEARCHER)))
-                if n.startswith("mcp_github")}
+    assert {t["name"] for t in web_access.chat_tools(team, team.member(RESEARCHER))} == {"web_search", "web_fetch"}
     # whichever it is given, the chat offers the reviewer nothing that writes in Nova
     offer = Offer(team, team.member(ETHAN), team.member(REVIEWER))
     assert offer.having("create") == [] and offer.having("update") == [] and offer.having("start") == []
@@ -668,7 +693,7 @@ class Served:
 
 
 @pytest.mark.parametrize("spec,room", [("standin", 4000), ("ollama/qwen3.5:4b", 4000),
-                                       ("anthropic/claude-haiku-5-5", 24000)])
+                                       ("anthropic/claude-opus-5-5", 24000)])
 def test_a_tool_result_is_cut_at_4000_characters_for_a_model_here_and_24000_for_one_off_the_premises(
         team, monkeypatch, spec, room):
     """A small local model is given 4000 characters of one tool's result; a hosted model, which has room for a long page,
@@ -689,8 +714,8 @@ def test_a_tool_result_is_cut_at_4000_characters_for_a_model_here_and_24000_for_
     assert line["body"].endswith(" ... (cut: ask for less)")
 
 
-@pytest.mark.parametrize("spec,room", [("ollama/qwen3.5:4b", web_access.LIMIT), ("anthropic/claude-haiku-5-5", 24000)])
-def test_a_page_the_planner_fetches_is_read_as_far_as_the_model_serving_the_turn_has_room(
+@pytest.mark.parametrize("spec,room", [("ollama/qwen3.5:4b", web_access.LIMIT), ("anthropic/claude-opus-5-5", 24000)])
+def test_a_page_the_researcher_fetches_is_read_as_far_as_the_model_serving_the_turn_has_room(
         team, fakes, internet_on, monkeypatch, spec, room):
     """A page from the web is read up to its own limit for a model here, and up to a hosted model's room."""
     import sys
@@ -701,7 +726,7 @@ def test_a_page_the_planner_fetches_is_read_as_far_as_the_model_serving_the_turn
     scripted(team, {"calls": [{"name": "web_fetch", "args": {"url": "https://example.org/long"}}]}, {"text": "Read."})
     chat = chat_of(team)
     chat._gateway = Served(chat.gateway, spec)
-    cid = chat.start(team.member(ETHAN), PLANNER)["id"]
+    cid = chat.start(team.member(ETHAN), RESEARCHER)["id"]
     chat.say(team.member(ETHAN), cid, "Read the long page.")
     (line,) = tool_lines(team, ETHAN, cid)
     assert not line.get("error") and room - web_access.FRAME < len(line["body"]) <= room

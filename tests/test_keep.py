@@ -479,7 +479,7 @@ def test_a_kept_part_is_named_for_its_viewer_by_what_they_may_reach(team):
 
 
 def test_a_35000_character_answer_is_kept_as_a_page_through_the_form_with_nothing_cut(team):
-    """The planner now writes about this much; no limit along the way (the chat's message, the form's field, the
+    """A plan the researcher writes now runs to about this much; no limit along the way (the chat's message, the form's field, the
     request, the page's own field) may cut it."""
     h = team
     app = App(h)
