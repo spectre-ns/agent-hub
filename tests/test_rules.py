@@ -17568,3 +17568,20 @@ def test_a_link_that_reads_back_lists_only_what_the_reader_may_read_and_a_start_
     t.test_a_field_s_back_is_a_few_words_on_a_reference_field()
     t.test_a_start_s_open_names_an_automation_that_makes_a_record()
     t.test_a_start_input_read_from_the_record_reads_it_as_the_starter_and_is_empty_with_no_record(plan)
+
+
+def test_a_module_s_own_page_is_not_found_where_the_module_says_it_is_not_there_and_refused_to_who_may_not_use_it(gh, monkeypatch):
+    """``PAGES``: checked at load; ``/pages/<module>/<name>`` is a 404 where the module's ``exists`` says no, refused (403)
+    in words to a person its ``may`` says no to, every word escaped, and a change is only a POST that carries a verb; the
+    GitHub stand-in's page is the one use: its acts change the stand-in's own data, go on the track as stand-in acts of
+    the person, never as GitHub, and reach Nova only through the sync (tests/test_github_standin.py)."""
+    import test_github_standin as t
+    t.test_a_pack_s_own_pages_are_checked_when_it_loads()
+    web = t.ghweb.__wrapped__(gh)
+    base = next(web)
+    try:
+        t.test_the_page_is_not_found_unless_the_hub_is_a_stand_in_and_is_refused_to_who_may_not_change_project_work(gh, base)
+        t.test_a_module_page_escapes_every_word_it_is_given(gh, base, monkeypatch)
+    finally:
+        next(web, None)
+    t.test_every_act_is_on_the_track_as_the_person_on_the_stand_in_and_nothing_as_github(gh)

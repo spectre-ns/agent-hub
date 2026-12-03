@@ -79,7 +79,7 @@ notes = """Came to us as the enquiry {{enquiry.reference}}, won {{run.today}}. T
 # ------------------------------------------------------------------------------------------------------ the github module
 # The pull requests of the company's repositories, followed on their stories. THE DEMO FAKES THE CONNECTION: with
 # stand_in = true Nova makes no call to GitHub and needs no token; the module makes canned pull requests (in every state a
-# pull request can be in) through the code the real poll uses, and a comment "sent" is kept on its pull request, marked
+# pull request can be in, each agreeing with the story it names: a done story's is merged) through the code the real poll uses, and a comment "sent" is kept on its pull request, marked
 # as not really sent. A real practice sets stand_in = false (or leaves it out), names the environment variables that hold
 # its tokens (read_env: reads pull requests, review_env: posts the review agent's comment, write_env: posts a person's
 # own comment; the variables hold the tokens, this file never does) and lists its own repositories and people.

@@ -113,6 +113,7 @@ class Pack:
     outside: dict = field(default_factory=dict)    # OUTSIDE: provider id -> words: the providers whose text strangers wrote
     unread: dict = field(default_factory=dict)     # UNREAD: action id -> {params, words}: actions that may send an agent's words unread
     panels: dict = field(default_factory=dict)     # PANELS: "<module>.<name>" -> {"of": type, "show": fn}: a record page's side panels
+    pages: dict = field(default_factory=dict)      # PAGES: "<module>.<name>" -> {"title", "exists", "may", "show", "act", "list_of"}: a page of the module's own
     # the same two tables as pack.py DECLARES them, read from the bytes that are hashed without running them: for the
     # checks on workflows and what owners are shown, never to dispatch (nova/web_access.py); ``built``: those a part's
     # code builds, which cannot be read while it is not run ("<part>: UNREAD")
@@ -778,6 +779,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.writes = dict(getattr(mod, "WRITES", {}))
         pack.ticks = _ticks(getattr(mod, "TICKS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
         pack.panels = _panels(getattr(mod, "PANELS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
+        pack.pages = _pages(getattr(mod, "PAGES", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
         pack.outside = dict(getattr(mod, "OUTSIDE", {}))
         pack.unread = dict(getattr(mod, "UNREAD", {}))
         agree({"OUTSIDE": pack.outside, "UNREAD": pack.unread}, declared, unreadable, f"the {kind} {pack_dir.name}")
@@ -843,6 +845,39 @@ def _panels(table, module: str | None, where: str) -> dict:
         if not callable(show):
             raise ValueError(f"{where}: PANELS {pid}: show is a function fn(hub, member, ref, record)")
         out[pid] = {"of": of.strip(), "show": show}
+    return out
+
+
+def _pages(table, module: str | None, where: str) -> dict:
+    """``PAGES`` of a pack.py: ``{"<module id>.<name>": {"title": words, "show": fn(hub, member, query), "act": fn(hub,
+    member, verb, fields), "exists": fn(hub), "may": fn(hub, member), "list_of": "<record type>"}}``, checked in words: a
+    page of the module's own at ``/pages/<module>/<name>`` (``nova/web/module_pages.py`` draws it). ``exists`` (default:
+    always) is whether the practice has it at all (a page that does not is a 404); ``may`` (default: anyone signed in) is
+    who may use it (anyone else is refused, in words); ``list_of`` puts a link to it on the list page of that record type
+    and on a side panel that names it. Ids as ``TICKS``."""
+    if not isinstance(table, dict):
+        raise ValueError(f"{where}: PAGES is a table of \"<module>.<name>\" = {{\"title\": words, \"show\": fn, ...}}")
+    out = {}
+    for pid, spec in table.items():
+        if not isinstance(pid, str) or not TICK_ID.match(pid):
+            raise ValueError(f"{where}: PAGES: {pid!r} is not an id like \"<module>.<name>\" (lower-case letters, "
+                             f"digits and dashes, one dot)")
+        if module and not pid.startswith(module + "."):
+            raise ValueError(f"{where}: PAGES: {pid!r} must start with the module's id and a dot ({module}.)")
+        spec = spec if isinstance(spec, dict) else {}
+        if not isinstance(spec.get("title"), str) or not spec["title"].strip():
+            raise ValueError(f"{where}: PAGES {pid}: title is the words the page and its links carry")
+        for name, what in (("show", "fn(hub, member, query)"), ("act", "fn(hub, member, verb, fields)")):
+            if not callable(spec.get(name)):
+                raise ValueError(f"{where}: PAGES {pid}: {name} is a function {what}")
+        for name, what in (("exists", "fn(hub)"), ("may", "fn(hub, member)")):
+            if spec.get(name) is not None and not callable(spec[name]):
+                raise ValueError(f"{where}: PAGES {pid}: {name} is a function {what}")
+        if spec.get("list_of") is not None and not (isinstance(spec["list_of"], str) and spec["list_of"].strip()):
+            raise ValueError(f"{where}: PAGES {pid}: list_of is the record type whose list page links to it")
+        out[pid] = {"title": spec["title"].strip(), "show": spec["show"], "act": spec["act"],
+                    "exists": spec.get("exists") or (lambda hub: True), "may": spec.get("may") or (lambda hub, member: True),
+                    "list_of": (spec.get("list_of") or "").strip() or None}
     return out
 
 
@@ -990,7 +1025,7 @@ def too_old(m: Pack, versions: dict) -> list[str]:
 
 
 # the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
-CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks", "outside", "unread", "panels")
+CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks", "outside", "unread", "panels", "pages")
 READ_TABLES = ("outside_read", "unread_read")  # declared in a pack.py and read, not run: never what is dispatched
 
 

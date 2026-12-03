@@ -516,7 +516,6 @@ SCENARIOS = [
     (105, "Print the version in the help text", ("merged", "approved", "passing"), "merged", "done"),
     (106, "Warn about deprecated flags", ("open", "none", "failing"), "open", "in-progress"),
     (107, "Rewrite the parser by hand", ("closed", "none", "passing"), "closed", "todo"),
-    (108, "Document every flag", ("open", "none", "passing"), "open", "done"),
 ]
 
 
@@ -532,18 +531,41 @@ def test_each_pull_request_is_in_its_state_and_its_story_has_moved_as_the_follow
 
 
 def test_the_stories_follow_their_pull_requests_and_the_ones_no_pull_request_names_are_left_alone(team):
-    assert sorted(pulls(team)) == list(range(101, 109))
+    assert sorted(pulls(team)) == list(range(101, 108))
     # the author of a pull request is the one who has the story: its login is mapped to a member
     assert story(team, "Add a global --quiet flag")["assignee"] == ETHAN
     assert story(team, "Complete flags in the shell")["assignee"] == OLIVIA
     # a story no pull request names is not touched
     quiet_one = story(team, "Measure start-up time")
     assert quiet_one["status"] == "todo" and quiet_one.get("github_state") in (None, "none")
-    # what needs a person (a pull request opened for a story already done, the one closed without merging) is told to the
-    # project lead, not forced
+    # what needs a person (the one closed without merging) is told to the project lead, not forced
     notes = [i for i in team.db.items.find({"kind": "notice", "assignee": OLIVIA})]
-    assert len(notes) >= 2
+    assert len(notes) >= 1
     assert team.track.verify()["ok"]
+
+
+# the one story the demo keeps out of step with its pull request on purpose, to show the lead's notice: it is still To do,
+# and its pull request was closed without merging (its description says so)
+ON_PURPOSE = {"Rewrite the parser by hand"}
+
+
+def test_every_pull_request_the_demo_makes_agrees_with_the_story_it_names_but_the_one_kept_to_show_a_notice(team):
+    out_of_step = set()
+    for pr in team.records.search("PullRequest", limit=None):
+        for x in pr["stories"]:
+            s = team.records.read(*(x["reference"] if isinstance(x, dict) else x).split("/", 1))
+            fits = {"done": pr["state"] == "merged",
+                    "in-review": pr["state"] == "open" and pr["review"] == "requested",
+                    "in-progress": pr["state"] in ("open", "draft"),
+                    "todo": False}[s["status"]]
+            if not fits:
+                out_of_step.add(s["title"])
+                assert (s["status"], pr["state"]) == ("todo", "closed"), (s["title"], s["status"], pr["state"])
+    assert out_of_step == ON_PURPOSE
+    assert "closed without merging" in story(team, "Rewrite the parser by hand")["description"]
+    for s in team.records.search("Story", limit=None):   # and no story still to do or done is shown a pull request open
+        if s["status"] in ("todo", "done"):
+            assert s.get("github_state") not in ("open", "draft", "review-requested", "changes-requested", "approved"), s["title"]
 
 
 def test_the_epic_of_the_pull_requests_has_nine_stories_and_is_still_open(team):

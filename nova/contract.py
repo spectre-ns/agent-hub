@@ -39,7 +39,7 @@ CORE_CONTRACT = "1.9"  # 1.1: a decimal field (exact text) and a table field (an
 # gives none); 1.7: a workflow's ``trigger.start_guard`` (a guard that may refuse a start in its own words); 1.8: an
 # agent profile's ``thinking`` and ``max_thinking`` (low, medium or high), and a chat's thinking level; 1.9: a reference field's ``back`` (the record it names lists, under those words, the records naming it,
 # and the record shows it beside its title), a workflow's ``[start] open`` (the person who started it lands on the
-# record it made) and a start input's default read from the record (``default = "{{record.title}}"``)
+# record it made) and a start input's default read from the record (``default = "{{record.title}}"``); a module's own page (``PAGES``)
 NAMESPACE = "ca.nova.core"
 
 # a base field's type, as Avro (datetimes and dates are ISO text: a booking keeps its local time as written)
