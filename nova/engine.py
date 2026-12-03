@@ -4036,7 +4036,8 @@ class Engine:
                         if hub.class_or_none(r["resourceType"]) == dc and ref not in seen:
                             recs.append(r)
                             seen.add(ref)
-                data[c] = hub.redact_all(member, recs)  # without the fields of a class the member may not read
+                from . import keep  # an agent's kept words, written after it read outside ones, are framed for an agent
+                data[c] = keep.framed_all(hub, member, hub.redact_all(member, recs))  # no field of a class it may not read
             elif c.startswith("file:"):
                 data[c] = self._file_context(member, run, step, c[5:])
             elif c.startswith("provider:"):
