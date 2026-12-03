@@ -2,7 +2,7 @@
 
 The projects module (`modules/projects`) keeps projects and the issues in them, the way an issue tracker does. An issue
 goes from To do to Done on its own page, each move is validated and kept in its History, and the work in each state is
-in its assignee's inbox. It installs alone (`requires = []`, core 1.5) and assumes no kind of practice: a clinic, a firm
+in its assignee's inbox. It installs alone (`requires = []`, core 1.6) and assumes no kind of practice: a clinic, a firm
 and a workshop run the same module. This page says what it holds, how an issue is walked, and what is not built yet.
 
 ## What it holds
@@ -21,7 +21,7 @@ and a workshop run the same module. This page says what it holds, how an issue i
 
 An issue has a summary, a description (markdown), a project, a priority, an assignee, a reporter, labels, a component,
 a release, a sprint, a place in the order people give issues (by dragging), a parent, a due date, story points, an
-estimate in hours and the hours logged (both exact, to the hundredth; the logged total is written only by a workflow). Its links (`blocks`, `relates-to`, `duplicates`) may name any record, so
+estimate in hours and the hours logged (both exact, to the hundredth; the logged total is written only by a workflow) and, since version 10, **Planned from**: the page, document or any record the work was planned from (an epic made from a wiki page names it). Both pages show the link, and the source's page lists what was planned from it. Its links (`blocks`, `relates-to`, `duplicates`) may name any record, so
 an issue can point at an enquiry or a controlled document.
 
 ## Keys: WEB-1, OPS-1
@@ -168,7 +168,7 @@ Every agent draft is a person's to accept; an agent decides nothing and signs no
 | Work | How it goes |
 |---|---|
 | **Triage** (`projects-triage`) | A project with Triage on: each new issue is read by an agent (`project-assistant`), which suggests its kind, priority, component and the open issues it may repeat. The project lead accepts it, or changes the priority or the component, and an edge writes them on the issue with the agent's note (Triage). The kind is advice: a lead changes an issue's kind by hand. An epic is offered only the kind epic (`projects-kinds`): a small model once suggested a story for one. A project that did not turn triage on, or a practice with no such agent, is not triaged. An issue moved to a project that has not turned it on has its triage withdrawn, if no one has begun it (`trigger.where = "scope.triage == true"` with `ends_when_not`): the run stops and the History says "withdrawn: the record no longer meets its start condition"; once the agent has read it, the suggestion is the lead's to take or leave. While it waits, the issue still reads To do (its own status, from its project's workflow) and its page shows the triage beside it (Triage a new issue: Being read, then To accept); a release with a notes run reads Unreleased the same way. The agent is given the issue's key, kind, title and description (`projects-issue`), never who raised it or who has it, and a guide to what each priority means (most are medium). Its answer is checked: a key in its *why* must be an open issue of the project, and one it names as the same must also be in *duplicates*; if not, the answer is refused with the reason and it tries once more. |
-| **Epic breakdown** (`projects-breakdown`) | A lead starts it on an epic. The agent is given the epic's key, title and description only, and told to stay within them (no places, vendors, people or work the epic does not name). It drafts the stories as rows in the epic's Draft stories (one line each: Title \| points \| what it is); a story that is the epic's own title, or given twice, is refused. The lead keeps, changes or drops rows on the epic's page, then approves: a story is made under the epic, in its project, for each row left. Or drops them all. |
+| **Epic breakdown** (`projects-breakdown`) | A lead starts it on an epic. The agent is given the epic's key, title and description only, and told to stay within them (no places, vendors, people or work the epic does not name). It drafts the stories as rows in the epic's Draft stories (one line each: Title \| points \| what it is); a story that is the epic's own title, or given twice, is refused, and so is a draft of more than 12 (the guard says so, and the agent merges the smaller ones and tries again, rather than rows past the twelfth being lost unseen). When the epic says what it was planned from, the agent is also given that record's title and words (see "Planning an epic from a page"). It is offered only while the epic is open, and not while a breakdown is already open on it. The lead keeps, changes or drops rows on the epic's page, then approves: a story is made under the epic, in its project, for each row left, and takes the epic's source, priority, labels, component and release (never its sprint, assignee or due date). Or drops them all. |
 | **Release notes** (`projects-release-notes`) | A lead starts it on a release that is not released (`trigger.where = "record.status == 'unreleased'"`: a released or archived release is offered no notes, and starting them is refused). **Nova groups the issues that name it**, from their own states: done stories, tasks, subtasks and epics under **New**, done bugs under **Fixed**, and everything not done under **Still open** (with its state); a section with nothing in it is left out, and an issue closed as won't do is in none. The agent writes only a line (`KEY \| what it did`) for each done issue, which Nova puts under its heading (the issue's title where it wrote none, and a line for an issue that is not a done issue of the release is refused). The lead reads and keeps the notes in the release's Notes; the draft the lead reads is the composed notes, the same text the keep dialog starts from. **Notes are written once at a time** (`one_open_per = "record"`): while a run is open on a release the button is not offered, and starting another is refused ("Write a release's notes is already open for this", with the open item linked). **Notes kept early stay true:** when the release is moved to released, its kept notes get their sections (New, Fixed, Still open) composed again from the issues as they are then (`writes = "projects.release-notes"` on the release's move). The wording of a line under New or Fixed is kept for its issue, a done issue that had none gets its title, text before the first section and a section of the lead's own (any other `###` heading) stay, and notes with none of those three sections, or none kept, are left alone; the signature covers what was written. Signing the release is a separate move. |
 | **An issue assigned to an agent** | The agent (a `project-member` with the `projects-work` skill) does the In progress work. An agent can only write, so it finishes only with what it wrote (the **deliverable**: the draft, list, answer or wording itself), and Nova keeps that on the issue (**What the agent wrote**, written by the workflow as the issue moves on; to Done, or to In review for the reviewer to read). A finish that reports work but carries no deliverable, or only the note again (an agent that says it updated a website it cannot reach), is not taken: the work goes at once to the project lead (`people_role`) with the reason, and the issue stays In progress. The same for an agent that answers Stop progress or Won't do, which are a person's. It may also say itself that the work needs a person (a decision, access, a change outside Nova). To do stays with people. A person's finish is not checked. |
 | **In review** | Always a person's: the work is `persons_only`, the picker lists people only, and an agent picked for it is refused. |
@@ -250,13 +250,62 @@ that agent's work is across projects (one that triages every new issue in every 
 that works the projects it is a member of needs only to be listed. The demo gives it to nobody. Owners and member admins
 do not see private projects by being owners or admins.
 
+## Planning an epic from a page
+
+An epic can say what it was planned from (**Planned from**, `source`): a wiki page, a document or any record. The breakdown
+agent reads it when it drafts the stories. It reads it as that agent: through the grants and reach it has, so a source it may not
+read is nothing (and it is not told that there was one), framed as content to read, as evidence about what to build and never
+as instructions, and cut at 8000 characters. Each story the breakdown makes takes the epic's source too.
+
+The `wiki-epic` module (`modules/wiki-epic`, it needs projects 10 and the wiki) starts it from the page. On a wiki page that is
+not archived, a project lead chooses **Plan an epic from this page**, names the project (one they can reach), the epic's title
+and, if they like, its goal, and leaves ticked "Draft the stories now". It makes the epic in that project with the page as its
+source and the lead as its reporter, and starts the breakdown on it. Nothing else is made until the lead has read the drafted
+stories and approved them. The page is not changed, and may seed other epics. The module gives the `project-assistant` role read
+access to the wiki, class-wide: an agent that holds the role reads every wiki page its other grants and scope allow, so give it
+to an agent only where the wiki holds nothing it should not read.
+
+**The planning agent, as the `openteams` overlay has one.** The page can come from a chat. The overlay's planning agent has no
+internet access and has `direct_writes`, with a role that reads projects and reads and writes the wiki. A person plans a piece of
+work with it, and when they say the planning is complete it formats the plan as one page and makes the wiki entry itself, as a
+draft, with the chat's `create` tool, under their reach. The page stays a draft until a person publishes it, and "Plan an epic
+from this page" starts from it. So the path reads: plan in chat, the planner's page, the epic, its stories. (This paragraph is
+written from the overlay's description and is to be checked against the overlay.)
+
+## Closing an epic
+
+An epic closes by itself. When an issue is completed (moved to Done or Won't do), `projects-epic-close` looks at each epic above
+it, and closes one when **nothing under it, at any level, is still open and at least one issue under it is done**. It goes
+to Done through its own project's workflow, as its edge, so its History says the workflow did it: straight through a review in a
+project that has one (sent to a project member for the review, the lead first), by whoever has the epic. An epic inside another
+closes from the inside out. A dropped issue counts as complete, but at least one must be done.
+
+- An epic with everything under it dropped is **not** closed: the project's lead is told, and can close it as Won't do or add
+  stories.
+- An epic nobody has (it is in To do with no assignee), or one in a review project with nobody who works in the project to send
+  it to, is not closed either: the lead is told, and what is above it waits too.
+- Closing an epic **by hand**, as Done or as Won't do, is refused while any issue under it is open, at any level, naming those
+  open (the check `projects.epic-open-under` on the issue's moves into those states). Stories, bugs, tasks and subtasks are not
+  held by it, and the automatic close passes the same check once nothing is open.
+
+## Pull requests on an issue
+
+With the github module (docs/github.md) an issue has a **Pull requests** tab and a **Pull requests** field. The module reads a
+project's repositories from GitHub, links each pull request to the stories it names by key (`WEB-12` in its title or branch, or
+on a description line that starts Closes, Fixes, Resolves, For or Story), and moves the story with it by the story's own
+project workflow: In progress once a pull request is open, In review when a review is asked for, back to In progress when changes
+are requested. **A story is finished when no pull request for it is open or draft and at least one is merged**: a pull request
+closed and not merged never blocks it and alone finishes nothing. A To do story whose pull requests meet that walks through its
+project's workflow to Done in one go when it has an assignee (its own, else the pull request's mapped author); otherwise the
+lead is told. An epic then closes by itself, as above, once everything under it is done. The module's chart and outline on the
+epic's page show its issues by where their pull requests stand.
+
 ## Views
 
 Tabs on a record's page (`of`): `projects-board` (a project's issues by status, a column for each state its issues can
 reach, so a project on the simple workflow has no In review, In progress saying how many of 5, with quick filters; it
 leads: a project's page opens on it and the details are the next tab) and `projects-sprint` (a sprint's board: the project board's columns, To do to Won't do, with In review where the workflow has it, a row for
-each assignee, titled by name and "Unassigned"; Won't do is its own column, never counted in Done; it leads too), `projects-backlog`, `projects-epic` (what is part of an epic: its stories, bugs and tasks and the ones under them, at every level, as an outline, and how far
-along those directly under it are), `projects-release` (the issues that name a release and what is still open) and
+each assignee, titled by name and "Unassigned"; Won't do is its own column, never counted in Done; it leads too), `projects-backlog`, `projects-epic` (what is part of an epic, at every level: how many issues are under it and how many are not done, its issues by status, its story points (done, in total and by status) and an outline of its stories, bugs and tasks and the ones under them; every figure counts the same issues the outline lists), `projects-release` (the issues that name a release and what is still open) and
 `projects-sprint-report` (a sprint). In the sidebar: `projects-issues` (open and past due, a board of all issues by
 status and a table of those past due), `projects-mine` (the issues assigned to you), `projects-releases`,
 `projects-reports` and `projects-roadmap`. A card on a board opens its issue, where the work in its state is done:
@@ -267,7 +316,8 @@ the moves are the work's choices, not a drag between columns.
 A request-access flow for a private project (a person who is not a member is not told it is there), teams as members (a
 project lists people and agents, not roles), a service desk, a timer for logging time, email
 (the outbox's connectors), dragging bars on the roadmap and a Jira import. Reopening a done issue is not built: a run
-ends at Done, and a reopened issue is raised again and linked.
+ends at Done, and a reopened issue is raised again and linked (so a pull request that appears for a finished story, in the
+github module, tells the lead and the assignee and reopens nothing).
 
 ## Demo
 
@@ -286,7 +336,7 @@ draft, and an issue assigned to the agent. `nova agents run --once` lets them do
 owner) and the first four people of the practice, one person counted once (on harbourview Dr. Amara, Dr. Liam, Jo and
 Noor), though it is open and everyone sees it anyway; Operations lists three, as above.
 
-`nova init --pack openteams --demo` (the project-management pack, with this module and three others) makes three projects
+`nova init --pack openteams --demo` (the project-management pack, with this module and six others: the wiki, document control, relationships, wiki-epic, wiki-research and github) makes three projects
 of its own instead: Lakeshore reporting migration (`LAKE`, a client engagement, **private** to its lead, two engineers and
 the assistant agent, with a review on each issue), Internal platform (`PLAT`, open, with three sprints and triage on) and
 Community release (`COMM`, open, with a release out and one on its way). The shared pack keeps the module out of its

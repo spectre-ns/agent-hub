@@ -429,7 +429,9 @@ TRADE = re.compile(r"\b(invoices?|ledgers?|fiscal|debits?|credits?|tax(?:es)?|hs
                    r"medical devices?|mdrs?|udis?|dhrs?|13485|qmsr|fda|health canada|reportab\w*|adverse events?|"
                    r"spiromet\w*|"
                    # a project tracker's (modules/projects)
-                   r"sprints?|backlogs?|burndowns?|epics?|swimlanes?|story points?)\b", re.I)
+                   r"sprints?|backlogs?|burndowns?|epics?|swimlanes?|story points?|"
+                   # a code host's (modules/github)
+                   r"pull requests?|repositor\w+|merge requests?)\b", re.I)
 
 
 def test_the_core_names_no_trade_s_own_words():

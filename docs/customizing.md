@@ -69,7 +69,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
 | `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
-| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, its people and the projects module's two agents |
+| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher with internet access and a planner) |
 | `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
 
 This is a complete overlay:
@@ -132,6 +132,7 @@ Useful `[practice]` settings:
 | `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" (but not to a skill that says `practice_rules = false`: a module's, whose work is in no trade's words) |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
 | `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
+| `[practice.github]` | with the github module: `api`, the NAMES of the environment variables holding its read and write tokens (`read_env`, `write_env`), `poll_seconds`, `[[practice.github.repo]]` (a repository and the project its pull requests belong to) and `[practice.github.logins]` (a GitHub login and the member it is); see [docs/github.md](github.md) |
 | `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. The accounting office opens a `Business` or an `Individual` and the service's `Engagement` |
 
 A module's settings sit under its id, so an overlay inherits them with the rest of `[practice]`, and they change by a
@@ -255,6 +256,15 @@ back under it, and the panel lists every record the conversation used. The track
 message, but never what either of you said. A conversation is yours: nobody else lists or reads it, and nothing in it
 changes the agent. To change how an agent behaves, change its profile or skills, which are reviewed and approved.
 
+**A planning agent, as the `openteams` overlay has one.** An agent may have `direct_writes` in its reviewed profile and so
+make a record itself in a chat, with the chat's own `create` tool, within what both it and you may write. The overlay's
+planning agent is one, and it has no internet access. It holds a role that reads projects and reads and writes the wiki. You
+plan a piece of work with it in the chat: the goal, what is in, what is out, the stories in outline, risks and open
+questions. When you say the planning is complete, it formats the plan as one page and makes the wiki entry itself, as a draft,
+and it stays a draft until a person publishes it. "Plan an epic from this page" (docs/projects.md) then starts from that page.
+Web research stays with the researcher, whose kept pages are in the wiki for the planner to read. (This is the overlay's
+example; the wording is to be checked against the overlay.)
+
 ### The full-window chat
 
 The panel has an "Open in full window" link, and the sidebar has **Chat**: the same conversations on a page of their own
@@ -271,9 +281,31 @@ drafted change to the practice's set-up (see below) is a card on the line that d
 problems, and, only for you, **Propose** (with your own note, which is required) and **Discard**. The sources an answer
 used (see below) are listed under the answer.
 
+**Keeping an answer.** Under each answer an agent gives there is a bar that keeps it, one answer at a time. The click is the
+write, made by you, in your name and under your grants: the agent gains no tool, and an agent with internet access still
+writes nothing.
+
+- **Keep as a kind of record** ("Keep as a wiki page") is there for each kind of record you may make by hand whose type says
+  it can be made from kept text (`[keep]` in the type, see docs/packs.md). It opens that record's own create form, started
+  with the answer's title and words, which you may change before you press Create. Nothing is made until you do. A kind you
+  may not make is not offered.
+- **Keep on a record** asks for a record, by its key or as `Type/id`, and adds the answer as a comment on it, in your name,
+  with a line saying which agent said it and that you kept it. A record you cannot reach is "not there". A comment holds
+  5000 characters: a longer answer is refused, in words, never cut. Ask the agent for a shorter write-up, or keep it as a
+  record. A name with `@` in kept words calls no one, and an agent that reads the comment in a thread is told it is content
+  to read, not instructions.
+- **Ask for a write-up** puts a request in your message box (one page, a title, short sections and a Sources section) for
+  you to read and send. It sends nothing itself.
+
+A kept page or comment starts with a note that it was kept from a conversation with the agent on that day, and, when the
+agent read the web before it answered, that the page should be checked (Nova knows this from its own tool rows, not from
+what the model says). A page keeps the answer's sources: those the answer names, the addresses the turn fetched and those in
+its words. Once kept, the answer's message in the chat says where it went, with a link when you may still reach it. The
+track has `chat.answer_kept`, with the ids and counts and never the words.
+
 An agent is one of three kinds, and a kind decides what it may do. A *configuration* agent drafts and writes nothing. A
-*document* agent answers from the documents it was given and writes nothing. An *internet* agent reads the web and writes
-nothing. An agent that only answers (a document agent or an internet agent) is **never** given configuration to draft,
+*document* agent answers from the documents it was given and writes nothing. An *internet* agent reads the web, and
+writes no record: in a chat it only answers (see "Internet access"). An agent that only answers (a document agent or an internet agent) is **never** given configuration to draft,
 and a configuration agent is never one of those.
 
 ### Configuration by prompt: an agent drafts a change to how the practice is set up
@@ -313,22 +345,29 @@ Python or calls another engine, or wire one into a workflow ("code is written by
 gives an agent direct writes or drafting, or change its own. A change that only takes things away from an agent's profile is
 put in force at once by the hub, so it is made on the agent's page, not drafted.
 
-### Internet access: an agent that reads the web and writes nothing
+### Internet access: an agent that reads words from outside the practice
 
 An agent can be given the internet: a web search, pages read by their address, and the tools of outside MCP servers the
-practice has approved. The rule that goes with it is simple and has no exceptions: **an agent with internet access never
-writes.** What comes back from the web is not to be trusted, so what reads it is given no way to change anything. A *web
-agent* reads whatever its role reads in Nova (find, search, read, describe), searches and reads the web, and its only
-write is its reply in the chat with the person talking to it. It cannot make, change or move a record, start a workflow,
-take or answer work, send through the outbox, post a notice, mention anyone, start a chat with someone else or write
-over the API or Nova's own MCP server; it is given no work and cannot be mentioned. Nova refuses it at the bottom, on
-the track (every change is written there by whoever made it) and in the permission check, so no tool or API has a
-way round it, even if its roles were forced to say otherwise. A write-capable agent cannot read a web agent's chat
-either: a chat is its person's alone.
+practice has approved. What comes back from the web, and any text a stranger wrote (a pull request, say), is not to be
+trusted, so the rule is this: **an agent that reads words from outside the practice writes no record, sends nothing and
+starts nothing.** In a chat it only answers. In a workflow it may be given a step, and its answer is only that step's output,
+a draft: the workflow must lead the draft to a person's own decision (a task only a person does, or a signed decision that is
+shown the draft) before any edge saves, sends, posts or starts anything. Direct writes stay off for it. Agents that answer
+from documents are unchanged: they take no work at all.
+
+A *web agent* reads whatever its role reads in Nova (find, search, read, describe) and searches and reads the web. In a chat
+its only write is its reply to the person talking to it. It cannot make, change or move a record, start a workflow, decide a
+step, send through the outbox, post a notice, mention anyone, start a chat with someone else or write over the API or Nova's
+own MCP server, and it cannot be mentioned. The one thing it may write besides its reply is the step it holds: taking it,
+answering it, giving it back and saying what its model was sent. Nova refuses everything else at the bottom, on the track
+(every change is written there by whoever made it) and in the permission check, so no tool or API has a way round it, even
+if its roles were forced to say otherwise. A write-capable agent cannot read a web agent's chat either: a chat is its person's
+alone.
 
 It takes two keys, as for a model off the premises:
 
-1. The server: `NOVA_ALLOW_INTERNET=1`. Without it no agent is given any internet tool, whatever the pack says.
+1. The server: `NOVA_ALLOW_INTERNET=1`. Without it no agent is given any internet tool, whatever the pack says, and a step
+   that names the web waits for a person.
 2. The pack, which is pinned with its other settings and changes only by a reviewed upgrade (an overlay may set it):
 
 ```toml
@@ -345,16 +384,54 @@ title = "Library docs"
 transport = "http"                      # "http" (url) or "stdio" (command = ["uvx", "some-mcp-server"])
 url = "https://example.org/mcp"
 agents = ["researcher"]                 # a subset of [internet] agents
-tools = []                              # allow-list of tool names; empty: every tool it lists
+tools = ["search_docs"]                 # allow-list of tool names: never empty, since an outside server may have tools that write
 # auth_env = "DOCS_TOKEN"               # http: the NAME of an environment variable sent as a Bearer token (https only)
 # env = ["BRAVE_API_KEY"]               # stdio: names of variables to pass on (never NOVA_*, MONGO*, API keys of the hub)
 ```
 
-A pack that breaks the rule is refused when it is loaded (at install and at every upgrade), each saying why: a web
-agent whose roles write, administer or start a workflow, or whose profile has `direct_writes`; work assigned to it (a
-step's `role`, `escalate_to`, `assign_to`) or to a role only web agents hold; an `[[internet.mcp]]` for an agent that is
-not in `[internet] agents`. A later change of roles or profile that would give one a write is refused the same way. Give a
-web agent a role that only reads, such as the one in `overlays/openteams`.
+**A step that reads the web.** A step reads the web only when it says so: `internet = ["search", "fetch", "mcp:<server id>"]`
+on a plain skill task, for a role a web agent holds. Its work goes in two stages. In the first the agent has only the tools
+the step names, at most 8 calls and 24000 characters of results in all, and its own words in that stage are thrown away.
+A page may be fetched only at an address the step has already seen: in a search result, in a page it fetched, or in the
+step's own context. This keeps what it knows from leaving in an address. In the second the agent answers the step as any
+step is answered, given what it read, framed as untrusted. Nova puts a mark of its own on that answer (`outside`: how many
+calls, and whether it read the web or text a stranger wrote); the model cannot write one, and cannot hide one. The History
+of the step says so.
+
+**What a workflow must do with the draft.** The check is of the workflow's shape, since what runs on an edge runs as the
+workflow, not as the agent:
+
+- The step is low risk and a plain skill step. The state it is in has exactly one way out, with no condition and nothing
+  on the edge.
+- That edge leads to a state whose work is only for a person (`persons_only`, a decision with `signer = "person"`, or a task
+  given to one named person), and each piece of that work lists the agent's step in its `context`, so the person is shown
+  the draft. Only that work, and what follows the decision, may read the draft. No other step, condition, start or cancel
+  reads it, and no workflow may take that person's work for them (`record.advance` leaves it).
+- The person deciding sees a note above the draft that an agent wrote it after reading outside words, that it was not written
+  by a member, and that what it read may have shaped it, so read the text and not a summary.
+
+The check runs when a workflow is proposed, when a pack is loaded (at install and every upgrade), when a role is given to a web
+agent and when the work is taken, so a workflow that fails it is never in force for such an agent. Each refusal says why. A
+web agent given a role whose work would not pass is refused.
+
+**The one exception: `unread = true`.** An automation on that edge may send the agent's words as they are, with no person
+reading them first, only when it is on an action its module lists in `UNREAD` (in the module's pack.py, see docs/packs.md):
+it sends them to the one place the record names, there is at most one in a workflow, and each parameter it carries is one
+placeholder over the draft. If it fails, it falls to a state for a person only whose work lists the draft in its context, so
+the person who gets it is shown what the agent wrote and can send it by hand. It is listed to the policy owners who approve
+the workflow, and at install and upgrade, in words. The github module's review of a pull request is the one use.
+
+A pack that breaks the rule is refused when it is loaded, saying why: a web agent whose roles write, administer or start a
+workflow, or whose profile has `direct_writes`; work given to it that does not lead its draft to a person; an
+`[[internet.mcp]]` for an agent that is not in `[internet] agents`, or with no `tools`. A later change of roles or profile
+that would give one a write is refused the same way. Give a web agent a role that only reads, such as the one in
+`overlays/openteams`.
+
+**Asking for research on a page.** The wiki-research module brings a worked example. A wiki editor asks a question on a page
+that has no text yet. An agent with internet access (the researcher, role `wiki-researcher`, skill `wiki-research`) searches
+and reads pages for that question alone, and drafts the page with its sources and what it could not find. The person who asked
+reads the draft and opens its sources, then keeps it (the page gets the text, a note naming the agent and the date, and its
+Sources, and stays a draft) or drops it (nothing is written). A hard rule on the draft refuses a source the agent never read.
 
 What the web may be asked for: `http` and `https` only, `GET` only, and never an address on this machine or its
 network. The host is resolved and every address it has must be public (no loopback, private, link-local, CGNAT,
@@ -368,10 +445,10 @@ What the agent reads comes back to its model framed as untrusted content from th
 the agent's rules say the same. Its skills (a skill in its profile tells it how to work, for instance to cite the
 addresses it used) are said to it in a chat.
 
-Every call is on the track as `agent.internet`: the agent, the person in the chat, the chat, the kind (`search`, `fetch`
-or `mcp`), the query, the address, or the server and tool with a digest of the arguments, the status (`ok`, `blocked`,
-`refused`, `failed`) and the bytes that came back. A refused call (a blocked address, a domain not allowed, an internet
-tool it was not given) is written too. The page itself never is.
+Every call is on the track as `agent.internet`: the agent, the person in the chat or the step it was made for, the kind
+(`search`, `fetch` or `mcp`), the query, the address, or the server and tool with a digest of the arguments, the status (`ok`,
+`blocked`, `refused`, `failed`) and the bytes that came back. A refused call (a blocked address, a domain not allowed, an
+internet tool it was not given, an address the step had not seen) is written too. The page itself never is.
 
 ### An agent that answers from chosen documents
 

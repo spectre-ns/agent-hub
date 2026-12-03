@@ -210,8 +210,9 @@ review_env = "GITHUB_REVIEW_TOKEN"    # the NAME of a separate token; this is th
   the pull request's head is not posted.
 - **Nothing is written into a record.** The findings are not written to the pull request's record or to any other: Nova
   keeps that a review was posted, and where.
-- **When it fails.** If the comment cannot be posted (no review token set, a refusal by GitHub, a limit), a project lead is
-  given the findings, in a task, to send by hand with `github-comment`.
+- **When it fails.** The automation's `on_fail` names a state for a person only, and its work lists the agent's findings in
+  its context. If the comment cannot be posted (no review token set, a refusal by GitHub, a limit), a project lead is given
+  that work, is shown the findings and can send them by hand with `github-comment`. No workflow takes that work for them.
 
 ## Not here yet
 
