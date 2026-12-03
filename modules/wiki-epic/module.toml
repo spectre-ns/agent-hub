@@ -6,14 +6,16 @@
 # wiki and on projects; it knows nothing about any one practice.
 
 [module]
-requires_core = "1.4"
+requires_core = "1.6"
 id = "wiki-epic"
 name = "Wiki to epic"
 version = "1"
 changes = """Plan an epic from a wiki page: "Plan an epic from this page" on a page (offered to project leads, on a page
 that is not archived) makes an epic in a project the lead reaches, with the page as the epic's "Planned from" source and
 the lead as its reporter, and, unless unticked, asks for its stories to be drafted at once (the projects breakdown, which
-the lead still reviews: nothing is made until they approve). A page may seed several epics.
+the lead who planned the epic reviews: nothing is made until they approve). A page may seed several epics. The epic's
+title may be left empty: it is then called what the page is (without a leading "Plan:"). The run says "Made the epic",
+and its words link the new epic.
 
 It gives the project assistant role read access to the wiki data class, so that the agent that drafts an epic's stories can
 read the page the epic was planned from. This grant is class-wide: an agent holding project-assistant reads every wiki

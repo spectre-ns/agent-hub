@@ -1,6 +1,7 @@
 """Plan an epic from a wiki page (the wiki-epic module): a project lead starts it on a page, and the epic is made in a
 project they reach with the page as its source, its stories drafted from the page when asked."""
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from conftest import item_for, quiet, snapshot_hub
 from nova.agents.runner import run_all_local
 from nova.hub import Invalid, member_ref
 from nova.web.server import App
-from test_projects import INSTALLER, PACK, assistant, issue, project, refused  # noqa: F401
+from test_projects import INSTALLER, PACK, assistant, issue, project, refused, start  # noqa: F401
 
 
 @pytest.fixture
@@ -93,7 +94,8 @@ def test_a_project_the_lead_cannot_reach_is_refused_and_nothing_is_made(plan):
     lee, ana = plan.member("lee"), plan.member("ana")
     walled = project(plan, lee, "SEC", members=["lee"], private=True)  # Ana leads elsewhere but is no member of it
     src = page(plan)
-    assert refused(lambda: plan_it(plan, ana, src, walled, stories=False), Exception)
+    said = " ".join(refused(lambda: plan_it(plan, ana, src, walled, stories=False), Exception))
+    assert said == f"Project: there is no {walled}", said  # the project it cannot reach is the refusal, and it is not told it exists
     assert epics(plan) == []
 
 
@@ -109,3 +111,37 @@ def test_it_is_started_only_by_project_leads_and_not_offered_on_an_archived_page
     assert "/start/wiki-epic-plan" not in app.start_buttons(lee, "WikiPage", src)
     assert refused(lambda: plan_it(plan, lee, src, web, stories=False), Exception)
     assert epics(plan) == []
+
+
+def test_an_epic_with_no_title_given_is_called_what_the_page_is_and_the_run_links_it(plan):
+    lee = plan.member("lee")
+    web = project(plan, lee, "WEB")
+    run = plan_it(plan, lee, page(plan, title="Plan: Faster plugin loading"), web, title="", stories=False)
+    (epic,) = epics(plan)
+    assert epic["title"] == "Faster plugin loading"  # the page's own title, without the "Plan:" it was filed under
+    done = plan.engine.run(run["id"])
+    # the run's result names the new epic, and a reference in a result is a link on the page
+    assert done["ctx"]["made"]["summary"] == f"Made the epic Epic/{epic['id']}. Open it to read it and to see its stories."
+    named = plan_it(plan, lee, page(plan, title="Other"), web, title="  Its own   name ", stories=False)
+    assert plan.engine.run(named["id"])["ctx"]["named"]["title"] == "Its own name"  # the lead's words win, tidied
+    flow = tomllib.loads((Path(__file__).parent.parent / "modules" / "wiki-epic" / "workflows" / "wiki-epic-plan.toml").read_text())
+    assert flow["start"]["label"] == "Epic planned"  # what the page's activity says it did
+
+
+def test_the_drafted_stories_go_for_approval_to_the_lead_who_planned_not_to_any_lead(plan):
+    lee, ana = plan.member("lee"), plan.member("ana")
+    plan.authz.write([("role:wiki-editor", "assignee", member_ref("ana"))])
+    assistant(plan)
+    web = project(plan, lee, "WEB")
+    plan_it(plan, ana, page(plan), web)  # Ana plans it: Lee is a project lead too
+    (epic,) = epics(plan)
+    (bd,) = [r for r in plan.engine.runs(record=f"Epic/{epic['id']}") if r["workflow_id"] == "projects-breakdown"]
+    run_all_local(plan, log=quiet)
+    item = plan.engine.item(item_for(plan, plan.engine.run(bd["id"]), "approve"))
+    assert item["assignee"] == "ana" and item["role"] == "project-lead"
+    # asked for by hand on an epic's page, nobody is named and any project lead has it, as before
+    other = issue(plan, lee, web, "Search", kind="Epic", description="Find things.")
+    by_hand = start(plan, lee, "projects-breakdown", other)
+    run_all_local(plan, log=quiet)
+    item = plan.engine.item(item_for(plan, plan.engine.run(by_hand["id"]), "approve"))
+    assert not item["assignee"] and item["role"] == "project-lead"

@@ -16948,6 +16948,19 @@ def test_an_epic_with_everything_dropped_or_nobody_to_close_it_stays_open_and_th
     t.test_an_epic_with_everything_under_it_dropped_stays_open_and_the_lead_is_told(projects_firm)
 
 
+def test_one_epic_that_cannot_be_closed_never_undoes_another_s_close_and_the_lead_is_told_once(projects_firm, monkeypatch):
+    """Each epic's moves are their own savepoint: an inner epic stays closed when the outer one's move is refused, and a
+    move that did not happen for a reason other than nothing to do tells the lead, once (tests/test_projects_epic_close.py)."""
+    import test_projects_epic_close as t
+    t.test_an_inner_epic_stays_closed_when_the_move_of_the_one_outside_it_is_refused_and_the_lead_is_told(
+        projects_firm, monkeypatch)
+
+
+def test_nested_epics_tell_the_lead_of_one_that_cannot_be_closed_once_and_not_once_for_each_close(projects_firm):
+    import test_projects_epic_close as t
+    t.test_nested_epics_tell_the_lead_once_not_once_for_each_close_that_settles_the_outer_one(projects_firm)
+
+
 def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open(projects_firm):
     import test_projects_epic_close as t
     t.test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open_at_any_level(projects_firm)
@@ -16965,6 +16978,13 @@ def test_the_stories_of_a_breakdown_take_the_epic_s_source_priority_labels_compo
     t.test_stories_made_from_an_epic_take_its_source_priority_labels_component_and_release(projects_firm)
 
 
+def test_nothing_in_a_planning_source_can_imitate_the_frame_it_is_read_in(projects_firm):
+    """The record's title loses its brackets and quotes, a line of its text that opens with ``[`` is escaped, and only
+    our end mark closes the frame (tests/test_projects.py)."""
+    import test_projects as t
+    t.test_the_frame_around_a_planning_source_cannot_be_imitated_by_its_title_or_its_text(projects_firm)
+
+
 def test_an_epic_is_planned_from_a_page_which_it_names_as_its_source(plan):
     import test_wiki_epic as t
     t.test_a_lead_makes_an_epic_from_a_page_which_names_it_as_its_source_and_the_lead_as_reporter(plan)
@@ -16975,6 +16995,13 @@ def test_a_wiki_page_is_written_only_when_the_person_who_asked_keeps_the_agent_s
     they keep it, and a source the agent never read is refused (tests/test_wiki_research.py)."""
     import test_wiki_research as t
     t.test_the_page_is_unchanged_until_the_person_keeps_the_draft(research_firm, internet)
+
+
+def test_keeping_a_draft_is_refused_when_the_person_answers_once_the_page_has_text(research_firm, internet):
+    """The refusal is a guard on the approval step, in words that say what to do, and not a failed step afterwards
+    (tests/test_wiki_research.py)."""
+    import test_wiki_research as t
+    t.test_a_page_written_while_the_draft_waited_is_not_overwritten(research_firm, internet)
 
 
 def test_the_research_guard_refuses_a_source_the_step_never_read(research_firm):

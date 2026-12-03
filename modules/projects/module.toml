@@ -77,40 +77,15 @@ tree now agree), and adds its story points: points done, points in total and poi
 An epic is now closed by automation: when an issue is completed (done or won't do), each epic above it is moved to Done
 once nothing under it, at any level, is still open and at least one issue under it is done, through its own project's
 workflow (straight through a review in a project that has one, by whoever has the epic, sent to a project member for the
-review), and an epic inside another closes from the inside out. An epic with everything under it dropped, or with nobody to
-start or review it, is not closed: the project's lead is told. Closing an epic by hand, as Done or as Won't do, is refused
-while an issue under it is still open at any level. Stories, bugs, tasks and subtasks are not affected. This needs a core
-that lets a workflow finish another record's open work (contract 1.6).
-Versions approved before keep running as they were.
-
-Who sees what: a project lists its members, people and agents, and a lead who is one of them. A private
-project, with every issue, component, release and sprint in it, is seen only by its members and by project admins (a new
-role that sees every project). Whoever makes a project is a member of it, and its lead unless they name another, and a new
-project is private unless it says otherwise. Only the project's lead or a project admin changes who is a member, who the
-lead is, or whether it is private. A project made before this one has no members and is not private, so nothing is
-hidden when this version is approved: make a project private, and list who is in it, when it should be. Reading and writing still need the same roles as before;
-being a member decides which projects they apply to, and grants nothing by itself.
-
-A sprint's summary is composed by Nova: what was done, dropped (Won't do) and carried over, each issue by key and
-title, from the issues' own states, with the agent's two or three sentences on how the sprint went above them.
-
-An agent that does an issue's work finishes it only with what it wrote, kept on the issue; work that needs a change
-outside Nova goes back to the project lead.
-
-Calmer to use: a reference is held the same way whoever writes it, an issue's status shows apart from the helper work
-about it, keys show on cards, trees, lists and pickers, boards name their lanes, lists filter by project name, release
-notes are grouped by Nova, and a sprint is completed to the person who started it.
-
-Finding and following: the reporter and the assignee follow an issue, and the boards have quick filters (mine,
-unassigned, bugs, overdue). The roadmap draws epics, sprints and releases over time, a band for each project. An epic
-has a start date. Any issue may be part of any other, at any depth. A triage no one has begun is withdrawn when its issue moves
-to a project that does not ask for it.
-
-Release notes stay true: moving a release to released composes the notes kept earlier again from the issues as they are
-then, a second run of "Write a release's notes" is not offered while one is open, and the draft shows the composed notes.
-Sprints and boards say what happened: a completed sprint's burndown counts what it carried over as left, from the day
-it was started; the sprint board has a Won't do column; the backlog can be dragged again; a list's status picker offers
-only the states its issues can reach; triage keeps an epic an epic; a refused move says why under "Can't ...".
+review), and an epic inside another closes from the inside out, staying closed when the one outside it cannot be. An epic
+with everything under it dropped, with nobody to start or review it, or whose move did not go through, is not closed: its
+project's lead is told once, in words. An epic of an overlay's own kind (a type that extends Epic) is held and closed the
+same way. Closing an epic by hand, as Done or as Won't do, is refused while an issue under it is still open at any level.
+Stories, bugs, tasks and subtasks are not held back by what is under them, but the check that refuses an epic sits on
+every issue's move to Done and Won't do (a kind of issue cannot change the type's lifecycle, so it cannot sit on Epic
+alone): while this module's code is waiting for review, no issue can be moved to Done or Won't do. An epic whose issues
+were all finished before this version is not closed by the upgrade: close it by hand, or it closes the next time an issue
+under it is completed. This needs a core that lets a workflow finish another record's open work (contract 1.6).
 Versions approved before keep running as they were."""
 summary = "Projects and their issues: keys per project, a workflow each project picks, sprints, releases, work logs and agents that triage and draft."
 requires = []

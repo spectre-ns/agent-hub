@@ -108,7 +108,8 @@ def internet(monkeypatch):
     monkeypatch.setitem(sys.modules, "nova.internet", net)
     monkeypatch.setattr("nova.web_access._lazy", lambda name: sys.modules.get(f"nova.{name}"))
     web_access.forget_tools()
-    return asked
+    yield asked
+    web_access.forget_tools()  # what the fake listed must not outlive it for the next test
 
 
 def a_page(h, who="kim", title="Hand washing", **more):
@@ -151,7 +152,7 @@ def test_the_module_loads_with_workflow_ids_that_start_with_its_own_and_the_work
     from nova import pack as packmod
     m = packmod.load_module("wiki-research")
     assert set(m.workflow_sources) == {WORKFLOW} and set(m.skills) == {"wiki-research"}
-    assert set(m.actions) == {"wiki-research.file"} and set(m.guards) == {"wiki-research"}
+    assert set(m.actions) == {"wiki-research.file", "wiki-research.question"} and set(m.guards) == {"wiki-research"}
     assert set(m.standins) == {"wiki-research", "research:wiki-research"}
     wf = workflows.parse(FLOW.read_text())
     assert wf.id == WORKFLOW
@@ -233,7 +234,7 @@ def test_the_agent_s_step_is_outside_work_that_leads_to_a_person_s_own_decision(
     states = {s["id"]: s for s in wf["state"]}
     (draft,) = states["drafting"]["work"]
     assert draft["internet"] == ["search", "fetch"] and draft["risk"] == "low" and draft["skill"] == "wiki-research"
-    assert draft["context"] == ["input.question"] and "for_each" not in draft and "block" not in draft
+    assert draft["context"] == ["ask.question"] and "for_each" not in draft and "block" not in draft
     out = [e for e in wf["edge"] if e["from"] == "drafting"]
     assert len(out) == 1 and "when" not in out[0] and not out[0].get("do") and out[0]["to"] == "to-approve"
     (approve,) = states["to-approve"]["work"]
@@ -319,7 +320,9 @@ def test_keeping_the_draft_writes_the_title_the_text_the_note_and_the_sources_an
     body = page["body"]
     assert body.lstrip().startswith(">")  # a note first, as a kept chat answer has
     note = body.split("\n\n", 1)[0]
-    assert "Research agent" in note and firm.engine.now().date().isoformat() in note and "web" in note.lower()
+    today = firm.engine.now().date().isoformat()
+    assert note.startswith(f"> Drafted by Research agent on {today} from the web, and kept by Kim")  # no conversation took place
+    assert "conversation" not in body.split("\n\n", 1)[0].lower()
     assert draft["body"].split("\n\n", 1)[0].strip() in body or "What the pages say" in body
     assert "## What it could not establish" in body and "Only the pages found by one search were read." in body
     assert all(a in body for a in draft["sources"])  # every source is on the page: in the text, else in a Sources list
@@ -329,6 +332,63 @@ def test_keeping_the_draft_writes_the_title_the_text_the_note_and_the_sources_an
     # the person publishes it with the page's own move, as any page
     firm.update_record(firm.member("kim"), ref, {"status": "published"})
     assert page_of(firm, ref)["status"] == "published"
+
+
+def test_one_name_for_the_action_and_plain_labels_on_what_the_person_and_the_agent_fill_in():
+    wf = tomllib.loads(FLOW.read_text())
+    assert wf["title"] == "Research this page"
+    assert "Ask for research" not in MODULE.joinpath("module.toml").read_text()
+    states = {s["id"]: s for s in wf["state"]}
+    fields = {f["name"]: f for f in states["to-approve"]["work"][0]["fields"]}
+    assert fields["title"]["outcomes"] == ["keep"]  # dropping it asks for no title
+    assert "outcomes" not in fields["comment"]
+    outputs = {o["name"]: o for o in tomllib.loads((MODULE / "skills" / "wiki-research.toml").read_text())["output"]}
+    assert outputs["gaps"]["label"] == "What it could not find" and outputs["body"]["label"] == "Text"
+
+
+def test_a_question_left_empty_is_the_page_s_title_and_the_run_says_which_question_was_asked(firm, internet):
+    ref = a_page(firm, title="Which licences do plugin authors usually choose?")
+    run = ask(firm, "kim", ref, question="")
+    asked = firm.engine.run(run["id"])["ctx"]["ask"]
+    assert asked["question"] == "Which licences do plugin authors usually choose?"
+    assert asked["summary"] == "The question asked: Which licences do plugin authors usually choose?"
+    run_all_local(firm, log=quiet)
+    assert internet[0] == ("search", "Which licences do plugin authors usually choose?")  # what left the practice
+    own = a_page(firm, title="Another")
+    again = ask(firm, "lee", own, question="  What is   a licence?  ")  # their own words win, tidied
+    assert firm.engine.run(again["id"])["ctx"]["ask"]["question"] == "What is a licence?"
+
+
+def test_a_page_with_no_title_and_no_question_is_refused_in_words(firm, internet):
+    act = firm.pack.actions["wiki-research.question"]
+    eng = SimpleNamespace(hub=SimpleNamespace(read_record=lambda m, r: {"title": ""}, member=lambda i: {"id": i}))
+    with pytest.raises(ValueError, match="say what the page should answer"):
+        act(eng, {"record": "WikiPage/p1", "started_by": "kim"}, None, {"question": ""}, {"id": "kim"})
+
+
+def test_a_page_an_agent_drafted_says_so_and_a_chat_answer_keeps_its_own_words():
+    kept = keep.compose("# T\n\nWords.", agent_name="A", date="D", outside=True, sources=[],
+                        how="Drafted by A on D from the web, and kept by Kim.")
+    assert kept == ("T", f"> Drafted by A on D from the web, and kept by Kim. {keep.CHECK_WORDS}\n\nWords.")
+    chat = keep.compose("# T\n\nWords.", agent_name="A", date="D", outside=False, sources=[])
+    assert chat == ("T", "> Kept from a conversation with A on D.\n\nWords.")
+
+
+@pytest.mark.parametrize("mark, words", [({"web": 2, "kind": "web"}, "Drafted by Research agent on 2026-12-02 from the web, "
+                                          "and kept by Kim Lee."),
+                                         ({"web": 0, "kind": "words"}, "Drafted by Research agent on 2026-12-02 from "
+                                          "words written outside the practice, and kept by Kim Lee."),
+                                         (None, "Drafted by Research agent on 2026-12-02, and kept by Kim Lee.")])
+def test_the_note_on_a_kept_page_names_who_drafted_it_when_from_what_and_who_kept_it(monkeypatch, mark, words):
+    from nova import engine as enginemod
+    wrote = []
+    monkeypatch.setitem(enginemod.CORE_ACTIONS, "record.update", lambda eng, run, step, params, actor: wrote.append(params))
+    hub = SimpleNamespace(records=SimpleNamespace(read=lambda rtype, rid: {"status": "draft", "body": ""}))
+    eng = SimpleNamespace(hub=hub, now=lambda: SimpleNamespace(date=lambda: SimpleNamespace(isoformat=lambda: "2026-12-02")))
+    params = {"draft_title": "Washing hands", "body": f"Wet ({GUIDE}).", "sources": [GUIDE], "agent": "Research agent",
+              "date": "2026-12-02", "person": "Kim Lee", "outside": mark}
+    firm_module().ACTIONS["wiki-research.file"](eng, {"record": "WikiPage/p1"}, None, params, {"id": "kim"})
+    assert wrote[0]["set"]["body"].split("\n\n", 1)[0].startswith(f"> {words}")
 
 
 def test_a_title_left_empty_is_the_agent_s(firm, internet):
@@ -363,11 +423,23 @@ def test_only_the_person_who_asked_decides(firm, internet):
 def test_a_page_written_while_the_draft_waited_is_not_overwritten(firm, internet):
     ref, run_id = researched(firm)
     firm.update_record(firm.member("lee"), ref, {"body": "Lee wrote this meanwhile."})
-    try:
-        decide(firm, "kim", run_id, "keep")
-    except (Invalid, ValueError):
-        pass  # refused in words, or the step is marked failed: either way nothing was written over Lee's text
+    # refused when Kim answers, as a guard on the approval, in words she can act on: not a stuck step and an urgent notice
+    said = refused(lambda: decide(firm, "kim", run_id, "keep"))
+    assert said == ["Can't keep it: the page has text now. Copy what you want from the draft, then choose Drop it."]
+    assert not any("wiki-research" in p for p in said)  # no action id in the words
     assert page_of(firm, ref)["body"] == "Lee wrote this meanwhile."
+    assert firm.engine.run(run_id)["status"] == "running" and not [
+        r for r in firm.db.items.find({"kind": "notice", "run_id": run_id})]  # nothing failed, nobody was paged
+    decide(firm, "kim", run_id, "drop")  # and dropping it is still hers to do
+    assert firm.engine.run(run_id)["status"] == "completed" and page_of(firm, ref)["body"] == "Lee wrote this meanwhile."
+
+
+def test_an_archived_page_is_not_kept_on_either_and_the_words_say_so(firm, internet):
+    ref, run_id = researched(firm)
+    firm.update_record(firm.member("kim"), ref, {"status": "archived"})
+    said = refused(lambda: decide(firm, "kim", run_id, "keep"))
+    assert len(said) == 1 and said[0].startswith("Can't keep it: the page was archived") and "Drop it" in said[0]
+    assert not (page_of(firm, ref).get("body") or "").strip()
 
 
 # --------------------------------------------------------------------------------------------------------- the rule

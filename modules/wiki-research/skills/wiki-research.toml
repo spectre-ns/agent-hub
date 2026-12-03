@@ -40,11 +40,13 @@ help = "a short title for the page"
 
 [[output]]
 name = "body"
+label = "Text"
 type = "text"
 required = true
 help = "the page, in plain markdown: short sections, each claim followed by the address of the page it came from"
 
 [[output]]
 name = "gaps"
+label = "What it could not find"
 type = "text"
 help = "what you could not find or confirm, in a few sentences; empty only if the pages settle the whole question"

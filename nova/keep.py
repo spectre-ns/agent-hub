@@ -149,11 +149,13 @@ def answer(hub, chat, person: dict, mid) -> dict:
 
 
 # --------------------------------------------------------------------------------------------------------- compose
-def compose(text: str, *, agent_name: str, date: str, outside: bool, sources) -> tuple[str, str]:
+def compose(text: str, *, agent_name: str, date: str, outside: bool, sources, how: str | None = None) -> tuple[str, str]:
     """``(title, body)`` for a kept answer. The title is the first ``# Heading`` line (taken out of the body), else the
     first line without its marks, cut at 80 characters. The body starts with a quoted note, "Kept from a conversation
-    with <agent> on <date>." and, when the agent read the web, that it should be checked. A ``## Sources`` section
-    follows, only for sources the text does not already hold. Pure: the same words in, the same words out."""
+    with <agent> on <date>." and, when the agent read the web, that it should be checked. ``how``: the note's own
+    words, whole, where the answer was not kept from a conversation (a draft an agent made for a person to keep says
+    who drafted it, when and who kept it); the chat path leaves it out. A ``## Sources`` section follows, only for
+    sources the text does not already hold. Pure: the same words in, the same words out."""
     lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip().split("\n")
     title, at, fenced = "", None, False
     for i, ln in enumerate(lines):
@@ -173,7 +175,8 @@ def compose(text: str, *, agent_name: str, date: str, outside: bool, sources) ->
             elif not fenced and (title := markup.plain(ln, TITLE_WORDS)):
                 break
         title = title or "Kept answer"
-    note = f"Kept from a conversation with {' '.join(str(agent_name).split())} on {date}."
+    note = " ".join(str(how).split()) if how and str(how).strip() \
+        else f"Kept from a conversation with {' '.join(str(agent_name).split())} on {date}."
     if outside:
         note += " " + CHECK_WORDS
     body = f"> {note}\n\n{rest}" if rest else f"> {note}"

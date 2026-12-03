@@ -12,19 +12,22 @@
 requires_core = "1.6"
 id = "wiki-research"
 name = "Wiki research"
-# 1: "Ask for research" on an empty draft page (the wiki-research-page workflow): an agent with internet access
+# 1: "Research this page" on an empty draft page (the wiki-research-page workflow): an agent with internet access
 #  searches the web and reads pages for the question asked, drafts the page with its sources and what it could not
 #  find, and the person who asked reads the draft and keeps or drops it. Kept, the page holds the text, a note naming
 #  the agent and the date, a warning that it was written after reading the web, and its Sources; it stays a draft.
 version = "1"
-changes = """First version. A person with the wiki editor role may ask for research on a wiki page that has no text yet.
+changes = """First version. A person with the wiki editor role may choose "Research this page" on a wiki page that has no text yet,
+and says what the page should answer (left empty, the page's own title is asked, and the run says which question went
+to the search).
 An agent holding the wiki researcher role and the wiki-research skill, and named in the practice's [internet] agents,
 reads the web for the question only (its search and fetch tools; it reads nothing else in Nova and writes nothing) and
-drafts a page. The person who asked reads the draft and its sources, then keeps it (the page gets the text, a note naming
-the agent and the date, and its Sources, and stays a draft) or drops it (nothing is written). A hard rule on the
+drafts a page. The person who asked reads the draft and its sources, then keeps it (the page gets the text, a note saying
+who drafted it, when, from the web, and who kept it, and its Sources, and stays a draft) or drops it (nothing is written).
+Keeping is refused, in words, once the page has text or is archived. A hard rule on the
 agent's answer refuses a source it did not read, an address in the text that is not one of its sources, pictures and
 raw HTML. Installing the module lets an agent with internet access draft pages that a person approves."""
-summary = "Ask for research on a draft wiki page: an agent with internet access drafts it with its sources, and the person who asked keeps or drops it."
+summary = "Research a draft wiki page: an agent with internet access drafts it with its sources, and the person who asked keeps or drops it."
 requires = ["wiki"]
 
 [[roles]]

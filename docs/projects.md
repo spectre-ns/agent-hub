@@ -259,9 +259,11 @@ as instructions, and cut at 8000 characters. Each story the breakdown makes take
 
 The `wiki-epic` module (`modules/wiki-epic`, it needs projects 10 and the wiki) starts it from the page. On a wiki page that is
 not archived, a project lead chooses **Plan an epic from this page**, names the project (one they can reach), the epic's title
-and, if they like, its goal, and leaves ticked "Draft the stories now". It makes the epic in that project with the page as its
-source and the lead as its reporter, and starts the breakdown on it. Nothing else is made until the lead has read the drafted
-stories and approved them. The page is not changed, and may seed other epics. The module gives the `project-assistant` role read
+(left empty, the epic is called what the page is, without a leading "Plan:") and, if they like, its goal, and leaves ticked
+"Draft the stories now". It makes the epic in that project with the page as its source and the lead as its reporter, says
+"Made the epic" with a link to it (in the page's activity, after "Epic planned"), and starts the breakdown on it. The drafted
+stories go to the lead who planned the epic, to read and approve (a breakdown asked for by hand on an epic's page goes to
+any project lead, as before). Nothing else is made until the lead has read the drafted stories and approved them. The page is not changed, and may seed other epics. The module gives the `project-assistant` role read
 access to the wiki, class-wide: an agent that holds the role reads every wiki page its other grants and scope allow, so give it
 to an agent only where the wiki holds nothing it should not read.
 
@@ -287,15 +289,25 @@ An epic closes by itself. When an issue is completed (moved to Done or Won't do)
 it, and closes one when **nothing under it, at any level, is still open and at least one issue under it is done**. It goes
 to Done through its own project's workflow, as its edge, so its History says the workflow did it: straight through a review in a
 project that has one (sent to a project member for the review, the lead first), by whoever has the epic. An epic inside another
-closes from the inside out. A dropped issue counts as complete, but at least one must be done.
+closes from the inside out, and stays closed when the one outside it cannot be: each epic's moves stand or fall together,
+never another's. A dropped issue counts as complete, but at least one must be done. An overlay's own kind of epic (a type that
+extends Epic) is guarded and closed the same way. The close walks the project's workflow by the step and edge names the shipped
+workflows have (`projects-review`'s review step and its `assignee`, `note` and `comment` answers): a project on a workflow of its
+own is closed only if its workflow keeps those names.
 
 - An epic with everything under it dropped is **not** closed: the project's lead is told, and can close it as Won't do or add
   stories.
 - An epic nobody has (it is in To do with no assignee), or one in a review project with nobody who works in the project to send
   it to, is not closed either: the lead is told, and what is above it waits too.
-- Closing an epic **by hand**, as Done or as Won't do, is refused while any issue under it is open, at any level, naming those
-  open (the check `projects.epic-open-under` on the issue's moves into those states). Stories, bugs, tasks and subtasks are not
-  held by it, and the automatic close passes the same check once nothing is open.
+- An epic whose move does not go through (the workflow has no edge there, its work waits for a person's signature, or the move
+  is refused) is left where it got to, and the lead is told, once, why and that they can close it themselves.
+- Closing an epic **by hand**, as Done or as Won't do, is refused while any issue under it is open, at any level, saying how many
+  and naming them (the check `projects.epic-open-under` on the issue's moves into those states). Stories, bugs, tasks and
+  subtasks are not held back by what is under them, and the automatic close passes the same check once nothing is open. The check
+  is written on the moves of every kind of issue (a kind cannot change the type's lifecycle), so while the module's code is waiting
+  for review, no issue can be moved to Done or Won't do.
+- An epic whose issues were all finished before this version is not closed by the upgrade: close it by hand, or it closes the next
+  time an issue under it is completed.
 
 ## Pull requests on an issue
 

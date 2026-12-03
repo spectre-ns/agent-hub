@@ -1,9 +1,9 @@
 id = "wiki-research-page"
-title = "Research a page"
+title = "Research this page"
 summary = """A wiki editor asks a question for a page that has no text yet. An agent with internet access searches the web,
 reads pages and drafts the page with its sources and what it could not find. The person who asked reads the draft and
-opens its sources, then keeps it (the page gets the text, a note naming the agent and the date, and its Sources, and
-stays a draft) or drops it. The agent decides nothing, and nothing is written on the page until the person keeps it."""
+opens its sources, then keeps it (the page gets the text, a note saying who drafted it, when and who kept it, and its
+Sources, and stays a draft) or drops it. The agent decides nothing, and nothing is written on the page until the person keeps it."""
 record = "WikiPage"
 
 # Started by hand on a wiki page (its page offers it to a wiki editor), and only while the page has no text and is not
@@ -20,12 +20,20 @@ where = "(record.body == null or record.body == '') and record.status != 'archiv
 name = "question"
 label = "What should the page answer?"
 type = "text"
-required = true
-help = "Asked of a search engine outside the practice, so leave out names, numbers and anything private."
+help = "Asked of a search engine outside the practice, so leave out names, numbers and anything private. Left empty, the page's own title is asked, and the run says so."
 
 [start]
 to = "drafting"
 label = "Asked for research"
+
+# The question is the person's words, else the page's own title: said back in the run's result, so the person sees what
+# was sent outside. The agent is shown this and nothing else.
+[[start.do]]
+id = "ask"
+title = "Settle the question"
+action = "wiki-research.question"
+[start.do.params]
+question = "{{input.question}}"
 
 [[state]]
 id = "drafting"
@@ -40,7 +48,7 @@ role = "wiki-researcher"
 skill = "wiki-research"
 risk = "low"
 internet = ["search", "fetch"]
-context = ["input.question"]
+context = ["ask.question"]
 due = "1h"
 escalate_to = "wiki-owner"
 people_role = "wiki-editor"
@@ -64,17 +72,19 @@ title = "Read the draft and its sources, then keep or drop it"
 kind = "task"
 persons_only = true
 assign_to = "{{run.started_by}}"
+skill = "wiki-research"   # for its guard: keeping the draft is refused once the page has text (see keep_problems)
 context = ["draft"]
 due = "3d"
 instructions = """Read the draft and open its sources before you keep it: an agent wrote it after reading the web, and
 what it says is only as good as the pages it read. Change the title if you want a different one. Keep it to write the
-text on the page, with a note naming the agent and the date and its Sources (the page stays a draft, and you can edit
-it and publish it as any page), or drop it to write nothing."""
+text on the page, with a note saying who drafted it, when and who kept it, and its Sources (the page stays a draft, and
+you can edit it and publish it as any page), or drop it to write nothing."""
 [[state.work.fields]]
 name = "title"
 label = "Title"
 type = "string"
 default = "{{draft.title}}"
+outcomes = ["keep"]
 [[state.work.fields]]
 name = "comment"
 label = "Note"
@@ -100,6 +110,7 @@ body = "{{draft.body}}"
 sources = "{{draft.sources}}"
 gaps = "{{draft.gaps}}"
 agent = "{{draft.by_name}}"
+person = "{{approve.by_name}}"
 outside = "{{draft.outside}}"
 date = "{{run.today}}"
 
