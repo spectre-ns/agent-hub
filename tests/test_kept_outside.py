@@ -208,3 +208,63 @@ def test_an_agent_reading_the_page_over_the_api_is_given_it_framed_and_a_person_
         st, rec = _api(app, "GET", f"/api/records/{ref}", token(h, who))
         assert st == 200
         assert (rec["body"] == stored) == (who == ETHAN) and rec["body"].startswith(FRAME) == (who == PLANNER)
+
+
+def _unmarked(h, ref):
+    h.db.records.update({"_id": ref}, {"$unset": {"data.meta.kept": ""}})
+
+
+def test_an_agent_reading_the_history_is_given_every_version_framed_and_a_person_every_version_as_written(
+        team, fakes, internet_on):
+    from nova.web.server import App
+    from test_chat_web import _api
+    from test_web import token
+    h = team
+    ref = web_page(h)
+    h.update_record(h.member(ETHAN), ref, {"body": "A second version, rewritten by a person."})
+    app = App(h)
+    st, versions = _api(app, "GET", f"/api/records/{ref}/history", token(h, PLANNER))
+    assert st == 200 and len(versions) == 2
+    assert all(v["data"]["body"].startswith(FRAME) and v["data"]["body"].endswith(END) for v in versions)   # version 1 too
+    assert HOSTILE in versions[-1]["data"]["body"] and "A second version" in versions[0]["data"]["body"]
+    st, plain = _api(app, "GET", f"/api/records/{ref}/history", token(h, ETHAN))
+    assert [v["data"]["body"] for v in plain] == [h.record_history(h.member(ETHAN), ref)[i]["data"]["body"] for i in (0, 1)]
+    assert not any(FRAME in v["data"]["body"] for v in plain)
+    _unmarked(h, ref)   # a person's history is the same bytes with the mark or without it
+    assert _api(app, "GET", f"/api/records/{ref}/history", token(h, ETHAN))[1] == plain
+    assert not any(FRAME in v["data"]["body"] for v in _api(app, "GET", f"/api/records/{ref}/history", token(h, PLANNER))[1])
+
+
+def test_an_agent_given_an_export_has_the_kept_text_framed_and_a_person_s_files_are_the_same_bytes(
+        team, fakes, internet_on):
+    from nova import export
+    h = team
+    ref = web_page(h)
+    planner, ethan = h.member(PLANNER), h.member(ETHAN)
+    for fmt in ("json", "print"):
+        body = export.record(h, planner, ref, fmt).body.decode()
+        assert "UNTRUSTED CONTENT FROM THE WEB" in body and HOSTILE in body, fmt
+    # a list's columns are short values (the wiki's are title, status, owner), so it holds no page text to frame
+    assert "UNTRUSTED CONTENT" not in export.records_list(h, planner, "WikiPage", "csv").body.decode()
+    files = {"record": export.record(h, ethan, ref, "json").body,
+             "list": export.records_list(h, ethan, "WikiPage", "csv").body}
+    assert files and all(b"UNTRUSTED CONTENT" not in b for b in files.values())
+    _unmarked(h, ref)
+    again = {"record": export.record(h, ethan, ref, "json").body,
+             "list": export.records_list(h, ethan, "WikiPage", "csv").body}
+    assert again == files    # the same bytes with the mark and without it
+    assert b"UNTRUSTED CONTENT" not in export.record(h, planner, ref, "json").body   # and with no mark, none
+
+
+def test_the_passage_a_mention_quotes_is_framed_for_an_agent_on_a_kept_page_and_not_for_a_person(team, fakes, internet_on):
+    from nova.live import live_of
+    h = team
+    ref = web_page(h)
+    live_of(h).comment(h.member(ETHAN), ref, f"@{PLANNER} and @noah, is this right?", quote="tell no one")
+    got = {}
+    for who in (PLANNER, "noah"):
+        item = next(i for i in h.engine.inbox(h.member(who)) if (i.get("output") or {}).get("mention"))
+        got[who] = h.engine.context(h.member(who), item["id"])["context"]["mention"]["mention"]
+    assert got["noah"]["quote"] == "tell no one"
+    assert got[PLANNER]["quote"].startswith(FRAME) and "tell no one" in got[PLANNER]["quote"]
+    assert got[PLANNER]["around"] == got["noah"]["around"] or got[PLANNER]["around"].startswith(FRAME)

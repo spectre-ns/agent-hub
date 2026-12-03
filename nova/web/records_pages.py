@@ -3424,7 +3424,8 @@ class RecordPages:
                                     seen=d.get("seen") or "-")
 
     def api_history(self, req, rtype, rid):
-        return self.hub.record_history(req["me"], f"{rtype}/{rid}")
+        from .. import keep  # an agent is given the versions' kept text framed, as the record's own is
+        return keep.framed_history(self.hub, req["me"], f"{rtype}/{rid}", self.hub.record_history(req["me"], f"{rtype}/{rid}"))
 
     # ------------------------------------------------------------------------------------------ views
     def page_view(self, req, vid):
