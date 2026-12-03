@@ -17087,6 +17087,30 @@ def test_the_review_agent_is_a_web_agent_the_module_reads_for_it_as_the_workflow
     t.test_the_provider_reads_as_the_workflow_never_as_the_agent(review_gh)
 
 
+def test_a_review_starts_when_it_becomes_wanted_and_no_later_write_starts_a_second(review_gh):
+    """The trigger of ``github-review`` reads ``before``: a checks-only write, the follow's, a person's comment or a newer head
+    starts no second run while one is open (tests/test_github_review.py)."""
+    import test_github_review as t
+    t.test_later_writes_to_a_pull_request_start_no_second_review_while_one_is_open(review_gh)
+
+
+def test_findings_are_posted_only_against_the_head_the_agent_read(review_gh):
+    import test_github_review as t
+    t.test_findings_are_not_posted_against_a_head_the_agent_did_not_read_even_if_it_comes_back(review_gh)
+
+
+def test_the_review_comment_is_the_signature_then_the_findings_quoted_and_a_command_is_refused(review_gh):
+    import test_github_review as t
+    t.test_the_comment_starts_with_the_signature_and_every_line_of_the_findings_is_quoted(review_gh)
+
+
+def test_a_review_that_could_not_be_posted_is_handled_by_the_lead_and_never_restarts(review_gh):
+    """The lead sends the findings as their own comment, or drops them; either way the pull request stops wanting a review
+    for that head and the head is marked handled."""
+    import test_github_review as t
+    t.test_a_lead_who_drops_a_review_that_failed_to_post_clears_it_and_nothing_starts_it_again(review_gh)
+
+
 def test_a_review_agent_that_is_not_a_web_agent_is_refused_the_step_and_the_role(review_gh, monkeypatch):
     import test_github_review as t
     t.test_a_plain_agent_that_holds_the_role_is_refused_the_step_and_is_not_routed_it(review_gh, monkeypatch)

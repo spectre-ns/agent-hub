@@ -5,13 +5,14 @@ posts its findings on the pull request as a comment, signed as the agent's and n
 approves, requests changes or merges, and GitHub's own review and merge still move the story. No person reads the findings
 before they go (that is the one exception to the rule that an agent's words from outside are read first), so the
 findings are checked, twice, before they are sent, and only for a pull request still at the version the agent read. If
-they cannot be posted (no token, a refusal, a limit), the project lead is given them to send by hand or drop."""
+they cannot be posted (no token, a refusal, a limit), the project lead is given them to send as their own comment, or drop."""
 record = "PullRequest"
 
-# Started by the sync, which sets review_wanted (nova's github module: lib/review.py ``wanted``: the repository opted in
-# with review = "comment", a review is asked for, it is not a draft or closed, it is within the size caps, under three
-# reviews and not this head already, and under the hour's cap), and ended without a trace when it no longer is. Started by
-# hand ("Review again") by a project lead only while the pull request still wants one.
+# Started when the sync BECOMES wanted (review_wanted turns on: the trigger's ``when`` reads ``before``, so a later write of the
+# record, whether the poll's, the follow's or a person's comment, starts nothing while the review stays wanted). nova's github
+# module: lib/review.py ``wanted``: the repository opted in with review = "comment", a review is asked for, it is not a draft or
+# closed, it is within the size caps, under three reviews and not this head already, and under the hour's cap. Ended without a
+# trace when it no longer is. Started by hand ("Review again") by a project lead only while the pull request still wants one.
 #
 # The agent's step is OUTSIDE WORK (its context names the provider of words strangers wrote), so the core checks this
 # workflow's shape: the state has exactly one edge, which carries exactly one automation, the one that sends the agent's
@@ -21,6 +22,7 @@ record = "PullRequest"
 [trigger]
 event = "record.updated:PullRequest"
 where = "record.review_wanted"
+when = "record.review_wanted and not before.review_wanted"
 ends_when_not = true
 one_open_per = "record"
 starters = ["project-lead"]
@@ -76,6 +78,7 @@ action = "github.review-recorded"
 [state.work.params]
 posted = "{{post.posted}}"
 stale = "{{post.stale}}"
+stand_in = "{{post.stand_in}}"
 url = "{{post.url}}"
 id = "{{post.id}}"
 head_sha = "{{post.head_sha}}"
@@ -98,24 +101,48 @@ tone = "attention"
 
 [[state.work]]
 id = "by-hand"
-title = "Send the review's findings by hand, or drop them"
+title = "Send the review's findings, or drop them"
 kind = "task"
 role = "project-lead"
 persons_only = true
 context = ["review"]
-instructions = """The review agent's comment could not be posted (the attention notice says why). Its findings are
-shown here. Read them: if they are worth sending, copy them into Comment on a pull request (Send to GitHub) on the pull
-request's page, and say so below; otherwise drop them."""
+instructions = """The review agent's comment could not be posted. This page's History says why. Its findings are below. Read
+them: if they are worth sending, send them to GitHub (as your own comment, under your name); otherwise drop them."""
 [[state.work.fields]]
 name = "note"
 label = "What you did"
 type = "text"
 
 [[edge]]
-id = "handled"
-label = "Done"
+id = "send"
+label = "Send to GitHub"
 from = "not-posted"
 to = "handled-by-hand"
+
+[[edge.do]]
+id = "send-findings"
+title = "Send the findings as the person's comment"
+action = "github.send-findings"
+[edge.do.params]
+text = "{{review.findings}}"
+verdict = "{{review.verdict}}"
+
+[[edge.do]]
+id = "mark-handled"
+title = "Note that the review was dealt with"
+action = "github.review-handled"
+after = ["send-findings"]
+
+[[edge]]
+id = "drop"
+label = "Drop them"
+from = "not-posted"
+to = "handled-by-hand"
+
+[[edge.do]]
+id = "mark-dropped"
+title = "Note that the review was dealt with"
+action = "github.review-handled"
 
 [[state]]
 id = "handled-by-hand"

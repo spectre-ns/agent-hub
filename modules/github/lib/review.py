@@ -11,7 +11,9 @@ Everything here assumes the pull request's words were written by a stranger, and
 text is checked on the way in (``guard``, as the step's answer) and again by the one action that sends it (``clean``)."""
 
 import os
+import posixpath
 import re
+from urllib.parse import unquote, urlsplit
 
 MAX_TEXT = 4000          # characters of findings
 DESCRIPTION_CAP = 6000   # characters of the description the agent reads
@@ -23,9 +25,14 @@ UNREAD_WORDS = "posts the review agent's findings as a comment on the pull reque
 
 IMAGE = re.compile(r"!\[|<img\b", re.I)
 HTML = re.compile(r"</?[A-Za-z!?][^>]*>")
-MENTION = re.compile(r"(?<![\w`/.])@[A-Za-z0-9_][A-Za-z0-9_/-]*")
+MENTION = re.compile(r"(?<!\w)@[A-Za-z0-9_]")     # after any non-word character, or at the start: GitHub calls the person
 LINK = re.compile(r"""(?:https?://|www\.)[^\s<>"'\])`]*""", re.I)
 LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)")
+BARE_HOST = re.compile(r"(?<![\w/.@:-])(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/[^\s<>\"'\])`]*")   # github.com/other/repo, no scheme
+OTHER_REPO = re.compile(r"(?<![\w/.@:-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:#\d+|@[0-9a-fA-F]{7,40})")   # owner/repo#12
+# A line that starts a command for a bot that watches comments. The defence against these is the quoting of every line of
+# the findings (``quoted``), not this list: it is a second, short net for the commonest.
+BOT_LINE = re.compile(r"^[\s>]*(?:/\S|bors\b|lgtm\b|retest\b)", re.I | re.M)
 TOKEN_PREFIX = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}"
                           r"|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,})")
 PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")
@@ -76,11 +83,40 @@ def wanted(cfg: dict, repo_cfg: dict, pull: dict, record: dict | None, *, recent
                        f"for a person to review")
     if recent >= cfg["review_per_hour"]:
         return False, (f"{recent} reviews of {repo_cfg['name']} have been started in the last hour, the most allowed "
-                       f"({cfg['review_per_hour']}): it is picked up again at a later poll")
+                       f"({cfg['review_per_hour']}): Nova tries again later")
     return True, ""
 
 
 # ---------------------------------------------------------------------------------------------------- what is checked
+def quoted(text: str) -> str:
+    """The findings as a quoted block, every line prefixed ``> ``: no line of the agent's starts a command for a bot that
+    watches the pull request's comments (a comment is read for commands where its lines begin)."""
+    return "\n".join(("> " + line).rstrip() for line in str(text).strip().splitlines())
+
+
+def _own_link(target: str, web: str, repo: str) -> bool:
+    """Whether ``target`` is an address on the configured GitHub, under this repository, after the address is parsed (not
+    compared as text): the host is the repository's web host, no encoded dot, slash or backslash, no ``..``, and the path
+    is under ``/<repo>``."""
+    target = target.strip().rstrip(".,;:!?")
+    if re.search(r"%(?:2e|2f|5c)", target, re.I) or "\\" in target:
+        return False
+    try:
+        got, home = urlsplit(target), urlsplit(web)
+        port, user = got.port, got.username
+    except ValueError:
+        return False
+    if got.scheme.lower() != home.scheme.lower() or not home.hostname or (got.hostname or "") != home.hostname.lower():
+        return False
+    if port is not None or user is not None or got.password is not None:
+        return False
+    if any(seg in ("..", ".") for seg in unquote(got.path).split("/")):
+        return False
+    path = posixpath.normpath("/" + unquote(got.path).strip("/")).lower()
+    mine = "/" + repo.strip("/").lower()
+    return path == mine or path.startswith(mine + "/")
+
+
 def facts(cfg: dict, record: dict, *, truncated: bool = False) -> dict:
     """What ``clean`` needs to know of the pull request: where it is, where GitHub's pages are, whether the agent read all of
     it, and the NAMES of the environment variables whose values must never appear."""
@@ -91,30 +127,35 @@ def facts(cfg: dict, record: dict, *, truncated: bool = False) -> dict:
 
 def clean(text, pull: dict) -> list[str]:
     """What is wrong with ``text`` as the review agent's findings, in words (empty: it may go). At most 4000 characters; no
-    markdown image, raw HTML or ``@`` mention; links only to this repository's own pages on the configured GitHub; nothing
+    markdown image, raw HTML or ``@`` mention (after any non-word character, or at the start); no line that starts with ``/`` or
+    a bot's command word (a short second net: the defence is ``quoted``); links parsed, not compared as text, and only to this
+    repository's own pages on the configured GitHub (no bare host, no other repository by name); nothing
     that looks like a secret (a token prefix such as ghp_ or github_pat_, a private key, a long run of hex or base64); never
     the value of any environment variable the settings name; and, when the agent was not shown all of the change, the words
     "partial review". Nothing in the problems repeats what was found."""
     t = str(text or "")
     problems = []
     if not t.strip():
-        problems.append("the findings are empty: say what you found, or that you could not judge it")
+        problems.append("the findings are empty: they must say what was found, or that the change could not be judged")
     if len(t) > MAX_TEXT:
-        problems.append(f"the findings are {len(t)} characters: keep them under {MAX_TEXT}, the few points that matter")
+        problems.append(f"the findings are {len(t)} characters, and may be at most {MAX_TEXT}: only the few points that matter")
     if IMAGE.search(t):
-        problems.append("the findings have a picture: leave pictures out")
+        problems.append("the findings have a picture, and pictures are not sent")
     if HTML.search(t):
-        problems.append("the findings have raw HTML (a tag between < and >): write plain markdown")
+        problems.append("the findings have raw HTML (a tag between < and >), and only plain markdown is sent")
     if MENTION.search(t):
-        problems.append("the findings mention someone with @: name a person in words, never with @")
-    web, repo = str(pull.get("web") or "").rstrip("/").lower(), str(pull.get("repo") or "").lower()
-    own = f"{web}/{repo}"
-    for target in dict.fromkeys([*LINK.findall(t), *LINK_TARGET.findall(t)]):
-        low = target.lower().rstrip(".,;:!?")
-        if not (low == own or low.startswith(own + "/") or low.startswith(own + "?") or low.startswith(own + "#")):
-            problems.append("the findings link somewhere other than this repository's own pages on GitHub: take the link "
-                            "out and say it in words")
-            break
+        problems.append("the findings mention someone with @, which notifies them: a person is named in words")
+    web, repo = str(pull.get("web") or "").rstrip("/"), str(pull.get("repo") or "")
+    elsewhere = [t for t in dict.fromkeys([*LINK.findall(t), *LINK_TARGET.findall(t)]) if not _own_link(t, web, repo)]
+    elsewhere += BARE_HOST.findall(t)
+    elsewhere += [m.group(0) for m in OTHER_REPO.finditer(t) if m.group(1).lower() != repo.lower()]
+    if elsewhere:
+        problems.append("the findings link or refer to somewhere other than this repository's own pages on GitHub (an "
+                        "address that does not stay inside it, a bare host name, or another repository's pull request or "
+                        "commit): it must be said in words")
+    if BOT_LINE.search(t):
+        problems.append("a line of the findings starts with a slash or a bot's command word: a bot that watches comments "
+                        "would read it as a command, so it must be said in words")
     head = str(pull.get("head_sha") or "").lower()
     secret = bool(TOKEN_PREFIX.search(t) or PRIVATE_KEY.search(t))
     for run in HEX_RUN.findall(t):
@@ -125,15 +166,15 @@ def clean(text, pull: dict) -> list[str]:
             secret = True
     if secret:
         problems.append("the findings contain something that looks like a secret (a token, a key, or a long random "
-                        "string): never repeat one, say only that one is there")
+                        "string): none may be repeated, only said to be there")
     for name in pull.get("env") or []:
         value = os.environ.get(str(name), "")
         if len(value) >= 6 and value in t:
-            problems.append("the findings contain the value of a secret the server holds: never repeat one")
+            problems.append("the findings contain the value of a secret the server holds, which is never repeated")
             break
     if pull.get("truncated") and "partial review" not in t.lower():
-        problems.append("you were shown only part of the change: say \"partial review\" in the findings and what was not "
-                        "seen")
+        problems.append("the review agent was shown only part of the change, so its findings must say \"partial review\" and "
+                        "what was not seen")
     return problems
 
 
@@ -143,7 +184,7 @@ def guard(values: dict, ctx: dict, hub=None) -> list[str]:
     problems = []
     verdict = str(values.get("verdict") or "")
     if verdict not in VERDICTS:
-        problems.append(f"the verdict is one of {', '.join(VERDICTS)}")
+        problems.append(f"the verdict must be one of {', '.join(VERDICTS)}")
     shown = ((ctx.get("context") or {}).get("provider:github-pr") or {}) if isinstance(ctx, dict) else {}
     record, cfg = {}, None
     if hub is not None:
@@ -194,13 +235,23 @@ def material(detail: dict, private: bool | None = None) -> tuple[str, bool]:
     return out[:TOTAL_CAP], cut
 
 
+def _read_key(run: dict) -> str:
+    return f"github_review_read:{run['id']}"
+
+
+def read_head(hub, run: dict) -> str:
+    """The head the review agent was shown for this run, as ``provide_pull`` kept it; empty when it was shown none."""
+    head = str((hub.db.get_setting(_read_key(run), {}) or {}).get("head") or "")
+    return head if _lb().config.SHA.fullmatch(head) else ""
+
+
 def provide_pull(engine, run, step, member) -> dict:
     """``PROVIDERS["github-pr"]``: the run's pull request, read now from GitHub with the read token, as the review agent is
     shown it: ``{"pull_request": <text, framed as untrusted words>, "truncated": bool, "private": bool}``. Nothing of
     Nova's own records goes in it (no story, no title of a story, nobody's name): what the agent writes may be public.
     The read is this reviewed code's, for the step: the call to GitHub is made, and put on the track (``outside.called``), as
     the workflow (``Engine.automation_actor``), never as ``member``, the agent the text is shown to: that agent gets no
-    client, no token and no tool, only the text."""
+    client, no token and no tool, only the text. The head it showed is kept for the run (``read_head``), for the post."""
     from nova import web_access
     hub, lb = engine.hub, _lb()
     ref = str(run.get("record") or "")
@@ -209,6 +260,13 @@ def provide_pull(engine, run, step, member) -> dict:
         raise ValueError(f"github-pr: the run is about a pull request, not {ref!r}")
     detail = lb.client.read_pull(hub, rec["repo"], int(rec["number"]), actor=engine.automation_actor(run))
     text, cut = material(detail, rec.get("repo_private") if isinstance(rec.get("repo_private"), bool) else None)
+    head = str(detail.get("head_sha") or "")
+    if member.get("kind") == "agent" and lb.config.SHA.fullmatch(head):
+        # the head the agent was first shown, kept for the run by this code's own hand (never from the model): the post checks
+        # GitHub's live head against it, so findings are never posted against a version the agent did not read. A person
+        # looking at the same page does not move it.
+        if not read_head(hub, run):   # the first reading is the one the model answers from: a later one never replaces it
+            hub.db.set_setting(_read_key(run), {"head": head, "by": member["id"]})
     return {"pull_request": web_access.framed(SOURCE, text), "truncated": cut,
             "private": bool(rec.get("repo_private"))}
 
@@ -223,7 +281,7 @@ def standin(ctx) -> dict:
     names = [n.strip() for n in re.findall(r"^FILE: (.+?) \(", text, re.M)][:12]
     names = [re.sub(r"[^A-Za-z0-9_. /-]", "", n) for n in names]
     tests = [n for n in names if re.search(r"(^|/)(test_|tests?/|.*_test\.|.*\.test\.|.*\.spec\.)", n)]
-    lines = [f"Stand-in review (no model was used): the change touches {len(names)} file"
+    lines = [f"Demo review, written without a model: the change touches {len(names)} file"
              f"{'' if len(names) == 1 else 's'}: {', '.join(names) or 'none seen'}."]
     lines.append("A test file is among them." if tests else "No test file is among them: check that the change is tested.")
     if shown.get("truncated"):
@@ -263,7 +321,8 @@ def _log(engine, run, ref: str, rec: dict, ok: bool, note: str) -> None:
     hub = engine.hub
     try:
         now = hub.engine.instant().replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        row = {"at": now, "by": None, "text": "", "sent": bool(ok), "note": note[:300]}
+        row = {"at": now, "by": None, "text": "(not kept: it is on GitHub)" if ok else "(not kept)", "sent": bool(ok),
+               "note": f"Review agent: {note}"[:300]}
         fresh = hub.records.read(*ref.split("/", 1)) or rec
         hub.update_record(engine.automation_actor(run), ref, {**fresh, "comments_sent": [*(fresh.get("comments_sent") or []), row]},
                           run_id=run["id"])
@@ -275,7 +334,8 @@ def act_post_review(engine, run, step, params, actor) -> dict:
     """``github.post-review``: the one action that sends the review agent's words unread (``UNREAD``). Params: ``text`` and
     ``verdict`` only, and no address: the pull request is the run's own record. It checks the words again (``clean``, with
     what it knows of the pull request itself), that the member who did the review is still active, and that the pull request
-    is still open at the head the sync last saw (else it posts nothing and says ``stale``). It posts one comment, signed as
+    is still open at the head the agent READ (``provide_pull`` keeps it with the run) and not already reviewed (else it posts
+    nothing and says ``stale``; with no head known it posts nothing). It posts one comment, signed as
     the agent's, with the review token and to the issue-comments address only. Returns ``{posted, stale, url, id, head_sha}``
     and never the words. A missing token, a refusal, a limit or an unreachable GitHub RAISES, so the edge's ``on_fail``
     sends the run to a person with the findings. Under the stand-in nothing is sent."""
@@ -299,26 +359,28 @@ def act_post_review(engine, run, step, params, actor) -> dict:
     if not member or member.get("status") != "active":
         raise ValueError("the member who did the review is not active any more, so nothing is posted in their name")
     where = f"{rec['repo']}#{int(rec['number'])}"
-    head = str(rec.get("head_sha") or "")
     if cfg["stand_in"]:
+        head = str(rec.get("head_sha") or "")
         problems = clean(text, facts(cfg, rec))
         if problems:
             raise ValueError("the findings do not pass the check before they are sent: " + "; ".join(problems))
-        _log(engine, run, ref, rec, False, f"review comment ({VERDICTS[verdict]}): kept inside Nova, the demo's stand-in "
-                                           f"for GitHub")
+        _log(engine, run, ref, rec, False, f"Demo: the review ({VERDICTS[verdict]}) was kept in Nova and not posted")
         return {"posted": True, "stale": False, "url": "", "id": 0, "head_sha": head, "stand_in": True}
+    head = read_head(hub, run)
+    if not head or head == str(rec.get("reviewed_sha") or ""):
+        return {"posted": False, "stale": True, "url": "", "id": 0, "head_sha": head, "stand_in": False}
     try:
         detail = lb.client.read_pull(hub, rec["repo"], int(rec["number"]), actor=actor)
     except RuntimeError as exc:
         raise RuntimeError(str(exc)) from None
     _, cut = material(detail)
     live = str(detail.get("head_sha") or "")
-    if detail.get("state") not in ("open",) or (head and live != head):
-        return {"posted": False, "stale": True, "url": "", "id": 0, "head_sha": head}
-    problems = clean(text, facts(cfg, rec, truncated=cut))
+    if detail.get("state") not in ("open",) or live != head:
+        return {"posted": False, "stale": True, "url": "", "id": 0, "head_sha": head, "stand_in": False}
+    problems = clean(text, facts(cfg, {**rec, "head_sha": head}, truncated=cut))
     if problems:
         raise ValueError("the findings do not pass the check before they are sent: " + "; ".join(problems))
-    body = f"{text.strip()}\n\n---\n{SIGN} Verdict: {VERDICTS[verdict]}."
+    body = f"{SIGN} Verdict: {VERDICTS[verdict]}.\n\n{quoted(text)}"    # the signature first, then the findings, every line quoted
     o = lb.client._outside()
     try:
         client = lb.client.connect(hub, cfg, actor, token="review")
@@ -327,8 +389,8 @@ def act_post_review(engine, run, step, params, actor) -> dict:
         raise RuntimeError(_why(exc, cfg, where)) from None
     cid = answer.get("id") if isinstance(answer.get("id"), int) and not isinstance(answer.get("id"), bool) else 0
     url = f"{cfg['web']}/{rec['repo']}/pull/{int(rec['number'])}" + (f"#issuecomment-{cid}" if cid else "")
-    _log(engine, run, ref, rec, True, f"review comment ({VERDICTS[verdict]}) posted by the review agent")
-    return {"posted": True, "stale": False, "url": url, "id": cid, "head_sha": head}
+    _log(engine, run, ref, rec, True, f"the review ({VERDICTS[verdict]}) was posted on GitHub")
+    return {"posted": True, "stale": False, "url": url, "id": cid, "head_sha": head, "stand_in": False}
 
 
 def act_recorded(engine, run, step, params, actor) -> dict:
@@ -344,6 +406,7 @@ def act_recorded(engine, run, step, params, actor) -> dict:
     posted = params.get("posted") not in (False, "false", "False", "no", "0", 0, None, "")
     stale = params.get("stale") not in (False, "false", "False", "no", "0", 0, None, "")
     sha = str(params.get("head_sha") or "")
+    demo = params.get("stand_in") not in (False, "false", "False", "no", "0", 0, None, "")
     change = {"review_wanted": False}
     if posted and not stale:
         change.update(reviewed_sha=sha if _lb().config.SHA.fullmatch(sha) else rec.get("head_sha"),
@@ -352,6 +415,65 @@ def act_recorded(engine, run, step, params, actor) -> dict:
         if url.startswith(_lb().config.settings(hub)["web"] + "/"):   # an address built here, never one GitHub sent
             change["review_url"] = url
     hub.update_record(actor, ref, {**rec, **change}, run_id=run["id"])
-    return {"recorded": bool(posted and not stale), "summary":
-            "The review was posted and recorded." if posted and not stale else "The pull request had moved on: nothing "
-            "was posted, and the next poll asks again if it still needs a review."}
+    hub.db.del_setting(_read_key(run))
+    if posted and not stale:
+        said = ("Demo: the review was kept in Nova and not posted." if demo else "The review was posted and recorded.")
+    else:
+        said = ("The pull request had moved on since the agent read it: nothing was posted, and the next poll asks again if "
+                "it still needs a review.")
+    return {"recorded": bool(posted and not stale), "summary": said}
+
+
+def _decider(run: dict, step_id: str) -> dict | None:
+    """The person who did the step ``step_id`` of this run (as the run's answers say), or None."""
+    got = (run.get("ctx") or {}).get(step_id) or {}
+    return {"id": got["by"], "kind": "person"} if got.get("by") and got.get("by_kind") == "person" else None
+
+
+def act_send_findings(engine, run, step, params, actor) -> dict:
+    """``github.send-findings``: a person, shown the review agent's findings after its own comment could not be posted,
+    sends them on, as their own comment through the person's way of commenting (``send.send_comment``: the write token, signed
+    with their name). Params: ``text`` (the findings) and ``verdict``. The findings are quoted line by line and checked as
+    they were when the agent handed them in. If GitHub does not take them the person is told, in words, and the words stay
+    on the pull request's page."""
+    hub, lb = engine.hub, _lb()
+    person = _decider(run, "by-hand")
+    if person is None:
+        raise ValueError("the findings are sent on only for the person who decided to send them")
+    person = {**(hub.db.members.get(person["id"]) or {}), **person}
+    ref = str(run.get("record") or "")
+    rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
+    if not rec or not hub.is_a(ref.split("/", 1)[0], "PullRequest"):
+        raise ValueError(f"github.send-findings: the run is about a pull request, not {ref!r}")
+    text, verdict = params.get("text"), str(params.get("verdict") or "")
+    if not isinstance(text, str) or verdict not in VERDICTS:
+        raise ValueError("github.send-findings: text is the findings, and verdict is one of " + ", ".join(VERDICTS))
+    problems = clean(text, facts(lb.config.settings(hub), rec))   # as it was checked when handed in; the person has read it
+    if problems:
+        raise ValueError("the findings do not pass the check before they are sent: " + "; ".join(problems))
+    words = f"Findings of Nova's review agent ({VERDICTS[verdict]}), sent on by a person:\n\n{quoted(text)}"
+    res = lb.send.send_comment(hub, ref, words, signed=True, actor=person, run=run)
+    if not res["sent"] and res["real"]:
+        engine.alert(run, step, f"The findings were not sent to GitHub: {res['why']} The words are kept on the pull "
+                     f"request's page.", assignee=person["id"], about=ref)
+    return {"sent": res["sent"], "summary": "Sent to GitHub." if res["sent"] else
+            ("Demo: the findings were kept in Nova and not sent." if not res["real"] else f"Not sent: {res['why']}")}
+
+
+def act_handled(engine, run, step, params, actor) -> dict:
+    """``github.review-handled``: a person dealt with a review whose comment could not be posted (sent the findings on, or
+    dropped them). The pull request no longer wants a review, and this head is marked as handled, so nothing starts the
+    review again for it and the hourly count stays honest; the review counts as one of those made. A new head, or a
+    review asked for again on a new head, is reviewed as any other."""
+    hub = engine.hub
+    ref = str(run.get("record") or "")
+    rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
+    if rec is None:
+        raise ValueError(f"github.review-handled: there is no {ref}")
+    head = read_head(hub, run) or str(rec.get("head_sha") or "")
+    hub.db.del_setting(_read_key(run))
+    change = {"review_wanted": False, "reviews": int(rec.get("reviews") or 0) + 1}
+    if _lb().config.SHA.fullmatch(head):
+        change["reviewed_sha"] = head
+    hub.update_record(actor, ref, {**rec, **change}, run_id=run["id"])
+    return {"handled": True, "summary": "Handled by a person: the review is not asked for again for this version."}

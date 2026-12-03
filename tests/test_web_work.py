@@ -267,7 +267,7 @@ def test_a_draft_is_decided_by_a_person_where_the_providers_are_only_read_not_ru
 
 
 # ------------------------------------------------------------------------------- among agents, only a web agent
-STRANGER = {"id": "plain", "name": "Plain agent", "kind": "agent"}
+PLAIN_AGENT = {"id": "plain", "name": "Plain agent", "kind": "agent"}
 WORDS = wf_of(work='context = ["provider:mail"]')   # the step ``write`` (role ``reader``) reads a stranger's text
 
 
@@ -277,15 +277,15 @@ def _plain_hub(web=frozenset()):
 
 def test_among_agents_only_one_with_internet_access_may_take_work_that_reads_outside_words():
     step = WORDS.step("write")
-    why = web_access.plain_barred(_plain_hub(), STRANGER, step)
+    why = web_access.plain_barred(_plain_hub(), PLAIN_AGENT, step)
     assert why and "reads words written outside the practice" in why and "only one with internet access" in why
     assert web_access.plain_barred(_plain_hub(), {"id": "bot", "kind": "agent"}, step) is None       # listed in [internet] agents
     assert web_access.plain_barred(_plain_hub(), {"id": "ann", "kind": "person"}, step) is None      # people are not affected
-    assert web_access.plain_barred(_plain_hub(), STRANGER, WORDS.step("check")) is None             # a person's task is not outside work
+    assert web_access.plain_barred(_plain_hub(), PLAIN_AGENT, WORDS.step("check")) is None             # a person's task is not outside work
     # work that reads the web is outside work too: a role a web agent holds, whoever else holds it
     plain = wf_of(work="")
-    assert web_access.plain_barred(_plain_hub(READER), STRANGER, plain.step("write"))
-    assert web_access.plain_barred(_plain_hub(), STRANGER, plain.step("write")) is None              # no web agent holds it: not outside work
+    assert web_access.plain_barred(_plain_hub(READER), PLAIN_AGENT, plain.step("write"))
+    assert web_access.plain_barred(_plain_hub(), PLAIN_AGENT, plain.step("write")) is None              # no web agent holds it: not outside work
 
 
 def _engine(hub):
@@ -311,19 +311,19 @@ def test_a_plain_agent_is_not_routed_or_offered_work_that_reads_outside_words():
 
 def test_giving_an_agent_without_internet_access_a_role_of_outside_work_is_refused_saying_why():
     pack = SimpleNamespace(**vars(PACK), all_parts=lambda: [])
-    hub = SimpleNamespace(pack=pack, web_roles=lambda: frozenset(), workflows=lambda: [{"workflow": WORDS}],
+    hub = SimpleNamespace(pack=pack, web_roles=lambda: frozenset(), workflows=lambda: [{"workflow": WORDS}], record_types=lambda: {},
                           is_document_agent=lambda m: False, is_web_agent=lambda m: m["id"] == "bot")
     for name in ("_refuse_web_roles", "_plain_role_problems", "_web_role_problems"):
         setattr(hub, name, types.MethodType(getattr(Hub, name), hub))
     with pytest.raises(Denied, match="Plain agent has no internet access.*step write of workflow look.*reads words written "
                                      "outside the practice.*only one with internet access"):
-        hub._refuse_web_roles(STRANGER, ["reader"])
-    hub._refuse_web_roles(STRANGER, ["someone-else"])                          # a role of no outside work
+        hub._refuse_web_roles(PLAIN_AGENT, ["reader"])
+    hub._refuse_web_roles(PLAIN_AGENT, ["someone-else"])                          # a role of no outside work
     hub._refuse_web_roles({"id": "ann", "kind": "person", "name": "Ann"}, ["reader"])   # a person
     hub._refuse_web_roles({"id": "bot", "kind": "agent", "name": "Bot"}, ["reader"])    # a web agent: its own bars apply
     hub.is_web_agent = lambda m: False
     hub.is_document_agent = lambda m: True                                      # a document agent has its own bar
-    hub._refuse_web_roles({**STRANGER, "answers_from": "x"}, ["reader"])
+    hub._refuse_web_roles({**PLAIN_AGENT, "answers_from": "x"}, ["reader"])
 
 
 def test_a_pack_whose_agent_without_internet_access_holds_a_role_of_outside_work_is_refused():

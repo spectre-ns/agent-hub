@@ -200,7 +200,7 @@ def test_the_table_is_read_strictly_and_each_refusal_says_why():
 
 
 def fake_pack(members, grants=None, workflows=None, internet=None, escalation="", **more):
-    part = SimpleNamespace(members=members, grants=grants or {}, workflow_sources=workflows or {})
+    part = SimpleNamespace(members=members, grants=grants or {}, workflow_sources=workflows or {}, type_sources={})
     return SimpleNamespace(dir=SimpleNamespace(name="acme"), all_parts=lambda: [part], practice={
         "escalation_role": escalation}, internet=web_access.parse(internet or {"agents": ["bot"]}, "x"),
         outside={}, unread={}, providers={}, actions={}, **more)
@@ -312,13 +312,21 @@ def test_a_real_overlay_that_gives_the_web_agent_a_write_role_is_not_loaded(tmp_
         packmod.load(str(d), run_code=False, run_modules=False)
 
 
+def an_open_task(h):
+    """An open task for a role, given to no one and taken by no one, and for a role the web agents do not hold: what a web
+    agent is refused for its own reason (another's work is refused first, whichever the database lists first)."""
+    return next(t for t in h.db.items.find({"status": "open", "kind": "task"}, limit=1000)
+                if t.get("role") and t["role"] not in h.web_roles() and not t.get("assignee") and not t.get("claimed_by"))
+
+
 def test_a_web_agent_is_given_no_write_role_by_the_team_page_nor_when_it_is_made(team):
     h = team
+    held = list(M(h, RESEARCHER)["roles"])    # the overlay gives it its own reading roles (the projects and the wiki ones)
     for owner in ("daniel", "sophie"):
         with pytest.raises(Denied, match="has internet access, so it cannot hold a role that writes project-work"):
             h.set_roles(M(h, owner), RESEARCHER, [RESEARCHER, "project-member"])
-    assert M(h, RESEARCHER)["roles"] == [RESEARCHER]
-    h.set_roles(M(h, "sophie"), RESEARCHER, [RESEARCHER, "wiki-reader"])  # a read-only role: fine
+    assert M(h, RESEARCHER)["roles"] == held and "project-member" not in held
+    h.set_roles(M(h, "sophie"), RESEARCHER, [*held, "wiki-reader"])  # a read-only role: fine
     with pytest.raises(Invalid, match="write directly"):
         h.propose_agent_profile(M(h, "daniel"), RESEARCHER, {"direct_writes": True})
     assert h.is_web_agent(M(h, RESEARCHER)) and not h.is_web_agent(M(h, "projects-agent"))
@@ -388,14 +396,16 @@ def test_a_web_agent_is_refused_at_every_mutation_path_even_when_forced_to_hold_
 def test_no_one_is_given_work_or_a_mention_to_hand_a_web_agent(team):
     h = team
     R = M(h, RESEARCHER)
-    ok, why = h.engine.eligibility(R, {**h.db.items.find({"status": "open", "kind": "task"}, limit=1)[0]})
-    assert not ok and "reads words from outside the practice" in why  # a task of a workflow that does not lead it to a person
+    ok, why = h.engine.eligibility(R, an_open_task(h))
+    assert not ok and WORK_REFUSED.search(why), why   # a step that is not outside work is not one it may take
     assert h.engine.inbox(R) == []
     ref, _ = story(h)
     assert RESEARCHER not in {c["id"] for c in mentions_of(h).candidates(M(h, "daniel"), ref)}
     assert RESEARCHER not in {m["id"] for m in mentions_of(h).answerers(ref)}
     assert mentions_of(h).mention(M(h, "daniel"), ref, "@projects-researcher please") == []  # words, not a mention
-    assert RESEARCHER not in {m["id"] for m in h.active_holders(RESEARCHER)}
+    # a web agent holds its own roles as any agent does (``Hub.takes_work``: only a document agent is given none); what it is
+    # given is decided where the work is (``work_barred``), as the refusal above shows
+    assert RESEARCHER in {m["id"] for m in h.active_holders(RESEARCHER)} and h.takes_work(R)
 
 
 def test_a_web_agent_s_token_reads_over_http_and_writes_nothing(team):
@@ -412,7 +422,7 @@ def test_a_web_agent_s_token_reads_over_http_and_writes_nothing(team):
     st, got = call("GET", f"/api/records/{ref}")
     assert st == 200 and got["id"] == ref.split("/")[1]
     n = len(h.records.search("Story", limit=None))
-    task = h.db.items.find({"status": "open", "kind": "task"}, limit=1)[0]
+    task = an_open_task(h)
     for method, path, body in (
             ("POST", "/api/records/Story", {"title": "No", "project": {"reference": proj}}),
             ("PATCH", f"/api/records/{ref}", {"title": "No"}),
@@ -425,7 +435,8 @@ def test_a_web_agent_s_token_reads_over_http_and_writes_nothing(team):
             ("POST", "/api/members", {"id": "x", "name": "X"}),
             ("POST", f"/api/members/{RESEARCHER}/roles", {"roles": ["director"]})):
         st, got = call(method, path, body)
-        assert st == 403 and WORK_REFUSED.search(got["error"]), (
+        # refused for what it is (a web agent's own bar), or, for an item of a role it does not hold, as not its to open
+        assert st == 403 and (WORK_REFUSED.search(got["error"]) or "not yours to open" in got["error"]), (
             method, path, st, got)
     assert len(h.records.search("Story", limit=None)) == n and h.db.items.get(task["id"])["status"] == "open"
 
@@ -530,7 +541,8 @@ def test_an_agent_that_is_not_a_web_agent_is_never_given_an_internet_tool(team, 
     for mid in ("projects-agent", "config-assistant"):
         got = tool_names(h, mid)
         assert not {n for n in got if n.startswith(("web_", "mcp_"))}, mid
-    assert {"create", "update", "move"} <= tool_names(h, "projects-agent")  # it keeps what it had
+    got = tool_names(h, "projects-agent")      # it keeps what it had, but for a move: an agent with direct writes writes a record
+    assert {"create", "update"} <= got and "move" not in got   # at its start only, and is offered no move (nova/mcp.py)
     # a server approved for an agent that is not a web agent is the pack's mistake, refused when it is read
     with pytest.raises(ValueError, match="not in \\[internet\\] agents"):
         web_access.parse({"agents": [RESEARCHER], "mcp": [{"id": "d", "transport": "http", "url": "http://x/y",
