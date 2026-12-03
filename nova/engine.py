@@ -4524,7 +4524,8 @@ class Engine:
             ctxview = self.context(member, item_id)
             fields = self.fields_for(step, run)
             try:
-                values = coerce(fields, output or {}, self._choice_ctx(fields, ctxview["context"], run))
+                values = coerce(fields, output or {}, self._choice_ctx(fields, ctxview["context"], run),
+                                model=member.get("kind") == "agent")
             except FieldError as exc:
                 raise Invalid("the answer has problems", exc.problems) from None
             picked = self._pick_problems(fields, values)
