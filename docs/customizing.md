@@ -415,6 +415,15 @@ not carry what it read into a search or an address: the `openteams` pull request
 what it reads of a private repository cannot leave in a query. The agent must be in `[internet] agents`, its list is never
 empty, and each `mcp:` name must be an approved server that lists it. An agent not named keeps all that the pack gives it.
 
+**Pinned, and what an older pack must do.** `[internet]` is pinned with the pack's other settings, so editing it in the files
+changes nothing in force: `nova pack review` and `nova pack upgrade` (two policy owners) put it in force, and until then the
+hub says the pack "changed on disk" and lists `internet` among the changed settings. It holds names only (agents, hosts,
+environment variable names), never a secret. A hub made before it was pinned pins, at its first open, the files that are the
+ones put into force; if the files differ from those, its web agents stay web agents with no internet tool, and the search,
+the domains and the servers wait for review and upgrade. A pack written for an earlier core with an empty `tools` list must
+name its tools: until it does, that server gives none (the hub opens, says "outside server <id>: no tools are named, so it
+gives none" with its other pack problems, and review and upgrade refuse the files as they are).
+
 **A step that reads the web.** A step reads the web only when it says so: `internet = ["search", "fetch", "mcp:<server id>"]`
 on a plain skill task, for a role a web agent holds. Its work goes in two stages. In the first the agent has only the tools
 the step names, at most 8 calls and 24000 characters of results in all, and its own words in that stage are thrown away.

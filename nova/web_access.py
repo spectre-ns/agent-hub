@@ -97,10 +97,15 @@ def server_allows() -> bool:
 
 
 # ------------------------------------------------------------------------------------------------ the pack's table
-def parse(doc, where: str) -> dict:
+def parse(doc, where: str, *, in_force: bool = False) -> dict:
     """``[internet]`` and its ``[[internet.mcp]]``: which agents are web agents, the domains they may read, the search
-    and the outside MCP servers approved for them. Pinned with the pack's other settings, so it changes only by a
-    reviewed upgrade. ``{}`` for a pack with none."""
+    and the outside MCP servers approved for them. Pinned with the pack's other settings (``Hub.PACK_CONFIG``), so it
+    changes only by a reviewed upgrade. ``{}`` for a pack with none. It holds names only (agents, hosts, environment
+    variable NAMES), never a secret.
+
+    ``in_force``: the table is read where a hub opens, for a pack already installed. A server whose ``tools`` is
+    empty or missing (a pack written for an earlier core, which allowed it) is then kept with no tool and
+    :func:`no_tools` names it; everywhere else (review, install, upgrade, a check) it is refused."""
     if doc is None:
         return {}
     if not isinstance(doc, dict) or set(doc) - TOP_KEYS:
@@ -154,7 +159,7 @@ def parse(doc, where: str) -> dict:
             raise ValueError(f"{at}: {', '.join(outside)} {'is' if len(outside) == 1 else 'are'} not in "
                              f"[internet] agents: only an agent with internet access may use an outside MCP server")
         tools = e.get("tools") or []
-        if not isinstance(tools, list) or not tools or not all(isinstance(t, str) and t for t in tools):
+        if not isinstance(tools, list) or not all(isinstance(t, str) and t for t in tools) or not (tools or in_force):
             raise ValueError(f"{at}: tools is the list of the tool names allowed, and is never empty: an outside "
                              f"server may have tools that write, so each tool a web agent may use is named")
         extra = {}
@@ -212,6 +217,24 @@ def _only(table, where: str, agents: list, servers: list) -> dict:
                 raise ValueError(f"{at}: {n} is not an approved outside server that lists {aid}")
         out[aid] = sorted(set(names))
     return out
+
+
+def no_tools(table) -> list[str]:
+    """The outside servers of an ``[internet]`` table that name no tool: each gives a web agent none (an old pack
+    allowed the empty list as "every tool"; now each tool is named, so it fails closed). In words, for the owners."""
+    return [f"outside server {m.get('id')}: no tools are named, so it gives none. Name the tools it may use in "
+            f"[[internet.mcp]] tools and upgrade the pack"
+            for m in (table or {}).get("mcp") or [] if not m.get("tools")]
+
+
+def first_pin(table: dict) -> dict:
+    """What a hub that predates the pin keeps of an on-disk ``[internet]`` that differs from what was put into force
+    (nobody can say what was): its web agents stay web agents, so the isolation holds, and each is given no tool (an
+    ``only`` of none) until a policy owner reviews the files and another upgrades. The search, the domains and the
+    outside servers are not taken from files nobody reviewed."""
+    agents = list(table.get("agents") or [])
+    return ({"agents": agents, "allow_domains": [], "search": {"provider": "none"}, "mcp": [],
+             "only": {a: [] for a in agents}} if agents else {})
 
 
 def only_of(pack, agent_id: str) -> list | None:
@@ -899,7 +922,7 @@ def chat_tools(hub, agent: dict) -> list[dict]:
             continue
         for t in _outside_tools(srv):
             tool = str(t.get("name") or "")
-            if not tool or (srv["tools"] and tool not in srv["tools"]):
+            if not tool or tool not in (srv.get("tools") or ()):  # a server that names no tool gives none
                 continue
             name = f"mcp_{slug(srv['id'])}_{slug(tool)}"[:64]
             if name in names:
@@ -993,6 +1016,9 @@ def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause)
             source = str(got.get("url") or args["url"])
         else:
             server = next(s for s in cfg.get("mcp") or [] if s["id"] == spec["server"])
+            if spec["tool"] not in (server.get("tools") or ()):  # never "every tool" (the client's own empty list)
+                return refused(hub, agent, person, cid, spec["name"], args, cause,
+                               f"{server['title']} names no such tool for this practice")
             got = client.call_tool(server, spec["tool"], dict(args))
             text, source = str(got.get("text") or ""), f"{server['title']}, an outside tool"
             if got.get("is_error"):

@@ -33,7 +33,9 @@ CORE_CONTRACT = "1.6"  # 1.1: a decimal field (exact text) and a table field (an
 # ``[keep]`` (``text``, ``title``, ``by``: a person may keep a chat answer as a record of it), a count or chart over a
 # record's whole subtree (``via`` its type's own tree field), clock work a module brings (``TICKS``), a credentialed
 # outside client for module code (``Hub.outside``), the workflow action ``record.advance``, and work for an agent that
-# reads outside words (a step's ``internet``, an automation's ``unread``, a module's ``OUTSIDE`` and ``UNREAD``)
+# reads outside words (a step's ``internet``, an automation's ``unread``, a module's ``OUTSIDE`` and ``UNREAD``); a practice's ``[internet]`` is pinned, and a pack
+# written for an earlier core with an empty ``tools`` list on an ``[[internet.mcp]]`` must name its tools (until it does that server
+# gives none)
 NAMESPACE = "ca.nova.core"
 
 # a base field's type, as Avro (datetimes and dates are ISO text: a booking keeps its local time as written)
