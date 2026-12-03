@@ -2192,7 +2192,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def _work_form(self, me, item, iid, step, kept: dict | None = None, *, back: str = "",
                    on_record: bool = False) -> str:
         """A person's step: what it reads and its form (a decision, or its answer). ``back``: the page its forms return
-        to; ``on_record``: shown on the record's own page, which is what the step reads, so that stays folded."""
+        to; ``on_record``: shown on the record's own page, which is what the step reads, so that stays folded (unless an
+        agent wrote it after reading outside words: the person reads that first, open, above the buttons)."""
         eng = self.hub.engine
         kept = kept or {}
         hidden = f'<input type="hidden" name="_back" value="{e(back)}">' if back else ""
@@ -2212,7 +2213,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             parts.append(f'<div class="section"><h2>The request</h2><div class="card request">'
                          f'{self._context(asked, wf, me)}</div></div>')
         rest = {k: v for k, v in ctx["context"].items() if k not in asked}
-        parts.append(self.outside_callout({**rest, **({"draft": ctx["draft"]} if ctx.get("draft") else {})}))
+        # what an agent wrote after reading outside words is read BEFORE it is decided on: its note, then the text
+        # (open, on the record's page too), then the buttons
+        up = []
+        marked = lambda v: isinstance(v, dict) and isinstance(v.get("outside"), dict)  # noqa: E731
+        read_out = any(marked(v) for v in rest.values())
+        outside_in = read_out or marked(ctx.get("draft"))
+        callout = self.outside_callout({**rest, **({"draft": ctx["draft"]} if ctx.get("draft") else {})})
+        (up if outside_in else parts).append(callout)
         if st.get("instructions"):
             parts.append(f'<div class="section"><h2>About this step</h2><div class="card">{e(st["instructions"])}</div></div>')
         if st.get("needs") or st.get("needs_for"):  # requires_links: what to link first, on the record's page
@@ -2231,12 +2239,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if rest:  # an earlier step's answer, said in words as its draft would be
             said = {k: eng.said_fields(run, wf, k) for k, v in rest.items() if isinstance(v, dict)
                     and k in {s.id for s in wf.steps}}
-            parts.append(f'<details class="section"{"" if on_record else " open"}><summary><b>What this step reads'
-                         f'</b></summary><div class="card">{self._context(rest, wf, me, said)}</div></details>')
+            (up if read_out else parts).append(
+                f'<details class="section"{" open" if read_out or not on_record else ""}><summary><b>What this step reads'
+                f'</b></summary><div class="card">{self._context(rest, wf, me, said)}</div></details>')
         if ctx.get("draft"):
             by = ctx["draft"].get("by")
-            parts.append(f'<div class="section"><h2>Draft{f" by {self.who(by)}" if by else ""}</h2><div class="card">'
-                         f'{self._values(ctx["draft"], me, ctx.get("draft_fields"))}</div></div>')
+            (up if marked(ctx["draft"]) else parts).append(
+                f'<div class="section"><h2>Draft{f" by {self.who(by)}" if by else ""}</h2><div class="card">'
+                f'{self._values(ctx["draft"], me, ctx.get("draft_fields"))}</div></div>')
         q = urllib.parse.quote(back, safe="") if back else ""
         tail = f'&amp;_back={e(q)}' if q else ""
         if st["kind"] == "gate":
@@ -2251,9 +2261,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'href="/items/{e(iid)}/decide?outcome={e(urllib.parse.quote(o, safe=""))}{tail}" '
                 f'data-modal>{e(self.outcome_word(step, o))}…</a>'
                 for i, o in enumerate(st["outcomes"]))
-            parts.insert(0, f'<div class="section rw-decide"><h2>Decide</h2>'
+            parts[0:0] = [*up, f'<div class="section rw-decide"><h2>Decide</h2>'
                             f'<div class="rw-moves" role="group" aria-label="Your decision">{btns}</div>'
-                            f'<p class="muted">Each opens what that decision signs and what follows it.</p></div>')
+                            f'<p class="muted">Each opens what that decision signs and what follows it.</p></div>']
         else:
             # a task leads the same way: a button for each way it can end (its outcomes), or one Done, each opening
             # a dialog with the step's fields; an answer refused comes back in its dialog, as typed
@@ -2266,9 +2276,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'{e((step.edge_label if step else None) or "Done")}…</a>')
             said = ("Each opens what to note for it and what follows it." if outs
                     else "Opens what this step asks you to fill in.")
-            parts.insert(0, f'<div class="section rw-decide"><h2>Do it</h2>'
+            parts[0:0] = [*up, f'<div class="section rw-decide"><h2>Do it</h2>'
                             f'<div class="rw-moves" role="group" aria-label="How it went">{btns}</div>'
-                            f'<p class="muted">{said}</p></div>')
+                            f'<p class="muted">{said}</p></div>']
         return "".join(parts)
 
     def outcome_word(self, step, outcome: str) -> str:
@@ -3427,11 +3437,17 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         mid = x.removeprefix("member:") if x.startswith("member:") else x if k in self.MEMBER_KEYS else None
         return mid if mid and self.hub.db.members.get(mid) else None
 
-    def _values(self, v, me: dict | None = None, fields: list[dict] | None = None) -> str:
+    OUTSIDE_ADDRESS = re.compile(r"https?://[^\s<>\"']+")
+
+    def _values(self, v, me: dict | None = None, fields: list[dict] | None = None, outside: bool = False) -> str:
         """Values as a person reads them. With the ``fields`` they answer (a draft's: ``draft_fields``), each is
         said under its field's label, and a choice by its words (Kind of job: Deep clean). A ``summary`` (a step's own
-        sentence) reads as on the record's page: each record named in it a link (``_said_html``)."""
+        sentence) reads as on the record's page: each record named in it a link (``_said_html``). A draft that carries
+        the ``outside`` mark (an agent wrote it after reading words from outside the practice) is read as the person
+        will decide on it: its text is formatted by the same safe renderer as any page (never raw HTML), an http(s)
+        address is a link that opens in a new tab, and the mark itself is not a row (the note above it says it)."""
         if isinstance(v, dict):
+            outside = outside or isinstance(v.get("outside"), dict)
             by_name = {f["name"]: f for f in fields or []}
 
             def said(k, x):  # a choice's code by its words; one that is a record (a match on file) stays a link
@@ -3441,21 +3457,29 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                         isinstance(y, str) and (y in (f.get("labels") or {}) or re.fullmatch(r"[a-z][a-z0-9_-]*", y))
                         for y in xs):
                     return e(", ".join(self._choice_label(f, y) for y in xs))
+                if outside and isinstance(x, str) and f is not None and f["type"] in ("text", "markdown") and x.strip():
+                    return self.markdown_html(x, None, me)  # the draft's own text, formatted as the rest of Nova's is
                 if k == "summary" and me is not None and isinstance(x, str) and "\n" not in x:
                     return self._said_html(me, x)  # a step's own sentence: read as on the record's page, refs named
-                return self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me)
+                return self.who(self._member_of(k, x)) if self._member_of(k, x) else self._values(x, me, outside=outside)
             # who did it, or who it is about, named (not their id or their kind); a reference, linked by its title
             rows = "".join(f"<tr><th>{e(by_name[k]['label'] if k in by_name else self.human(k))}</th>"
                            f"<td>{said(k, x)}</td></tr>"
-                           for k, x in v.items() if k not in ("event", "by_kind", "by_name"))
+                           for k, x in v.items() if k not in ("event", "by_kind", "by_name", "outside"))
             return f"<table class='kv'>{rows}</table>"
         if isinstance(v, list):
-            return ("<ul>" + "".join(f"<li>{self._values(x, me)}</li>" for x in v) + "</ul>"
+            return ("<ul>" + "".join(f"<li>{self._values(x, me, outside=outside)}</li>" for x in v) + "</ul>"
                     if v else "<span class='muted'>none</span>")
         if v is None or v == "":
             return "<span class='muted'>—</span>"
         if isinstance(v, bool):
             return "Yes" if v else "No"
+        if outside and isinstance(v, str):
+            if self.OUTSIDE_ADDRESS.fullmatch(v.strip()):  # a source: opened, not copied (and never in this tab)
+                return (f'<a href="{e(v.strip())}" target="_blank" rel="noopener noreferrer">{e(v.strip())}</a>'
+                        f'<span class="visually-hidden"> (opens in a new tab)</span>')
+            if "\n" in v:
+                return self.markdown_html(v, None, me)
         if isinstance(v, str) and "\n" in v:
             return lines_html(v)
         if me is not None and isinstance(v, str):

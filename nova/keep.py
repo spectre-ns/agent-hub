@@ -252,17 +252,18 @@ def _target(hub, person: dict, to) -> str:
     there", as for any lookup."""
     text = str(to or "").strip()
     if not text:
-        raise Invalid("say which record: its key, or its address as Type/id")
+        raise Invalid("Say which record: its key, such as COMM-12, or start typing its name.")
     found = hub.find_key(person, text)
     ref = found["ref"] if found and found.get("ref") else None
     if ref is None and schema.REF_TEXT.fullmatch(text):
         ref = hub.resolve_ref(text)
+    nothing = f"No record has the key “{text}”. Its key is at the top of its page, for example COMM-12."
     if ref is None or not hub.record_type(ref.partition("/")[0]):
-        raise NotFound(f"there is no record {text}")
+        raise NotFound(nothing)
     try:
         hub.read_record(person, ref)
     except (NotFound, Denied):
-        raise NotFound(f"there is no record {text}") from None
+        raise NotFound(nothing) from None
     return ref
 
 
@@ -278,7 +279,9 @@ def keep_on(hub, chat, person: dict, cid: str, mid, to) -> dict:
     ref = _target(hub, person, to)
     text = _comment_text(got, person)
     if len(text) > MAX_COMMENT:
-        more = " Or keep it as a new record, if the practice offers one." if types(hub, person) else ""
+        from .web.records_pages import a_an  # the words of the button, as the chat's keep bar says them
+        offered = [f"“Keep as {a_an(schema.mid_sentence(k['label']))}”" for k in types(hub, person)]
+        more = f" Or use {' or '.join(offered)}." if offered else ""
         raise Invalid(f"That answer is {len(text):,} characters and a comment holds at most {MAX_COMMENT:,}; Nova "
                       f"does not cut it. Ask the agent for a shorter write-up.{more}")
     with hub.db:

@@ -370,8 +370,11 @@ class LivePages:
                 f'id="{e(c["id"])}" data-comment="{e(c["id"])}">'
                 f'{quote}<p class="c-by">{self.who(c["by"])}{self._agent_mark(c)} <span class="muted">'
                 f'{self._at(c["at"])}</span>'
-                f'{" <span class=loz>resolved</span>" if c["resolved"] else ""}</p>'
-                f'<p>{self._comment_text(c["body"])}</p>'
+                f'{" <span class=loz>resolved</span>" if c["resolved"] else ""}'
+                f'{" <span class=loz>kept from a chat</span>" if c.get("kept") else ""}</p>'
+                # an answer kept from a chat is the agent's markdown: read as formatted text, as a page is (the "@"s in
+                # it stay words); a person's comment is plain text
+                + (self.markdown_html(c["body"], None, me) if c.get("kept") else f'<p>{self._comment_text(c["body"])}</p>')
                 + (f'<ul class="plain replies">{replies}</ul>' if replies else "")
                 + f'<details class="c-reply"><summary>Reply</summary><form method="post" '
                   f'action="{url}/comments/{e(c["id"])}/reply" class="stack">{nxt}<label>Reply<textarea name="body" '

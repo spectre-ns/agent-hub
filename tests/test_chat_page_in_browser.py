@@ -80,7 +80,8 @@ window.fetch = (url, opts) => {
     window.posts.push({ url, body: opts.body });
     if (/\\/messages$/.test(url)) { window.turn = 1; return json({ message: { n: 99, role: "person", body: "hi" } }); }
     const keepOn = /\\/messages\\/([^/]+)\\/keep-on$/.exec(url);
-    if (keepOn && CFG.keepFail) return json({ error: "there is no record " + JSON.parse(opts.body).to }, false, 404);
+    if (keepOn && CFG.keepFail) return json({ error: "No record has the key \u201c" + JSON.parse(opts.body).to + "\u201d. Its key is at the top of its page, for example COMM-12." }, false, 404);
+    if (keepOn && CFG.slow) return new Promise((ok) => setTimeout(() => { window.slowDone = true; ok({ ok: true, status: 200, json: () => Promise.resolve({ part: { kind: "kept", how: "comment", ref: "WikiPage/w1", label: "WIKI-1 \u00b7 A page", href: "/records/WikiPage/w1", at: "2026-12-02T10:00:00Z" } }) }); }, 300));
     if (keepOn) return json({ part: { kind: "kept", how: "comment", ref: "WikiPage/w1", label: "WIKI-1 \u00b7 A page",
                                       href: "/records/WikiPage/w1", at: "2026-12-02T10:00:00Z" } });
     const m = /drafts\\/([^/]+)\\/(propose|discard)$/.exec(url);
@@ -88,6 +89,10 @@ window.fetch = (url, opts) => {
     if (m) return json(Object.assign({}, CFG.draft, { state: m[2] === "propose" ? "proposed" : "withdrawn",
                                                        proposal: m[2] === "propose" ? "/workflows/bug/proposals/9" : "" }));
     return json({ chat: { id: CFG.cid } });
+  }
+  if (url.startsWith("/api/links/suggest")) { window.asked = (window.asked || []).concat(url); return json({ records: CFG.suggest || [] }); }
+  if (url.startsWith("/records/")) {  // the create form a keep link opens in a dialog
+    return Promise.resolve({ ok: true, status: 200, redirected: false, url, text: () => Promise.resolve("<main><h1>New wiki page</h1><form data-modal-body method=post action=/records/WikiPage><input name=title><button>Create</button></form></main>") });
   }
   if (url.startsWith("/api/chats/")) {
     if (CFG.cid && !url.includes(CFG.cid)) return json({ error: "there is no such conversation" }, false, 404);
@@ -401,14 +406,19 @@ KEEP_MESSAGES = [
     {"id": "cm-3", "n": 3, "role": "agent", "body": "# Nova\n\nA platform. " + LONG, "parts": [KEPT_NEW, KEPT_UNSAFE]},
     {"id": "cm-4", "n": 4, "role": "agent", "body": "I can't answer this: my model did not answer.", "error": True},
     {"id": "cm-5", "n": 5, "role": "agent", "body": "   "},
+    {"id": "cm-6", "n": 6, "role": "agent", "body": "Which space should it go under?"},
 ]
+SUGGEST = [{"target": "WIKI-1", "words": "Faster plugin loading", "about": "Wiki page \u00b7 WIKI-1"},
+           {"target": "WIKI-2", "words": "Faster start", "about": "Wiki page \u00b7 WIKI-2"}]
 KEEP_CFG = {"cid": CID, "messages": KEEP_MESSAGES, "chats": CHATS, "agents": AGENTS, "facts": FACTS, "draft": part(),
-            "keep": KEEP_TYPES}
+            "keep": KEEP_TYPES, "suggest": SUGGEST}
 KEEP_PAGE = SCRIPT + """
-const bar = () => document.querySelector(".chat-keep");
-const toggle = () => [...bar().querySelectorAll("button")].find((b) => b.textContent.startsWith("Keep on a record"));
-const writeUp = () => [...bar().querySelectorAll("button")].find((b) => b.textContent === "Ask for a write-up");
+const bars = () => [...document.querySelectorAll(".chat-keep")];
+const bar = () => bars()[0];
+const toggle = () => bar().querySelector(".chat-keep-open");
+const writeUps = () => [...document.querySelectorAll("button")].filter((b) => b.textContent === "Ask for a write-up");
 const kept = () => [...document.querySelectorAll(".chat-kept")].map((p) => ({ text: p.textContent, links: [...p.querySelectorAll("a")].map((a) => a.getAttribute("href")) }));
+const typed = (input, words) => { input.value = words; input.dispatchEvent(new Event("input", { bubbles: true })); };
 (async () => {
   try {
     await until(() => document.querySelector(".cp-item"), "the list");
@@ -416,39 +426,53 @@ const kept = () => [...document.querySelectorAll(".chat-kept")].map((p) => ({ te
     await until(() => document.querySelectorAll(".chat-msg").length >= CFG.messages.length, "the messages");
     out.bars = [...document.querySelectorAll(".chat-msg")].map((m) => ({ role: m.className, bar: !!m.querySelector(".chat-keep") }));
     out.links = [...bar().querySelectorAll("a[data-modal]")].map((a) => [a.textContent, a.getAttribute("href")]);
+    out.buttons = bars().map((b) => [...b.querySelectorAll(":scope > button")].map((x) => x.textContent));  // one control per answer
     out.kept = kept();
     out.unsafe = { injected: !!window.injected, js: [...document.querySelectorAll("a")].some((a) => /^(javascript|data):/i.test(a.getAttribute("href") || "")) };
     out.spill = { page: scrollsSideways(), bar: outsiders(bar(), SCROLL()) };
-    // the form opens on the button, with focus in the key box; Escape puts it away and the focus returns
-    const t = toggle();
-    out.closed = { expanded: t.getAttribute("aria-expanded"), hidden: bar().querySelector("form").hidden };
+    out.writeUps = writeUps().length;
+    out.writeUpInForm = !!writeUps()[0].closest("form");
+    // the ways to keep are put away until the button asks: it says so, and names what it shows
+    const t = toggle(), panel = bar().querySelector(".chat-keep-panel"), form = bar().querySelector("form"), input = form.querySelector("input");
+    out.closed = { expanded: t.getAttribute("aria-expanded"), hidden: panel.hidden, label: t.textContent, tag: t.tagName };
     t.click();
-    const input = bar().querySelector("form input");
-    out.opened = { expanded: t.getAttribute("aria-expanded"), hidden: bar().querySelector("form").hidden, focus: document.activeElement === input,
-                   controls: t.getAttribute("aria-controls") === bar().querySelector("form").id };
+    out.opened = { expanded: t.getAttribute("aria-expanded"), hidden: panel.hidden, focus: document.activeElement === input,
+                   controls: t.getAttribute("aria-controls") === panel.id, links: panel.querySelectorAll("a").length };
+    out.field = { label: form.querySelector("label").textContent, labelFor: form.querySelector("label").getAttribute("for") === input.id,
+                  hint: document.getElementById(input.getAttribute("aria-describedby")).textContent, placeholder: input.placeholder, ariaInvalid: input.getAttribute("aria-invalid") };
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    out.escaped = { expanded: t.getAttribute("aria-expanded"), hidden: bar().querySelector("form").hidden, focus: document.activeElement === t };
-    // an empty box is told, not posted
+    out.escaped = { expanded: t.getAttribute("aria-expanded"), hidden: panel.hidden, focus: document.activeElement === t };
+    // an empty box is told, tied to the box, not posted
     t.click();
-    bar().querySelector("form").requestSubmit();
-    out.empty = { said: (bar().querySelector(".chat-problem") || {}).textContent, posts: window.posts.length };
+    form.requestSubmit();
+    const said = bar().querySelector(".chat-problem");
+    out.empty = { said: (said || {}).textContent, posts: window.posts.length, invalid: input.getAttribute("aria-invalid"),
+                  describedBy: input.getAttribute("aria-describedby"), errId: (said || {}).id, role: (said || {}).getAttribute("role") };
+    // by typing: the key or the name is looked for as it is typed, and a pick puts its key in the box
+    typed(input, "faster");
+    await until(() => form.querySelector("[role=option]"), "the suggestions");
+    out.menu = { options: [...form.querySelectorAll("[role=option]")].map((o) => o.textContent), asked: window.asked.slice(),
+                 combobox: input.getAttribute("role"), cleared: input.getAttribute("aria-invalid"), described: input.getAttribute("aria-describedby") };
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    out.picked = input.value;
     // posted to the contract's address, and the part that comes back is drawn above the bar
-    input.value = " WIKI-1 ";
-    bar().querySelector("form").requestSubmit();
+    form.requestSubmit();
     await until(() => kept().length === 3, "the new part");
     await wait(150);
     out.posts = window.posts.slice();
-    out.after = { kept: kept(), closed: bar().querySelector("form").hidden, value: input.value, focus: document.activeElement === t,
+    out.after = { kept: kept(), closed: panel.hidden, value: input.value, focus: document.activeElement === t, label: t.textContent,
                   problem: !!bar().querySelector(".chat-problem") };
     out.said = document.querySelector("[data-chat-announce]").textContent;
-    // the write-up button fills the message box and sends nothing
+    // the write-up button, beside the message box, fills it and sends nothing
     const text = document.querySelector("#cp-text"), sent = window.posts.length;
-    writeUp().click();
+    writeUps()[0].click();
     out.write = { value: text.value, focus: document.activeElement === text, posts: window.posts.length - sent };
     text.value = "Mine first";
-    writeUp().click();
+    writeUps()[0].click();
     out.again = text.value;
     out.page = scrollsSideways();
+    out.second = bars()[1].querySelector(".chat-keep-open").textContent;  // an answer not kept yet
     say();
   } catch (e) { out.error = e.message; say(); }
 })();
@@ -464,8 +488,17 @@ def _keep_page(width, height, script=KEEP_PAGE, **more):
 def test_the_keep_bar_is_under_an_agent_s_answer_only_and_stays_in_the_page(width, height):
     got = _keep_page(width, height)
     bars = [(" ".join(b["role"].split()[1:]), b["bar"]) for b in got["bars"]]
-    assert bars == [("person", False), ("tool", False), ("agent", True), ("agent failed", False), ("agent", False)]
+    assert bars == [("person", False), ("tool", False), ("agent", True), ("agent failed", False), ("agent", False),
+                    ("agent", True)]
     assert got["spill"]["bar"] == [] and got["spill"]["page"] <= 0 and got["page"] <= 0
+
+
+def test_an_answer_has_one_keep_button_and_ask_for_a_write_up_is_once_beside_the_message_box():
+    got = _keep_page(1024, 768)
+    assert got["buttons"] == [["Keep it again\u2026"], ["Keep\u2026"]]   # one tab stop an answer; the first was kept already
+    assert got["writeUps"] == 1 and got["writeUpInForm"] is True
+    assert got["closed"] == {"expanded": "false", "hidden": True, "label": "Keep it again\u2026", "tag": "BUTTON"}
+    assert got["second"] == "Keep\u2026"
 
 
 def test_the_keep_links_are_built_from_the_type_s_own_words_and_open_its_form_with_the_answer():
@@ -475,7 +508,29 @@ def test_the_keep_links_are_built_from_the_type_s_own_words_and_open_its_form_wi
     other = _keep_page(1024, 768, keep=[{"type": "Thing", "label": "Thing", "href": "/records/Thing/new"}])
     assert other["links"] == [["Keep as a thing", "/records/Thing/new?answer=cm-3"]]   # no phrase sent: built from the label
     none = _keep_page(1024, 768, keep=[])
-    assert none["links"] == []                                                          # nothing to keep as: only the other two
+    assert none["links"] == []                                                          # nothing to keep as: only the record box
+    assert none["opened"]["links"] == 0 and none["opened"]["hidden"] is False
+
+
+def test_the_keep_links_open_the_create_form_in_a_dialog_on_the_full_window_page():
+    script = SCRIPT + """
+(async () => {
+  try {
+    await until(() => document.querySelector(".cp-item"), "the list");
+    document.querySelector(".cp-item").click();
+    await until(() => document.querySelectorAll(".chat-msg").length >= CFG.messages.length, "the messages");
+    out.fullWindow = !!document.querySelector("[data-chat-page]") && !document.querySelector("[data-chat-dock]");
+    document.querySelector(".chat-keep-open").click();
+    const link = document.querySelector(".chat-keep a[data-modal]");
+    link.click();
+    await until(() => document.querySelector("dialog[open] input[name=title]"), "the dialog");
+    out.dialog = { title: document.querySelector("dialog #fm-title").textContent, left: location.pathname };
+    say();
+  } catch (e) { out.error = e.message; say(); }
+})();
+"""
+    got = _keep_page(1024, 768, script=script)
+    assert got["fullWindow"] is True and got["dialog"] == {"title": "New wiki page", "left": "/chat/" + CID}
 
 
 def test_where_an_answer_went_is_drawn_through_the_safe_link_and_an_unsafe_address_is_plain_words():
@@ -485,32 +540,67 @@ def test_where_an_answer_went_is_drawn_through_the_safe_link_and_an_unsafe_addre
     assert got["unsafe"] == {"injected": False, "js": False}
 
 
-def test_keep_on_a_record_opens_by_the_button_and_the_keyboard_posts_and_swaps_in_the_part():
+def test_keep_on_a_record_is_found_by_typing_and_the_field_carries_its_help_and_its_errors():
     got = _keep_page(1024, 768)
-    assert got["closed"] == {"expanded": "false", "hidden": True}
-    assert got["opened"] == {"expanded": "true", "hidden": False, "focus": True, "controls": True}
+    assert got["opened"] == {"expanded": "true", "hidden": False, "focus": True, "controls": True, "links": 2}
     assert got["escaped"] == {"expanded": "false", "hidden": True, "focus": True}
-    assert got["empty"]["said"].startswith("Say which record") and got["empty"]["posts"] == 0
+    f = got["field"]
+    assert f["label"] == "Record (its key, such as COMM-12, or start typing its name)" and f["labelFor"] is True
+    assert f["hint"] == "It is added as a comment in your name. An @name in the answer notifies no one."
+    assert f["placeholder"] == "" and f["ariaInvalid"] is None
+    e = got["empty"]
+    assert e["said"] == "Say which record: its key, such as COMM-12, or start typing its name." and e["posts"] == 0 and e["role"] == "alert"
+    assert e["invalid"] == "true" and e["describedBy"].endswith(" " + e["errId"]) and e["describedBy"].startswith(f["hint"] and e["describedBy"].split()[0])
+    m = got["menu"]
+    assert m["options"] == ["Faster plugin loadingWiki page \u00b7 WIKI-1", "Faster startWiki page \u00b7 WIKI-2"] and m["combobox"] == "combobox"
+    assert m["asked"] == ["/api/links/suggest?type=&q=faster"]
+    assert m["cleared"] is None and " " not in m["described"]                      # the refusal is put away when the person types
+    assert got["picked"] == "WIKI-1"
     assert got["posts"] == [{"url": f"/api/chats/{CID}/messages/cm-3/keep-on", "body": json.dumps({"to": "WIKI-1"}, separators=(",", ":"))}]
-    assert got["after"] == {"kept": got["after"]["kept"], "closed": True, "value": "", "focus": True, "problem": False}
+    assert got["after"] == {"kept": got["after"]["kept"], "closed": True, "value": "", "focus": True, "label": "Keep it again\u2026", "problem": False}
     assert got["after"]["kept"][-1] == {"text": "Kept as a comment on WIKI-1 \u00b7 A page", "links": ["/records/WikiPage/w1"]}
     assert "WIKI-1" in got["said"]
 
 
-def test_a_refused_keep_on_is_said_in_the_form_and_adds_no_part():
-    script = KEEP_PAGE.split("// the write-up")[0].split("// posted to the contract")[0] + """
+def test_a_refused_keep_on_is_said_in_the_form_tied_to_the_box_and_adds_no_part():
+    script = KEEP_PAGE.split("// the write-up")[0].split("// by typing")[0] + """
     input.value = "NOPE-9";
-    bar().querySelector("form").requestSubmit();
+    form.requestSubmit();
     await until(() => bar().querySelector(".chat-problem"), "the refusal");
-    out.said = bar().querySelector(".chat-problem").textContent;
-    out.still = { open: !bar().querySelector("form").hidden, kept: kept().length, value: input.value, enabled: !input.disabled };
+    const p = bar().querySelector(".chat-problem");
+    out.said = p.textContent;
+    out.still = { open: !panel.hidden, kept: kept().length, value: input.value, enabled: !input.disabled && !input.readOnly,
+                  invalid: input.getAttribute("aria-invalid"), described: input.getAttribute("aria-describedby").endsWith(p.id), focus: document.activeElement === input };
     say();
   } catch (e) { out.error = e.message; say(); }
 })();
 """
     got = _keep_page(1024, 768, script=script, keepFail=True)
-    assert got["said"] == "there is no record NOPE-9"
-    assert got["still"] == {"open": True, "kept": 2, "value": "NOPE-9", "enabled": True}
+    assert got["said"] == "No record has the key \u201cNOPE-9\u201d. Its key is at the top of its page, for example COMM-12."
+    assert got["still"] == {"open": True, "kept": 2, "value": "NOPE-9", "enabled": True, "invalid": "true", "described": True, "focus": True}
+
+
+def test_while_it_is_kept_no_control_that_has_focus_is_disabled_and_it_is_said_that_it_is_working():
+    script = KEEP_PAGE.split("// the write-up")[0].split("// by typing")[0] + """
+    input.value = "WIKI-1";
+    const go = form.querySelector("button[type=submit]");
+    go.focus();
+    form.requestSubmit();
+    await wait(60);
+    out.working = { disabled: go.disabled, ariaDisabled: go.getAttribute("aria-disabled"), busy: form.getAttribute("aria-busy"),
+                    focus: document.activeElement === go, readOnly: input.readOnly, said: document.querySelector("[data-chat-announce]").textContent };
+    form.requestSubmit();   // a second press while it works is ignored
+    await until(() => window.slowDone, "the answer");
+    await until(() => kept().length === 3, "the part");
+    await wait(100);
+    out.after = { posts: window.posts.length, ariaDisabled: go.getAttribute("aria-disabled"), readOnly: input.readOnly, focus: document.activeElement === toggle() };
+    say();
+  } catch (e) { out.error = e.message; say(); }
+})();
+"""
+    got = _keep_page(1024, 768, script=script, slow=True)
+    assert got["working"] == {"disabled": False, "ariaDisabled": "true", "busy": "true", "focus": True, "readOnly": True, "said": "Keeping it\u2026"}
+    assert got["after"] == {"posts": 1, "ariaDisabled": None, "readOnly": False, "focus": True}
 
 
 def test_ask_for_a_write_up_fills_the_message_box_and_sends_nothing():
@@ -533,10 +623,12 @@ def test_the_dock_has_the_same_bar_and_the_write_up_fills_its_box():
     out.bars = document.querySelectorAll(".chat-keep").length;
     out.links = [...bar.querySelectorAll("a[data-modal]")].map((a) => a.getAttribute("href"));
     out.kept = [...document.querySelectorAll(".chat-kept a")].map((a) => [a.getAttribute("href"), a.getAttribute("target")]);
+    bar.querySelector(".chat-keep-open").click();
     out.spill = { bar: outsiders(bar, body), body: body.scrollWidth - body.clientWidth, page: scrollsSideways() };
-    [...bar.querySelectorAll("button")].find((b) => b.textContent === "Ask for a write-up").click();
+    const writes = [...document.querySelectorAll("button")].filter((b) => b.textContent === "Ask for a write-up");
+    out.writes = writes.length;
+    writes[0].click();
     out.write = { value: document.querySelector("#chat-text").value.slice(0, 20), focus: document.activeElement.id, posts: window.posts.length };
-    [...bar.querySelectorAll("button")].find((b) => b.textContent.startsWith("Keep on a record")).click();
     bar.querySelector("form input").value = "WIKI-1";
     bar.querySelector("form").requestSubmit();
     await until(() => document.querySelectorAll(".chat-kept").length === 3, "the new part");
@@ -550,10 +642,10 @@ def test_the_dock_has_the_same_bar_and_the_write_up_fills_its_box():
     dock = ChatPages.chat_dock(object(), {"kind": "person", "id": "p"})
     for width, height in ((1440, 900), (390, 844)):
         got = _run(_doc(script, dock, KEEP_CFG), width, height, "/board")
-        assert got["bars"] == 1 and got["links"] == ["/records/WikiPage/new?answer=cm-3", "/records/SOP/new?answer=cm-3"]
+        assert got["bars"] == 2 and got["links"] == ["/records/WikiPage/new?answer=cm-3", "/records/SOP/new?answer=cm-3"]
         assert got["kept"] == [["/records/WikiPage/w9", "_blank"]]                  # the panel opens a record in a new tab
         assert got["spill"]["bar"] == [] and got["spill"]["body"] <= 0 and got["spill"]["page"] <= 0
-        assert got["write"] == {"value": "Please write this up", "focus": "chat-text", "posts": 0}
+        assert got["writes"] == 1 and got["write"] == {"value": "Please write this up", "focus": "chat-text", "posts": 0}
         assert "WIKI-1" in got["said"] and got["newTab"] == ["_blank", "_blank"]
 
 

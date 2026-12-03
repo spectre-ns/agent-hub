@@ -16629,11 +16629,32 @@ def test_keeping_an_answer_as_a_comment_is_the_person_s_comment_whose_names_summ
     characters (longer is refused in words, never cut), and a name with an at sign in kept words calls no one."""
     import test_keep
     test_keep.test_keeping_on_a_record_makes_the_person_s_comment_with_where_it_came_from(keep_team)
+    test_keep.test_a_record_out_of_reach_is_not_there(keep_team)
+    test_keep.test_a_long_answer_is_refused_never_cut_and_the_refusal_says_what_to_do(keep_team)
 
 
 def test_a_kept_comment_is_inert(keep_team):
     import test_keep
     test_keep.test_a_name_with_an_at_sign_in_a_kept_answer_summons_no_one(keep_team)
+
+
+def test_a_kept_comment_is_read_as_formatted_text_on_the_record_and_is_marked_kept(keep_team):
+    import test_keep
+    test_keep.test_a_kept_comment_is_read_as_formatted_text_on_the_record_and_is_marked_kept(keep_team)
+
+
+def test_an_agent_s_outside_draft_is_read_before_it_is_decided_on_formatted_with_its_sources_as_links(
+        research_firm, internet):
+    """The person who decides on a draft an agent wrote after reading words from outside the practice is shown, above
+    the buttons, the note (who wrote it, from what, that no person has checked it) and the draft open: its text
+    formatted by the safe renderer, its sources as links that open in a new tab, the hub's own mark not a row, and
+    nothing the agent wrote as markup (tests/test_outside_draft_page.py)."""
+    import test_outside_draft_page as t
+    t.test_the_draft_is_open_above_do_it_with_its_note_on_the_record_page(research_firm, internet)
+    t.test_the_hub_s_own_mark_is_not_a_row_and_the_sources_are_links_that_open_in_a_new_tab(research_firm, internet)
+    t.test_the_text_is_formatted_and_nothing_the_agent_wrote_becomes_markup(research_firm, internet)
+    t.test_a_draft_a_person_wrote_is_read_as_before_closed_on_the_record_page_and_below_the_buttons(research_firm, internet)
+    t.test_the_words_of_the_note_for_both_kinds_and_for_an_agent_with_no_name()
 
 
 def test_an_agent_that_reads_outside_words_is_given_work_only_as_a_draft_a_person_decides_on():
