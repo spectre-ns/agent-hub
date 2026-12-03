@@ -292,14 +292,15 @@ def test_the_approver_sees_the_whole_source_list_and_never_its_words(team):
 # ----------------------------------------------------------------------------------------------- access, at answer time
 def _scripted(hub, *script):
     """The chat's stand-in: each turn the next step of the script (a function of the stand-in's context, or its
-    answer); what the model was given (system prompt, tools, results) is kept in ``seen``."""
+    answer); what the model was given (system prompt, tools, results) is kept in ``seen``. ``scripted``: the openteams
+    agents name hosted models, and the stand-in answers whatever the profile names."""
     steps, seen = list(script), []
 
     def chat(ctx):
         seen.append(ctx)
         step = steps.pop(0) if steps else {"text": "That is all."}
         return step(ctx) if callable(step) else step
-    chat_of(hub, ModelGateway(hub, standins={**hub.pack.standins, "chat": chat}))
+    chat_of(hub, ModelGateway(hub, standins={**hub.pack.standins, "chat": chat}, scripted=True))
     return seen
 
 
