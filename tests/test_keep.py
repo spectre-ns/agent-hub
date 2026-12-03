@@ -214,18 +214,38 @@ def test_compose_takes_the_title_from_the_first_heading_and_notes_where_it_came_
     title, body = keep.compose("Intro first.\n\n# The title\n\nBody.", **args)
     assert title == "The title" and "# The title" not in body and "Intro first." in body and "Body." in body
     title, body = keep.compose("```\n# not a title\n```\n\nReal words here.", **args)  # code is not a heading
-    assert title == "Real words here." and "# not a title" in body
+    assert title == "Real words here" and "# not a title" in body
     title, _ = keep.compose("**Bold** start " + "word " * 40, **args)                  # marks off, cut at 80
-    assert title.startswith("Bold start word") and len(title) <= 80 and title.endswith("…")
+    assert title.startswith("Bold start word") and len(title) <= 80 and title.endswith("word")
+    long = "The researcher found that the quarterly accounting close takes eleven days at most firms surveyed"
+    title, _ = keep.compose(long + ", and three at the best.", **args)           # cut at a word, not mid-word
+    assert len(title) <= 80 and long.startswith(title) and long[len(title)] == " " and not title.endswith(",")
+    title, _ = keep.compose("Short answer: yes, it can be done. More words follow after that.", **args)
+    assert title == "Short answer: yes, it can be done"                          # a short first sentence, no stop
+    assert keep.compose("A" * 120, **args)[0] == "A" * 80                        # one long word: cut, never empty
     assert keep.compose("", **args)[0] == "Kept answer"
     assert keep.compose("# " + "x" * 300, **args)[0] == "x" * 200
+
+
+def test_sources_are_links_only_for_http_and_https_and_the_words_are_escaped():
+    args = {"agent_name": "A", "date": "D", "outside": True}
+    body = keep.compose("# T\n\nWords.", **args, sources=[
+        "javascript:alert(1)", "https://x.example/a_(b)[c]", "HTTP://Y.example", "ftp://z.example/f",
+        "https://", "[[WikiPage/abc]]"])[1]
+    assert "- javascript:alert(1)\n" in body and "](javascript" not in body      # stays text
+    assert "- [y.example](HTTP://Y.example)" in body and "- ftp://z.example/f" in body and "- https://\n" in body
+    from nova import markup
+    html = markup.render(body, lambda *_: None)
+    assert 'href="https://x.example/a_%28b%29[c]"' in html and ">x.example/a_(b)c<" in html
+    assert 'href="HTTP://Y.example"' in html and "javascript:alert(1)" in html and 'href="javascript' not in html
+    assert 'href="ftp' not in html
 
 
 def test_compose_warns_when_the_web_was_read_and_lists_only_the_sources_the_text_lacks():
     got = keep.compose("# T\n\nSee https://a.example/x for more.", agent_name="A", date="D", outside=True,
                        sources=["https://a.example/x", "https://b.example/y", "[[WikiPage/abc]]", "Handbook"])
     assert got == ("T", f"> Kept from a conversation with A on D. {WARNING}\n\nSee https://a.example/x for more.\n\n"
-                        "## Sources\n\n- https://b.example/y\n- [[WikiPage/abc]]\n- Handbook")
+                        "## Sources\n\n- [b.example/y](https://b.example/y)\n- [[WikiPage/abc]]\n- Handbook")
     plain = keep.compose("# T\n\nWords.", agent_name="A", date="D", outside=False, sources=[])
     assert WARNING not in plain[1] and "## Sources" not in plain[1]
     held = keep.compose("# T\n\nSee https://a.example/x.\n\n## Sources\n\n- https://a.example/x", agent_name="A",
@@ -320,7 +340,7 @@ def test_a_web_agent_s_answer_is_kept_by_the_person_with_the_warning_and_the_age
     assert _post(app, "/records/WikiPage", ETHAN, h, {"title": seeded["title"], "body": seeded["body"], "owner": ETHAN,
                                                       "_answer": mid})[0] in (302, 303)
     (made,) = [p for p in wiki_pages(h) if p["title"] == "What Nova is"]
-    assert WARNING in made["body"] and "## Sources" in made["body"] and "- https://example.org/nova" in made["body"]
+    assert WARNING in made["body"] and "## Sources" in made["body"] and "- [example.org/nova](https://example.org/nova)" in made["body"]
     (ev,) = kept_events(h)
     assert ev["actor"] == ETHAN and ev["data"]["outside"] is True and ev["data"]["sources"] == 1
     assert {e["action"] for e in own_events(h, RESEARCHER)} <= web_access.ALLOWED_ACTIONS   # still all it may write
@@ -456,3 +476,21 @@ def test_a_kept_part_is_named_for_its_viewer_by_what_they_may_reach(team):
     ref = page(h, "Handbook", "How we work.")
     seen = app._kept_part(h.member(ETHAN), {**part, "ref": ref})
     assert h.key_of(ref) in seen["label"] and seen["href"].startswith("/")
+
+
+def test_a_35000_character_answer_is_kept_as_a_page_through_the_form_with_nothing_cut(team):
+    """The planner now writes about this much; no limit along the way (the chat's message, the form's field, the
+    request, the page's own field) may cut it."""
+    h = team
+    app = App(h)
+    text = "# Long plan\n\n" + "\n\n".join(f"Paragraph {i}: " + "word " * 40 for i in range(240))
+    text = text[:35_000].rsplit(" ", 1)[0] + " END"
+    assert 34_900 < len(text) <= 35_100
+    cid, mid = _kept_answer(h, text=text)
+    seeded = keep.seed(h, chat_of(h), h.member(ETHAN), mid, h.record_type("WikiPage"))
+    assert seeded["body"].endswith(" END") and len(seeded["body"]) > 34_900
+    st, _, out = _post(app, "/records/WikiPage", ETHAN, h,
+                       {"title": seeded["title"], "body": seeded["body"], "owner": ETHAN, "_answer": mid})
+    assert st in (302, 303), out[:300]
+    (made,) = [p for p in wiki_pages(h) if p["title"] == "Long plan"]
+    assert made["body"] == seeded["body"] and made["body"].endswith(" END")

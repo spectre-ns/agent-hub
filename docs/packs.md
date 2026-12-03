@@ -290,9 +290,9 @@ and may say its own. The wiki's `WikiPage` says it.
 
 Nothing is made for the agent. In the chat, under the agent's answer, each person who may make a record of the type is offered
 "Keep as a wiki page" (the type's label). It opens the type's own create form, started with the answer: the title is its first
-`# Heading` line (taken out of the text), else its first line cut at 80 characters; the text starts with a note that it was
+`# Heading` line (taken out of the text), else its first sentence or line, at most 80 characters, cut at a word with no trailing stop; the text starts with a note that it was
 kept from a conversation with the agent on that day, with a warning to check it when the agent read the web, and ends with a
-Sources section for the addresses the text does not hold. `by` is the person. They change any word, and the record is made
+Sources section for the addresses the text does not hold, each web address (http or https only) a link. `by` is the person. They change any word, and the record is made
 when they press Create, by the same write as any record is, under their grants. The track has `chat.answer_kept` (ids and
 counts, never words). See docs/customizing.md, "Talking to an agent".
 
