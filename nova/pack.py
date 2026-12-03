@@ -112,6 +112,12 @@ class Pack:
     upgrades: dict = field(default_factory=dict)   # id -> fn(hub, actor): None until it can run, then what it did
     outside: dict = field(default_factory=dict)    # OUTSIDE: provider id -> words: the providers whose text strangers wrote
     unread: dict = field(default_factory=dict)     # UNREAD: action id -> {params, words}: actions that may send an agent's words unread
+    # the same two tables as pack.py DECLARES them, read from the bytes that are hashed without running them: for the
+    # checks on workflows and what owners are shown, never to dispatch (nova/web_access.py); ``built``: those a part's
+    # code builds, which cannot be read while it is not run ("<part>: UNREAD")
+    outside_read: dict = field(default_factory=dict)
+    unread_read: dict = field(default_factory=dict)
+    built: list = field(default_factory=list)
     block_sources: dict = field(default_factory=dict)
     type_sources: dict = field(default_factory=dict)
     view_sources: dict = field(default_factory=dict)
@@ -750,6 +756,11 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         old = too_old(pack, {m.id: m.version for m in pack.modules})
         if old:
             raise ValueError(f"the practice {pack_dir.name} builds on {', '.join(old)}")
+    from .web_access import agree, read_tables
+    declared, unreadable = read_tables(code)  # from the very bytes hashed above and run below
+    pack.outside_read, pack.unread_read = declared["OUTSIDE"], declared["UNREAD"]
+    if mod is None:
+        pack.built = [f"{pack_id}: {n}" for n in unreadable]
     if mod is not None:
         pack.actions = dict(getattr(mod, "ACTIONS", {}))
         pack.providers = dict(getattr(mod, "PROVIDERS", {}))
@@ -760,6 +771,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.ticks = _ticks(getattr(mod, "TICKS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
         pack.outside = dict(getattr(mod, "OUTSIDE", {}))
         pack.unread = dict(getattr(mod, "UNREAD", {}))
+        agree({"OUTSIDE": pack.outside, "UNREAD": pack.unread}, declared, unreadable, f"the {kind} {pack_dir.name}")
         pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
     for m in pack.modules:
         add_module(pack, m)
@@ -927,6 +939,7 @@ def too_old(m: Pack, versions: dict) -> list[str]:
 
 # the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
 CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks", "outside", "unread")
+READ_TABLES = ("outside_read", "unread_read")  # declared in a pack.py and read, not run: never what is dispatched
 
 
 def add_module(pack: Pack, m: Pack) -> None:
@@ -954,6 +967,9 @@ def add_module(pack: Pack, m: Pack) -> None:
         pack.modules.append(m)
     for what in CODE_TABLES:
         getattr(pack, what).update(getattr(m, what))
+    for what in READ_TABLES:  # what its code declares: for the checks only (nova/web_access.py)
+        getattr(pack, what).update(getattr(m, what))
+    pack.built = [*[b for b in pack.built if b not in m.built], *m.built]
 
 
 def forked(pack: Pack) -> Pack:
@@ -962,8 +978,9 @@ def forked(pack: Pack) -> Pack:
     import copy
     new = copy.copy(pack)
     new.modules = list(pack.modules)
-    for what in CODE_TABLES:
+    for what in (*CODE_TABLES, *READ_TABLES):
         setattr(new, what, dict(getattr(pack, what)))
+    new.built = list(pack.built)
     return new
 
 
@@ -976,3 +993,9 @@ def remove_module(pack: Pack, m: Pack) -> None:
         for k, v in getattr(m, what).items():
             if mine.get(k) is v:
                 del mine[k]
+    for what in READ_TABLES:
+        mine = getattr(pack, what)
+        for k, v in getattr(m, what).items():
+            if mine.get(k) == v:
+                del mine[k]
+    pack.built = [b for b in pack.built if b not in m.built]

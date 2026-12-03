@@ -15,11 +15,12 @@ import pytest
 
 from conftest import M
 from nova import bpmn, web_access
+from nova import pack as packmod
 from nova import workflows as wfmod
 from nova.agents.runner import RESEARCH_CALLS, AgentRunner, Refused, _Sent
 from nova.engine import Engine
 from nova.hub import Denied, Hub
-from test_internet_isolation import RESEARCHER, WORK_REFUSED, internet_on, team  # noqa: F401 - fixtures
+from test_internet_isolation import RESEARCHER, WORK_REFUSED, fakes, internet_on, team  # noqa: F401 - fixtures
 
 PACK = SimpleNamespace(outside={"mail": "the text of an email someone outside wrote"},
                        unread={"note.add": {"params": ["body"], "words": "adds the agent's words to the record's notes"}},
@@ -228,6 +229,135 @@ def test_only_a_person_decides_on_a_draft_so_no_workflow_takes_that_work():
     plain = wfmod.parse(source().replace('context = ["write"]', "context = []"))
     assert not web_access.decides_on_draft(plain, plain.step("check"), READER, PACK)  # it reads none (and is refused elsewhere)
     assert not web_access.decides_on_draft(wf_of(work=""), wf_of(work="").step("check"), frozenset(), PACK)  # no outside work
+
+
+# ------------------------------------------------------------------------- tables read where the code is not run
+def _module(tmp_path, source: str, where: str = "a"):
+    d = tmp_path / where / "tmpmod"
+    d.mkdir(parents=True)
+    (d / "module.toml").write_text('[module]\nid = "tmpmod"\nrequires_core = "1.6"\n')
+    (d / "pack.py").write_text(source)
+    return str(d)
+
+
+def test_the_overlay_that_names_a_module_s_unread_action_loads_wherever_its_code_is_not_run():
+    for kw in ({"run_modules": False}, {"run_code": False}, {}):
+        loaded = packmod.load("openteams", **kw)
+        assert any("github.post-review" in line for line in web_access.unread_list(loaded)), kw
+        assert any(line.startswith("outside: github-pr: ") for line in web_access.unread_list(loaded)), kw
+    cold = packmod.load("openteams", run_code=False)
+    assert cold.unread == {} and cold.outside == {} and "github.post-review" not in cold.actions  # nothing runnable
+    assert "github.post-review" in cold.unread_read and "github-pr" in cold.outside_read
+    assert "github.post-review" in packmod.load("openteams").unread  # when run, it is the code's own table
+
+
+def test_a_module_that_builds_its_tables_in_code_is_refused_where_it_runs_and_says_why_where_it_does_not(tmp_path):
+    d = _module(tmp_path, 'WORDS = {"params": ["a"], "words": "w"}\nUNREAD = {"tmpmod.go": dict(WORDS)}\n')
+    cold = packmod.load_module(d, run_code=False)
+    assert cold.unread_read == {} and cold.built == ["tmpmod: UNREAD"]
+    assert web_access.unread_declared(cold) == ["unread: pack.py builds UNREAD in code: read it before approving"]
+    with pytest.raises(ValueError, match="pack.py builds UNREAD in code. Write UNREAD out as a literal table"):
+        packmod.load_module(d)
+    # a workflow that says unread on such an action is refused, in words that say the code was not run
+    pack = SimpleNamespace(outside={}, unread={}, outside_read={}, unread_read=cold.unread_read, built=cold.built,
+                           internet={"agents": ["bot"], "mcp": []})
+    got = problems(wf_of(edge_do=UNREAD), pack=pack)
+    assert any("tmpmod: UNREAD is built in code, and the code was not run, so it cannot be read" in p for p in got), got
+
+
+def test_a_pack_py_whose_run_tables_differ_from_the_literal_ones_is_refused(tmp_path):
+    d = _module(tmp_path, 'UNREAD = {"tmpmod.go": {"params": ["a"], "words": "w"}}\n'
+                          'UNREAD["tmpmod.more"] = {"params": ["a"], "words": "more"}\n')
+    cold = packmod.load_module(d, run_code=False)
+    assert list(cold.unread_read) == ["tmpmod.go"]  # what is read is the literal, and only it
+    with pytest.raises(ValueError, match="UNREAD as pack.py runs it is not the literal table it declares"):
+        packmod.load_module(d)
+    ok = _module(tmp_path, 'UNREAD = {"tmpmod.go": {"params": ["a"], "words": "w"}}\n', "b")
+    assert packmod.load_module(ok).unread == packmod.load_module(ok, run_code=False).unread_read
+
+
+def test_tables_read_where_the_code_is_not_run_are_only_for_the_checks():
+    declared, built = web_access.read_tables({"pack.py": b'OUTSIDE = {"p": "w"}\nUNREAD = make()\n'})
+    assert declared == {"OUTSIDE": {"p": "w"}, "UNREAD": {}} and built == ["UNREAD"]
+    assert web_access.read_tables({"pack.py": b"def ("}) == ({"OUTSIDE": {}, "UNREAD": {}}, ["OUTSIDE", "UNREAD"])
+    assert web_access.read_tables(None) == ({"OUTSIDE": {}, "UNREAD": {}}, [])
+    pack = SimpleNamespace(outside={}, unread={}, outside_read=declared["OUTSIDE"], unread_read={"a": {"params": [], "words": "w"}},
+                           providers={}, actions={})
+    assert web_access.table_problems(pack) == []  # the code that has the provider or the action is not running
+    assert web_access.unread_of(pack) and not pack.unread  # and nothing here makes the action run
+
+
+# ---------------------------------------------------------------------------------------------- [internet.only]
+def _table(**more):
+    return {"agents": ["bot", "other"], "search": {"provider": "searxng", "url": "http://h:1"},
+            "mcp": [{"id": "docs", "transport": "http", "url": "https://x.org/m", "agents": ["bot"], "tools": ["t"]}],
+            **more}
+
+
+def test_an_agent_may_be_limited_to_the_internet_tools_the_pack_names_for_it():
+    got = web_access.parse(_table(only={"bot": ["mcp:docs", "fetch", "fetch"]}), "x")
+    assert got["only"] == {"bot": ["fetch", "mcp:docs"]}
+    assert "only" not in web_access.parse(_table(), "x")  # none says all that the pack gives it
+    for bad, says in (({"stranger": ["fetch"]}, "stranger is not in \\[internet\\] agents"),
+                      ({"bot": []}, "never empty"),
+                      ({"bot": "fetch"}, "never empty"),
+                      ({"bot": ["browse"]}, "not a tool name"),
+                      ({"bot": ["mcp:nowhere"]}, "not an approved outside server that lists bot"),
+                      ({"other": ["mcp:docs"]}, "not an approved outside server that lists other"),
+                      ("fetch", "internet.only is a table")):
+        with pytest.raises(ValueError, match=says):
+            web_access.parse(_table(only=bad), "x")
+
+
+def _hub(only=None):
+    asked = []
+    cfg = web_access.parse(_table(**({"only": only} if only else {})), "x")
+    cfg["mcp"] = []  # no outside client here: the tools of an approved server are the real hub tests'
+    hub = SimpleNamespace(pack=SimpleNamespace(internet=cfg),
+                          track=SimpleNamespace(append=lambda *a, **kw: asked.append((a, kw)) or 1),
+                          db=SimpleNamespace(items=Items({})))
+    return hub, asked
+
+
+def test_chat_and_step_tools_are_the_ones_an_agent_is_limited_to(monkeypatch):
+    monkeypatch.setenv(web_access.ENV, "1")
+    bot = {"id": "bot", "kind": "agent"}
+    names = lambda hub, a: [t["kind"] for t in web_access.chat_tools(hub, a)]  # noqa: E731
+    assert names(_hub()[0], bot) == ["search", "fetch"]  # not listed: as before
+    assert names(_hub({"bot": ["fetch"]})[0], bot) == ["fetch"]
+    assert names(_hub({"bot": ["mcp:docs"]})[0], bot) == []  # (the server's tools are listed by its client)
+    hub = _hub({"bot": ["fetch"]})[0]
+    step = SimpleNamespace(internet=["search", "fetch"])
+    assert [t["kind"] for t in web_access.step_tools(hub, bot, step)] == ["fetch"]  # the step's list and the agent's
+    assert [t["kind"] for t in web_access.step_tools(hub, {"id": "other", "kind": "agent"}, step)] == ["search", "fetch"]
+
+
+def test_a_call_by_name_does_not_get_past_the_limit(monkeypatch):
+    monkeypatch.setenv(web_access.ENV, "1")
+    hub, asked = _hub({"bot": ["fetch"]})
+    bot = {"id": "bot", "name": "Bot", "kind": "agent"}
+    got = web_access.run(hub, bot, {"id": "ann"}, "c1", {**web_access.SEARCH_TOOL, "kind": "search"}, {"query": "x"}, None)
+    assert got["error"] and "[internet.only] limits it to fetch" in got["body"]
+    assert asked and asked[-1][0][1] == "agent.internet" and asked[-1][1]["data"]["status"] == "refused"
+    assert web_access.tool_allowed(hub.pack, "bot", {"kind": "fetch"}) and web_access.tool_allowed(hub.pack, "other", {"kind": "search"})
+    assert not web_access.tool_allowed(hub.pack, "bot", {"kind": "mcp", "server": "docs"})
+
+
+def test_the_openteams_reviewer_has_no_web_search_or_fetch():
+    pack = packmod.load("openteams", run_code=False, run_modules=False)
+    assert pack.internet["only"] == {"pr-reviewer": ["mcp:github"]}
+    assert not web_access.tool_allowed(pack, "pr-reviewer", {"kind": "search"})
+    assert not web_access.tool_allowed(pack, "pr-reviewer", {"kind": "fetch"})
+    assert web_access.tool_allowed(pack, "pr-reviewer", {"kind": "mcp", "server": "github"})
+    assert web_access.tool_allowed(pack, "projects-researcher", {"kind": "search"})  # the researcher keeps its search
+
+
+def test_the_reviewer_is_given_only_the_github_tools_in_a_chat(team, internet_on, fakes, monkeypatch):
+    h = team
+    tools = web_access.chat_tools(h, M(h, "pr-reviewer"))
+    assert tools and {t["kind"] for t in tools} == {"mcp"} and {t["server"] for t in tools} == {"github"}
+    kinds = {t["kind"] for t in web_access.chat_tools(h, M(h, RESEARCHER))}
+    assert {"search", "fetch"} <= kinds
 
 
 def test_the_owners_who_approve_a_workflow_and_an_install_are_told_what_goes_out_unread():
@@ -554,6 +684,6 @@ def test_the_guard_asks_for_a_step_the_agent_holds_with_the_roles_the_hub_gives_
     assert role in h.web_roles()
 
 
-def test_the_install_event_carries_what_the_code_lets_go_unread_and_that_is_none_for_this_pack(team):
+def test_the_install_event_carries_what_the_code_lets_go_unread(team):
     ev = team.db.events.find({"action": "practice.installed"}, limit=1)[0]
-    assert ev["data"].get("unread") == []
+    assert any("github.post-review" in line for line in ev["data"].get("unread") or [])
