@@ -1780,12 +1780,15 @@ class Engine:
             later()
 
     def after_advancing(self, ref: str, later) -> bool:
-        """Make ``later()`` (no arguments) once the run about ``ref`` that is advancing now has settled, and say True;
-        say False, having done nothing, when none is. A record's own run moves it before it sets going the work of the
+        """Make ``later()`` (no arguments) once the run of the record's own workflow (the one that moves it) that is
+        advancing now has settled, and say True; say False, having done nothing, when none is. A record's own run moves it before it sets going the work of the
         state it moves it to, so what a change of the record starts (an event workflow) finds that work not there yet:
         this is how it acts on the work after it is."""
-        mine = [r["id"] for r in self.hub.db.runs.find({"record": ref, "status": "running"}, fields=["id"])
-                if r["id"] in self._advancing]
+        hub = self.hub
+        rt = hub.record_type(ref.split("/", 1)[0]) if "/" in ref else None
+        owner = (hub.type_at(rt, ref).workflow or {}).get("id") if rt is not None else None  # the record's own workflow
+        mine = [r["id"] for r in hub.db.runs.find({"record": ref, "status": "running", "workflow_id": owner},
+                                                  fields=["id"]) if r["id"] in self._advancing] if owner else []
         if not mine:
             return False
         self._settling.setdefault(mine[0], []).append(later)
