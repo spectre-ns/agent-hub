@@ -6000,7 +6000,7 @@ ol.jr-stages li.jr-line{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:cent
 .jr-fold ul{margin:4px 0 0 20px;padding:0;color:var(--subtle);font-size:13px;list-style:disc}
 ol.jr-stages .jr-fold li{padding:1px 0}
 .jr-line>.jr-fold{margin:0}
-.jr-passed,.jr-refused{flex-basis:100%;line-height:24px}.jr-passed .who{margin-right:2px}.jr-who:empty{display:none}
+.jr-passed,.jr-refused,.jr-outside{flex-basis:100%;line-height:24px}.jr-passed .who{margin-right:2px}.jr-who:empty{display:none}
 .jr-then{margin:8px 0 0 4px;padding-left:12px;border-left:2px solid var(--line)}.jr-then>p{margin:0 0 4px}
 .jr-move.nested{border:0;background:none;padding:0;margin:0 0 4px}
 .jr-live{margin:12px 0 0}
@@ -6384,77 +6384,106 @@ CHAT_JS = r"""
   }
   const WRITE_UP = "Please write this up as one page I can keep. Make the first line a title, as # Title. Use short " +
     "sections, each with a ## heading. End with a Sources section that lists the full address of each source once.";
+  // under an agent's answer: ONE "Keep…" button that shows the ways to keep it (as a record of a type that can be made
+  // from it, or as a comment on a record the person finds by typing its key or name)
   function keepBar(m, c, ctx) {
     if (m.role !== "agent" || m.error || !String(m.body || "").trim() || !m.id) return null;
     const bar = node("div", "chat-keep");
-    bar.setAttribute("role", "group");
-    bar.setAttribute("aria-label", "Keep this answer");
+    const id = "ko-" + String(m.id).replace(/[^\w-]/g, "");
+    const was = (Array.isArray(m.parts) ? m.parts : []).some((p) => p && p.kind === "kept");
+    const open = node("button", "btn subtle chat-keep-open", was ? "Keep it again…" : "Keep…");  // kept already: said, so it is not kept twice by accident
+    open.type = "button";
+    open.setAttribute("aria-expanded", "false");
+    open.setAttribute("aria-controls", id);
+    const panel = node("div", "chat-keep-panel");
+    panel.id = id;
+    panel.hidden = true;
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-label", "Ways to keep this answer");
+    const links = node("div", "chat-keep-row");
     for (const k of Array.isArray(c.keep) ? c.keep : []) {
       const base = safeHref(k && k.href);
       if (!base || !k.label) continue;
       const a = node("a", "btn subtle chat-keep-link", "Keep as " + (k.phrase || "a " + String(k.label).toLowerCase()));
       a.href = base + "?answer=" + encodeURIComponent(m.id);
       a.setAttribute("data-modal", "");
-      bar.append(a);
+      links.append(a);
     }
-    const row = node("div", "chat-keep-row");
-    const open = node("button", "btn subtle", "Keep on a record…"), write = node("button", "btn subtle", "Ask for a write-up");
-    open.type = write.type = "button";
-    const id = "ko-" + String(m.id).replace(/[^\w-]/g, "");
-    open.setAttribute("aria-expanded", "false");
-    open.setAttribute("aria-controls", id);
-    row.append(open, write);
+    if (links.childNodes.length) panel.append(links);
     const form = node("form", "chat-keep-form");
-    form.id = id;
-    form.hidden = true;
-    const label = node("label", "", "Record to keep it on"), to = node("input");
+    form.noValidate = true;  // the box is told in words, tied to it, not by the browser's own bubble
+    const label = node("label", "", "Record (its key, such as COMM-12, or start typing its name)"), to = node("input");
     label.setAttribute("for", id + "-to");
-    to.id = id + "-to"; to.name = "to"; to.maxLength = 100; to.required = true; to.autocomplete = "off";
-    to.placeholder = "Its key, or Type/id";
+    to.id = id + "-to"; to.name = "to"; to.maxLength = 100; to.autocomplete = "off";
+    to.setAttribute("aria-required", "true");
+    const hint = node("p", "chat-quiet", "It is added as a comment in your name. An @name in the answer notifies no one.");
+    hint.id = id + "-hint";
+    to.setAttribute("aria-describedby", hint.id);
     const go = node("button", "btn primary", "Keep on it"), cancel = node("button", "btn subtle", "Cancel");
     go.type = "submit"; cancel.type = "button";
-    const hint = node("p", "chat-quiet", "It is added as a comment in your name. Names with @ in it call no one.");
     const buttons = node("div", "chat-keep-row");
     buttons.append(go, cancel);
     form.append(label, to, hint, buttons);
-    bar.append(row, form);
+    panel.append(form);
+    bar.append(open, panel);
     const root = () => bar.closest("[data-chat-page], .chat-panel") || document.body;
-    let err = null;
-    const clear = () => { if (err) { err.remove(); err = null; } };
-    const busy = (on) => { go.disabled = cancel.disabled = to.disabled = on; };
-    const shut = (focus) => { form.hidden = true; open.setAttribute("aria-expanded", "false"); clear(); if (focus) open.focus(); };
+    let typing = null;  // the type-ahead of the [[link]] box, made when the box is first shown (its live region is not in every answer)
+    let err = null, working = false;
+    const clear = () => {
+      if (err) { err.remove(); err = null; }
+      to.removeAttribute("aria-invalid");
+      to.setAttribute("aria-describedby", hint.id);
+    };
+    const refuse = (e) => {  // said in words beside the box, which is marked and points to them
+      clear();
+      err = problem(form, e);
+      err.id = id + "-err";
+      to.setAttribute("aria-invalid", "true");
+      to.setAttribute("aria-describedby", hint.id + " " + err.id);
+    };
+    // no control that has focus is disabled while it works (focus would be lost): it is marked, and ignored
+    const busy = (on) => {
+      working = on;
+      form.setAttribute("aria-busy", String(on));
+      for (const b of [go, cancel]) { if (on) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); }
+      to.readOnly = on;
+    };
+    const shut = (focus) => {
+      panel.hidden = true; open.setAttribute("aria-expanded", "false"); clear();
+      if (typing) typing.open(false);
+      if (focus) open.focus();
+    };
     open.addEventListener("click", () => {
-      if (form.hidden) { form.hidden = false; open.setAttribute("aria-expanded", "true"); to.focus(); } else shut(true);
+      if (panel.hidden) {
+        panel.hidden = false; open.setAttribute("aria-expanded", "true");
+        if (!typing && window.PH && window.PH.linkPicker) typing = window.PH.linkPicker(to, "", "", {}, () => {});
+        if (typing) typing.open(true);
+        to.focus();
+      }
+      else shut(true);
     });
-    cancel.addEventListener("click", () => shut(true));
-    form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); shut(true); } });
+    cancel.addEventListener("click", () => { if (!working) shut(true); });
+    to.addEventListener("input", clear);  // typing again puts the refusal away
+    panel.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); shut(true); } });
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
+      if (working) return;
       clear();
       const words = to.value.trim();
-      if (!words) { err = problem(form, new Error("Say which record: its key, or its address as Type/id.")); to.focus(); return; }
+      if (!words) { refuse(new Error("Say which record: its key, such as COMM-12, or start typing its name.")); to.focus(); return; }
       busy(true);
+      announce(root(), "Keeping it…");
       try {
         const got = await ask("POST", `/api/chats/${ctx.cid()}/messages/${encodeURIComponent(m.id)}/keep-on`, { to: words });
-        if (!got || !got.part || got.part.kind !== "kept") throw new Error("the hub did not answer with where it was kept");
+        if (!got || !got.part || got.part.kind !== "kept") throw new Error("It may not have been kept. Open the record and look at its comments.");
         const fresh = keptList(got.part, ctx);
         bar.before(fresh);
+        open.textContent = "Keep it again…";
         to.value = "";
         busy(false);
-        shut(false);
-        open.focus();
+        shut(true);
         announce(root(), "Kept as a comment on " + String(got.part.label || got.part.ref || "the record") + ".");
-      } catch (e) { busy(false); err = problem(form, e); to.focus(); }
-    });
-    write.addEventListener("click", () => {
-      const box = ctx.text;
-      if (!box) return;
-      const had = box.value.trim();
-      box.value = had ? had + "\n\n" + WRITE_UP : WRITE_UP;  // never sent from here: the person reads it, and sends it
-      box.dispatchEvent(new Event("input", { bubbles: true }));
-      box.focus();
-      box.setSelectionRange(box.value.length, box.value.length);
-      announce(root(), "A request for a write-up is in the message box. Press Send when you are ready.");
+      } catch (e) { busy(false); refuse(e); to.focus(); }
     });
     return bar;
   }
@@ -6529,7 +6558,22 @@ CHAT_JS = r"""
   // to do with what comes: ui.onChat(chat), ui.onIdle(), ui.problem(err).
   function convo(ui) {
     let cur = null, n = 0, busy = false, watch = 0, tick = 0;
-    const ctx = { cid: () => cur, compact: !!ui.compact, text: ui.text };
+    const ctx = { cid: () => cur, compact: !!ui.compact };
+    // "Ask for a write-up" is about the conversation, not one answer: once, beside the message box. It fills the box and
+    // sends nothing: the person reads the request, and sends it.
+    const writeUp = node("button", "btn subtle", "Ask for a write-up");
+    writeUp.type = "button";
+    const writeRow = node("div", "chat-writeup");
+    writeRow.append(writeUp);
+    ui.form.append(writeRow);
+    writeUp.addEventListener("click", () => {
+      const box = ui.text, had = box.value.trim();
+      box.value = had ? had + "\n\n" + WRITE_UP : WRITE_UP;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+      if (ui.announce) ui.announce("A request for a write-up is in the message box. Press Send when you are ready.");
+    });
     function thinkingNow(t) {
       const live = ui.live, was = live.querySelector("details"), pre = live.querySelector("pre");
       const open = was ? was.open : false;
@@ -7013,7 +7057,7 @@ background:var(--sunken);border-radius:6px;font-size:11px;line-height:16px}
 .chat-used ul{margin:8px 0 0;padding-left:18px}
 .chat-used li{margin:2px 0;overflow-wrap:anywhere}
 .chat-problem{color:var(--danger-fg);background:var(--danger-bg);padding:8px 12px;border-radius:6px;margin:8px 0 0;overflow-wrap:anywhere}
-.chat-say{display:flex;gap:8px;align-items:flex-end;min-width:0;padding:12px;border-top:1px solid var(--border)}
+.chat-say{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;min-width:0;padding:12px;border-top:1px solid var(--border)}
 .chat-say[hidden]{display:none}
 .chat-say textarea{flex:1 1 0;min-width:0;width:auto;margin:0;resize:none;min-height:40px;max-height:120px;padding:9px 12px;
 border:1px solid var(--input-border);border-radius:6px;overflow-wrap:anywhere}
@@ -7076,14 +7120,19 @@ pre.chat-diff:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .chat-sources li{margin:2px 0}
 .chat-sources li::marker{color:var(--subtlest)}
 .chat-keep{margin:8px 0 0;min-width:0;max-width:100%;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:20px}
-.chat-keep-link,.chat-keep-row .btn{height:auto;min-height:28px;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;font-size:13px}
-.chat-keep>.chat-keep-link{align-self:flex-start}
+.chat-keep-link,.chat-keep-row .btn,.chat-keep-open{height:auto;min-height:28px;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;font-size:13px}
+.chat-keep>.chat-keep-open{align-self:flex-start}
+.chat-keep-panel{display:flex;flex-direction:column;gap:8px;min-width:0;padding:8px 0 0 12px;border-left:2px solid var(--border-bold)}
+.chat-keep-panel[hidden]{display:none}
 .chat-keep-row{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
-.chat-keep-form{display:flex;flex-direction:column;gap:6px;min-width:0}
+.chat-keep-form{display:flex;flex-direction:column;gap:6px;min-width:0;position:relative}
 .chat-keep-form[hidden]{display:none}
 .chat-keep-form label{font-weight:600;font-size:13px;line-height:20px}
 .chat-keep-form input{width:100%;min-width:0;margin:0}
+.chat-keep-form input[aria-invalid=true]{border-color:var(--danger-fg)}
 .chat-keep-form p{margin:0}
+.chat-writeup{grid-column:1/-1;flex:0 0 100%;order:3;min-width:0}
+.chat-say .chat-writeup .btn,.cp-say .chat-writeup .btn{height:auto;min-height:28px;padding:2px 10px;font-size:13px}
 .chat-keep .chat-problem{margin:4px 0 0}
 .chat-kept{margin:8px 0 0;min-width:0;max-width:100%;font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--subtle)}
 /* ---- the full page */

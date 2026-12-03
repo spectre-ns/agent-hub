@@ -330,17 +330,16 @@ def test_a_web_agent_s_answer_is_kept_by_the_person_with_the_warning_and_the_age
 
 # ------------------------------------------------------------------------------------------- keep on a record
 def _out_of_reach(h):
-    """A person who talks with the assistant, and a story kept from them."""
-    chat = chat_of(h)
-    for who in ("noah", "hannah", "chloe", "priya", "olivia", "jacob"):
-        me = h.member(who)
-        if ASSISTANT not in [a["id"] for a in chat.agents(me)]:
-            continue
-        for rec in h.records.search("Story", limit=None):
-            ref = f"Story/{rec['id']}"
-            if h.kept_from(me, ref, reaching=True):
-                return who, ref
-    pytest.skip("the demo has no story out of reach of anyone who talks with the assistant")
+    """A story in a project private to Daniel, made here, and Ethan, who talks with the assistant and is not in it:
+    (who, its ref). Made in the test, so what is held does not depend on what the demo has."""
+    daniel = h.member("daniel")
+    proj = h.create_record(daniel, "Project", {"name": "Closed work", "code": "CLSD", "lead": "daniel",
+                                               "workflow": "projects-simple", "private": True, "members": ["daniel"]})
+    ref = "Story/" + h.create_record(daniel, "Story", {"title": "Hidden story",
+                                                        "project": {"reference": f"Project/{proj['id']}"}})["id"]
+    assert h.kept_from(h.member(ETHAN), ref, reaching=True)
+    assert ASSISTANT in [a["id"] for a in chat_of(h).agents(h.member(ETHAN))]
+    return ETHAN, ref
 
 
 def keep_on(app, h, who, cid, mid, to):
@@ -385,23 +384,49 @@ def test_a_name_with_an_at_sign_in_a_kept_answer_summons_no_one(team):
     assert hub_mentions.thread(ref, "c-000000000000") is None
 
 
-def test_a_record_out_of_reach_is_not_there_and_a_long_answer_is_refused_never_cut(team):
+def test_a_record_out_of_reach_is_not_there(team):
     h = team
     app = App(h)
     who, hidden = _out_of_reach(h)
     cid, mid = _kept_answer(h, who, text="Some words.")
     for to in (hidden, h.key_of(hidden)):
         st, got = keep_on(app, h, who, cid, mid, to)
-        assert st == 404 and "there is no record" in got["error"]
+        assert st == 404 and got["error"] == (
+            f"No record has the key \u201c{to}\u201d. Its key is at the top of its page, for example COMM-12.")
     assert list(h.db.live_comments.find({"ref": hidden})) == [] and not h.db.chat_messages.get(mid).get("parts")
-    assert keep_on(app, h, who, cid, mid, "Story/000000000000")[0] == 404
-    assert keep_on(app, h, who, cid, mid, "")[0] == 422
+    st, got = keep_on(app, h, who, cid, mid, "Story/000000000000")
+    assert st == 404 and "No record has the key" in got["error"]
+    st, got = keep_on(app, h, who, cid, mid, "")
+    assert st == 422 and got["error"] == "Say which record: its key, such as COMM-12, or start typing its name."
+
+
+def test_a_long_answer_is_refused_never_cut_and_the_refusal_says_what_to_do(team):
+    h = team
+    app = App(h)
     ref = page(h, "Handbook", "How we work.", by=SOPHIE)
     cid, mid = _kept_answer(h, text="word " * 1200)
+    before = len(kept_events(h))
     st, got = keep_on(app, h, ETHAN, cid, mid, ref)
     assert st == 422 and "does not cut it" in got["error"] and "5,000" in got["error"]
+    assert got["error"].endswith("Ask the agent for a shorter write-up. Or use \u201cKeep as a wiki page\u201d.")
     assert list(h.db.live_comments.find({"ref": ref})) == [] and not h.db.chat_messages.get(mid).get("parts")
-    assert kept_events(h) == []
+    assert len(kept_events(h)) == before
+
+
+def test_a_kept_comment_is_read_as_formatted_text_on_the_record_and_is_marked_kept(team):
+    h = team
+    app = App(h)
+    ref = page(h, "Handbook", "How we work.")
+    cid, mid = _kept_answer(h, text="## What it found\n\nPlan **first**.\n\n<script>window.x=1</script>")
+    assert keep_on(app, h, ETHAN, cid, mid, ref)[0] == 200
+    own = _post(app, f"/records/{ref}/comments", ETHAN, h, {"body": "## not formatted, a person's own"})
+    assert own[0] in (302, 303)
+    st, body = _get(app, f"/records/{ref}", ETHAN, h)
+    assert st == 200
+    assert "What it found</h2>" in body and "<strong>first</strong>" in body        # rendered, as a page is
+    assert "&lt;script&gt;window.x=1&lt;/script&gt;" in body and "<script>window.x" not in body
+    assert body.count("kept from a chat") == 1                                       # only the kept one is marked
+    assert "## not formatted, a person&#x27;s own" in body or "## not formatted, a person's own" in body
 
 
 def test_only_a_person_s_own_session_keeps_on_a_record(team):

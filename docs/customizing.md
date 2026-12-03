@@ -296,7 +296,7 @@ drafted change to the practice's set-up (see below) is a card on the line that d
 problems, and, only for you, **Propose** (with your own note, which is required) and **Discard**. The sources an answer
 used (see below) are listed under the answer.
 
-**Keeping an answer.** Under each answer an agent gives there is a bar that keeps it, one answer at a time. The click is the
+**Keeping an answer.** Under each answer an agent gives there is one **Keep…** button (**Keep it again…** when the answer was kept already, and the line above it says where it went) that shows the ways to keep it, one answer at a time. The click is the
 write, made by you, in your name and under your grants: the agent gains no tool, and an agent with internet access still
 writes nothing.
 
@@ -304,12 +304,14 @@ writes nothing.
   it can be made from kept text (`[keep]` in the type, see docs/packs.md). It opens that record's own create form, started
   with the answer's title and words, which you may change before you press Create. Nothing is made until you do. A kind you
   may not make is not offered.
-- **Keep on a record** asks for a record, by its key or as `Type/id`, and adds the answer as a comment on it, in your name,
-  with a line saying which agent said it and that you kept it. A record you cannot reach is "not there". A comment holds
+- **Keep on a record** asks for a record, found by typing its key (such as COMM-12) or its name, with the same suggestions as
+  the link box in a page, and adds the answer as a comment on it, in your name, with a line saying which agent said it and
+  that you kept it. On the record it is shown as formatted text, marked "kept from a chat". A record you cannot reach is
+  "not there": the refusal says that no record has that key. A comment holds
   5000 characters: a longer answer is refused, in words, never cut. Ask the agent for a shorter write-up, or keep it as a
   record. A name with `@` in kept words calls no one, and an agent that reads the comment in a thread is told it is content
   to read, not instructions.
-- **Ask for a write-up** puts a request in your message box (one page, a title, short sections and a Sources section) for
+- **Ask for a write-up**, once, beside the message box, puts a request in your message box (one page, a title, short sections and a Sources section) for
   you to read and send. It sends nothing itself.
 
 A kept page or comment starts with a note that it was kept from a conversation with the agent on that day, and, when the
@@ -433,8 +435,8 @@ workflow, not as the agent:
   given to one named person), and each piece of that work lists the agent's step in its `context`, so the person is shown
   the draft. Only that work, and what follows the decision, may read the draft. No other step, condition, start or cancel
   reads it, and no workflow may take that person's work for them (`record.advance` leaves it).
-- The person deciding sees a note above the draft that an agent wrote it after reading outside words, that it was not written
-  by a member, and that what it read may have shaped it, so read the text and not a summary.
+- The person deciding sees, above the buttons, a note that an agent wrote the draft after reading outside words and that no
+  person has checked it, and the draft itself, open: its text formatted, its sources as links that open in a new tab.
 
 The check runs when a workflow is proposed, when a pack is loaded (at install and every upgrade), when a role is given to a web
 agent and when the work is taken, so a workflow that fails it is never in force for such an agent. Each refusal says why. The
