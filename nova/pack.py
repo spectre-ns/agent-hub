@@ -785,6 +785,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         if problems:
             raise ValueError(f"the practice {pack_dir.name}: [portal]: " + "; ".join(problems))
         _check_hosted_agents(pack)
+        _check_thinking(pack)
         from .web_access import check_pack
         check_pack(pack)  # an agent that reads outside words holds no write, and what it drafts goes to a person first
     return pack
@@ -893,6 +894,25 @@ def _check_hosted_agents(pack: Pack) -> None:
             if spec.startswith("anthropic/") and (profile.get("vision_model") or profile.get("reading_model")):
                 raise ValueError(f"{where} is answered by {spec}, off the premises, so it is shown no document: it "
                                  "names no vision_model or reading_model")
+
+
+def _check_thinking(pack: Pack) -> None:
+    """An agent's ``thinking`` (how hard its model thinks on its work) and ``max_thinking`` (the most a person may choose
+    in a chat with it) are low, medium or high when said, and its own level is within its limit."""
+    order = ("low", "medium", "high")
+    for part in pack.all_parts():
+        for m in part.members:
+            profile = m.get("profile") or {}
+            if m.get("kind") != "agent" or not ({"thinking", "max_thinking"} & set(profile)):
+                continue
+            where = f"the practice {pack.dir.name}: the agent {m.get('id')}"
+            for key in ("thinking", "max_thinking"):
+                if key in profile and profile[key] not in order:
+                    raise ValueError(f"{where}: {key} is {profile[key]!r}; it is low, medium or high, or left out")
+            if "thinking" in profile and "max_thinking" in profile \
+                    and order.index(profile["thinking"]) > order.index(profile["max_thinking"]):
+                raise ValueError(f"{where}: thinking is {profile['thinking']}, above its max_thinking "
+                                 f"({profile['max_thinking']})")
 
 
 REQUIRE = re.compile(r"\s*([a-z][a-z0-9-]*)\s*(?:>=\s*(\d+(?:\.\d+)*))?\s*")

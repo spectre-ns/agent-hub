@@ -85,6 +85,9 @@ DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
 # The effort each Claude model is asked for (its own default), unless NOVA_MODEL_EFFORT says: always sent
 ANTHROPIC_EFFORT = {"claude-opus-5-5": "medium", "claude-sonnet-5-5": "high", "claude-haiku-5-5": "medium",
                     "claude-fable-5-2": "high", "claude-opus-5": "high", "claude-sonnet-5": "high"}
+# How hard a model thinks, when the agent's profile (``thinking``, capped by ``max_thinking``) or a chat says: Claude's
+# ``effort``; Ollama's ``think`` (low is off, medium and high on). Unsaid, each model thinks as it does by default.
+THINKING_LEVELS = ("low", "medium", "high")
 # Claude models that show their thinking when asked (``thinking.display: "summarized"``); others are not asked
 ANTHROPIC_SUMMARIZED = ("claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-opus-4-7", "claude-opus-4-8",
                         "claude-sonnet-5", "claude-haiku-5")
@@ -704,8 +707,10 @@ class Standin:
         self.is_a = is_a  # the hub's, for a stand-in that takes it (``pack.taken``)
 
     def __call__(self, model: str, system: str, prompt: str, schema: dict, ctx: dict, pictures=(),
-                 thinking=None) -> dict:
+                 thinking=None, level=None) -> dict:
         step = ctx["step"]
+        if level:  # how hard it was asked to think, for a stand-in to see (it thinks nothing)
+            ctx = {**ctx, "thinking_level": level}
         # what pictures it was shown, never their bytes: a stand-in reads nothing
         ctx = {**ctx, "pictures": [{k: p.get(k) for k in ("name", "contentType", "size")} for p in pictures]}
         fn = (self.standins.get(f"block:{step.get('block')}") if step.get("block") else None) \
@@ -730,7 +735,7 @@ class Standin:
                                                          for p in pictures]}, **taken(fn, is_a=self.is_a))
         return json.dumps(out, ensure_ascii=False) if isinstance(out, dict) else str(out or "")
 
-    def chat(self, model, system, rs, tools, ctx, thinking=None) -> dict:
+    def chat(self, model, system, rs, tools, ctx, thinking=None, level=None) -> dict:
         """The pack's ``chat`` stand-in: ``fn(ctx) -> {text, calls}``, ``ctx`` holding the chat's ``messages``,
         the ``tools`` (by name) and the ``system`` prompt. For the reading a step does before it answers (its ``ctx``
         holds the ``step``), ``research:<skill id>`` first, then ``chat``: a module scripts what an agent searches and
@@ -740,8 +745,8 @@ class Standin:
         if fn is None:
             raise ModelError("there is no stand-in for a chat")
         from .pack import taken
-        out = fn({**ctx, "system": system, "rounds": rs, "tools": [t["name"] for t in tools]},
-                 **taken(fn, is_a=self.is_a)) or {}
+        out = fn({**ctx, "system": system, "rounds": rs, "tools": [t["name"] for t in tools],
+                  **({"thinking_level": level} if level else {})}, **taken(fn, is_a=self.is_a)) or {}
         return {"text": str(out.get("text") or ""),
                 "calls": _calls(out.get("calls"), lambda c: c.get("name"), lambda c: c.get("args"),
                                 lambda c: c.get("id"))}
@@ -803,7 +808,12 @@ class Ollama:
             msg["tool_calls"] = calls
         return {**last, "message": msg}
 
-    def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None):
+    @staticmethod
+    def think(level=None) -> bool:
+        """Whether the model thinks first: low is off, medium and high on; unsaid, as ``OLLAMA_THINK`` says."""
+        return level != "low" if level else os.environ.get("OLLAMA_THINK") == "1"
+
+    def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None, level=None):
         if pictures and not self.sees(model):
             raise ModelError(f"{model} does not take pictures: name a model that can see as the profile's vision_model")
         # a window that fits the context (num_ctx), and no thinking by default: a model that thinks first can spend
@@ -814,7 +824,7 @@ class Ollama:
             user["images"] = [base64.b64encode(p["data"]).decode() for p in pictures]
         body = {"model": model, "format": schema, **WHOLE_OR_NOTHING,
                 "options": {"num_ctx": num_ctx()},
-                "think": os.environ.get("OLLAMA_THINK") == "1",
+                "think": self.think(level),
                 "messages": [{"role": "system", "content": system}, user]}
         resp = self._chat(body, thinking)
         msg = resp.get("message") or {}
@@ -841,10 +851,10 @@ class Ollama:
             raise ModelError(f"the reading went on past {READ_TOKENS} tokens and was cut off")
         return str(got.get("response") or "")
 
-    def chat(self, model, system, rs, tools, ctx, thinking=None) -> dict:
+    def chat(self, model, system, rs, tools, ctx, thinking=None, level=None) -> dict:
         body = {"model": model, "messages": _openai_messages(system, rs, ollama=True), **WHOLE_OR_NOTHING,
                 "options": {"num_ctx": num_ctx()},
-                "think": os.environ.get("OLLAMA_THINK") == "1"}
+                "think": self.think(level)}
         if tools:
             body["tools"] = _functions(tools)
         resp = self._chat(body, thinking)
@@ -903,7 +913,9 @@ class LiteLLM:
         got = _get(self.url + "/v1/models", headers, 3).get("data") or []
         return [{"name": n, "sees": None} for n in sorted({m.get("id") or "" for m in got} - {""})]
 
-    def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None):
+    # It is told no thinking level (``level`` is taken and not sent): the proxy does not say which of its models
+    # take one, so a profile's or a chat's goes unsaid here, and the chat offers none for its models.
+    def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None, level=None):
         content = prompt if not pictures else [{"type": "text", "text": prompt}] + [
             {"type": "image_url", "image_url": {"url": f"data:{p['contentType']};base64,"
                                                        f"{base64.b64encode(p['data']).decode()}"}} for p in pictures]
@@ -935,7 +947,7 @@ class LiteLLM:
             raise ModelError(f"the reading went on past {READ_TOKENS} tokens and was cut off")
         return str((choice.get("message") or {}).get("content") or "")
 
-    def chat(self, model, system, rs, tools, ctx, thinking=None) -> dict:
+    def chat(self, model, system, rs, tools, ctx, thinking=None, level=None) -> dict:
         body = {"model": model, "messages": _openai_messages(system, rs, ollama=False),
                 "metadata": {"trace_user_id": ctx.get("agent", ""), "session_id": ctx.get("chat", ""),
                              "tags": [f"chat:{ctx.get('chat', '')}"]}}
@@ -1039,14 +1051,14 @@ class Anthropic:
                     b["input"] = None
         return {**msg, "content": [blocks[i] for i in sorted(blocks)]}
 
-    def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None):
+    def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None, level=None):
         if pictures:
             raise NotAllowed("a file is not sent off the premises: it is read here, and Claude given what was read")
         model = model or DEFAULT_ANTHROPIC_MODEL
         body = {"model": model, "max_tokens": ANSWER_TOKENS,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-                "output_config": {"effort": self.effort_for(model),
+                "output_config": {"effort": level or self.effort_for(model),
                                   "format": {"type": "json_schema", "schema": schema}}}
         if self.thinking_for(model):
             body["thinking"] = self.thinking_for(model)
@@ -1060,7 +1072,7 @@ class Anthropic:
         text = "".join(b.get("text", "") for b in resp.get("content") or [] if b.get("type") == "text")
         return {**parse_answer(text), **used}
 
-    def chat(self, model, system, rs, tools, ctx, thinking=None) -> dict:
+    def chat(self, model, system, rs, tools, ctx, thinking=None, level=None) -> dict:
         model = model or DEFAULT_ANTHROPIC_MODEL
         msgs: list[dict] = []
         for r in rs:
@@ -1079,7 +1091,7 @@ class Anthropic:
                 msgs.append({"role": role, "content": blocks})
         body = {"model": model, "max_tokens": 16000,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                "messages": msgs, "output_config": {"effort": self.effort_for(model)}}
+                "messages": msgs, "output_config": {"effort": level or self.effort_for(model)}}
         if self.thinking_for(model):
             body["thinking"] = self.thinking_for(model)
         if tools:
@@ -1201,13 +1213,29 @@ class ModelGateway:
                                  f"list it for {(agent or {}).get('id') or 'this agent'} ([[models.hosted]])")
         return b, model
 
-    def _sent(self, spec: str, agent: dict | None) -> dict | None:
+    def _sent(self, spec: str, agent: dict | None, level: str | None = None) -> dict | None:
         """What the track is told of a call that sends a step off the premises (None for one that stays here): the
-        model, and who runs it and where (by the pack, not by the runner's say). No file goes with one."""
+        model, and who runs it and where (by the pack, not by the runner's say), and the thinking level it was asked
+        for, when one was. No file goes with one."""
         if not self.external(spec):
             return None
         where = self.hosted(agent).get(spec) or {}
-        return {"spec": spec, "provider": where.get("provider"), "region": where.get("region")}
+        return {"spec": spec, "provider": where.get("provider"), "region": where.get("region"),
+                **({"thinking": level} if level else {})}
+
+    def thinking_levels(self, spec: str) -> tuple:
+        """The thinking levels a model may be asked for (:data:`THINKING_LEVELS`): Claude's and a stand-in's all
+        three, Ollama's low (off) and medium (on), and none for a model behind LiteLLM, which does not say which of its
+        models take one."""
+        name = ("standin" if self.scripted else spec or "standin").partition("/")[0]
+        return {"standin": THINKING_LEVELS, "anthropic": THINKING_LEVELS, "ollama": ("low", "medium")}.get(name, ())
+
+    @staticmethod
+    def level(agent: dict | None, chosen: str | None = None) -> str | None:
+        """How hard the agent's model is asked to think: what a chat chose, else its reviewed profile's
+        ``thinking``; None (the model's own default) when neither says. Unattended work takes the profile's alone."""
+        level = chosen or ((agent or {}).get("profile") or {}).get("thinking")
+        return level if level in THINKING_LEVELS else None
 
     @staticmethod
     def _told(audit, sent: dict | None, what: str, out: dict | None = None, error: Exception | None = None) -> None:
@@ -1317,10 +1345,11 @@ class ModelGateway:
                                             for v in read.values()])
         if thinking is not None:
             thinking.model = spec
-        sent = self._sent(spec, agent)
+        level = self.level(agent)
+        sent = self._sent(spec, agent, level)
         try:
             out = backend(model, system, prompt, envelope(ctx["schema"]), {**ctx, "agent": agent.get("id", "")},
-                          pictures=shown, thinking=thinking)
+                          pictures=shown, thinking=thinking, **({"level": level} if level else {}))
         except ModelError as exc:
             self._told(audit, sent, "answer", error=exc)
             raise
@@ -1342,13 +1371,15 @@ class ModelGateway:
         mid = (ctx.get("mention") or {}).get("id", "")
         if thinking is not None:
             thinking.model = spec
-        sent = self._sent(spec, agent)
+        level = self.level(agent)
+        sent = self._sent(spec, agent, level)
         try:
             out = backend(model, system, prompt, envelope(REPLY_SCHEMA),
                           {**ctx, "agent": agent.get("id", ""), "feedback": list(feedback),
                            "step": {"id": "mention", "kind": "mention", "skill": "mention",
                                     "title": "Answer a mention"},
-                           "run": {"id": mid}, "item": {"id": mid}}, thinking=thinking)
+                           "run": {"id": mid}, "item": {"id": mid}}, thinking=thinking,
+                          **({"level": level} if level else {}))
         except ModelError as exc:
             self._told(audit, sent, "reply", error=exc)
             raise
@@ -1356,19 +1387,21 @@ class ModelGateway:
         return {**out, "model": spec}
 
     def chat(self, agent: dict, system: str, messages: list[dict], tools: list[dict], ctx: dict | None = None,
-             thinking=None, audit=None) -> dict:
+             thinking=None, audit=None, level: str | None = None) -> dict:
         """``{"text", "calls", "model"}``: the agent's next move in a chat (:mod:`nova.chat`). ``messages``:
         the conversation (``person``, ``agent`` and ``tool`` messages); ``tools``: ``{name, description, schema}``.
         The calls are data: ``{id, name, args}``, ``args`` None when the model gave no object. Its stand-in is the
-        pack's ``chat``."""
+        pack's ``chat``. ``level``: the thinking level the person chose for the chat (:meth:`level`)."""
         spec = "standin" if self.scripted else ((agent.get("profile") or {}).get("model") or "standin")
         backend, model = self.backend(spec, agent)
         if thinking is not None:
             thinking.model = spec
-        sent = self._sent(spec, agent)
+        level = self.level(agent, level)
+        sent = self._sent(spec, agent, level)
         try:
             out = backend.chat(model, system, rounds(messages), tools,
-                               {**(ctx or {}), "agent": agent.get("id", ""), "messages": messages}, thinking=thinking)
+                               {**(ctx or {}), "agent": agent.get("id", ""), "messages": messages}, thinking=thinking,
+                               **({"level": level} if level else {}))
         except ModelError as exc:
             self._told(audit, sent, "chat", error=exc)
             raise

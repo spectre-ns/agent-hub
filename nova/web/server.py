@@ -4602,6 +4602,23 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'a picture is read, this model reads its words and fields first, and the step is answered from '
                 f'what it read.</small></div>')
 
+    # an agent profile's thinking levels, as its form and a proposal show them: (key, label, what unsaid means)
+    THINKING_KEYS = (("thinking", "Thinking on its work", "the model's default"),
+                     ("max_thinking", "Most thinking a person may choose in a chat", "no limit"))
+
+    def _thinking_picks(self, mid, prof) -> str:
+        """How hard the agent's model thinks on its work (and where a chat with it starts), and the most a person may
+        choose in a chat: each low, medium or high, or left unsaid."""
+        out = ""
+        for (k, label, unsaid), help_ in zip(self.THINKING_KEYS, (
+                "How hard its model thinks on every step it works, and where a chat with it starts. A model with no "
+                "thinking setting ignores it.", "A person chatting with it may choose less, never more.")):
+            opts = "".join(f'<option value="{v}"{" selected" if (prof.get(k) or "") == v else ""}>{e(w)}</option>'
+                           for v, w in (("", unsaid.capitalize()), ("low", "Low"), ("medium", "Medium"), ("high", "High")))
+            out += (f'<div class="field"><label>{label}<select name="{k}" aria-describedby="{k}-{e(mid)}">{opts}'
+                    f'</select></label><small id="{k}-{e(mid)}" class="help">{help_}</small></div>')
+        return out
+
     def _profile_forms(self, me, m) -> list[str]:
         """An agent's profile: the version in force, a proposed one waiting for a second person, the history."""
         hub, mid, out = self.hub, m["id"], []
@@ -4621,6 +4638,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                              e(new.get("reading_model", "") or "—")))
             if new.get("max_risk") != prof.get("max_risk"):
                 rows.append(("Highest risk", e(prof["max_risk"].capitalize()), e(new["max_risk"].capitalize())))
+            for k, label, unsaid in self.THINKING_KEYS:
+                if new.get(k) != prof.get(k):
+                    rows.append((label, e(str(prof.get(k) or unsaid).capitalize()), e(str(new.get(k) or unsaid).capitalize())))
             if bool(new.get("direct_writes")) != bool(prof.get("direct_writes")):
                 words = lambda on: "Yes: by hand, outside its work" if on else "No: only through its work"
                 rows.append(("Changes records directly", words(prof.get("direct_writes")),
@@ -4662,11 +4682,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                             for k in skills)
             out.append(f'<h2>What it may do</h2><form method="post" action="/team/{e(mid)}/profile" class="card">'
                        f'<p class="muted">A change that adds (a higher risk, a skill, another model) is proposed, '
-                       f'not made: it takes effect when a policy owner other than you approves it. Lowering the risk, '
-                       f'taking skills away or turning direct changes off, and nothing else, takes effect at once. Every version is kept, on '
+                       f'not made: it takes effect when a policy owner other than you approves it. Lowering the risk or '
+                       f'the most thinking a person may choose, taking skills away or turning direct changes off, and nothing else, takes effect at once. Every version is kept, on '
                        f'the track.</p>'
                        f'{self._model_picks(mid, prof)}'
                        f'<fieldset class="choices options"><legend>Highest risk it may take</legend>{risks}</fieldset>'
+                       f'{self._thinking_picks(mid, prof)}'
                        f'<fieldset class="choices options"><legend>Skills</legend>{boxes}</fieldset>'
                        f'<fieldset class="choices options"><legend>Records</legend><label class="radio multi">'
                        f'<input type="checkbox" class="opt-input" name="direct_writes" value="1"'
@@ -4686,6 +4707,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'{" (pictures: " + e(v["profile"]["vision_model"]) + ")" if v["profile"].get("vision_model") else ""}'
                 f'{" (reads: " + e(v["profile"]["reading_model"]) + ")" if v["profile"].get("reading_model") else ""}'
                 f' · {e(v["profile"].get("max_risk", "low"))} · '
+                f'{"thinking " + e(v["profile"]["thinking"]) + " · " if v["profile"].get("thinking") else ""}'
+                f'{"thinking at most " + e(v["profile"]["max_thinking"]) + " · " if v["profile"].get("max_thinking") else ""}'
                 f'{e(", ".join(self.human(x) for x in v["profile"].get("skills", [])))}'
                 f'{" · changes records directly" if v["profile"].get("direct_writes") else ""}'
                 f'{" · drafts configuration changes" if v["profile"].get("drafts_config") else ""}</td>'
@@ -4817,6 +4840,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                                     "vision_model": str(f.get("vision_model", "")),
                                                     "reading_model": str(f.get("reading_model", "")),
                                                     "max_risk": f.get("max_risk"),
+                                                    "thinking": str(f.get("thinking", "")),
+                                                    "max_thinking": str(f.get("max_thinking", "")),
                                                     "skills": many("skills"),
                                                     "direct_writes": bool(f.get("direct_writes"))},
                                           str(f.get("note", "")))

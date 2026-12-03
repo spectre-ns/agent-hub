@@ -24,6 +24,11 @@ updated, moved or started), and the track has each step: ``chat.started`` and ``
 as ``mcp.called`` with how ``chat``, caused by the question it answers, and ``chat.answered`` or ``chat.failed`` (the
 agent). Chat events carry ids, never what was said.
 
+How hard the agent's model thinks (``thinking_level``: low, medium or high) is the person's to choose for their chat,
+between turns, among the levels its model takes and none above its profile's ``max_thinking``
+(:meth:`Chat.set_thinking`); unchosen, the profile's ``thinking`` applies, else the model's own default. Each answer's
+events say the level it was asked at.
+
 A conversation is only itself: nothing carries over to another, and nothing said in one changes the agent. What an
 agent is and may do changes only through its approved profile and skills.
 
@@ -174,7 +179,7 @@ class Chat:
         now = utcnow()
         cid = "ch-" + secrets.token_hex(6)
         doc = {"_id": cid, "id": cid, "person": person["id"], "agent": agent["id"], "title": "", "at": now,
-               "updated_at": now, "busy": None, "n": 0, "resources": []}
+               "updated_at": now, "busy": None, "n": 0, "resources": [], "thinking_level": None}
         self.db.chats.insert(doc)
         self.hub.track.append(person, "chat.started", f"chat:{cid}", data={"chat": cid, "agent": agent["id"]})
         return self._out(doc)
@@ -222,7 +227,8 @@ class Chat:
 
     @staticmethod
     def _out(c: dict) -> dict:
-        return {k: c.get(k) for k in ("id", "person", "agent", "title", "at", "updated_at", "n", "resources")} | {
+        return {k: c.get(k) for k in ("id", "person", "agent", "title", "at", "updated_at", "n", "resources",
+                                      "thinking_level")} | {
             "busy": bool(c.get("busy")), "thinking": c.get("thinking") if c.get("busy") else None}
 
     @staticmethod
@@ -294,6 +300,53 @@ class Chat:
         _, seq = self.ask(person, cid, body)
         return self.answer(person["id"], cid, seq)
 
+    # ------------------------------------------------------------------------------------------------ how hard it thinks
+    def thinking_choices(self, agent: dict) -> dict:
+        """What a person may choose for how hard the agent's model thinks in a chat: ``levels`` (those its model takes,
+        none above its profile's ``max_thinking``: none at all when the model has no thinking setting), ``labels``
+        (Ollama's are Off and On), ``cap``, and ``default``: the profile's ``thinking`` (None: the model's own)."""
+        from .models import THINKING_LEVELS
+        profile = agent.get("profile") or {}
+        levels_of = getattr(self.gateway, "thinking_levels", None)
+        takes = tuple(levels_of(profile.get("model") or "standin")) if levels_of else ()
+        cap = profile.get("max_thinking") if profile.get("max_thinking") in THINKING_LEVELS else None
+        top = THINKING_LEVELS.index(cap) if cap else len(THINKING_LEVELS)
+        on_off = takes == ("low", "medium")  # thinking is on or off: high is on, as medium is
+        return {"levels": [lv for lv in takes if THINKING_LEVELS.index(lv) <= top],
+                "labels": {"low": "Off", "medium": "On", "high": "On"} if on_off
+                else {lv: lv.capitalize() for lv in THINKING_LEVELS},
+                "cap": cap, "default": profile.get("thinking") if profile.get("thinking") in THINKING_LEVELS else None}
+
+    def set_thinking(self, person: dict, cid: str, level) -> dict:
+        """The person sets how hard the agent thinks in their own chat, from its next answer: ``low``, ``medium`` or
+        ``high``, or None (``""``, ``default``) for the agent's default. One above the profile's ``max_thinking`` is
+        refused, saying so, and so is one the agent's model does not take."""
+        from .models import THINKING_LEVELS
+        c = self.get(person, cid)
+        person, agent = self._pair(person["id"], c["agent"])
+        level = None if level in (None, "", "default") else level
+        if level is not None:
+            if level not in THINKING_LEVELS:
+                raise Invalid("choose low, medium or high thinking, or the agent's default")
+            got = self.thinking_choices(agent)
+            if got["cap"] and THINKING_LEVELS.index(level) > THINKING_LEVELS.index(got["cap"]):
+                raise Invalid(f"This agent's thinking is limited to {got['cap']} by the practice.")
+            if not got["levels"]:
+                raise Invalid(f"{agent['name']}'s model has no thinking setting: it thinks as it does by default.")
+            if level not in got["levels"]:
+                raise Invalid(f"{agent['name']}'s model does not take {level} thinking: choose "
+                              f"{' or '.join(got['levels'])}, or the agent's default.")
+        self.db.chats.set(cid, {"thinking_level": level})
+        return self.get(person, cid)
+
+    def _level(self, agent: dict, c: dict) -> str | None:
+        """The level a turn is asked at: the chat's, while the agent's model and cap still allow it; else the
+        profile's ``thinking``; None for the model's own default."""
+        chosen = c.get("thinking_level")
+        if chosen and chosen in self.thinking_choices(agent)["levels"]:
+            return chosen
+        return self.thinking_choices(agent)["default"]
+
     def _idle(self, cid: str) -> None:
         self.db.chats.set(cid, {"busy": None, "thinking": None})
         _RUNNING.discard(cid)
@@ -306,7 +359,7 @@ class Chat:
             usage = {k: v for k, v in (data.get("usage") or {}).items() if isinstance(v, int)}
             self.hub.track.append(agent, "chat.model_used", f"chat:{cid}", cause=cause,
                                   data={"chat": cid, **{k: data.get(k) for k in ("spec", "served_by", "provider",
-                                                                                 "region", "outcome", "error")
+                                                                                 "region", "outcome", "error", "thinking")
                                                         if data.get(k) is not None}, "usage": usage})
         return told
 
@@ -319,13 +372,14 @@ class Chat:
         goes round in a loop stops the call, and the turn fails, saying so."""
         from .models import Looped, ModelError, NotAllowed, chat_system
         c = self.db.chats.get(cid)
-        agent_id, made, spec = c["agent"], 0, None
+        agent_id, made, spec, level = c["agent"], 0, None, None
         thought = None  # the last call's thinking, until a message carries it
         turn_parts: list[dict] = []  # what this turn's tools say the answer used (the ``sources`` parts)
         done = threading.Event()
         threading.Thread(target=self._beat, args=(cid, done), daemon=True).start()
         try:
             person, agent = self._pair(person_id, agent_id)
+            level = self._level(agent, c)  # as the chat says when the turn starts: a change applies to the next one
             while True:
                 offer = Offer(self.hub, person, agent)
                 tools = self.tools(offer) if made < MAX_CALLS else []
@@ -333,7 +387,8 @@ class Chat:
                                      self._rules(agent, offer), self._menu(offer))
                 thought = _Thought(self, cid)
                 out = self.gateway.chat(agent, system, self._history(cid), tools, {"chat": cid},
-                                        thinking=thought.thinking, audit=self._sent(agent, cid, cause))
+                                        thinking=thought.thinking, audit=self._sent(agent, cid, cause),
+                                        **({"level": level} if level else {}))
                 spec = out.get("model")
                 calls = out["calls"][:MAX_CALLS - made] if tools else []
                 text = (out.get("text") or "").strip()
@@ -342,7 +397,8 @@ class Chat:
                                                             "to go on." if made >= MAX_CALLS else "(no answer)"),
                                     thinking=thought.done("answered"), parts=sources.merge(turn_parts, text))
                     self.hub.track.append(agent, "chat.answered", f"chat:{cid}", cause=cause,
-                                          data={"chat": cid, "message": msg["id"], "calls": made, "model": spec})
+                                          data={"chat": cid, "message": msg["id"], "calls": made, "model": spec,
+                                                **({"thinking": level} if level else {})})
                     return msg
                 if text:
                     self._add(cid, "agent", text, thinking=thought.done("answered"))
@@ -379,7 +435,7 @@ class Chat:
                 actor = {"id": agent_id, "kind": "agent"}
             self.hub.track.append(actor, "chat.failed", f"chat:{cid}", cause=cause,
                                   data={"chat": cid, "message": msg["id"], "calls": made, "model": spec,
-                                        "error": type(exc).__name__})
+                                        "error": type(exc).__name__, **({"thinking": level} if level else {})})
             return msg
         finally:
             done.set()

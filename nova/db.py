@@ -126,7 +126,7 @@ SHAPES = {
     "live_comments": ("id", "id ref field file quote before after body by agent at mentions replies resolved "
                                 "resolved_at resolved_by kept"),
     # talking to an agent (chat.py): a conversation is its person's
-    "chats": ("id", "id person agent title at updated_at busy n resources thinking"),
+    "chats": ("id", "id person agent title at updated_at busy n resources thinking thinking_level"),
     "chat_messages": ("id", "id chat n role body tool args refs error at thinking parts"),
     # a change to the practice's set-up an agent drafted in a chat (nova/config_chat.py): the exact text that would be
     # proposed, kept with the conversation; nothing in force and no proposal until its person files it
