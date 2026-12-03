@@ -394,7 +394,9 @@ alone.
 It takes two keys, as for a model off the premises:
 
 1. The server: `NOVA_ALLOW_INTERNET=1`. Without it no agent is given any internet tool, whatever the pack says, and a step
-   that names the web waits for a person.
+   that names the web waits for a person. A web agent's model is told in its chat that web access is off on this server
+   (or, with no `[internet.search]` service set up, that it can read a page it is given but not search), so it says so
+   rather than guess, and its chat page says "Web access is off on this server".
 2. The pack, which is pinned with its other settings and changes only by a reviewed upgrade (an overlay may set it):
 
 ```toml
