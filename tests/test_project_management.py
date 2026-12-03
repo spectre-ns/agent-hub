@@ -257,7 +257,8 @@ def test_its_agents_work_the_demo_and_the_track_still_verifies(team):
     assert team.track.verify()["ok"]
     # each draft is written, and what is left of the four helper workflows waits for a project lead, a person
     helpers = {"projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"}
-    runs = {r["id"]: r for r in team.engine.runs() if r["workflow_id"] in helpers}
+    # all of the runs: the demo makes more than the newest hundred a list gives, and the first sprint's summary is old
+    runs = {r["id"]: r for r in team.engine.runs(limit=100000) if r["workflow_id"] in helpers}
     assert {r["workflow_id"] for r in runs.values()} == helpers
     waiting = [i for i in team.db.items.find({"status": {"$in": ["open", "claimed"]}}) if i["run_id"] in runs]
     assert waiting and all(i["kind"] != "notice" and i["role"] == "project-lead" for i in waiting)
