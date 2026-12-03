@@ -14,6 +14,11 @@ workflow = { id = "wiki-check", when = "record.status == 'needs-check'" }
 summary = "A page of the practice's wiki: a handbook, a guide, a how-to or notes."
 layout = "page"
 
+[keep]                  # a person may keep a chat answer as a page of this type (nova/keep.py)
+text = "body"
+title = "title"
+by = "owner"
+
 [navigator]             # a second column beside the page: the spaces, then the open space's page tree
 tops = "Spaces"
 hide = ["archived"]

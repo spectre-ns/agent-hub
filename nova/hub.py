@@ -222,6 +222,43 @@ def _how(data: dict) -> str:
     return f"{how} ({data['format']})" if how == "export" and data.get("format") else how
 
 
+class _OutsideCalls:
+    """What ``Hub.outside`` hands back: a ``nova.outside.Service`` whose calls are on the track as ``outside.called``
+    (the service's id, the method, the path without its query, the status, who called), never a header, a token or a
+    body. A POST is always written; a GET only when it fails or answers with something but 304, so an unchanged poll
+    leaves nothing. Written so it stays if the transaction around the call is undone (the service was reached)."""
+
+    def __init__(self, hub, service_id: str, service, actor: dict):
+        self.hub, self.service_id, self.service, self.actor = hub, service_id, service, actor
+
+    def get(self, path: str, params: dict | None = None, etag: str | None = None):
+        return self._call("GET", path, lambda: self.service.get(path, params, etag))
+
+    def post(self, path: str, body: dict, only: str | None = None):
+        return self._call("POST", path, lambda: self.service.post(path, body, only))
+
+    def _call(self, method: str, path: str, call):
+        from . import outside
+        status, error = None, None
+        try:
+            result = call()
+            status = result[0]
+            return result
+        except outside.Refused as exc:
+            status, error = exc.status, "Refused"
+            raise
+        except Exception as exc:  # noqa: BLE001 - noted by its kind alone, then the caller's
+            error = type(exc).__name__
+            raise
+        finally:
+            if method != "GET" or error or status != 304:
+                shown = re.sub(r"[\x00-\x1f\x7f]", "", str(path).split("?", 1)[0].split("#", 1)[0])[:200]
+                data = {"service": self.service_id, "method": method, "path": shown, "status": status,
+                        "actor": self.actor["id"], **({"error": error} if error else {})}
+                self.hub.db.surviving(lambda: self.hub.track.append(
+                    self.actor, "outside.called", f"outside:{self.service_id}", data=data))
+
+
 class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin, JourneyMixin):
     def __init__(self, state_dir: Path | str | None, *, pack: str | packmod.Pack | None = None,
                  authorizer: Authorizer | None = None, records: RecordStore | None = None, models=None):
@@ -873,6 +910,19 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     "next": ("review and upgrade it on its modules page, or restart Nova after fixing the files"
                              if problem else "restart Nova to load it")}
         return {"state": "available", "installed": False, "running": False, "why": "", "next": ""}
+
+    def outside(self, service_id: str, *, base: str, read_env: str, write_env: str | None = None, actor=None):
+        """A credentialed client for the outside service ``service_id`` (``nova.outside.Service``: ``get`` and ``post``
+        of JSON under ``base``, the bearer the value of the environment variable NAMED by ``read_env`` or
+        ``write_env``), each call on the track as ``outside.called``. For reviewed module code (ACTIONS, TICKS,
+        PROVIDERS) only: an agent that only answers (a web agent, a document agent) is refused, and nothing in a chat,
+        the web agent's tools or MCP calls it. ``actor`` (a member row or an automation actor) is who the track names;
+        the hub's own automation when not given."""
+        from .outside import Service
+        actor = actor or {"id": "hub", "kind": "automation", "name": "Nova", "status": "active"}
+        if actor.get("kind") == "agent" and (self.is_web_agent(actor) or self.is_document_agent(actor)):
+            raise Denied("an agent that only answers does not call an outside service")
+        return _OutsideCalls(self, str(service_id), Service(base, read_env, write_env), actor)
 
     def module_version(self, mid: str) -> str | None:
         """The version of a module installed here: as loaded, else as its last install or upgrade signed it."""

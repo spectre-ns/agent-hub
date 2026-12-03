@@ -6120,7 +6120,8 @@ JS = JS + STRUCTURE_JS
 
 CHAT_JS = r"""
 // ---- talking to an agent (nova/web/chat_pages.py). One script draws a conversation for both the floating panel and
-// the full page (NovaChat): an agent's words as the text it wrote, a drafted change as a card, an answer's sources.
+// the full page (NovaChat): an agent's words as the text it wrote, a drafted change as a card, an answer's sources,
+// and what a person did with an answer (kept it as a record or on one).
 // Everything is built from nodes with textContent, so nothing a model or a document says is ever markup; a link is
 // only ever http or https (or, for a part from the hub, a path on this site).
 (function () {
@@ -6373,11 +6374,96 @@ CHAT_JS = r"""
     box.append(ul);
     return box;
   }
+  // ---- keeping an answer (nova/keep.py): where it went, and the bar under an agent's answer that keeps it
+  // "Kept as WIKI-12 · title", drawn through link(), so an address that is not a path here or http(s) stays plain words
+  function keptList(part, ctx) {
+    const box = node("p", "chat-kept");
+    box.append(document.createTextNode(part.how === "comment" ? "Kept as a comment on " : "Kept as "),
+               link(String(part.label || part.ref || "a record"), part.href, ctx.compact));
+    return box;
+  }
+  const WRITE_UP = "Please write this up as one page I can keep. Make the first line a title, as # Title. Use short " +
+    "sections, each with a ## heading. End with a Sources section that lists the full address of each source once.";
+  function keepBar(m, c, ctx) {
+    if (m.role !== "agent" || m.error || !String(m.body || "").trim() || !m.id) return null;
+    const bar = node("div", "chat-keep");
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Keep this answer");
+    for (const k of Array.isArray(c.keep) ? c.keep : []) {
+      const base = safeHref(k && k.href);
+      if (!base || !k.label) continue;
+      const a = node("a", "btn subtle chat-keep-link", "Keep as " + (k.phrase || "a " + String(k.label).toLowerCase()));
+      a.href = base + "?answer=" + encodeURIComponent(m.id);
+      a.setAttribute("data-modal", "");
+      bar.append(a);
+    }
+    const row = node("div", "chat-keep-row");
+    const open = node("button", "btn subtle", "Keep on a record…"), write = node("button", "btn subtle", "Ask for a write-up");
+    open.type = write.type = "button";
+    const id = "ko-" + String(m.id).replace(/[^\w-]/g, "");
+    open.setAttribute("aria-expanded", "false");
+    open.setAttribute("aria-controls", id);
+    row.append(open, write);
+    const form = node("form", "chat-keep-form");
+    form.id = id;
+    form.hidden = true;
+    const label = node("label", "", "Record to keep it on"), to = node("input");
+    label.setAttribute("for", id + "-to");
+    to.id = id + "-to"; to.name = "to"; to.maxLength = 100; to.required = true; to.autocomplete = "off";
+    to.placeholder = "Its key, or Type/id";
+    const go = node("button", "btn primary", "Keep on it"), cancel = node("button", "btn subtle", "Cancel");
+    go.type = "submit"; cancel.type = "button";
+    const hint = node("p", "chat-quiet", "It is added as a comment in your name. Names with @ in it call no one.");
+    const buttons = node("div", "chat-keep-row");
+    buttons.append(go, cancel);
+    form.append(label, to, hint, buttons);
+    bar.append(row, form);
+    const root = () => bar.closest("[data-chat-page], .chat-panel") || document.body;
+    let err = null;
+    const clear = () => { if (err) { err.remove(); err = null; } };
+    const busy = (on) => { go.disabled = cancel.disabled = to.disabled = on; };
+    const shut = (focus) => { form.hidden = true; open.setAttribute("aria-expanded", "false"); clear(); if (focus) open.focus(); };
+    open.addEventListener("click", () => {
+      if (form.hidden) { form.hidden = false; open.setAttribute("aria-expanded", "true"); to.focus(); } else shut(true);
+    });
+    cancel.addEventListener("click", () => shut(true));
+    form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); shut(true); } });
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      clear();
+      const words = to.value.trim();
+      if (!words) { err = problem(form, new Error("Say which record: its key, or its address as Type/id.")); to.focus(); return; }
+      busy(true);
+      try {
+        const got = await ask("POST", `/api/chats/${ctx.cid()}/messages/${encodeURIComponent(m.id)}/keep-on`, { to: words });
+        if (!got || !got.part || got.part.kind !== "kept") throw new Error("the hub did not answer with where it was kept");
+        const fresh = keptList(got.part, ctx);
+        bar.before(fresh);
+        to.value = "";
+        busy(false);
+        shut(false);
+        open.focus();
+        announce(root(), "Kept as a comment on " + String(got.part.label || got.part.ref || "the record") + ".");
+      } catch (e) { busy(false); err = problem(form, e); to.focus(); }
+    });
+    write.addEventListener("click", () => {
+      const box = ctx.text;
+      if (!box) return;
+      const had = box.value.trim();
+      box.value = had ? had + "\n\n" + WRITE_UP : WRITE_UP;  // never sent from here: the person reads it, and sends it
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+      announce(root(), "A request for a write-up is in the message box. Press Send when you are ready.");
+    });
+    return bar;
+  }
   function parts(m, ctx) {
     const out = [];
     for (const p of Array.isArray(m.parts) ? m.parts : []) {
       if (!p || typeof p !== "object") continue;
-      const x = p.kind === "draft" ? draftCard(p, ctx) : p.kind === "sources" ? sourcesList(p, ctx) : null;
+      const x = p.kind === "draft" ? draftCard(p, ctx) : p.kind === "sources" ? sourcesList(p, ctx)
+        : p.kind === "kept" ? keptList(p, ctx) : null;
       if (x) out.push(x);
     }
     return out;
@@ -6403,6 +6489,8 @@ CHAT_JS = r"""
     }
     if (m.role === "tool" && m.thinking) li.prepend(thought(m.thinking, false));
     for (const p of parts(m, ctx)) li.append(p);  // a tool's line carries its drafted change; an answer, its sources
+    const keep = keepBar(m, c, ctx);  // under an agent's answer: keep it
+    if (keep) li.append(keep);
     return li;
   }
   // the records a conversation used, one row each (a record may be used in more than one way)
@@ -6441,7 +6529,7 @@ CHAT_JS = r"""
   // to do with what comes: ui.onChat(chat), ui.onIdle(), ui.problem(err).
   function convo(ui) {
     let cur = null, n = 0, busy = false, watch = 0, tick = 0;
-    const ctx = { cid: () => cur, compact: !!ui.compact };
+    const ctx = { cid: () => cur, compact: !!ui.compact, text: ui.text };
     function thinkingNow(t) {
       const live = ui.live, was = live.querySelector("details"), pre = live.querySelector("pre");
       const open = was ? was.open : false;
@@ -6987,6 +7075,17 @@ pre.chat-diff:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .chat-sources ul{margin:0;padding-left:18px}
 .chat-sources li{margin:2px 0}
 .chat-sources li::marker{color:var(--subtlest)}
+.chat-keep{margin:8px 0 0;min-width:0;max-width:100%;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:20px}
+.chat-keep-link,.chat-keep-row .btn{height:auto;min-height:28px;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;font-size:13px}
+.chat-keep>.chat-keep-link{align-self:flex-start}
+.chat-keep-row{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+.chat-keep-form{display:flex;flex-direction:column;gap:6px;min-width:0}
+.chat-keep-form[hidden]{display:none}
+.chat-keep-form label{font-weight:600;font-size:13px;line-height:20px}
+.chat-keep-form input{width:100%;min-width:0;margin:0}
+.chat-keep-form p{margin:0}
+.chat-keep .chat-problem{margin:4px 0 0}
+.chat-kept{margin:8px 0 0;min-width:0;max-width:100%;font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--subtle)}
 /* ---- the full page */
 main.bleed{padding:0;height:calc(100vh - 56px);height:calc(100dvh - 56px);overflow:hidden}
 .chatpage{--cp-w:42rem;position:relative;height:100%;min-width:0;display:grid;grid-template-columns:268px minmax(0,1fr);background:var(--bg)}
