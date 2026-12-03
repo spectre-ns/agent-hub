@@ -433,17 +433,32 @@ def test_an_agent_that_only_answers_does_not_reach_the_outside(hub, reach, monke
 
 # ------------------------------------------------------------------------------------------------------ the pins
 def _names_used(path: Path) -> set[str]:
-    """Where a file imports the outside client or reaches ``.outside`` (by syntax: its words in prose do not count)."""
+    """Where a file imports the outside client or calls ``.outside(...)`` (by syntax: its words in prose do not
+    count, nor does a field of the same name, as a pack's ``OUTSIDE`` table read as ``pack.outside``)."""
+    return _outside_uses(path.read_text())
+
+
+def _outside_uses(source: str) -> set[str]:
     found = set()
-    for n in ast.walk(ast.parse(path.read_text())):
+    for n in ast.walk(ast.parse(source)):
         if isinstance(n, ast.ImportFrom) and ((n.module or "").split(".")[-1] == "outside"
                                               or any(a.name == "outside" for a in n.names)):
             found.add(f"import line {n.lineno}")
         elif isinstance(n, ast.Import) and any(a.name.split(".")[-1] == "outside" for a in n.names):
             found.add(f"import line {n.lineno}")
-        elif isinstance(n, ast.Attribute) and n.attr == "outside":
-            found.add(f"attribute line {n.lineno}")
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "outside":
+            found.add(f"call line {n.lineno}")
     return found
+
+
+def test_the_walker_flags_a_call_an_import_and_not_a_field_of_the_same_name():
+    """So the pin above cannot go vacuous: it sees ``x.outside(...)`` and the imports, and ignores ``pack.outside``."""
+    assert _outside_uses("def f(hub):\n    return hub.outside()\n") == {"call line 2"}
+    assert _outside_uses("x = self.hub.outside(1, a=2)\n") == {"call line 1"}
+    assert _outside_uses("from .outside import Outside\n") == {"import line 1"}
+    assert _outside_uses("from . import outside\n") == {"import line 1"}
+    assert _outside_uses("import nova.outside\n") == {"import line 1"}
+    assert _outside_uses("pack.outside = dict(getattr(mod, 'OUTSIDE', {}))\nx = {'a': pack.outside}\n") == set()
 
 
 @pytest.mark.parametrize("name", ["chat.py", "web_access.py", "mcp.py", "config_chat.py", "sources.py", "mentions.py"])

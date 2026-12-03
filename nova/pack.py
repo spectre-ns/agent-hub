@@ -55,7 +55,7 @@ from .fields import check_spec, normalize
 
 PACKS_DIR = Path(os.environ.get("NOVA_PACKS") or Path(__file__).resolve().parent.parent / "packs")
 # Custom overlays (a practice's own choices on a shipped pack, with a ``base``) live apart from the packs: normally in
-# the client's own repository, found through NOVA_OVERLAYS (a path list, os.pathsep) or passed by path. The directory
+# the client's own tree, found through NOVA_OVERLAYS (a path list, os.pathsep) or passed by path. The directory
 # beside the source holds the examples and demos.
 OVERLAYS_DIRS: list[Path] = ([Path(d) for d in os.environ["NOVA_OVERLAYS"].split(os.pathsep) if d]
                              if os.environ.get("NOVA_OVERLAYS")

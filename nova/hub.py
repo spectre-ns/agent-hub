@@ -358,7 +358,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def _pack_path(self) -> str | None:
         """Where the installed practice pack is: the directory it was installed from, or, when that is gone (an overlay
-        moved out of the repository, a checkout elsewhere), the pack of that name as ``packmod.find`` finds it now,
+        moved out of the source tree, a checkout elsewhere), the pack of that name as ``packmod.find`` finds it now,
         remembered. Only the place is looked up again: what the files say is still held to the digest put into force,
         so a different pack of the same name is a change on disk that waits for review, never taken as the same."""
         stored = self.db.get_setting("pack")

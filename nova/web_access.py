@@ -187,7 +187,7 @@ def parse(doc, where: str) -> dict:
 def _only(table, where: str, agents: list, servers: list) -> dict:
     """``[internet.only]``: an agent id -> the internet tools it is given, by the names a step's ``internet`` list uses
     (``search``, ``fetch``, ``mcp:<server id>``). An agent listed here has only those, in a chat and in a step; one that
-    is not has all that its pack gives it. For an agent that reads one outside source (a pull request) and must not
+    is not has all that its pack gives it. For an agent that reads one outside source (text someone outside wrote) and must not
     carry what it read into a search or an address."""
     if table is None:
         return {}
@@ -601,7 +601,7 @@ def work_problems(wf, web_roles, pack) -> list[str]:
             for e2 in edges_from.get(e["to"], []):
                 readers |= {x.id for x in by_edge.get(e2["id"], [])}
         elif marks and state_of.get(e["to"], {}).get("automated") and t_work:
-            pass   # the bookkeeping that follows an unread send reads what that made, never W
+            pass   # the record-keeping that follows an unread send reads what that made, never W
         else:
             problems.append(f"{at}: the edge {e['id']} leads to {e['to']}, where not everything is for a person only "
                             f"(persons_only = true, or a decision with signer = \"person\", or a task assigned to one "
