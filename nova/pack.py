@@ -858,8 +858,8 @@ def _pages(table, module: str | None, where: str) -> dict:
     """``PAGES`` of a pack.py: ``{"<module id>.<name>": {"title": words, "show": fn(hub, member, query), "act": fn(hub,
     member, verb, fields), "exists": fn(hub), "may": fn(hub, member), "list_of": "<record type>"}}``, checked in words: a
     page of the module's own at ``/pages/<module>/<name>`` (``nova/web/module_pages.py`` draws it). ``exists`` (default:
-    always) is whether the practice has it at all (a page that does not is a 404); ``may`` (default: anyone signed in) is
-    who may use it (anyone else is refused, in words); ``list_of`` puts a link to it on the list page of that record type
+    always) is whether the practice has it at all (a page that does not is a 404); ``may`` (default: any person; an agent
+    only where the module's own ``may`` lets it in) is who may use it (anyone else is refused, in words); ``list_of`` puts a link to it on the list page of that record type
     and on a side panel that names it. Ids as ``TICKS``."""
     if not isinstance(table, dict):
         raise ValueError(f"{where}: PAGES is a table of \"<module>.<name>\" = {{\"title\": words, \"show\": fn, ...}}")
@@ -882,7 +882,8 @@ def _pages(table, module: str | None, where: str) -> dict:
         if spec.get("list_of") is not None and not (isinstance(spec["list_of"], str) and spec["list_of"].strip()):
             raise ValueError(f"{where}: PAGES {pid}: list_of is the record type whose list page links to it")
         out[pid] = {"title": spec["title"].strip(), "show": spec["show"], "act": spec["act"],
-                    "exists": spec.get("exists") or (lambda hub: True), "may": spec.get("may") or (lambda hub, member: True),
+                    "exists": spec.get("exists") or (lambda hub: True),
+                    "may": spec.get("may") or (lambda hub, member: member.get("kind") == "person"),
                     "list_of": (spec.get("list_of") or "").strip() or None}
     return out
 
