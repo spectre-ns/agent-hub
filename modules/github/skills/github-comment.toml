@@ -1,0 +1,9 @@
+id = "github-comment"
+title = "Comment on a pull request"
+practice_rules = false   # a comment on a pull request is in no trade's words
+instructions = """
+This skill belongs to the person's own work, not to an agent: the person who started "Comment on this pull request"
+reads their comment and sends it. It is named only so that the comment is checked as it is given (no link outside the
+repository, no @ mention, no line that starts with a slash, no token or key, and at most as long as a comment holds).
+An agent is never given this work.
+"""

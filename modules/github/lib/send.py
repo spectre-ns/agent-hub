@@ -12,11 +12,18 @@ them, but the variable's name for whoever runs the server)."""
 from nova import schema
 
 SIGNATURE = "\n\n-- sent from Nova by {who}"
+NAME_CAP = 80   # characters of the sender's name in the signature
 NOT_SENT_DEMO = "Not sent: GitHub is not connected here."   # what a comment kept under the stand-in says of itself
 
 
 def _lb():
     return lib   # noqa: F821 - the module loader's ``lib``
+
+
+def room(signed: bool = True) -> int:
+    """The characters a person's own words may take: the comment, its signature included, holds ``COMMENT_CAP`` at most
+    (the form's ``max_length`` is this for a signed comment, and a test holds the two together)."""
+    return _lb().client.COMMENT_CAP - (len(SIGNATURE.format(who="x" * NAME_CAP)) if signed else 0)
 
 
 def _who(hub, actor: dict) -> str:
@@ -27,7 +34,7 @@ def _keep(hub, actor, pr_ref: str, text: str, sent: bool, note: str, run=None) -
     """Add the comment to the pull request's table, whether it went or not."""
     pr = hub.records.read(*pr_ref.split("/", 1)) or {}
     row = {"at": hub.engine.instant().replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-           "by": actor.get("id") if actor.get("kind") == "person" else None, "text": text[:_lb().client.COMMENT_CAP],
+           "by": actor.get("id") if actor.get("kind") == "person" else None, "text": text,
            "sent": bool(sent), "note": note[:300]}
     writer = hub.engine.automation_actor(run) if run else _lb().sync.ACTOR   # the table is the workflow's to write
     hub.update_record(writer, pr_ref, {**pr, "comments_sent": [*(pr.get("comments_sent") or []), row]},
@@ -46,11 +53,14 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
     pr = hub.records.read(*str(pull_ref).split("/", 1)) if pull_ref and "/" in str(pull_ref) else None
     if pr is None or not hub.is_a(str(pull_ref).split("/", 1)[0], "PullRequest"):
         raise ValueError(f"{pull_ref or 'that'} is not a pull request Nova follows")
-    body = lb.config.block(text, lb.client.COMMENT_CAP).strip()
+    body = lb.config.block(text, None).strip()   # the words as they are, never cut here: a comment too long is refused
     if not body:
         raise ValueError("there are no words to send: write the comment first")
     if signed:
-        body += SIGNATURE.format(who=lb.config.plain(_who(hub, actor), 80))
+        body += SIGNATURE.format(who=lb.config.plain(_who(hub, actor), NAME_CAP))
+    if len(body) > lb.client.COMMENT_CAP:
+        raise ValueError(f"the comment is {len(body)} characters with the line that says who sent it, and a comment holds at "
+                         f"most {lb.client.COMMENT_CAP}: shorten it by {len(body) - lb.client.COMMENT_CAP}")
     where = f"{pr.get('repo')}#{int(pr.get('number') or 0)}"
     if cfg["stand_in"]:
         why = NOT_SENT_DEMO
@@ -96,6 +106,12 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
     return {"sent": False, "why": why, "real": True}
 
 
+def lb_review_problems(hub, rec: dict, text: str, signed: bool) -> list[str]:
+    """What is wrong with a person's comment (``review.comment_problems``) for the pull request ``rec``."""
+    lb = _lb()
+    return lb.review.comment_problems(text, lb.review.facts(lb.config.settings(hub), rec), room=room(signed))
+
+
 def act_comment(engine, run, step, params, actor):
     """``github.comment``: send what the person wrote (``text``) to the run's pull request, as the person who started the
     run (the run's own starter: the comment is theirs, not the workflow's). A failure is told to them, in words, with the
@@ -105,8 +121,13 @@ def act_comment(engine, run, step, params, actor):
     if who.get("kind") != "person":
         raise ValueError("a comment is sent only for a person: start github-comment as one")
     person = {**who, "id": run["started_by"]}
-    res = send_comment(hub, str(params.get("ref") or run["record"]), str(params.get("text") or ""),
-                       signed=params.get("signed") not in (False, "false", "no", "0", 0), actor=person, run=run)
+    ref = str(params.get("ref") or run["record"])
+    signed = params.get("signed") not in (False, "false", "no", "0", 0)
+    rec = hub.records.read(*ref.split("/", 1)) or {}
+    problems = lb_review_problems(hub, rec, str(params.get("text") or ""), signed)
+    if problems:   # the form checks this too: refused here as well, in words, and nothing is kept or sent
+        raise ValueError(" ".join(p.rstrip(".") + "." for p in problems))
+    res = send_comment(hub, ref, str(params.get("text") or ""), signed=signed, actor=person, run=run)
     if not res["sent"] and res["real"]:
         engine.alert(run, step, f"Your comment was not sent to GitHub. {res['why']} Your words are kept on the pull "
                      f"request's page, under Comments from Nova.", assignee=person["id"],

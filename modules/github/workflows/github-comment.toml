@@ -9,12 +9,16 @@ record = "PullRequest"
 
 [trigger]
 starters = ["project-member", "project-lead", "project-admin"]
+# A comment is a person's: an agent (which holds project-member) is refused at the start, in words, as is a person who
+# may not read pull requests, and a draft that would be refused when it is sent (lib/review.py ``comment_start``).
+start_guard = "github-comment.start"
 
 [[input]]
 name = "body"
 label = "What to say"
 type = "text"
-help = "a draft: you read and change it before it is sent"
+max_length = 9897   # the comment holds 10000 characters with its signature (lib/send.py ``room``): never cut, so never over
+help = "a draft: you read and change it before it is sent. No link outside this repository, no @ mention, no line that starts with a slash, no token or key. At most 9897 characters: the line that says you sent it takes the rest of the 10000 a comment holds"
 
 # The words are the starter's own work (no role: nobody takes it over), so an agent may draft them in the start form but
 # only a person sends them. The edge's automation sends as that person and signs the comment with their name.
@@ -32,6 +36,10 @@ id = "compose"
 title = "Read the comment and send it"
 kind = "task"
 assign_to = "{{run.started_by}}"
+skill = "github-comment"   # only for its guard (GUARDS): the words are checked as they are given; no agent is given this work
+# the words are read as the pull request is: those who may not read it see "content needs access to: github" for this
+# work in the track, not the comment (data class github)
+context = ["record:github"]
 instructions = """Read the comment once more, change it if you like, and choose Send to GitHub. Nothing is sent before
 you do. It appears on GitHub under Nova's account, with a line saying you sent it."""
 [[state.work.fields]]
@@ -39,6 +47,7 @@ name = "body"
 label = "The comment"
 type = "text"
 required = true
+max_length = 9897
 default = "{{input.body}}"
 outcomes = ["send"]
 [[state.work.fields]]

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from conftest import quiet, snapshot_hub
-from fake_github import FakeGitHub, HttpGitHub, pull, sha_of
+from fake_github import FakeGitHub, HttpGitHub, pull, review, sha_of
 from nova import mcp_client, web_access
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid, member_ref
@@ -345,6 +345,14 @@ FACTS = {"repo": OPS, "web": "https://github.com", "truncated": False, "head_sha
     "See github.com/evil/repo for this.", "See [x](github.com/evil/repo).", "See www.github.com/evil/repo",   # no scheme
     "See other/repo#12 for this.", "Fixed in other/repo@abcdef1234.",                          # another repository by name
     "See [here](https://github.com/openteams/ops/pull/3/../../../../evil/repo)",
+    "See [here][1].\n\n[1]: //evil.example/phish",                                            # a link by reference, protocol-relative
+    "[d]: //evil.example", "[d]: https://evil.example/x", "> [d]: //evil.example",            # a definition, bare or in a quote
+    "[m]: mailto:x@evil.example", "See [m](mailto:x@evil.example)",                          # a mailto: target
+    "[d]:\n//evil.example", "[d]: <//evil.example> \"title\"",
+    "A token ghp_\u200b" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8" + " split by a zero-width space",   # a hidden token
+    "A token ghp_\u2060" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "ghp\u00ad_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",
+    "Thanks \uff20octocat", "Thanks \u200b@octocat", "@\u200boctocat first",              # a fullwidth or hidden mention
+    "Fine.\n\uff0fapprove", "Fine.\n\u200b/approve",                                          # a fullwidth or hidden command
 ])
 def test_clean_refuses(gh, text):
     assert gh._lib.review.clean(text, FACTS)
@@ -364,6 +372,8 @@ def test_clean_refuses_the_value_of_a_configured_environment_variable_and_a_cut_
     f"See https://github.com/{OPS}.", f"See https://github.com/{OPS}/blob/main/a.py#L3", f"See {OPS}#7 and #8.",
     f"See https://GitHub.com/{OPS.upper()}/pull/7", "The file src/app.py/ is in tests/test_a.py, line 3.",
     "Use a decorator, written with an at sign followed by a space: @ and an e-mail like a@b.example is plain.",
+    "A note.[^1]\n\n[^1]: A footnote is no link.", "A \u200bzero-width space in a word is dropped, and is fine.",
+    f"See [the diff][1].\n\n[1]: https://github.com/{OPS}/pull/7/files",                  # a definition that stays inside
 ])
 def test_clean_lets_these_through(gh, text):
     assert gh._lib.review.clean(text, FACTS) == []
@@ -965,3 +975,42 @@ def test_with_real_github_the_web_agent_reads_and_the_workflow_posts_with_the_re
     assert read(wire, ref)["reviews"] == 1 and review_runs(wire, ref)[0]["status"] != "running"
     mine = {e["action"] for e in wire.db.events.find({"actor": AGENT})}
     assert mine and mine <= web_access.WORK_ACTIONS | web_access.ALLOWED_ACTIONS
+
+
+# ------------------------------------------------------------------------ a review no longer wanted ends its run
+def test_a_review_run_an_agent_claimed_and_escalated_ends_when_the_review_is_no_longer_wanted(gh):
+    """The run stays open for people once the agent hands it up; the pull request then being approved (a review no longer
+    asked for) ends it, and its open review work with it, as the workflow says ("ended without a trace")."""
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    run, = review_runs(gh, ref)
+    item = gh.db.items.find_one({"run_id": run["id"], "step_id": "review", "kind": "task", "status": {"$in": ["open", "claimed"]}})
+    agent = gh.member(AGENT)
+    gh.engine.claim(agent, item["id"])
+    gh.engine.release(agent, item["id"], "Not sure.", escalate=True)         # handed to people: the agent's claim is given back
+    assert gh.engine.run(run["id"])["status"] == "running"
+    p = gh._fake.pulls[OPS][7]                                                # approved: no review is asked for now
+    p.update(updated_at="2026-12-01T15:00:00Z", requested_reviewers=[], reviews=[review("dana-r", "APPROVED", "2026-12-01T14:30:00Z")])
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert not read(gh, ref)["review_wanted"]
+    assert gh.engine.run(run["id"])["status"] != "running"
+    assert not gh.db.items.find_one({"run_id": run["id"], "kind": "task", "status": {"$in": ["open", "claimed"]}})
+
+
+def test_a_review_a_person_has_taken_up_is_left_to_them_when_the_review_is_no_longer_wanted(gh):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    run, = review_runs(gh, ref)
+    item = gh.db.items.find_one({"run_id": run["id"], "step_id": "review", "kind": "task", "status": {"$in": ["open", "claimed"]}})
+    agent = gh.member(AGENT)
+    gh.engine.claim(agent, item["id"])
+    gh.engine.release(agent, item["id"], "Not sure.", escalate=True)
+    gh.engine.claim(gh.member("lee"), item["id"])                             # a person began it
+    p = gh._fake.pulls[OPS][7]
+    p.update(updated_at="2026-12-01T15:00:00Z", requested_reviewers=[], reviews=[review("dana-r", "APPROVED", "2026-12-01T14:30:00Z")])
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert gh.engine.run(run["id"])["status"] == "running"

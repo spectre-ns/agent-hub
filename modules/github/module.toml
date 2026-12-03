@@ -22,7 +22,7 @@
 requires_core = "1.10"
 id = "github"
 name = "GitHub"
-version = "2"
+version = "3"
 changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
 token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
@@ -56,6 +56,15 @@ called (one with none is shown one made the same way), and a page, GitHub stand-
 project lead opens a pull request, marks it ready or draft, asks for a review, approves or asks for changes, sets its
 checks, merges it or closes it. Each act changes only the stand-in's data and goes on the track as an act on the stand-in by
 the person, never as GitHub; Nova sees it at the next sync, or Sync now, through the real path. It is not found anywhere else.
+Version 3: a story finished by a merge names the merged pull request (or all of them) in its History and deliverable, not
+one closed after it; linking a story the pull request already names by its key says so and is not kept as a second link,
+and unlinking one says its key still links it; a story whose only pull request merged before anyone was assigned is
+followed again by the next poll once it is assigned; "Comment on this pull request" is for a person who may read pull
+requests (an agent is refused at the start), and the comment is checked as the review's findings are (no link outside
+the repository, @ mention, line that starts a command or secret; refused in words, never cut) and fits 10000 characters
+with its signature; its words are in the track only for those who may read pull requests; the review's check of links,
+mentions and secrets reads the text as GitHub does (link definitions, protocol-relative and mailto targets, fullwidth
+and zero-width characters).
 Needs projects 10 and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]

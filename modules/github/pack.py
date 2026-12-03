@@ -55,8 +55,16 @@ def _standin(ctx):
     return lib.review.standin(ctx)   # noqa: F821
 
 
+def _comment_guard(values, ctx, hub=None):
+    return lib.review.comment_guard(values, ctx, hub=hub)   # noqa: F821
+
+
+def _comment_start(values, ctx, hub=None):
+    return lib.review.comment_start(values, ctx, hub=hub)   # noqa: F821
+
+
 PROVIDERS = {"github-pr": _provide_pull}
-GUARDS = {"github-review": _guard}
+GUARDS = {"github-review": _guard, "github-comment": _comment_guard, "github-comment.start": _comment_start}
 STANDINS = {"github-review": _standin}
 
 # What the core's check of outside work reads (nova/web_access.py): the provider whose words strangers wrote, and the one
