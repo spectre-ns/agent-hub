@@ -15,6 +15,15 @@ starters = ["project-lead"]
 where = "record.status in ['todo', 'in-progress', 'in-review']"   # a done or dropped epic is offered no breakdown
 one_open_per = "record"                                           # not drafted twice at once: a second is refused and not offered
 
+# Who asked, when another workflow asks for the breakdown for them (wiki-epic-plan passes the lead who planned the
+# epic): the drafted stories go to them for approval. Started by hand it is empty, and they go to the role as before.
+[[input]]
+name = "lead"
+label = "Lead who asked"
+type = "member"
+hidden = true
+help = "the project lead the drafted stories go to for approval; empty: any project lead"
+
 [start]
 to = "drafting"
 label = "Asked for"
@@ -62,6 +71,7 @@ id = "approve"
 title = "Keep, change or drop the drafted stories"
 kind = "task"
 role = "project-lead"
+assign_to = "{{input.lead}}"   # the lead who asked, when there is one; else any project lead
 persons_only = true
 due = "3d"
 context = ["record:project-work", "draft"]

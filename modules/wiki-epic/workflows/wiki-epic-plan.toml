@@ -1,8 +1,8 @@
 id = "wiki-epic-plan"
 title = "Plan an epic from this page"
 summary = """A project lead makes an epic from a wiki page: in a project they reach, with the title they give and the page as
-the epic's source ("Planned from"). Unless they untick it, the epic's stories are then drafted from the page for them
-to review (nothing is made until they approve). The page is not changed, and may seed other epics."""
+the epic's source ("Planned from"), called what the page is unless they name it. Unless they untick it, the epic's
+stories are then drafted from the page for them, and only them, to review (nothing is made until they approve). The page is not changed, and may seed other epics."""
 record = "WikiPage"
 
 # Started by hand on a wiki page that is not archived (its page offers it to a project lead). The run ends at once, so
@@ -25,8 +25,7 @@ help = "the project the epic is made in: one you can reach"
 name = "title"
 label = "Epic title"
 type = "string"
-required = true
-help = "what the epic is called"
+help = "what the epic is called; left empty, it is called what the page is"
 
 [[input]]
 name = "goal"
@@ -42,7 +41,14 @@ default = true
 help = "ask for the epic to be broken into stories straight away, for you to review"
 
 [start]
-label = "Planned"
+label = "Epic planned"
+
+[[start.do]]
+id = "named"
+title = "Name the epic"
+action = "wiki-epic.title"
+[start.do.params]
+title = "{{input.title}}"
 
 [[start.do]]
 id = "make"
@@ -51,11 +57,19 @@ action = "record.create"
 [start.do.params]
 type = "Epic"
 [start.do.params.data]
-title = "{{input.title}}"
+title = "{{named.title}}"
 description = "{{input.goal}}"
 project = { reference = "{{input.project}}" }
 reporter = "{{run.started_by}}"
 source = { reference = "{{run.record}}" }
+
+# the epic's own page, said in the run's result, which links it (a reference in these words is a link)
+[[start.do]]
+id = "made"
+title = "Say where the epic is"
+action = "context.set"
+[start.do.params]
+summary = "Made the epic {{make.reference}}. Open it to read it and to see its stories."
 
 [[start.do]]
 id = "breakdown"
@@ -65,3 +79,5 @@ action = "workflow.start"
 [start.do.params]
 workflow = "projects-breakdown"
 record = "{{make.reference}}"
+[start.do.params.input]
+lead = "{{run.started_by}}"   # the stories go to this lead for approval, not to any project lead
