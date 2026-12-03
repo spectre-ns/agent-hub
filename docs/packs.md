@@ -253,6 +253,29 @@ state moved to; whoever opens the record sees what they may read of it. Nobody i
 whoever may no longer read the record is told nothing more. Nova sends no email for this: a connector that delivers the
 outbox is how email gets out.
 
+### A type that a chat answer can be kept as: `[keep]`
+
+A person may keep one answer an agent gave them in a chat as a record. The type says it can be made that way:
+
+```toml
+[keep]
+text = "body"      # the markdown or text field the answer goes in
+title = "title"    # the string field its first heading goes in
+by = "owner"       # optional: the member field that says who kept it
+```
+
+Each is a field of one value that whoever may make the record may write (not one only a workflow or a move gives), and the
+type is one a person makes by hand: not abstract, and not one a check makes a workflow's. A type under it inherits `[keep]`
+and may say its own. The wiki's `WikiPage` says it.
+
+Nothing is made for the agent. In the chat, under the agent's answer, each person who may make a record of the type is offered
+"Keep as a wiki page" (the type's label). It opens the type's own create form, started with the answer: the title is its first
+`# Heading` line (taken out of the text), else its first line cut at 80 characters; the text starts with a note that it was
+kept from a conversation with the agent on that day, with a warning to check it when the agent read the web, and ends with a
+Sources section for the addresses the text does not hold. `by` is the person. They change any word, and the record is made
+when they press Create, by the same write as any record is, under their grants. The track has `chat.answer_kept` (ids and
+counts, never words). See docs/customizing.md, "Talking to an agent".
+
 ### Words read from a file
 
 A text field may hold the words of an attachment field's file, read by Nova when the file is attached:
@@ -1140,13 +1163,14 @@ sign-offs to show. It is refused when `via` is on a widget of work items or runs
 type has no such field; when the field is not a reference; and when the field does not point at the type the view is
 of. A field the reader may not read is not listed through: the widget says what it needs.
 
-A tree widget (`kind = "tree"`) whose `via` is its type's own tree field (the type's `parent`, `via = "parent"`) is the
-exception: it shows the viewed record's whole subtree, every level below it, nested as the widget nests a type's tree,
-not only the records directly under it. It follows the type's tree (`Hub.tree_types`, so across the types that share
-it), shows none of the records outside the viewed one's subtree, and stops at its `limit` (500 unless it says
-otherwise), saying in words that there are more. A record the reader may not read is left out, as in any tree, and the
-records below it are shown at the top of the outline. `via` on any other field, or on any other kind of widget, lists
-one level as before.
+A widget of records whose `via` is its type's own tree field (the type's `parent`, `via = "parent"`) is the exception: of
+any kind (a tree, a list, a count, a chart, a measure), it reads the viewed record's whole subtree, every level below it, not
+only the records directly under it, so an epic's counts, its chart, its points and its outline agree. It follows the type's
+tree (`Hub.tree_types`, so across the types that share it), and reads none of the records outside the viewed one's subtree.
+A tree shows it nested as the widget nests a type's tree, and stops at its `limit` (500 unless it says otherwise), saying in
+words that there are more; the other kinds read all of it. A record the reader may not read is left out, as in any tree, and
+the records below it are still found (a tree shows them at the top of the outline). `via` on any other field lists one level
+as before.
 
 ### `me` in a view's condition
 
@@ -1219,12 +1243,24 @@ Everything is optional. These module-level names are picked up:
 | `ACTIONS = {"name": fn(engine, run, step, params, actor)}` | deterministic actions for automation steps. What one returns is its output: `summary`, a sentence saying what it did ("Asked 2 people to read it."), is what the record's page and a task reading it say of it (a record in it written as its reference, so each reader sees it named as far as they may read it); it is never data the action carries, which goes under its own key (crm's `interaction_summary`), and each record it made and names there (as a reference or a list of them, under any key) is listed under it, linked |
 | `PROVIDERS = {"name": fn(engine, run, step, member)}` | computed context (`provider:<name>`). A module's are loaded with its code, however the hub is made (an overlay that lists the module, `module install`, `serve`, `agents`, the command line). A module whose files changed after it was reviewed does not run, so its providers are not loaded: a step that reads one is refused in words ("data provider 'x' is not loaded: the m module is not running (...)"), its record page still opens and says so, and every command that opens the hub prints a warning naming the module (`nova module review`, then `module upgrade`) |
 | `GUARDS = {"skill-id": fn(values, ctxview) -> [problems]}` | extra checks on any answer for that skill, from a person or an agent. `ctxview` is what the answerer was shown (`context`, `run`, `step`, `item`), and `by`: who answers (`id`, and `kind`, `person` or `agent`), for a rule that holds an agent only. A guard that takes `hub` is given the `Hub`, to check against what the practice has on file (its rates, its settings); it reads, never writes. A prompt block is guarded by `"block:<id>"`, or by its `extends` skill's guard |
+| `TICKS = {"<module>.<verb>": {"every": seconds, "run": fn(hub, now)}}` | clock work a module brings: `run(hub, now)` is called from the engine's tick, each at most once in `every` seconds (30 or more; a module's ids start with its own id and a dot), outside any database transaction, so it may reach an outside service first (`hub.outside(...)`, below) and write through the hub after. `now` is the tick's time, an aware UTC datetime. A function that raises stops nothing: the track has `tick.failed` once for each different thing it says (its exception's words must hold no secret), and the third failure in a row gives the practice's escalation role one notice, which the next success closes. Code that is not running runs none. A `trigger.schedule` cannot go below 15 minutes and starts a run each time, which is why this exists |
+| `OUTSIDE = {"provider id": "words"}` | the providers whose text strangers wrote (a pull request's title, an email): a step an agent does that reads one is outside work, so its answer is only a draft a person decides on (docs/customizing.md, "Internet access"; docs/workflows.md). The words are said at install and upgrade |
+| `UNREAD = {"action id": {"params": ["text"], "words": "..."}}` | the actions an automation may use with `unread = true`: they send an agent's words as they are, to the one place the record names, with no person reading them first. `params` are the only parameters the action takes there, `words` what it does, in a sentence. Listed to the owners who approve a workflow that uses one, and at install and upgrade. A pack's own code only: a custom overlay brings none |
 | `WRITES = {"id": fn(record) -> {field: value}}` | what a move writes besides the fields it asks for, as code (`writes = "<id>"` on a `[[lifecycle.transition]]`): given the record as it would be once moved, it returns the fields to write in the move's own write. It takes `hub`, `ref`, `today` and `record_type` when it names them; not loaded, it refuses the move |
 | `CHECKS = {"id": fn(record) -> [problems]}` | a move's check that is code (`[[lifecycle.transition.check]] code = "<id>"`): given the record as it would be once moved (its fields, by name), it says in words what does not hold. One that takes `hub` is given the `Hub`, to read the practice's settings and what it has on file (it reads, never writes); `today`, the practice's date; `record_type`, the record's type. One not loaded refuses the move |
-| `STANDINS = {"skill-id": fn(ctx) -> {answer, escalate, reason}}` | deterministic answers, so tests and a demo's past need no model (`ModelGateway(hub, scripted=True)`). `"block:<id>"` answers a prompt block, `"mention"` an agent's reply where it is mentioned (`fn(ctx) -> {body}`; `ctx` is what it was given there: `mention`, `record`, `thread`), and `"chat"` an agent's next move in a chat (`fn(ctx) -> {text, calls: [{name, args}]}`; `ctx` has the chat's `messages`, the `tools` by name and the `system` prompt) |
+| `STANDINS = {"skill-id": fn(ctx) -> {answer, escalate, reason}}` | deterministic answers, so tests and a demo's past need no model (`ModelGateway(hub, scripted=True)`). `"block:<id>"` answers a prompt block, `"research:<skill id>"` scripts what a step that names `internet` searches and reads before it answers (`fn(ctx) -> {text, calls}`), `"mention"` an agent's reply where it is mentioned (`fn(ctx) -> {body}`; `ctx` is what it was given there: `mention`, `record`, `thread`), and `"chat"` an agent's next move in a chat (`fn(ctx) -> {text, calls: [{name, args}]}`; `ctx` has the chat's `messages`, the `tools` by name and the `system` prompt) |
 | `demo(hub)` | demo records and runs, for `init --demo`. `with hub.as_of(12, "14:30"):` sets the clock back to that time on the day 12 days ago (the practice's own), so what is written there (versions, track events, work items) is dated then and goes on from there; a demo that walks its records through the past in order makes charts that read history (history charts, ages) look real, and the track still verifies. Never nested; not forward |
 | `DEMO_REPLACES = ["inventory", ...]` | modules whose own demos (written for any practice) are not run beside the practice's: its `demo` makes their records itself, as that practice keeps them |
 | `UPGRADES = {"id": fn(hub, actor) -> dict \| None}` | what a new version does to what an older one left, each once, in batches (`Hub.run_pack_upgrades`). It runs as Nova (the `hub` actor), and may also propose a change to an agent's profile (`hub.propose_agent_profile`): a policy owner approves it as any other, so a pack never puts more in an agent's hands by itself |
+
+**`hub.outside(service_id, base=..., read_env=..., write_env=..., actor=...)`** is how module code (an action, a tick, a
+provider) calls an outside service's JSON API with a credential, and nothing else in Nova does. It gives a client with `get(path,
+params, etag)` and `post(path, body, only=<pattern>)`. https only, and public addresses only; the request goes to `base`'s host
+alone, with no redirect followed; the bearer is the value of the environment variable `read_env` NAMES for a GET and `write_env` for
+a POST, never the other (an unset or unnamed one is said in words and nothing is sent); JSON only, 2 MB, one 15 second deadline;
+`only` is a pattern the post's path must match in full, checked before anything is sent. Each call is on the track as
+`outside.called` (the service, the method, the path without its query, the status), never a header, a token or a body. An agent
+that only answers is refused it, and no chat tool or MCP call reaches it.
 
 `summarize`, `facts` and a stand-in may take more arguments by name, and are given those they name:
 

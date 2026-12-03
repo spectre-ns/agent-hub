@@ -1,4 +1,4 @@
-id = "wiki-research"
+id = "wiki-research-page"
 title = "Research a page"
 summary = """A wiki editor asks a question for a page that has no text yet. An agent with internet access searches the web,
 reads pages and drafts the page with its sources and what it could not find. The person who asked reads the draft and
@@ -90,6 +90,9 @@ to = "kept"
 id = "file"
 title = "Write the draft on the page, with its note and sources"
 action = "wiki-research.file"
+# draft.by_name is who wrote the draft, as their name (the hub puts it on every step's answer). draft.outside is the hub's
+# mark on a draft an agent wrote from outside words ({web = calls made, kind = "web"}); a person's own draft has none,
+# and a placeholder over a key that is not there renders to nothing, so the action reads "no mark" and adds no warning.
 [edge.do.params]
 title = "{{approve.title}}"
 draft_title = "{{draft.title}}"

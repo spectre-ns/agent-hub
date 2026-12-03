@@ -4095,7 +4095,7 @@ class Engine:
             item = self.hub.db.items.get(item_id)
             if not item or item.get("kind") != "task":
                 return False
-            me = self.hub.db.members.get(member["id"]) or {}
+            me = self.hub.member(member["id"])  # as the hub fills it: its roles are not on its row
             if item["status"] == "open":
                 if item.get("claimed_by") or item.get("assignee") not in (None, member["id"]):
                     return False

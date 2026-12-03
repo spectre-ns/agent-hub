@@ -2332,11 +2332,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return not self.is_document_agent(member)
 
     def web_roles(self) -> frozenset:
-        """The roles agents with internet access hold, as this hub's members stand now."""
+        """The roles agents with internet access hold, as this hub's members stand now. A member row holds no roles (they
+        live in ``authz``: ``roles_of``), so they are read for the few ids the pack names, and only those that exist
+        and are agents."""
         out: set = set()
-        for m in self.db.members.find({"kind": "agent"}):
-            if self.is_web_agent(m):
-                out |= set(m.get("roles") or [])
+        for mid in web_access.agent_ids(getattr(self, "pack", None)):
+            m = self.db.members.get(mid)
+            if m and m.get("kind") == "agent":
+                out |= set(self.roles_of(mid))
         return frozenset(out)
 
     WEB_ROUTES = re.compile(r"/api/items/[\w-]+/(claim|complete|release|thinking|model|internet)")

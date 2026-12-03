@@ -105,8 +105,10 @@ nova init --pack northside --demo
 
 Some changes can also be asked for in the full-window **Chat**: a policy owner describes a change to a configuration
 assistant, which drafts it for them to file (a second policy owner still approves it), and a policy owner makes an
-agent that answers only from documents they choose, under **Settings, Document agents**. An agent with internet access
-reads the web and writes nothing. See "Talking to an agent" in the guide.
+agent that answers only from documents they choose, under **Settings, Document agents**. A person keeps an agent's answer as
+a record, or as a comment on one, with a click in their own name. An agent that reads the web, or text a stranger wrote,
+writes no record: in a chat it only answers, and in a workflow it only drafts a step that a person decides on. See "Talking to
+an agent" in the guide.
 
 Whichever way you choose, a change is a proposal that a second policy owner approves, and the rules below are not
 configurable: a pack decides what is high risk and who signs, never whether those rules apply.
@@ -478,6 +480,17 @@ policy owner reviews a module's code and another installs it (`nova module revie
   the page and gives it a number. A PDF of the page as it is then (standard library, base-14 fonts: Latin-1 text) is
   filed in document control as a new draft that links back to the page, and `dms-review` walks it from there. The
   page is not changed. It needs dms and wiki.
+- **wiki-epic**: plan an epic from a wiki page. A project lead starts **Plan an epic from this page**, names the project and
+  the epic's title, and the epic is made with the page as its source (Planned from); its stories are then drafted from the page
+  for the lead to review. The page is not changed. It needs projects 10 and wiki.
+- **wiki-research**: ask for research on an empty draft wiki page. An agent with internet access searches the web and drafts
+  the page with its sources and what it could not find; the person who asked reads the draft and its sources, and keeps it
+  (the page gets the text, a note naming the agent and a warning that the web was read, and stays a draft) or drops it. A
+  source the agent never read is refused. It needs wiki.
+- **github**: the pull requests of a project's repositories, read from GitHub by polling with tokens held in the server's
+  environment. Each is linked to the stories it names, and a story follows its review and merge: it is finished when no pull
+  request for it is open and at least one is merged. A member can send a comment to a pull request; Nova never approves or
+  merges. A stand-in for GitHub serves demos. See [docs/github.md](docs/github.md). It needs projects 10.
 - **crm**, relationships: organisations and contacts outside the practice, their interactions, follow-ups and
   enquiries, with consent to commercial messages (CASL). Business data only. It installs alone.
   - **Enquiries come in** by hand, through the portal's enquiry form (offered once the practice gives its portal's
@@ -515,6 +528,9 @@ policy owner reviews a module's code and another installs it (`nova module revie
   - **Sprints and the backlog:** a sprint is started and completed by the project lead (one active at a time);
     completing it moves the unfinished issues on. The backlog is a project's open issues in the order people give them
     by dragging, in a section for each sprint; a sprint has a board with a row for each assignee and a burndown.
+  - **Epics:** an epic can be planned from a page (Planned from) and broken into stories (at most 12 for a draft), its page
+    counts and charts everything under it at every level with its story points, and it closes by itself once everything
+    under it is complete; closing one by hand with something open under it is refused.
   - **Agents:** triage a new issue, break an epic into stories, draft a release's notes and a sprint's summary: each
     for a person to accept. An agent may be an issue's assignee and do the work in progress; In review is always a
     person's.
@@ -721,6 +737,23 @@ Nothing carries over from one conversation to another, and nothing said in one c
 calls are data: an unknown tool or arguments that are not its own go back to the model as an error, and one answer
 makes at most eight calls.
 
+**Keeping an answer.** Under an agent's answer a person may keep it (`nova/keep.py`), one answer at a time, as a record of a
+kind whose type says it can be made from kept text (`[keep]`; the wiki's pages do), through the person's own create form, or as
+a comment on a record they reach (5000 characters at most). The click is the write, in the person's name: no agent gains a
+tool, and mentions in kept words call no one. A note says which agent said it and when, and warns when the agent read the web.
+The track has `chat.answer_kept`, with ids and counts, never what was said.
+
+**Agents that read outside words.** An agent with internet access, or one given text a stranger wrote, writes no record, sends
+nothing and starts nothing. In a chat it only answers. In a workflow it may be given a step whose answer is only a draft, and
+the workflow must lead the draft to a person's own decision before anything is saved, sent or started (checked when a workflow
+is proposed, a pack loaded, a role given and the work taken). A step reads the web only through the tools it names, at most 8
+calls, and only at addresses it has already seen. The one exception is an automation a module lists as sending an agent's
+words unread, which the approving owners are told of.
+
+**A planning agent.** In the `openteams` overlay a planner (no internet access, `direct_writes`, a role that reads projects
+and reads and writes the wiki) plans a piece of work with a person; when they say the plan is complete it formats it as one
+page and makes the wiki entry itself, as a draft. "Plan an epic from this page" starts from it.
+
 ### Released documents
 
 A lifecycle with `in_use = "<state>"` keeps a record's approved revision in use while a new one is written.
@@ -779,8 +812,8 @@ packs/                practice packs (general-practice, accounting-office, medic
 overlays/             examples and demos of custom overlays on them (harbourview, ironbound, openteams, tidewater-crm);
                       a client's own overlay normally lives in its own repository
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      inventory, crm, projects
+                      wiki-epic, wiki-research, inventory, crm, projects, github
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
-docs/                 getting started, customizing, workflows, packs, the booking portal, inventory compliance
+docs/                 getting started, customizing, workflows, packs, projects, github, the booking portal, inventory compliance
 ```

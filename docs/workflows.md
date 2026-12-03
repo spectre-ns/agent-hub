@@ -155,7 +155,10 @@ body = "Your renewal was cancelled: {{cancel.reason}}"
   owner retries it. A task whose state has one edge out with an `on_fail` (or a diversion) does not move the record
   by itself: the move waits for the edge's automations.
 - **A workflow that only acts** (a sweep that must never move its record) has a `[start]` with automations
-  (`[[start.do]]`) and no `to`, and no states or edges: the run ends once they are done.
+  (`[[start.do]]`) and no `to`, and no states or edges: the run ends once they are done. It may be started by an event as
+  well as by hand or the clock: `trigger.event = "record.transitioned:Issue"` with a `trigger.where` over the record starts
+  one for each record that move concerns, and it only acts on it (the projects module's `projects-epic-close` is one: when
+  an issue is completed, it closes the epics above it).
 - **A state with no edge out** is where the record ends. Every state with work needs an edge out, and an edge in.
 - **A follow-up that outlives the decision** (calling the patient, booking a visit) is a record of its own, started
   by an edge's `workflow.start`, so the source record can close. Do not keep a record open only because something it
@@ -610,6 +613,9 @@ with a button per edge (unsigned).
   them.
 - `review_of = "draft"`: the person sees earlier work's output as a draft, prefilled into the form.
 - `persons_only = true`: agents may not take it.
+- `internet = ["search", "fetch", "mcp:<server id>"]`: what an agent that reads the web may read for this step, and only a
+  plain skill task for a role a web agent holds may say it. It is read in a first stage of at most 8 calls and 24000 characters,
+  of addresses the step has already seen, before the agent answers. See "An agent that reads outside words" below.
 - `people_role`: when an agent's work here goes back to people (its sponsor rejected it, or the agent gave it up),
   it goes to this role.
 - `assign_to = "{{run.record.generalPractitioner}}"`: offered first to that member (still only if eligibility
@@ -658,8 +664,8 @@ A deterministic action. No model runs in an automation. It is an automated state
 ```toml
 [[edge.do]]
 id = "write"
-action = "record.create"             # record.create | record.update | message.send | notice.send | workflow.start |
-                                     # clock.now | context.set, or an action the pack adds (appointment.book)
+action = "record.create"             # record.create | record.update | record.advance | record.child | message.send |
+                                     # workflow.start | context.set, or an action the pack adds (appointment.book)
 [edge.do.params]
 type = "MedicationRequest"
 [edge.do.params.data]
@@ -716,6 +722,35 @@ field `owner` names the run's record: `each` is each of them and `each_record` r
 records at most, so narrow them first`, and nothing is done. A wait may do the same (`until` over each); a task may
 not, as it is done once per person. The type must exist and the field must be a reference, or the workflow is refused.
 
+#### record.advance: finishing another record's own work
+
+A record's status belongs to its own workflow: no other workflow may `record.update` it. `record.advance` is how one workflow
+moves another record along the walk of its own, by the edge that leads to the state it names:
+
+```toml
+[[start.do]]
+id = "close"
+action = "record.advance"
+[start.do.params]
+ref = "{{each.ref}}"                 # the record, as Type/id
+to = "done"                          # the state its own workflow's edge leads to
+answer = { note = "Closed by Nova" } # the fields the open work asks, as its person's answer would carry
+assign = { "projects-review/review" = "kim" }   # who the work the move sets going is given to, as a person's pick
+```
+
+It finishes the open task of the record's own run, as a person finishing it would, taking the edge from that state that
+leads to `to`. The edge's automations run, the move's own checks and requirements hold, and the answer is checked as a
+person's is: the work's fields, a pick, and any guard on the work's answer, which is **run on the workflow's answer** (its
+refusal fails the calling step, in its words; a guard whose code is not running leaves the work not taken). What it skips is
+who may do the work (eligibility, `persons_only`, `not_by`, skills), because the workflow is doing it. The work is taken by
+the calling run's automation actor, and the track and the record's History name the workflow that did it.
+
+What it never takes: a decision a person signs, a move made by a signature, a record already at `to` or in a final state, and
+work that decides on what an agent wrote from outside words (`web_access.decides_on_draft`: a person does that). None of
+these is an error: the output says `advanced: false` and why ("decides on what an agent wrote from outside words: a person
+does it"). A workflow never advances its own run. A move the record's type refuses, or an answer that does not pass, fails
+the calling step, in words, and changes nothing.
+
 #### message.send to someone outside the practice
 
 `message.send` puts a message in the outbox, where a delivery connector sends it. `to` is `role:<id>`,
@@ -753,6 +788,41 @@ files = "{{record.signed_letter}}"   # an attachment field's value: one file or 
   message's. A reader of the message must read all of them.
 - **The client's directives still apply.** The message is about the record its work was about, not the outside
   party. A directive on that client's file keeps the message from whomever it keeps the file from.
+
+### An agent that reads outside words
+
+A step an agent does that reads words from outside the practice (it names `internet`, is for a role a web agent holds, or
+reads a provider the pack lists as text strangers wrote, `OUTSIDE`) is **outside work**. The agent's answer is only that
+step's output, a draft, and Nova checks the workflow's shape so that no edge saves, sends, posts or starts anything before a
+person has decided on it:
+
+- the step is a low-risk plain skill task; its state has exactly one edge out, with no `when` and no automation on it;
+- that edge leads to a state all of whose work is for a person only (`persons_only = true`, a decision with `signer =
+  "person"`, or a task with `assign_to` and no role), and each piece lists the agent's step in its `context`, so the person
+  is shown the draft;
+- nothing else reads the draft: no other state's work, edge, `when`, `[start]` or `on_cancel`.
+
+An automation that says `unread = true` is the one exception: it sends the agent's words as they are, and is allowed only
+on an action its module lists in `UNREAD`, as the only automation on that edge, with each parameter one placeholder over the
+draft.
+
+```toml
+[[edge.do]]
+id = "post"
+action = "example.post"              # listed in the module's UNREAD
+unread = true
+on_fail = "by-hand"                  # a state for a person only, whose work lists the draft in its context
+[edge.do.params]
+text = "{{review.findings}}"
+```
+
+The state the edge leads to is then for a person only (as above) or a state worked by automations alone whose automations and
+edges never read the draft. A failed send goes to `on_fail`, whose work lists the draft in its `context`, so the person it
+falls to is shown what the agent wrote and can send it by hand; that work, and the automations and `when`s on the edges out of
+that state, may read the draft. The check runs when a workflow is proposed or approved, when a pack is loaded, when a web
+agent is given a role and when the work is taken, and the owners who approve a workflow that sends unread are told so. The
+person who decides is shown a note above the draft that it was written after reading outside words. See docs/customizing.md,
+"Internet access".
 
 ### wait
 
@@ -1038,6 +1108,10 @@ An agent can take work only when all of these hold:
 Those rules bound the work an agent is given. An agent does not change records outside that work: its roles' write
 grants let the workflow write what it answers, and nothing else, unless its profile has `direct_writes`, which a
 second policy owner approves.
+
+An agent that reads outside words (the web, or text a stranger wrote) is given only low-risk tasks, and only in a workflow
+that leads what it writes to a person's own decision first (see "An agent that reads outside words"); an agent that answers
+from documents is given no work.
 
 An agent that is unsure, or whose answer fails validation, gives the item back with a reason. The item is then for
 people only.

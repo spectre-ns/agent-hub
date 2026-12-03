@@ -16,6 +16,21 @@ from nova.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
 from nova.hub import Denied, Invalid, NotFound, member_ref
 from nova import decimals, models, visibility
 from nova.models import PICTURE_TYPES, ModelError, ModelGateway, default_model
+from conftest import snapshot_hub
+from nova import web_access
+# fixtures of the behaviour tests that the rules below stand on (none of these files imports this one at its top)
+from test_advance import chores, guarded  # noqa: F401 - fixtures
+from test_internet_isolation import team as web_team  # noqa: F401 - the openteams team of the web agent's rules
+from test_outside import fake, other, reach  # noqa: F401 - fixtures: a fake outside service, and a second one
+from test_projects import firm as projects_firm  # noqa: F401 - fixture: the firm with projects
+from test_ticks import pollers  # noqa: F401 - fixture
+from test_web import server  # noqa: F401 - fixture
+from test_wiki_epic import plan  # noqa: F401 - fixture
+from test_wiki_research import firm as research_firm, internet, pack_dir  # noqa: F401 - fixtures
+try:  # the github module's fixture, once that module is in the tree
+    from test_github import gh  # noqa: F401
+except ImportError:  # pragma: no cover
+    gh = None
 
 
 # ------------------------------------------------------------------------------------------- agents are members
@@ -16512,3 +16527,269 @@ def test_a_move_may_name_code_that_works_out_fields_it_writes_and_code_not_loade
         hub.propose("type", rana, DOSSIER.replace('label = "Close it"\n', 'label = "Close it"\nwrites = ""\n'))
     assert any("lifecycle.transition to 'done': writes names code in a pack's or module's pack.py (WRITES)" in p
                for p in e.value.problems)
+
+
+# ===================================================================== the rules of the epic workflow's work
+# Each of these states one row of AGENTS.md and holds the hub to it by running the behaviour tests that prove it. The
+# behaviour tests are in the files named; they are imported when the rule runs, since some of those files import this one.
+needs_github = pytest.mark.skipif(gh is None, reason="the github module is not in this tree")
+
+
+@pytest.fixture
+def keep_team(monkeypatch):
+    """The openteams demo, as tests/test_keep.py builds it (that file imports this one, so it is built here too)."""
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.delenv(web_access.ENV, raising=False)
+    web_access.forget_tools()
+    return snapshot_hub("keep:openteams", "openteams", lambda h: h.install("openteams", demo=True))
+
+
+def test_a_type_says_it_can_be_made_from_kept_text_and_only_a_type_a_person_makes_may_say_it():
+    """A type that says ``[keep]`` names a text field, a title field and, if it likes, a ``by`` member field, each of one
+    value that whoever may write the record may write; a type only a workflow makes cannot; a type under it inherits
+    the declaration (tests/test_keep.py)."""
+    import test_keep
+    test_keep.test_a_type_says_it_can_be_made_from_kept_text_and_the_fields_are_checked()
+    test_keep.test_a_type_that_only_a_workflow_makes_cannot_be_kept_as()
+    test_keep.test_keep_is_inherited_by_a_type_under_the_one_that_says_it()
+    test_keep.test_compose_takes_the_title_from_the_first_heading_and_notes_where_it_came_from()
+    test_keep.test_compose_warns_when_the_web_was_read_and_lists_only_the_sources_the_text_lacks()
+
+
+def test_keeping_an_answer_as_a_record_is_the_person_s_own_create_and_no_agent_gains_a_tool(keep_team):
+    """The click is the write: the person's own create form, started with the answer, makes the record in their name
+    and under their grants; a refused create keeps the answer to try again; an answer that is not theirs or not one is
+    never kept; the track has ``chat.answer_kept`` with ids and counts, never words (tests/test_keep.py)."""
+    import test_keep
+    test_keep.test_the_answer_starts_the_person_s_own_form_and_create_makes_a_draft_page_by_them(keep_team)
+
+
+def test_keeping_an_answer_as_a_comment_is_the_person_s_comment_whose_names_summon_no_one(keep_team):
+    """A kept comment is made by the person on a record they reach (one out of reach is not there), at most 5000
+    characters (longer is refused in words, never cut), and a name with an at sign in kept words calls no one."""
+    import test_keep
+    test_keep.test_keeping_on_a_record_makes_the_person_s_comment_with_where_it_came_from(keep_team)
+
+
+def test_a_kept_comment_is_inert(keep_team):
+    import test_keep
+    test_keep.test_a_name_with_an_at_sign_in_a_kept_answer_summons_no_one(keep_team)
+
+
+def test_an_agent_that_reads_outside_words_is_given_work_only_as_a_draft_a_person_decides_on():
+    """An agent that reads words from outside the practice (the web, or text a stranger wrote) writes no record, sends
+    nothing and starts nothing. In a workflow its answer is only a step's output, a draft, and the workflow must lead it
+    to a person's own decision before any edge saves, sends, posts or starts anything (``web_access.work_problems``,
+    run when a workflow is proposed, a pack is loaded, a role is given and the work is taken)."""
+    import test_web_work as t
+    t.test_a_draft_led_to_a_person_who_is_shown_it_is_allowed_and_anything_else_is_refused_saying_why()
+    t.test_internet_is_for_a_plain_skill_task_and_unread_for_an_automation_only()
+    t.test_a_web_agent_is_given_a_step_that_reads_a_stranger_s_text_the_same_way()
+    t.test_a_web_agent_writes_only_its_chat_and_the_steps_it_may_draft()
+    t.test_a_web_agent_s_token_may_call_the_routes_of_a_step_it_holds_and_no_others()
+    t.test_giving_a_web_agent_a_role_is_refused_while_a_workflow_of_that_role_does_not_lead_to_a_person()
+
+
+def test_the_one_exception_is_an_unread_automation_its_module_lists_and_its_failure_falls_to_a_person_shown_the_draft():
+    """``unread = true`` is allowed only on an action a module lists in ``UNREAD``, the only one in the workflow, with
+    parameters that are one placeholder over the draft; its ``on_fail`` is a state for a person only whose work lists
+    the draft in its context; the owners who approve it are told what goes out unread."""
+    import test_web_work as t
+    t.test_one_unread_automation_may_send_the_agent_s_words_as_they_are_and_nothing_else_may()
+    t.test_where_a_failed_unread_send_falls_to_a_person_that_person_is_shown_the_draft()
+    t.test_a_state_a_failed_send_falls_to_is_for_a_person_only_and_nothing_else_reads_the_draft()
+    t.test_the_owners_who_approve_a_workflow_and_an_install_are_told_what_goes_out_unread()
+    t.test_the_tables_a_pack_s_code_gives_are_read_strictly()
+
+
+def test_only_a_person_decides_on_what_an_agent_wrote_from_outside_words_and_no_workflow_takes_that_work():
+    """The work that decides on an agent's outside draft (the step that reads it, and where a failed ``unread`` send
+    falls to) is only done by a person: ``web_access.decides_on_draft`` is what ``record.advance`` asks, and its
+    answer is ``advanced`` false with the reason."""
+    import test_web_work as t
+    t.test_only_a_person_decides_on_a_draft_so_no_workflow_takes_that_work()
+
+
+def test_a_step_reads_the_web_in_a_first_stage_of_eight_calls_at_addresses_it_has_seen():
+    """A step names ``internet = [...]``, reads in a first stage of at most 8 calls and a number of characters, fetches
+    only an address a search, a page or the step's own context named, drops the model's own words in that stage, and
+    the hub puts its own ``outside`` mark on the draft (tests/test_web_work.py)."""
+    import test_web_work as t
+    t.test_the_model_reads_in_rounds_with_only_the_step_s_tools_and_its_own_words_are_dropped()
+    t.test_the_model_makes_at_most_eight_calls_whatever_it_asks_for()
+    t.test_a_step_with_no_internet_tools_reads_nothing_and_a_refused_call_sends_the_step_to_a_person()
+    t.test_the_hub_puts_its_mark_on_a_draft_and_takes_none_from_the_model()
+
+
+def test_the_bottom_refuses_a_forged_work_event_of_a_web_agent_and_the_install_event_says_what_goes_unread(web_team):
+    import test_web_work as t
+    t.test_a_forged_work_event_on_a_step_a_web_agent_may_not_draft_is_refused(web_team)
+
+
+def test_a_workflow_finishes_the_open_work_of_another_record_s_run_by_the_edge_to_a_state(chores):
+    """``record.advance`` (``ref``, ``to``, ``answer``, ``assign``) takes the open task of a record's own run by the
+    edge that leads to ``to``: who may do the work is skipped, the answer, the move's checks and its requirements hold,
+    and the track and History name the workflow (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_a_task_with_several_edges_is_finished_by_the_edge_that_leads_to_the_state(chores)
+
+
+def test_record_advance_checks_the_answer_and_the_move_as_a_person_s_is(chores):
+    import test_advance as t
+    t.test_the_work_s_fields_are_answered_by_the_answer_and_checked_as_a_person_s_is(chores)
+    t.test_an_answer_that_does_not_pass_fails_the_calling_step_and_changes_nothing(chores)
+
+
+def test_record_advance_never_takes_a_decision_a_person_signs_and_leaves_the_rest_as_not_advanced(chores):
+    import test_advance as t
+    t.test_a_decision_is_never_taken(chores)
+
+
+def test_record_advance_never_takes_work_that_decides_on_an_agent_s_outside_draft(chores, monkeypatch):
+    import test_advance as t
+    t.test_work_that_decides_on_what_an_agent_wrote_from_outside_words_is_never_taken(chores, monkeypatch)
+
+
+def test_record_advance_runs_a_guard_on_the_workflow_s_answer_and_a_guard_that_is_not_running_leaves_the_work(guarded, monkeypatch):
+    import test_advance as t
+    t.test_a_guard_that_refuses_fails_the_calling_step_in_its_words_and_changes_nothing(guarded, monkeypatch)
+
+
+def test_another_workflow_still_cannot_write_a_walked_record_s_status(chores):
+    import test_advance as t
+    t.test_another_workflow_still_cannot_write_the_status_by_record_update(chores)
+
+
+def test_a_module_s_ticks_are_a_table_that_is_read_strictly():
+    """``TICKS = {"<module>.<verb>": {"every": seconds, "run": fn(hub, now)}}`` with ``every`` 30 or more and the
+    module's own id first (tests/test_ticks.py)."""
+    import test_ticks as t
+    t.test_what_a_ticks_table_may_say()
+
+
+def test_a_tick_function_runs_at_most_once_in_its_interval(pollers):
+    import test_ticks as t
+    t.test_a_function_runs_on_its_interval_and_not_before(pollers)
+
+
+def test_a_tick_function_runs_outside_any_database_transaction(pollers):
+    import test_ticks as t
+    t.test_it_runs_outside_any_transaction(pollers)
+
+
+def test_a_failing_tick_function_is_logged_once_for_each_thing_it_says_and_stops_nothing(pollers):
+    import test_ticks as t
+    t.test_a_failure_stops_neither_the_tick_nor_the_other_functions(pollers)
+
+
+def test_the_third_failure_in_a_row_gives_the_escalation_role_one_notice_the_next_success_closes(pollers):
+    import test_ticks as t
+    t.test_the_third_failure_in_a_row_gives_the_escalation_role_one_notice(pollers)
+
+
+def test_the_outside_client_sends_the_named_token_only_to_its_own_host_and_never_follows_a_redirect(reach, monkeypatch):
+    """A module's code reaches an outside service only through ``Hub.outside``: https and public addresses, the bearer
+    from the variable the module names (read for a GET, write for a POST, never the other, never unauthenticated), no
+    redirect, a post pinned to a pattern (tests/test_outside.py)."""
+    import test_outside as t
+    t.test_the_read_token_goes_on_a_get_and_the_write_token_on_a_post_each_alone(reach)
+    t.test_a_read_variable_that_is_not_set_sends_nothing_not_even_unauthenticated(reach, monkeypatch)
+    t.test_a_redirect_is_never_followed_with_a_credential(reach)
+
+
+def test_every_outside_call_is_on_the_track_without_a_header_or_a_body_and_an_agent_that_only_answers_cannot_make_one(hub, reach):
+    import test_outside as t
+    t.test_a_post_is_always_on_the_track_and_never_with_a_token_or_a_body(hub, reach)
+
+
+def test_nothing_secret_is_in_an_outside_exception(reach):
+    import test_outside as t
+    t.test_nothing_secret_is_in_an_exception_even_when_the_service_says_it_back(reach)
+
+
+def test_a_records_widget_whose_via_is_its_own_tree_field_reads_the_whole_subtree(hub, server):
+    """A widget of any kind whose ``via`` is its type's own tree field reads the viewed record's whole subtree (so a
+    count, a chart, a measure and the tree agree); a record the reader may not read is left out (tests/test_view_via.py)."""
+    import test_view_via as t
+    t.test_a_trees_via_its_own_tree_field_shows_every_level_below_the_record_it_is_of(hub, server)
+
+
+def test_an_epic_closes_by_itself_when_nothing_under_it_is_open_and_by_hand_it_is_refused_while_anything_is(projects_firm):
+    """``projects-epic-close`` closes an epic through its own project's workflow once nothing under it at any level is
+    open and at least one is done; closing it by hand with anything open under it is refused, naming what is open
+    (tests/test_projects_epic_close.py)."""
+    import test_projects_epic_close as t
+    t.test_an_epic_closes_once_everything_under_it_at_every_level_is_done_and_nested_epics_close_inside_out(projects_firm)
+
+
+def test_an_epic_with_everything_dropped_or_nobody_to_close_it_stays_open_and_the_lead_is_told(projects_firm):
+    import test_projects_epic_close as t
+    t.test_an_epic_with_everything_under_it_dropped_stays_open_and_the_lead_is_told(projects_firm)
+
+
+def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open(projects_firm):
+    import test_projects_epic_close as t
+    t.test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open_at_any_level(projects_firm)
+
+
+def test_a_breakdown_of_more_than_twelve_stories_is_refused_and_the_stories_take_the_epic_s_source(projects_firm):
+    """A breakdown is given what the epic was planned from, as the agent may read it, framed and cut; it drafts at most
+    12 stories; each story takes the epic's source, priority, labels, component and release (tests/test_projects.py)."""
+    import test_projects as t
+    t.test_a_breakdown_of_more_than_twelve_stories_is_refused_so_the_model_merges_them(projects_firm)
+
+
+def test_an_epic_is_planned_from_a_page_which_it_names_as_its_source(plan):
+    import test_wiki_epic as t
+    t.test_a_lead_makes_an_epic_from_a_page_which_names_it_as_its_source_and_the_lead_as_reporter(plan)
+
+
+def test_a_wiki_page_is_written_only_when_the_person_who_asked_keeps_the_agent_s_draft(research_firm, internet):
+    """The research agent's step is outside work that leads to the asker's own decision; the page is unchanged until
+    they keep it, and a source the agent never read is refused (tests/test_wiki_research.py)."""
+    import test_wiki_research as t
+    t.test_the_page_is_unchanged_until_the_person_keeps_the_draft(research_firm, internet)
+
+
+def test_the_research_guard_refuses_a_source_the_step_never_read(research_firm):
+    import test_wiki_research as t
+    t.test_the_guard_refuses_a_source_the_step_never_saw_in_words_the_model_can_act_on(research_firm)
+    t.test_the_agent_s_step_is_outside_work_that_leads_to_a_person_s_own_decision()
+
+
+@needs_github
+def test_a_story_is_finished_when_none_of_its_pull_requests_is_open_and_one_is_merged(gh):
+    """Finished: no pull request for the story is open or draft AND at least one is merged; one closed unmerged never
+    blocks it and alone finishes nothing (tests/test_github.py)."""
+    import test_github as t
+    t.test_a_story_is_finished_when_none_of_its_pull_requests_is_open_and_one_is_merged(gh)
+
+
+@needs_github
+def test_a_closed_unmerged_pull_request_alone_finishes_nothing(gh):
+    import test_github as t
+    t.test_a_story_whose_pull_requests_were_all_closed_unmerged_is_not_finished_and_the_lead_is_told(gh)
+
+
+@needs_github
+def test_a_to_do_story_with_a_merged_pull_request_walks_to_done_in_one_go_when_it_has_an_assignee(gh):
+    import test_github as t
+    t.test_a_story_still_to_do_with_a_merged_pull_request_walks_to_done_in_the_one_run_with_an_assignee_from_the_author(gh)
+
+
+@needs_github
+def test_a_to_do_story_nobody_can_work_stays_and_the_lead_is_told(gh):
+    import test_github as t
+    t.test_a_to_do_story_with_a_merged_pull_request_and_nobody_to_work_it_stays_and_the_lead_is_told(gh)
+
+
+@needs_github
+def test_a_review_is_posted_by_the_one_unread_automation_once_for_each_request_and_a_stale_head_is_not_posted(gh):
+    """The review of a pull request: the comment address only, the text cleaned twice, one review for each request, a
+    stale head not posted, the findings written into no record, and the lead given the findings when the send fails
+    (tests/test_github_review.py)."""
+    import test_github_review as t
+    t.test_a_review_asked_for_on_an_opted_in_repository_starts_a_run_and_its_findings_are_posted_once(gh)
+    t.test_no_record_holds_what_the_agent_found(gh)
+    t.test_a_pull_request_that_moved_on_before_the_post_is_not_posted_and_is_asked_again_at_the_next_poll(gh)
+    t.test_the_review_workflow_passes_the_cores_check_of_outside_work(gh)
