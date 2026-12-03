@@ -19,7 +19,7 @@
 #  attaches when the API does not answer), a review the analyst drafts and a person keeps as a wiki page, a proposal for each
 #  topic picked, and the SME, management and submission steps to accepted or rejected, or withdrawn.
 [module]
-requires_core = "1.13"
+requires_core = "1.14"
 id = "sbir"
 name = "SBIR opportunities"
 version = "1"
@@ -35,8 +35,7 @@ reviews it, sends it to a manager (picked then), who submits it or sends it back
 answer (accepted or rejected). A proposal may be withdrawn at any stage before its answer.
 The agent only drafts: it reads no batch or proposal record, writes no record and moves nothing; every page, row, proposal and move
 comes from a person's own decision on a draft. The data class sbir is given to people's roles only (sbir-lead, sbir-manager,
-sbir-sme), never to an agent. Needs the wiki, and the core's keyless public outside client to read SBIR.gov by itself (until then
-the export is the path)."""
+sbir-sme), never to an agent. Needs the wiki and the core's keyless public outside client (core 1.14) to read SBIR.gov by itself."""
 summary = "A monthly review of new SBIR topics against what the company has done, and the proposals picked from it, through SME and management review to the agency's answer."
 requires = ["wiki"]
 shortcuts = ["SbirBatch", "SbirProposal"]

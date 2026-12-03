@@ -4,8 +4,7 @@ The sbir module (`modules/sbir`) checks the US government's open SBIR and STTR s
 analyst agent measure each new topic against what the company has already done, and walks the topics a person picks
 through proposal, review and submission to the agency's answer. It builds on the wiki (`requires = ["wiki"]`) and
 assumes no kind of practice: which agencies, programs and words, who leads and which wiki pages are the company's
-evidence are the practice's own settings. It needs core 1.13; to read SBIR.gov by itself (without an export) it needs the
-keyless public outside client (core 1.14).
+evidence are the practice's own settings. It needs core 1.14, for the keyless public outside client it reads SBIR.gov with.
 
 ## What it holds
 
