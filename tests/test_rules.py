@@ -17298,6 +17298,22 @@ def test_a_check_that_says_a_whole_sentence_is_not_led_by_cant_and_the_keys_are_
     t.test_the_refusal_names_the_keys_in_natural_order_five_at_most_and_how_many_more(projects_firm)
 
 
+def test_advance_credits_only_the_record_it_advances_and_what_waits_for_a_run_to_settle_fails_alone(chores):
+    """``Engine.on_record``: ``event.by_workflow`` is the workflow that asked only for the record it advances; and each
+    ``Engine.after_advancing`` callback is made on its own, a failure noted and told (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_a_change_made_while_a_record_is_advanced_is_the_asking_workflow_s_only_for_that_record(chores)
+    t.test_a_callback_that_waited_for_a_run_to_settle_and_failed_is_noted_and_the_rest_still_run(chores)
+
+
+def test_the_recheck_hears_only_a_person_s_move_and_once(projects_firm, monkeypatch):
+    """A person's move by the work they did says ``event.by_kind`` person though its workflow writes it, so
+    ``projects-epic-recheck`` starts exactly once on it and not on a move no person made (tests/test_projects_epic_close.py)."""
+    import test_projects_epic_close as t
+    t.test_a_person_starting_a_complete_epic_in_a_project_with_a_review_starts_exactly_one_recheck(projects_firm, monkeypatch)
+    t.test_a_move_no_person_made_does_not_start_the_recheck(projects_firm)
+
+
 def test_text_with_numbers_in_it_sorts_by_their_value():
     """``nova.natural``: Stage 2 before Stage 10, PLAT-2 before PLAT-10 (tests/test_natural.py, tests/test_listing.py)."""
     import test_natural as t

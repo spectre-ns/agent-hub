@@ -955,10 +955,12 @@ A record's own events start a workflow too: `trigger.event = "record.created:<Ty
 page, with `event.meaning`, `event.by`, `event.seq` and `event.version` for `trigger.when`). A signed move is heard as
 the move it makes. Every record event carries `event.by` (who made the change: a member's id), `event.by_kind` (`person`,
 `agent`, `service` or `automation`) and `event.by_workflow` (the workflow whose run made it, else empty: a person's move by
-the work they did is made by the workflow, so a trigger that must not hear another workflow's own moves names it, as the
-projects module's `projects-epic-recheck` leaves out `projects-epic-close`'s). A step that acts on a record the run that is
+the work they did is made by the workflow, and still says `event.by` and `event.by_kind` of the person, so a trigger that must not hear another workflow's own moves names it, as the
+projects module's `projects-epic-recheck` leaves out `projects-epic-close`'s). A workflow's `record.advance` is credited with the
+move of the record it advances and nothing else: another record that record's own workflow changes on the way is that workflow's). A step that acts on a record the run that is
 moving it has not finished with (it has not set the next state's work going yet) can wait for that run to settle
-(`Engine.after_advancing`). A type above the record's own hears its records' events as well.
+(`Engine.after_advancing`; each such step is made on its own: one that fails is on the track as `trigger.failed` and told to the
+escalation role, and neither stops the others nor the move that settled). A type above the record's own hears its records' events as well.
 
 An event workflow about a record may say `trigger.where` too: it starts only for a record the condition holds for. The
 condition reads `record` and, for a type keyed from another record (`key = { from = ... }`), `scope`, that other record as

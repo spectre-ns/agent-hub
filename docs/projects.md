@@ -328,7 +328,8 @@ own is closed only if its workflow keeps those names.
   for review, no issue can be moved to Done or Won't do.
 - An epic whose issues were all finished before this version is not closed by the upgrade. It closes the next time **a person moves
   it** (starts it, sends it for review, puts it back to To do): `projects-epic-recheck` hears the move (`record.transitioned:Epic`,
-  not the epic's own close, `event.by_workflow`), waits for the epic's own run to set its work going, and closes it as above. Or
+  not the epic's own close, `event.by_workflow`), waits for the epic's own run to set its work going, and closes it as above (the step has ended by then: its output says `deferred`, and the track says `step.deferred` with
+  what came of it). Or
   it closes the next time an issue under it is completed, or by hand.
 
 ## Pull requests on an issue

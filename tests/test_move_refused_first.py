@@ -212,7 +212,7 @@ def _go(hub, ref, to):
     wid = f"close-{hub._closers}"
     src = CLOSER.replace("{wid}", wid).replace("{to}", to)
     hub.approve_workflow(M(hub, "dr-amara"), wid, hub.propose_workflow(M(hub, "rana"), src, "closer")["version"])
-    return hub.engine.run(hub.engine.start(M(hub, "dr-amara"), wid, inputs={"target": ref})["id"])
+    return hub.engine.run(hub.engine.start(M(hub, "dr-amara"), wid, record=ref, inputs={"target": ref})["id"])
 
 
 def test_record_advance_finishing_the_same_work_is_refused_the_same_way(parcels):

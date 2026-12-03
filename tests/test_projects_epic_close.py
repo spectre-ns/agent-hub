@@ -185,6 +185,12 @@ def test_an_epic_already_complete_stays_open_until_a_person_moves_it_and_then_it
     assert state(firm, epic) == "done"
     assert history(firm, epic)[-1] == "Closed by Nova: every issue under it is complete (1 done)"
     assert all(r["status"] == "completed" for r in runs_of(firm, epic, "projects-epic-recheck"))
+    # it was closed once the epic's own run had settled, after the step ended: the step says it was deferred, not that
+    # it moved or told nobody, and the track says what came of it
+    recheck = runs_of(firm, epic, "projects-epic-recheck")[0]
+    assert recheck["ctx"]["close"] == {"moved": [], "told": [], "deferred": [epic]}
+    later = firm.db.events.find({"action": "step.deferred", "run_id": recheck["id"]})
+    assert [e["data"] for e in later] == [{"step": "close", "record": epic, "moved": True, "told": 0}]
 
 
 def test_an_epic_already_complete_closes_when_a_person_moves_it_on_in_a_project_with_a_review(firm, monkeypatch):
@@ -200,6 +206,50 @@ def test_an_epic_already_complete_closes_when_a_person_moves_it_on_in_a_project_
     do(firm, kim, epic, "work", "finished", note="Planned", assign={"projects-review/review": "lee"})  # sent for review
     assert state(firm, epic) == "done"  # not left in review: it was complete, so Nova took it on through
     assert history(firm, epic)[-1] == "Closed by Nova: every issue under it is complete (1 done)"
+
+
+def test_a_person_starting_a_complete_epic_in_a_project_with_a_review_starts_exactly_one_recheck(firm, monkeypatch):
+    """The recheck's own move on the way to Done (In review, made by the epic's own workflow for it) is not a person's, so
+    it does not start the recheck again; a person's move by the work they did is theirs, whoever's workflow writes it."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    ops = project(firm, lee, "OPS", "projects-review")
+    epic = issue(firm, lee, ops, "Move", kind="Epic", assignee="kim")
+    story = under(firm, lee, ops, epic, "Pack")
+    with monkeypatch.context() as m:
+        leave_open(m)
+        finish(firm, kim, story)
+    assert state(firm, epic) == "todo"
+    do(firm, kim, epic, "begin", "started")
+    assert state(firm, epic) == "done"
+    runs = runs_of(firm, epic, "projects-epic-recheck")
+    assert len(runs) == 1 and runs[0]["status"] == "completed"
+    heard = firm.db.events.find({"action": "record.transitioned", "subject": epic})
+    assert [e["actor_kind"] for e in heard][0] == "automation"  # the workflow writes the move: the track says so
+
+
+def test_a_move_no_person_made_does_not_start_the_recheck(firm):
+    """An epic that is complete and open, moved by an automation (a pull request followed, here a stand-in workflow that
+    advances it), is not closed by the recheck: only a person's move starts it."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Checkout", kind="Epic", assignee="kim")
+    story = under(firm, lee, web, epic, "Pay by card")
+    real = enginemod.CORE_ACTIONS["record.advance"]
+    firm.engine  # noqa: B018
+    from _pytest.monkeypatch import MonkeyPatch
+    with MonkeyPatch.context() as m:
+        advancing(m, lambda p: {"advanced": False, "why": "no open work", "code": "no-work"})
+        finish(firm, kim, story)
+    assert enginemod.CORE_ACTIONS["record.advance"] is real and state(firm, epic) == "todo"
+    src = ('id = "stand-in-follow"\ntitle = "Follow"\nrecord = "Epic"\n[trigger]\nstarters = ["project-member"]\n'
+           '[[input]]\nname = "target"\ntype = "string"\nrequired = true\n[start]\nlabel = "Go"\n[[start.do]]\n'
+           'id = "move"\ntitle = "Move it"\naction = "record.advance"\n[start.do.params]\nref = "{{input.target}}"\n'
+           'to = "in-progress"\n')
+    firm.approve_workflow(lee, "stand-in-follow", firm.propose_workflow(kim, src, "stand-in")["version"])
+    run = firm.engine.run(firm.engine.start(kim, "stand-in-follow", record=epic, inputs={"target": epic})["id"])
+    assert run["steps"]["move"]["state"] == "done", run["steps"]["move"]
+    assert state(firm, epic) == "in-progress"  # moved, and nothing closed it
+    assert not runs_of(firm, epic, "projects-epic-recheck")
 
 
 def test_an_epic_that_is_not_complete_is_left_alone_when_a_person_moves_it(firm):
