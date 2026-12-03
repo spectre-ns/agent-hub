@@ -1,0 +1,375 @@
+id = "sbir-batch"
+title = "Review a month's SBIR topics"
+summary = """A month's batch of new SBIR topics, from collected to closed. The clock collects the topics (or, when SBIR.gov does not
+answer, the lead attaches the month's export and loads it); the analyst agent drafts a review of them against what the company
+has done; the lead reads it and keeps it as a wiki page, has it redrafted once, or drops it; then the lead ticks the topics to
+pursue, picks an SME for each, and generates a proposal for each; or rejects the whole batch. The batch's status is where this
+work is. The agent only drafts: its words are text a stranger wrote, so nothing is written, made or moved before the lead decides."""
+record = "SbirBatch"
+
+# Started when the batch is made (the type names this workflow). Written as the batch's states and the edges between them, in the
+# order a pass goes through them: an edge back to an earlier state ends the pass, so the redraft is a second round forward
+# (redrafting, then to-keep-again), never a loop.
+#
+# The analyst's steps (review, redo) read words strangers wrote (the provider sbir-batch is listed in OUTSIDE), so the core
+# checks this workflow's shape (web_access.work_problems): each is a low-risk plain skill task whose state has exactly one way
+# out, with no condition and nothing on it, to a state that is none of the batch's statuses and whose work is a person's alone,
+# shown the draft (context). Only that decision and the edges out of it read what the agent wrote and make a page or a move.
+[start]
+to = "pending"
+label = "Batch opened"
+
+# ------------------------------------------------------------------------------------------------ collecting
+[[state]]
+id = "pending"
+label = "Collecting topics"
+tone = "waiting"
+
+[[state.work]]
+id = "collect"
+title = "Wait for the month's topics"
+kind = "wait"
+until = "record.snapshot != null or record.fetch_error != null"
+timeout = "3d"
+
+# the clock could not read SBIR.gov three times in a row (it says so on the batch), or nothing was read in three days: the lead
+# attaches the month's export
+[[edge]]
+id = "unread"
+label = "The topics were not read"
+from = "pending"
+to = "to-load"
+when = "collect.timed_out or record.fetch_error != null"
+
+[[edge]]
+id = "none"
+label = "No new topics"
+from = "pending"
+to = "closed"
+when = "record.topic_count == 0"
+
+[[edge.do]]
+id = "none-said"
+title = "Say there was nothing new"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+outcome = "No new topics"
+
+[[edge]]
+id = "read"
+label = "Topics collected"
+from = "pending"
+to = "drafting"
+
+# ------------------------------------------------------------------------------------------------ the export
+[[state]]
+id = "to-load"
+label = "Waiting for the export"
+tone = "attention"
+
+[[state.work]]
+id = "load"
+title = "Attach the month's export to the batch, then load it"
+kind = "task"
+role = "sbir-lead"
+persons_only = true
+assign_to = "{{record.owner}}"
+skill = "sbir-review"   # for its guard: loading is refused, in words, when no export is attached or it holds nothing new
+due = "3d"
+escalate_to = "sbir-manager"
+instructions = """SBIR.gov could not be read by the clock (the batch says why). Export the month's open solicitations from SBIR.gov
+(JSON, or a CSV with a topic on each row), attach the file in the batch's Export field, then choose Load the export. Or choose
+Close without topics."""
+[[state.work.fields]]
+name = "reason"
+label = "Why it is closed"
+type = "text"
+required = true
+outcomes = ["close"]
+[[state.work.fields]]
+name = "comment"
+label = "Note"
+type = "text"
+
+[[edge]]
+id = "loaded"
+label = "Load the export"
+from = "to-load"
+to = "drafting"
+
+[[edge.do]]
+id = "load-export"
+title = "Read the export attached to the batch"
+action = "sbir.load-export"
+
+[[edge]]
+id = "close"
+label = "Close without topics"
+from = "to-load"
+to = "closed"
+
+[[edge.do]]
+id = "close-said"
+title = "Say why it was closed"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+outcome = "Closed without topics: {{load.reason}}"
+
+# ------------------------------------------------------------------------------------------------ the analyst's review
+[[state]]
+id = "drafting"
+label = "Being reviewed"
+tone = "active"
+
+[[state.work]]
+id = "review"
+title = "Review the month's topics against what the company has done"
+kind = "task"
+role = "sbir-analyst"
+skill = "sbir-review"
+risk = "low"
+# no `internet`: the company's pages are in the context and must not leave in a search
+context = ["provider:sbir-batch", "provider:sbir-pages"]
+due = "2h"
+escalate_to = "sbir-lead"
+people_role = "sbir-lead"   # the clock started this run, so there is no starter to fall back to
+instructions = """Measure each topic against the company's capability and past-performance pages and say which are worth a
+proposal. You only draft: the lead reads your review and keeps it as a wiki page, asks for another, or drops it."""
+
+[[edge]]
+id = "drafted"
+label = "Reviewed"
+from = "drafting"
+to = "to-keep"
+
+# ------------------------------------------------------------------------------------------------ the lead keeps it
+[[state]]
+id = "to-keep"
+label = "To keep or drop"
+tone = "attention"
+
+[[state.work]]
+id = "look"
+title = "Read the review, then keep it, ask for another draft, or drop it"
+kind = "task"
+role = "sbir-lead"
+persons_only = true
+assign_to = "{{record.owner}}"
+skill = "sbir-review"   # for its guard: keeping is refused once the batch has its review page
+context = ["review"]
+due = "3d"
+escalate_to = "sbir-manager"
+instructions = """Read the review: an agent wrote it after reading the agencies' words, and no person has checked it. Keep it to
+write it as a wiki page (a draft in your name; the topics' fit and your pick of topics to pursue are filled from it, and you can
+change both), or ask for another draft (once) and say what to change, or drop it to go on without a page."""
+[[state.work.fields]]
+name = "changes"
+label = "What to change"
+type = "text"
+required = true
+outcomes = ["redraft"]
+help = "given to the analyst for its second draft; it does not see the first"
+[[state.work.fields]]
+name = "comment"
+label = "Note"
+type = "text"
+
+[[edge]]
+id = "keep"
+label = "Keep it as a wiki page"
+from = "to-keep"
+to = "under-review"
+
+[[edge.do]]
+id = "file"
+title = "Write the review as a wiki page and fill the topics' fit"
+action = "sbir.file-review"
+[edge.do.params]
+title = "{{review.title}}"
+body = "{{review.body}}"
+assessments = "{{review.assessments}}"
+gaps = "{{review.gaps}}"
+agent = "{{review.by_name}}"
+person = "{{look.by_name}}"
+by = "{{look.by}}"
+outside = "{{review.outside}}"
+date = "{{run.today}}"
+
+[[edge]]
+id = "redraft"
+label = "Ask for another draft"
+from = "to-keep"
+to = "redrafting"
+
+[[edge]]
+id = "drop"
+label = "Drop it"
+from = "to-keep"
+to = "under-review"
+
+# ------------------------------------------------------------------------------------------------ one more draft
+[[state]]
+id = "redrafting"
+label = "Being redrafted"
+tone = "active"
+
+[[state.work]]
+id = "redo"
+title = "Review the month's topics again, with what the lead asked to change"
+kind = "task"
+role = "sbir-analyst"
+skill = "sbir-review"
+risk = "low"
+context = ["provider:sbir-batch", "provider:sbir-pages", "look.changes"]
+due = "2h"
+escalate_to = "sbir-lead"
+people_role = "sbir-lead"
+instructions = """The lead read a first review and asked for another. Their note is in your context (changes): write the review
+again with it in mind. You are not shown the first draft."""
+
+[[edge]]
+id = "redrafted"
+label = "Reviewed again"
+from = "redrafting"
+to = "to-keep-again"
+
+[[state]]
+id = "to-keep-again"
+label = "To keep or drop the second draft"
+tone = "attention"
+
+[[state.work]]
+id = "look-again"
+title = "Read the second review, then keep it or drop it"
+kind = "task"
+role = "sbir-lead"
+persons_only = true
+assign_to = "{{record.owner}}"
+skill = "sbir-review"
+context = ["redo"]
+due = "3d"
+escalate_to = "sbir-manager"
+instructions = """The second draft: keep it to write it as a wiki page, or drop it to go on without one. There is no third."""
+[[state.work.fields]]
+name = "comment"
+label = "Note"
+type = "text"
+
+[[edge]]
+id = "keep-again"
+label = "Keep it as a wiki page"
+from = "to-keep-again"
+to = "under-review"
+
+[[edge.do]]
+id = "file-again"
+title = "Write the review as a wiki page and fill the topics' fit"
+action = "sbir.file-review"
+[edge.do.params]
+title = "{{redo.title}}"
+body = "{{redo.body}}"
+assessments = "{{redo.assessments}}"
+gaps = "{{redo.gaps}}"
+agent = "{{redo.by_name}}"
+person = "{{look-again.by_name}}"
+by = "{{look-again.by}}"
+outside = "{{redo.outside}}"
+date = "{{run.today}}"
+
+[[edge]]
+id = "drop-again"
+label = "Drop it"
+from = "to-keep-again"
+to = "under-review"
+
+# ------------------------------------------------------------------------------------------------ the lead picks
+[[state]]
+id = "under-review"
+label = "Picking topics"
+tone = "active"
+
+[[state.work]]
+id = "pick"
+title = "Tick the topics to pursue, pick an SME for each, then generate the proposals"
+kind = "task"
+role = "sbir-lead"
+persons_only = true
+assign_to = "{{record.owner}}"
+skill = "sbir-review"   # for its guard: a topic ticked, and an SME who holds the role for each
+due = "7d"
+escalate_to = "sbir-manager"
+instructions = """On this batch's page, tick Pursue on the topics worth a proposal and pick an SME for each (the analyst's
+recommendations are ticked if you kept its review). Then Generate: each ticked topic becomes a proposal of its own, with its SME,
+and the analyst drafts its application. Or reject the whole batch and say why."""
+[[state.work.fields]]
+name = "reason"
+label = "Why none is pursued"
+type = "text"
+required = true
+outcomes = ["reject-all"]
+[[state.work.fields]]
+name = "comment"
+label = "Note"
+type = "text"
+
+[[edge]]
+id = "generate"
+label = "Generate proposals"
+from = "under-review"
+to = "closed"
+
+[[edge.do]]
+id = "make"
+title = "Make a proposal for each topic ticked"
+action = "record.create"
+for_each = "{{record.topics}}"
+where = "each.pursue == true"
+[edge.do.params]
+type = "SbirProposal"
+[edge.do.params.data]
+batch = { reference = "{{run.record}}" }
+topic_number = "{{each.topic_number}}"
+title = "{{each.title}}"
+solicitation_number = "{{each.solicitation_number}}"
+agency = "{{each.agency}}"
+branch = "{{each.branch}}"
+program = "{{each.program}}"
+phase = "{{each.phase}}"
+close_date = "{{each.close_date}}"
+link = "{{each.link}}"
+fit = "{{each.fit}}"
+reason = "{{each.reason}}"
+sme = "{{each.sme}}"
+
+[[edge.do]]
+id = "made-said"
+title = "Say what the batch came to"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+outcome = "Proposals made for the topics the lead ticked."
+
+[[edge]]
+id = "reject-all"
+label = "Reject the whole batch"
+from = "under-review"
+to = "closed"
+
+[[edge.do]]
+id = "rejected-said"
+title = "Say why nothing was pursued"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+outcome = "Rejected: {{pick.reason}}"
+
+[[state]]
+id = "closed"
+label = "Closed"
+tone = "done"

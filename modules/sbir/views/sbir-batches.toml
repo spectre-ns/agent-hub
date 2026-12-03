@@ -1,0 +1,20 @@
+id = "sbir-batches"
+title = "SBIR batches"
+summary = "The month's batches of new SBIR topics: where each is, how many topics it found, and the review page it was kept as."
+roles = ["sbir-lead", "sbir-manager", "sbir-sme"]
+
+[[widget]]
+kind = "board"
+title = "Batches by status"
+type = "SbirBatch"
+group_by = "status"
+columns = ["period", "owner", "topic_count", "review_page"]
+grid = { x = 0, y = 0, w = 12, h = 5 }
+
+[[widget]]
+kind = "table"
+title = "Batch work open"
+source = "items"
+workflow = "sbir-batch"
+status = ["open", "claimed"]
+grid = { x = 0, y = 5, w = 12, h = 4 }

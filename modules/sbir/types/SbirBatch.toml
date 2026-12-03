@@ -1,0 +1,200 @@
+# One month's batch of new SBIR and STTR topics. The batch is made by the monthly workflow (sbir-monthly), filled by the
+# clock's collection (or from an export a person attaches), reviewed by the analyst agent and the lead, and closed once the
+# lead has picked the topics to pursue (each pick is a proposal of its own) or rejected the batch. Its status is where the
+# batch's own workflow, sbir-batch, has it. Every word a solicitation says in it is written by a stranger: people read it,
+# an agent is only ever shown it through the module's provider.
+id = "SbirBatch"
+key = "SBIRB"
+label = "SBIR batch review"
+plural = "SBIR batch reviews"
+data_class = "sbir"
+flag = "status"
+order = 50
+title = "SBIR batch {period}"
+workflow = { id = "sbir-batch" }
+summary = "A month's new SBIR topics, reviewed against what the company has done, and the topics picked to pursue."
+
+[[field]]
+name = "period"
+label = "Month"
+by = "workflow"
+max_length = 7
+help = "the month the batch was opened for (2026-12)"
+
+[[field]]
+name = "owner"
+label = "Lead"
+type = "member"
+by = "workflow"
+roles = ["sbir-lead"]
+help = "who keeps the review and picks the topics: taken from the practice's settings when the batch is made"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["pending", "under-review", "closed"]
+
+[[field]]
+name = "topics"
+label = "New topics"
+type = "table"
+max_rows = 200
+help = "the month's new topics. The lead ticks Pursue and picks who answers for each (the SME); the rest is written by the hub and the review"
+
+[[field.column]]
+name = "topic_number"
+label = "Topic"
+row_key = true
+by = "workflow"
+max_length = 60
+
+[[field.column]]
+name = "title"
+label = "Title"
+by = "workflow"
+max_length = 300
+
+[[field.column]]
+name = "solicitation_number"
+label = "Solicitation"
+by = "workflow"
+max_length = 80
+
+[[field.column]]
+name = "agency"
+label = "Agency"
+by = "workflow"
+max_length = 80
+
+[[field.column]]
+name = "branch"
+label = "Branch"
+by = "workflow"
+max_length = 120
+
+[[field.column]]
+name = "program"
+label = "Program"
+by = "workflow"
+max_length = 20
+
+[[field.column]]
+name = "phase"
+label = "Phase"
+by = "workflow"
+max_length = 40
+
+[[field.column]]
+name = "close_date"
+label = "Closes"
+type = "date"
+by = "workflow"
+
+[[field.column]]
+name = "link"
+label = "Topic page"
+by = "workflow"
+max_length = 400
+help = "the address the agency gave for the topic"
+
+[[field.column]]
+name = "fit"
+label = "Fit"
+type = "choice"
+choices = ["strong", "possible", "weak"]
+by = "workflow"
+help = "the analyst's assessment of the topic against the company's capability and past performance, once its review is kept"
+
+[[field.column]]
+name = "reason"
+label = "Why"
+type = "text"
+by = "workflow"
+
+[[field.column]]
+name = "pursue"
+label = "Pursue"
+type = "boolean"
+help = "tick the topics to write a proposal for; the analyst's recommendation is ticked when its review is kept"
+
+[[field.column]]
+name = "sme"
+label = "SME"
+type = "member"
+roles = ["sbir-sme"]
+help = "who answers for the proposal and keeps its application"
+
+[[field]]
+name = "topic_count"
+label = "New topics found"
+type = "number"
+min = 0
+by = "workflow"
+
+[[field]]
+name = "left_out"
+label = "Left out"
+type = "number"
+min = 0
+by = "workflow"
+help = "topics that matched but were left out: an earlier batch already held them, or the batch was full"
+
+[[field]]
+name = "fetch_failures"
+label = "Failed reads in a row"
+type = "number"
+min = 0
+by = "workflow"
+
+[[field]]
+name = "fetch_error"
+label = "Why the topics were not read"
+type = "text"
+by = "workflow"
+show = true
+help = "said in words when SBIR.gov could not be read three times in a row: attach the month's export instead"
+
+[[field]]
+name = "export"
+label = "The month's export"
+type = "attachment"
+help = "when the API does not answer: the solicitations exported from SBIR.gov (JSON, or CSV with a topic on each row). Attach it, then choose Load the export"
+
+[[field]]
+name = "snapshot"
+label = "What was read"
+type = "attachment"
+by = "workflow"
+help = "the solicitations and topics kept, as they were read, so the month can be checked later"
+
+[[field]]
+name = "review_page"
+label = "Review page"
+type = "reference"
+target = ["WikiPage"]
+rel = "review"
+back = "SBIR batch it reviews"
+by = "workflow"
+help = "the wiki page the lead kept the analyst's review as"
+
+[[field]]
+name = "outcome"
+label = "What the batch ended with"
+type = "text"
+by = "workflow"
+show = true
+
+[lifecycle]
+field = "status"
+initial = "pending"
+final = ["closed"]
+# a batch's moves are its workflow's edges; a run stopped leaves the batch where it is
+abandoned = { pending = "pending", "under-review" = "under-review" }
+
+# The review's states (to-keep and the rest) are stops only the run knows: the batch stays Pending while the analyst drafts and
+# the lead reads. The edges out of them are made by the workflow, from where the batch is: Pending.
+[[lifecycle.transition]]
+from = ["pending"]
+to = "under-review"
+by = "workflow"
+label = "Review kept or dropped"

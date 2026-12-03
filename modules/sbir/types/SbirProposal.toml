@@ -1,0 +1,167 @@
+# A proposal for one SBIR or STTR topic the lead picked from a batch. Its application is drafted by the analyst agent, kept
+# as a wiki page by its SME, reviewed by the SME and a manager, submitted to the agency and closed by the agency's answer, or
+# withdrawn. Its status is where the proposal's own workflow, sbir-proposal, has it. The topic's words are copied from the
+# batch's row as they were read: written by a stranger, shown to people, and to an agent only through the module's provider.
+id = "SbirProposal"
+key = "SBIR"
+label = "SBIR proposal"
+plural = "SBIR proposals"
+data_class = "sbir"
+flag = "status"
+order = 51
+title = "{topic_number} {title}"
+workflow = { id = "sbir-proposal" }
+summary = "A proposal for one SBIR topic: its application, SME and management review, submission and the agency's answer."
+
+[[field]]
+name = "batch"
+label = "Batch"
+type = "reference"
+target = ["SbirBatch"]
+required = true
+rel = "from batch"
+back = "Proposals picked from it"
+
+[[field]]
+name = "topic_number"
+label = "Topic"
+required = true
+max_length = 60
+
+[[field]]
+name = "title"
+required = true
+max_length = 300
+
+[[field]]
+name = "solicitation_number"
+label = "Solicitation"
+max_length = 80
+
+[[field]]
+name = "agency"
+max_length = 80
+
+[[field]]
+name = "branch"
+max_length = 120
+
+[[field]]
+name = "program"
+max_length = 20
+
+[[field]]
+name = "phase"
+max_length = 40
+
+[[field]]
+name = "close_date"
+label = "Closes"
+type = "date"
+
+[[field]]
+name = "link"
+label = "Topic page"
+max_length = 400
+
+[[field]]
+name = "fit"
+type = "choice"
+choices = ["strong", "possible", "weak"]
+help = "the analyst's assessment when the batch was reviewed"
+
+[[field]]
+name = "reason"
+label = "Why"
+type = "text"
+
+[[field]]
+name = "sme"
+label = "SME"
+type = "member"
+roles = ["sbir-sme"]
+help = "answers for the proposal: keeps and improves the application and records the agency's answer"
+
+[[field]]
+name = "manager"
+label = "Manager"
+type = "member"
+by = "workflow"
+roles = ["sbir-manager"]
+help = "who reviewed it for management: the one picked when it was sent to management review"
+
+[[field]]
+name = "application_page"
+label = "Application page"
+type = "reference"
+target = ["WikiPage"]
+rel = "application"
+back = "SBIR proposal it is for"
+by = "workflow"
+help = "the wiki page the application was kept as"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"]
+
+[[field]]
+name = "sent_back_note"
+label = "Sent back because"
+type = "text"
+by = "workflow"
+show = true
+help = "management's note when it sent the proposal back to the SME"
+
+[[field]]
+name = "submitted_on"
+label = "Submitted on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "confirmation"
+label = "Agency's confirmation"
+by = "workflow"
+max_length = 200
+help = "the confirmation number or note the agency's portal gave"
+
+[[field]]
+name = "result_on"
+label = "Answer received on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "result_note"
+label = "The agency's answer"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "withdrawn_reason"
+label = "Why it was withdrawn"
+type = "text"
+by = "workflow"
+show = true
+
+[lifecycle]
+field = "status"
+initial = "open"
+final = ["accepted", "rejected", "withdrawn"]
+abandoned = { open = "open", "sme-review" = "sme-review", "management-review" = "management-review", submitted = "submitted" }
+
+# The draft's states (to-keep and the rest) are stops only the run knows: the proposal stays Open while the analyst drafts and
+# the SME reads. The edges out of them are made by the workflow, from where the proposal is: Open.
+[[lifecycle.transition]]
+from = ["open"]
+to = "sme-review"
+by = "workflow"
+label = "Application kept or dropped"
+
+[[lifecycle.transition]]
+from = ["open"]
+to = "withdrawn"
+by = "workflow"
+label = "Withdraw the proposal"
