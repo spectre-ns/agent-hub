@@ -10,7 +10,8 @@ A pack is a directory:
     blocks/*.toml      reusable, parameterised steps: python code, injected prompts, external engine calls
     views/*.toml       screens and dashboards (``nova/views.py``)
     pack.py            optional: deterministic actions, context providers, stand-in answers, summaries, and
-                       ``UPGRADES``: what a new version does to the records an older one left (``Hub.run_pack_upgrades``).
+                       ``UPGRADES``: what a new version does to the records an older one left (``Hub.run_pack_upgrades``),
+                       and ``TICKS``: clock work run every so many seconds, outside any transaction (``Engine.tick``).
                        A ``facts``, ``summarize`` or stand-in that takes an ``is_a`` argument is given the hub's
                        ``is_a(type, base)``, so it treats a record by its type's family (an overlay's own kind of a
                        pack's type is that type) rather than by its exact type
@@ -103,6 +104,7 @@ class Pack:
     guards: dict = field(default_factory=dict)
     checks: dict = field(default_factory=dict)     # id -> fn(record, ...): a move's check that is code (problems)
     writes: dict = field(default_factory=dict)    # id -> fn(record, ...): what a move writes, as code (a dict of fields)
+    ticks: dict = field(default_factory=dict)      # "<module>.<verb>" -> {"every": seconds, "run": fn(hub, now)}: clock work
     upgrades: dict = field(default_factory=dict)   # id -> fn(hub, actor): None until it can run, then what it did
     block_sources: dict = field(default_factory=dict)
     type_sources: dict = field(default_factory=dict)
@@ -745,6 +747,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.guards = dict(getattr(mod, "GUARDS", {}))
         pack.checks = dict(getattr(mod, "CHECKS", {}))
         pack.writes = dict(getattr(mod, "WRITES", {}))
+        pack.ticks = _ticks(getattr(mod, "TICKS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
         pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
     for m in pack.modules:
         add_module(pack, m)
@@ -757,6 +760,33 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         from .web_access import check_pack
         check_pack(pack)  # an agent with internet access holds no write, and is given no work
     return pack
+
+
+TICK_ID = re.compile(r"[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*\Z")
+TICK_LEAST = 30  # seconds: the shortest interval of a module's clock work
+
+
+def _ticks(table, module: str | None, where: str) -> dict:
+    """``TICKS`` of a pack.py: ``{"<module id>.<verb>": {"every": seconds (30 or more), "run": fn(hub, now)}}``, checked
+    in words. A module's ids start with its own id and a dot, as its actions do by custom; a practice's are
+    ``<anything>.<verb>``. Returns a table of its own (``every`` a whole number)."""
+    if not isinstance(table, dict):
+        raise ValueError(f"{where}: TICKS is a table of \"<module>.<verb>\" = {{\"every\": seconds, \"run\": fn(hub, now)}}")
+    out = {}
+    for tid, spec in table.items():
+        if not isinstance(tid, str) or not TICK_ID.match(tid):
+            raise ValueError(f"{where}: TICKS: {tid!r} is not an id like \"<module>.<verb>\" (lower-case letters, "
+                             f"digits and dashes, one dot)")
+        if module and not tid.startswith(module + "."):
+            raise ValueError(f"{where}: TICKS: {tid!r} must start with the module's id and a dot ({module}.)")
+        every = spec.get("every") if isinstance(spec, dict) else None
+        run = spec.get("run") if isinstance(spec, dict) else None
+        if isinstance(every, bool) or not isinstance(every, int) or every < TICK_LEAST:
+            raise ValueError(f"{where}: TICKS {tid}: every is a whole number of seconds, {TICK_LEAST} or more")
+        if not callable(run):
+            raise ValueError(f"{where}: TICKS {tid}: run is a function fn(hub, now)")
+        out[tid] = {"every": every, "run": run}
+    return out
 
 
 def _internet(doc, where: str) -> dict:
@@ -884,7 +914,7 @@ def too_old(m: Pack, versions: dict) -> list[str]:
 
 
 # the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
-CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes")
+CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks")
 
 
 def add_module(pack: Pack, m: Pack) -> None:
