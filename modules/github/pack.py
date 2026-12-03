@@ -36,7 +36,8 @@ ACTIONS = {"github.settle": _act("follow", "settle"), "github.assign": _act("fol
            "github.advance": _act("follow", "advance"), "github.move": _act("follow", "move"),
            "github.tell": _act("follow", "tell"), "github.link": _act("follow", "link"),
            "github.comment": _act("send", "comment"),
-           "github.post-review": _act("review", "post_review"), "github.review-recorded": _act("review", "recorded")}
+           "github.post-review": _act("review", "post_review"), "github.review-recorded": _act("review", "recorded"),
+           "github.send-findings": _act("review", "send_findings"), "github.review-handled": _act("review", "handled")}
 
 
 # ------------------------------------------------------------------------------------------------ the review agent

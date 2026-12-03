@@ -258,8 +258,9 @@ GitHub and no comment is sent until `stand_in` is taken out of [practice.github]
 
 A repository may opt in to an agent's review of its pull requests (`review = "comment"` on the repository). When a review is
 asked for on one of its pull requests, an agent reads the change and posts what it found as **one comment** on the pull
-request, signed as the agent's: "Review by Nova's review agent, not a person." with its verdict (Looks fine, Concerns, or
-Could not review). It only comments. It never approves, requests changes or merges, and GitHub's own review and merge still
+request. The comment's first line is Nova's signature, "Review by Nova's review agent, not a person.", with its verdict (Looks
+fine, Concerns, or Could not review); the agent's findings follow as a quoted block, every line starting `> `, so no line of
+them can start a command for a bot that watches the pull request's comments. It only comments. It never approves, requests changes or merges, and GitHub's own review and merge still
 move the story.
 
 **When a review is made.** The poll works out, for each pull request of an opted-in repository, whether a review is wanted
@@ -269,12 +270,15 @@ already reviewed it three times, it is within the limits (`review_max_lines`, `r
 and fewer than `review_per_hour` reviews of the repository were started in the last hour. When a review was asked for and
 is not coming, the pull request says why in words (`review_skip`): "this version of the change was reviewed already", "the
 review agent has reviewed this pull request 3 times already: a person takes it from here", "the change is 2000 lines and the
-review agent reads at most 1500: it is for a person to review", the files, the hour's cap (it is picked up again at a later
-poll) or the size not known yet. A repository that did not opt in, a draft and one with no review asked for say nothing. A
-new head commit starts a new review, up to three for a pull request.
+review agent reads at most 1500: it is for a person to review", the files, the hour's cap ("Nova tries again later") or the size not known yet. A repository that did not opt in, a draft and one with no review asked for say nothing. A
+new head commit starts a new review, up to three for a pull request. A review is started when it **becomes** wanted: a later
+write to the pull request (its checks, the follow's note, a person's comment, a newer head) never starts a second run while
+one is open, and a head that was reviewed is not posted twice.
 
 **Review again.** A project lead may start `github-review` by hand ("Review again") from the pull request's page, but only
-while a review is wanted: the run ends when it no longer is, and there is never more than one open for a pull request.
+while a review is wanted: the run ends when it no longer is, and there is never more than one open for a pull request. After a
+review that could not be posted was dealt with (below) the pull request no longer wants one for that head: a new head, or a
+review asked for again on one, is reviewed as any other.
 
 **Who reviews, and what it is shown.** An agent that holds the role `github-reviewer` and the skill `github-review` (a skill
 that says how to review: mistakes, risks, missing tests, specific to the file, what it could not judge, "partial review" when
@@ -300,14 +304,19 @@ module's page and in `nova module review` before they sign, and again at install
 address of that one pull request with the review token (`review_env`, a variable of its own), as one comment.
 
 **The findings are checked twice**, once as the agent hands them in and once by the action that posts them, which also
-knows what the pull request is. They must be at most 4000 characters, with no picture, no raw HTML and no `@` mention, with
-links only to that repository's own pages on GitHub, with nothing that looks like a secret (a token prefix such as `ghp_`, a
+knows what the pull request is. They must be at most 4000 characters, with no picture, no raw HTML, no `@` after any
+character that is not a letter or digit (GitHub calls the person), no line that starts with `/` or a bot's command word (the
+quoting is the defence; this is a second net), and links only to that repository's own pages on GitHub: the address is
+parsed, its host must be the configured one, its path under the repository, with no `..`, no encoded dot or slash, no bare
+host name and no other repository's pull request or commit by name. They must have nothing that looks like a secret (a token prefix such as `ghp_`, a
 private key, a long run of hex or base64), and with the value of none of the variables the settings name. When the agent
 was shown only part of the change, they must say "partial review". A refusal says why, in words, without repeating what was
 found.
 
-**A stale head is not posted.** Before it posts, the action reads the pull request again. If it is no longer open, or its head
-commit is not the one the agent read, nothing is posted, and the run says so. The pull request is then asked about again at
+**A stale head is not posted.** The head commit the agent was shown is kept for the run (the first one it was shown, by the
+module's own code, never from the model). Before it posts, the action reads the pull request again. If it is no longer open,
+its head is not that one (even if it was pushed away and put back), that head was reviewed already, or no head was read, nothing
+is posted, and the run says so. The pull request is then asked about again at
 the next poll, if it still needs a review.
 
 **What is recorded.** After the post, the run notes on the pull request that a review was made: the version it reviewed, the
@@ -315,14 +324,16 @@ count of reviews and the address of its comment, and that no review is wanted fo
 into no record**: they are in the run's History and on GitHub only.
 
 **When the post fails.** If there is no review token set, GitHub refuses (401, 403, 404, 422), it is limiting the token or it
-cannot be reached, the automation fails to a state for a person only: a task for a project lead ("Send the review's findings
-by hand, or drop them") that is shown the findings. If they are worth sending, the lead sends them with "Comment on a pull
-request" (Send to GitHub, above) from the pull request's page and says what they did, or drops them. No workflow takes that
-task for them. The same happens if the member who did the review is no longer active: nothing is posted in their name.
+cannot be reached, the automation fails to a state for a person only: a task for a project lead ("Send the review's findings,
+or drop them") that says its History tells why, and shows the findings. The lead chooses "Send to GitHub", which posts them as
+the lead's own comment (the person's way, with the write token, signed with their name, the findings quoted), or "Drop
+them". Either way the pull request stops wanting a review for that head and the head is marked handled, so nothing starts it
+again and the hour's count stays true. No workflow takes that task for them. The same happens if the member who did the review is no longer active: nothing is posted in their name.
 
-**Under the demo's stand-in** the stand-in agent writes findings from the file names alone (it says so, and says "partial
-review" when the change was cut); the post sends nothing, and the pull request's page notes that the comment was kept inside
-Nova.
+**In the demo** (no GitHub connected) the agent writes findings from the file names alone ("Demo review, written without a
+model", and "partial review" when the change was cut); the post sends nothing, and History and the pull request's page say
+"Demo: the review was kept in Nova and not posted." The review agent's row in the pull request's comments says "Review agent"
+and "(not kept: it is on GitHub)".
 
 ## Not here yet
 

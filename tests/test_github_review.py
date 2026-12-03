@@ -158,7 +158,7 @@ def test_a_review_asked_for_on_an_opted_in_repository_starts_a_run_and_its_findi
     reviewed(gh)
     (path, body), = gh._fake.posted
     assert path == f"/repos/{OPS}/issues/7/comments"
-    assert "Review by Nova's review agent, not a person." in body["body"] and "Stand-in review" in body["body"]
+    assert "Review by Nova's review agent, not a person." in body["body"] and "Demo review, written without a model" in body["body"]
     assert gh._fake.only == [gh._lib.client.COMMENTS_ONLY] and gh._fake.tokens == ["review"]   # the one POST, with the review token
     assert "write" not in gh._fake.tokens                      # the person's write token is never the agent's
     got = read(gh, ref)
@@ -225,6 +225,7 @@ def test_the_hours_cap_holds_the_next_review_back(gh):
     wanted = sorted(n for n, r in prs(gh, OPS).items() if r.get("review_wanted"))
     held = [r for r in prs(gh, OPS).values() if not r.get("review_wanted")]
     assert len(wanted) == 1 and len(held) == 1 and "last hour" in held[0]["review_skip"]
+    assert held[0]["review_skip"].endswith("Nova tries again later") and "poll" not in held[0]["review_skip"]
 
 
 def test_no_review_without_a_review_asked_for(gh):
@@ -240,15 +241,26 @@ def test_no_record_holds_what_the_agent_found(gh):
     sync(gh)
     reviewed(gh)
     everything = json.dumps([r["data"] for r in gh.db.records.find({})], default=str)   # every record there is
-    assert "Stand-in review" not in everything and "A test file is among them" not in everything
+    assert "Demo review" not in everything and "A test file is among them" not in everything
     assert "No test file is among them" not in everything
 
 
 # ------------------------------------------------------------------------------------------------- stale and cut
+def pushed_after_the_read(gh, sha="d" * 40):
+    """The author pushes after the agent was shown the change and before the post: the provider reads, then the head moves."""
+    real = gh._lib.review.provide_pull
+
+    def read_then_push(engine, run, step, member):
+        got = real(engine, run, step, member)
+        gh._fake.pulls[OPS][7]["head"]["sha"] = sha
+        return got
+    gh._lib.review.provide_pull = read_then_push
+
+
 def test_a_pull_request_that_moved_on_before_the_post_is_not_posted_and_is_asked_again_at_the_next_poll(gh):
     asked_for(gh)
     sync(gh)
-    gh._fake.pulls[OPS][7]["head"]["sha"] = "d" * 40       # pushed after the sync saw it, before the agent finished
+    pushed_after_the_read(gh)                               # pushed after the agent read it, before it finished
     reviewed(gh)
     assert not gh._fake.posted
     got = prs(gh, OPS)[7]
@@ -318,6 +330,20 @@ FACTS = {"repo": OPS, "web": "https://github.com", "truncated": False, "head_sha
     "Header Zm9vYmFyMTIzNDU2Nzg5MEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaMTIz here.",   # a long base64 run
     "x" * 4001,                                                            # too long
     "",                                                                    # nothing
+    "Fine.\n/lgtm", "Fine.\n  /approve", "Fine.\n> /ok-to-test", "Fine.\n/retest", "Fine.\n/merge",   # a command line
+    "Fine.\nbors r+", "Fine.\nBORS merge", "Fine.\nlgtm",                                       # a bot's words, at a line's start
+    "Thanks.@octocat", "Thanks .@octocat", "see /@octocat", "(@octocat)", "@octocat first", "ok,@octocat",   # a mention
+    "See https://github.com/openteams/ops/../../login/oauth/authorize?client_id=x",          # dots in the path
+    "See https://github.com/openteams/ops/%2e%2e/%2e%2e/evil/repo/pull/1",                    # encoded dots
+    "See https://github.com/openteams/ops%2F..%2Fevil/repo",                                  # an encoded slash
+    "See https://github.com/openteams/ops-other/pull/1",                                      # a longer name, not this one
+    "See https://github.com.evil.example/openteams/ops/pull/1",                               # another host that begins alike
+    "See https://github.com@evil.example/openteams/ops/pull/1",                               # a user name that is a host
+    "See https://github.com:8443/openteams/ops/pull/1",                                       # another port
+    "See http://github.com/openteams/ops/pull/1",                                             # not the configured scheme
+    "See github.com/evil/repo for this.", "See [x](github.com/evil/repo).", "See www.github.com/evil/repo",   # no scheme
+    "See other/repo#12 for this.", "Fixed in other/repo@abcdef1234.",                          # another repository by name
+    "See [here](https://github.com/openteams/ops/pull/3/../../../../evil/repo)",
 ])
 def test_clean_refuses(gh, text):
     assert gh._lib.review.clean(text, FACTS)
@@ -332,6 +358,16 @@ def test_clean_refuses_the_value_of_a_configured_environment_variable_and_a_cut_
     assert not gh._lib.review.clean("Partial review: only the first files were shown. All fine.", {**FACTS, "truncated": True})
 
 
+@pytest.mark.parametrize("text", [
+    f"See https://github.com/{OPS}/pull/7/files and [the diff](https://github.com/{OPS}/pull/7/files#diff-1).",
+    f"See https://github.com/{OPS}.", f"See https://github.com/{OPS}/blob/main/a.py#L3", f"See {OPS}#7 and #8.",
+    f"See https://GitHub.com/{OPS.upper()}/pull/7", "The file src/app.py/ is in tests/test_a.py, line 3.",
+    "Use a decorator, written with an at sign followed by a space: @ and an e-mail like a@b.example is plain.",
+])
+def test_clean_lets_these_through(gh, text):
+    assert gh._lib.review.clean(text, FACTS) == []
+
+
 def test_clean_lets_a_good_review_through(gh):
     good = (f"Two points. The total in src/checkout.py is rounded before the tax is added, which can differ by a cent "
             f"(see https://github.com/{OPS}/pull/7/files). No test covers the new branch. Commit {sha_of(OPS, 7)}.")
@@ -343,6 +379,7 @@ def test_the_post_checks_the_words_again_whatever_reached_it(gh):
     sync(gh)
     ref = pr_ref(gh)
     run = review_runs(gh, ref)[0]
+    gh._lib.review.provide_pull(gh.engine, run, None, gh.member(AGENT))     # the agent was shown the change (its head is kept)
     step = None
     for bad in ("See @octocat.", "Link https://evil.example.com/x"):
         with pytest.raises(ValueError):
@@ -413,6 +450,203 @@ def test_the_review_workflow_passes_the_cores_check_of_outside_work(gh):
     broken = workflows.parse(source.replace("unread = true\n", ""))
     problems = web_access.work_problems(broken, set(), gh.pack)
     assert problems and any("before a person has decided" in p or "unread" in p for p in problems), problems
+
+
+# ------------------------------------------------------------------------------------ one review run at a time, for a head
+def test_later_writes_to_a_pull_request_start_no_second_review_while_one_is_open(gh):
+    """The trigger starts a run when a review BECOMES wanted (``before`` is not): a checks-only write, a write by the follow,
+    a person's comment and a head seen by a later poll leave the one open run alone."""
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    assert len(review_runs(gh, ref)) == 1
+    gh.update_record(gh._lib.sync.ACTOR, ref, {**read(gh, ref), "checks": "failing"})                       # a checks-only write
+    gh.update_record(gh._lib.sync.ACTOR, ref, {**read(gh, ref), "told": ["x:y"]})       # the follow's write
+    gh._lib.send.send_comment(gh, ref, "Please look at the tests.", actor=gh.member("kim"))                  # a person's comment
+    gh._fake.pulls[OPS][7]["head"]["sha"] = "e" * 40                                                          # a push, seen by a poll
+    gh._fake.pulls[OPS][7].update(updated_at="2026-12-01T12:30:00Z")
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert read(gh, ref)["head_sha"] == "e" * 40 and read(gh, ref)["review_wanted"] is True
+    assert len(review_runs(gh, ref)) == 1
+    assert not gh.db.events.find_one({"action": "trigger.failed"})
+    reviewed(gh)
+    assert len([b for _, b in gh._fake.posted if b["body"].startswith("Review by")]) == 1   # one review, not one for each write
+
+
+def test_a_review_that_stopped_wanting_and_wants_again_starts_a_new_run(gh):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    reviewed(gh)
+    assert len(gh._fake.posted) == 1 and not read(gh, ref)["review_wanted"]
+    gh._fake.pulls[OPS][7]["head"]["sha"] = "c" * 40
+    gh._fake.pulls[OPS][7].update(updated_at="2026-12-01T14:00:00Z")
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert len(review_runs(gh, ref)) == 2
+
+
+def test_a_head_already_reviewed_is_not_posted_again(gh):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    run = review_runs(gh, ref)[0]
+    gh._lib.review.provide_pull(gh.engine, run, None, gh.member(AGENT))
+    gh.update_record(gh._lib.sync.ACTOR, ref, {**read(gh, ref), "reviewed_sha": sha_of(OPS, 7)})
+    out = gh._lib.review.act_post_review(gh.engine, {**run, "ctx": {"review": {"by": AGENT}}}, None,
+                                         {"text": "Looks fine.", "verdict": "looks-fine"}, gh.engine.automation_actor(run))
+    assert out["stale"] is True and out["posted"] is False and not gh._fake.posted
+
+
+# --------------------------------------------------------------------------- the head posted against is the head read
+def test_findings_are_not_posted_against_a_head_the_agent_did_not_read_even_if_it_comes_back(gh):
+    """The author pushes a benign commit, the agent reads it, and the author restores the original head before the post: the
+    sync's own head matches the live one, but the agent read another."""
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    original = sha_of(OPS, 7)
+    gh._fake.pulls[OPS][7]["head"]["sha"] = "b" * 40                     # pushed before the agent reads
+    real = gh._lib.review.provide_pull
+
+    def read_then_restore(engine, run, step, member):
+        got = real(engine, run, step, member)
+        gh._fake.pulls[OPS][7]["head"]["sha"] = original                  # and put back before the post
+        return got
+    gh._lib.review.provide_pull = read_then_restore
+    reviewed(gh)
+    assert not gh._fake.posted
+    got = read(gh, ref)
+    assert not got.get("reviewed_sha") and got.get("reviews", 0) == 0 and not got["review_wanted"]
+
+
+def test_no_head_read_means_no_post(gh):
+    asked_for(gh)
+    sync(gh)
+    run = review_runs(gh, pr_ref(gh))[0]               # the agent was never shown the change: nothing was kept
+    out = gh._lib.review.act_post_review(gh.engine, {**run, "ctx": {"review": {"by": AGENT}}}, None,
+                                         {"text": "Looks fine.", "verdict": "looks-fine"}, gh.engine.automation_actor(run))
+    assert out["stale"] is True and not gh._fake.posted
+
+
+def test_the_first_reading_is_the_one_kept_and_a_person_looking_does_not_move_it(gh):
+    asked_for(gh)
+    sync(gh)
+    run = review_runs(gh, pr_ref(gh))[0]
+    gh._lib.review.provide_pull(gh.engine, run, None, gh.member("lee"))               # a person looks: nothing is kept
+    assert gh._lib.review.read_head(gh, run) == ""
+    gh._lib.review.provide_pull(gh.engine, run, None, gh.member(AGENT))
+    assert gh._lib.review.read_head(gh, run) == sha_of(OPS, 7)
+    gh._fake.pulls[OPS][7]["head"]["sha"] = "f" * 40
+    gh._lib.review.provide_pull(gh.engine, run, None, gh.member(AGENT))               # read again: the first stays
+    assert gh._lib.review.read_head(gh, run) == sha_of(OPS, 7)
+
+
+# ---------------------------------------------------------------------------------------- comment only, and quoted
+def test_the_comment_starts_with_the_signature_and_every_line_of_the_findings_is_quoted(gh):
+    asked_for(gh)
+    sync(gh)
+    reviewed(gh)
+    (_, body), = gh._fake.posted
+    lines = body["body"].split("\n")
+    assert lines[0].startswith("Review by Nova's review agent, not a person.") and lines[1] == ""
+    assert lines[2:] and all(line.startswith(">") for line in lines[2:])         # no line of the agent's starts a command
+
+
+@pytest.mark.parametrize("line", ["/lgtm", "/approve", "/ok-to-test", "bors r+", ".@octocat", "/@octocat"])
+def test_a_command_the_agent_wrote_is_refused_as_its_answer_and_at_the_post(gh, line):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    run = review_runs(gh, ref)[0]
+    gh._lib.review.provide_pull(gh.engine, run, None, gh.member(AGENT))
+    ctx = {"run": {"record": ref}, "context": {"provider:github-pr": {"truncated": False}}}
+    assert gh._lib.review.guard({"verdict": "concerns", "findings": f"Two things.\n{line}"}, ctx, hub=gh)
+    with pytest.raises(ValueError, match="do not pass the check"):
+        gh._lib.review.act_post_review(gh.engine, {**run, "ctx": {"review": {"by": AGENT}}}, None,
+                                       {"text": f"Two things.\n{line}", "verdict": "concerns"}, gh.engine.automation_actor(run))
+    assert not gh._fake.posted
+
+
+# ------------------------------------------------------------------------------ when the post fails, the lead decides
+def failed_post(gh, why="refused"):
+    from nova import outside
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    gh._fake.fail[f"/repos/{OPS}/issues/"] = {"refused": outside.Refused(403, "no")}[why]
+    reviewed(gh)
+    run, = review_runs(gh, ref)
+    item = gh.db.items.find_one({"run_id": run["id"], "step_id": "by-hand", "status": {"$in": ["open", "claimed"]}})
+    assert item and read(gh, ref)["review_wanted"] is True
+    return ref, run, item
+
+
+def test_a_lead_who_drops_a_review_that_failed_to_post_clears_it_and_nothing_starts_it_again(gh):
+    ref, run, item = failed_post(gh)
+    assert "Its findings are below" in gh.engine.step_of(item)[2].instructions and "History says why" in \
+        gh.engine.step_of(item)[2].instructions
+    gh.engine.complete(gh.member("lee"), item["id"], {"outcome": "drop"})
+    got = read(gh, ref)
+    assert got["review_wanted"] is False and got["reviewed_sha"] == sha_of(OPS, 7) and got["reviews"] == 1
+    gh._fake.pulls[OPS][7].update(updated_at="2026-12-01T16:00:00Z")                          # touched, same head: nothing restarts it
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    sync(gh, T0 + timedelta(minutes=6))
+    assert len(review_runs(gh, ref)) == 1 and not gh._fake.posted
+    assert len(gh._lib.sync.repo_state(gh._lib.sync.load_state(gh), OPS).get("review_starts") or []) == 1   # the cap's count is true
+
+
+def test_a_lead_sends_the_findings_as_their_own_comment_with_the_write_token_and_their_name(gh):
+    ref, run, item = failed_post(gh)
+    gh._fake.fail.clear()
+    gh.engine.complete(gh.member("lee"), item["id"], {"outcome": "send", "note": "worth sending"})
+    (path, body), = gh._fake.posted
+    assert path == f"/repos/{OPS}/issues/7/comments" and gh._fake.tokens == ["review", "write"]
+    assert "sent on by a person" in body["body"] and body["body"].rstrip().endswith("-- sent from Nova by Lee Park") or \
+        "-- sent from Nova by" in body["body"]
+    assert "\n> " in body["body"]                                                             # quoted, as the agent's own are
+    got = read(gh, ref)
+    assert got["review_wanted"] is False and got["reviewed_sha"] == sha_of(OPS, 7)
+    assert [r for r in got["comments_sent"] if r.get("by") == "lee" and r["sent"]]
+
+
+def test_the_fallback_task_passes_the_cores_check_with_its_two_ways_out(gh):
+    from nova import workflows
+    module = next(m for m in gh.pack.modules if m.id == "github")
+    wf = workflows.parse(module.workflow_sources["github-review"])
+    assert web_access.work_problems(wf, set(), gh.pack) == []
+    edges = {e["id"]: e for e in wf.shape["edges"] if e["from"] == "not-posted"}
+    assert set(edges) == {"send", "drop"} and edges["send"]["label"] == "Send to GitHub" and edges["drop"]["label"] == "Drop them"
+
+
+# ------------------------------------------------------------------------------------- what is said on screen, in a demo
+def test_a_demo_review_says_it_was_kept_and_not_posted(gh):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    run = review_runs(gh, ref)[0]
+    settings_review(gh, stand_in=True)
+    out = gh._lib.review.act_post_review(gh.engine, {**run, "ctx": {"review": {"by": AGENT}}}, None,
+                                         {"text": "Looks fine.", "verdict": "looks-fine"}, gh.engine.automation_actor(run))
+    assert out["stand_in"] is True and not gh._fake.posted
+    row = read(gh, ref)["comments_sent"][-1]
+    assert row["note"].startswith("Review agent: Demo: the review") and "not posted" in row["note"] and row["sent"] is False
+    said = gh._lib.review.act_recorded(gh.engine, run, None, {"posted": True, "stale": False, "stand_in": True,
+                                                              "head_sha": sha_of(OPS, 7)}, gh.engine.automation_actor(run))
+    assert said["summary"] == "Demo: the review was kept in Nova and not posted." and "stand-in" not in str(row).lower()
+    real = gh._lib.review.act_recorded(gh.engine, run, None, {"posted": True, "stale": False, "stand_in": False,
+                                                              "head_sha": sha_of(OPS, 7)}, gh.engine.automation_actor(run))
+    assert real["summary"] == "The review was posted and recorded."
+
+
+def test_a_review_row_from_the_agent_says_so_and_that_it_is_not_kept(gh):
+    asked_for(gh)
+    sync(gh)
+    reviewed(gh)
+    row = read(gh, pr_ref(gh))["comments_sent"][-1]
+    assert row["note"].startswith("Review agent: ") and row["text"] == "(not kept: it is on GitHub)" and row["sent"] is True
 
 
 # ------------------------------------------------------------- among agents, only one with internet access reads outside words
