@@ -592,7 +592,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if fmt:
             x = exportmod.record(self.hub, req["me"], f"{rtype}/{rid}", fmt)
             return Download((x.headers(), x.body))
-        return self.hub.read_record(req["me"], f"{rtype}/{rid}")
+        from .. import keep  # an agent that reads the record over the API is given an agent's kept words framed
+        return keep.framed_for(self.hub, req["me"], self.hub.read_record(req["me"], f"{rtype}/{rid}"))
 
     def api_everything(self, req, rtype, rid):
         """A subject's whole file, as FHIR's ``$everything``: a Bundle (type collection) of what the caller may read;

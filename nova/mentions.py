@@ -272,8 +272,10 @@ the file in ``field`` it is about, when it is about a file rather than the field
                                                 for f in visibility.hidden_fields(self.hub, member, rt))
         if hidden:
             mention["quote"], thread = "", None  # a passage of a field they may not read is not theirs to see
+        from . import keep  # (here: keep imports the hub, as this module does; an agent's kept words are framed for it)
         out = {"mention": mention,
-               "record": {k: v for k, v in rec.items() if k != "meta"}, "thread": thread,
+               "record": {k: v for k, v in keep.framed_for(self.hub, member, rec).items() if k != "meta"},
+               "thread": thread,
                "reply": f"/api/mentions/{mid}/reply", "suggest": f"/api/mentions/{mid}/suggest"}
         if mention["file"]:
             out["document"] = ({"field": row["field"], "name": mention["file"], "available": False, "text": "",
