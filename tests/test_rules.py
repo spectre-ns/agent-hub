@@ -1699,6 +1699,26 @@ def test_an_upgrade_retires_what_the_module_no_longer_has_and_keeps_what_others_
     assert hub.record_type("Document").field("site")  # dms-site's field stayed on through dms's upgrade
 
 
+def test_a_module_is_not_installed_while_one_it_builds_on_has_upgrade_changes_waiting_for_approval(hub, mods):
+    """Rule: what a module adds goes on top of the version in force, so a proposal made before it can no longer be
+    approved. Installing a module is refused, naming what to approve, while a module it builds on has proposals waiting
+    from its upgrade; once they are approved it installs."""
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    install(hub, "dms")
+    doc = next(p for p in (mods / "dms" / "types").glob("*.toml") if 'id = "Document"' in p.read_text())
+    doc.write_text(doc.read_text().replace('label = "', 'label = "Controlled ', 1))
+    hub.approve_module_code(amara, "dms")
+    (p,) = [x for x in hub.upgrade_module(rana, "dms")["proposed"] if x["id"] == "Document"]
+    hub.approve_module_code(amara, "qms")
+    with pytest.raises(Invalid) as e:
+        hub.install_module(rana, "qms")
+    assert "dms" in str(e.value) and "type Document" in str(e.value) and "approve them first" in str(e.value)
+    assert "qms" not in hub.installed_modules()
+    hub.approve(amara, "type", "Document", p["version"])
+    hub.install_module(rana, "qms")
+    assert "qms" in hub.installed_modules() and hub.record_type("Document").label.startswith("Controlled")
+
+
 def test_an_upgrade_does_not_bring_back_what_the_practice_retired(hub, mods):
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     install(hub, "dms")

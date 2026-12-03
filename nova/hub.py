@@ -549,8 +549,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             drop = sorted(t for t in removed if t not in others)
             if drop:
                 self.authz.delete(drop)
-            self.db.set_setting("practice", {**(self.db.get_setting("practice", {}) or {}), **p.practice})  # 
-            # what policy owners changed on the settings page stays on top (practice_local)
+            # only a pack writes this setting (install, here): what a policy owner changes on the settings page is kept
+            # apart (practice_local) and stays on top, so the table is replaced, and a key the pack dropped is dropped
+            self.db.set_setting("practice", p.practice)
             root = self.track.append(actor, "practice.upgraded", f"practice:{p.practice.get('id', p.id)}",
                               data={"pack": p.id, "version": p.version, "digest": p.digest,
                                     "pack_py_sha256": p.module_sha256, "unread": web_access.unread_list(self.pack),
@@ -955,6 +956,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if old:
             raise Invalid(f"the {m.id} module builds on {', '.join(old)}: upgrade "
                           f"{'it' if len(old) == 1 else 'them'} first, then {verb} {m.id}")
+
+    def _waiting_from(self, mid: str) -> list[str]:
+        """What an upgrade of module ``mid`` proposed and no policy owner has approved or declined yet, as ``kind id``."""
+        mark = "^" + re.escape(f"The {mid} module ") + r"\d"
+        return sorted(f"{kind} {row[col]}" for kind, (table, col) in self.KINDS.items()
+                      for row in self.db[table].find({"status": "proposed", "note": {"$regex": mark}}))
 
     def _check_upgrade_keeps(self, m: packmod.Pack, plan: dict) -> None:
         """An upgrade that drops a record type still holding records, or a workflow with work under way, is refused:
@@ -1491,6 +1498,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                           f"{'is' if len(stopped) == 1 else 'are'} installed but not running here ("
                           + "; ".join(self.module_status(r)["why"] for r in stopped) + "): fix that first")
         self._check_builds_on(m, "install")
+        waiting = {r: w for r in m.requires if (w := self._waiting_from(r))}
+        if waiting:  # what it adds would go on top of the version in force, and the proposal could then not be approved
+            raise Invalid(f"the {m.id} module builds on {', '.join(waiting)}, whose upgrade has changes waiting for a "
+                          f"policy owner to approve ("
+                          + "; ".join(f"{r}: {', '.join(w)}" for r, w in waiting.items())
+                          + f"): approve them first, then install {m.id}")
         self._require_code_review(actor, m, None)
         m = self._load_reviewed(name, m)
         try:

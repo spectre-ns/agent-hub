@@ -749,7 +749,8 @@ nothing and starts nothing. In a chat it only answers. In a workflow it may be g
 the workflow must lead the draft to a person's own decision before anything is saved, sent or started (checked when a workflow
 is proposed, a pack loaded, a role given and the work taken). A step reads the web only through the tools it names, at most 8
 calls, and only at addresses it has already seen. The one exception is an automation a module lists as sending an agent's
-words unread, which the approving owners are told of.
+words unread, which the approving owners are told of (on the module's page and in `nova module review` before they
+sign, and again at install and upgrade).
 
 **A planning agent.** In the `openteams` overlay a planner (no internet access, `direct_writes`, a role that reads projects
 and their work and reads and writes the wiki) plans a piece of work with a person; when they say the plan is complete it
