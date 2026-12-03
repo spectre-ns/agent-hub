@@ -195,6 +195,75 @@ name = "note"
 label = "What happened"
 type = "string"
 
+# the size GitHub gives the pull request (the review agent reads only a change within the practice's caps), and whether its
+# repository is private. Never the change itself.
+[[field]]
+name = "additions"
+label = "Lines added"
+type = "number"
+min = 0
+by = "workflow"
+
+[[field]]
+name = "deletions"
+label = "Lines removed"
+type = "number"
+min = 0
+by = "workflow"
+
+[[field]]
+name = "changed_files"
+label = "Files changed"
+type = "number"
+min = 0
+by = "workflow"
+
+[[field]]
+name = "repo_private"
+label = "Private repository"
+type = "boolean"
+by = "workflow"
+show = false
+
+# the review agent: whether it is to review this pull request now (the sync works it out, in one place: lib/review.py), why
+# not in words when a review was asked for and it is not, the version it last reviewed, how many times it has, and where its
+# comment is. NEVER what it found: its words are in the review run's History and on GitHub, and in no record.
+[[field]]
+name = "review_wanted"
+label = "Review agent to review"
+type = "boolean"
+by = "workflow"
+show = "record.review_wanted == true"
+
+[[field]]
+name = "review_skip"
+label = "Why the review agent is not reviewing it"
+by = "workflow"
+max_length = 400
+show = "record.review_skip != null and record.review_skip != ''"
+
+[[field]]
+name = "reviewed_sha"
+label = "Version the review agent reviewed"
+by = "workflow"
+max_length = 64
+show = false
+
+[[field]]
+name = "reviews"
+label = "Reviews by the review agent"
+type = "number"
+min = 0
+by = "workflow"
+show = "record.reviews != null and record.reviews > 0"
+
+[[field]]
+name = "review_url"
+label = "The review agent's comment"
+by = "workflow"
+max_length = 300
+show = "record.review_url != null and record.review_url != ''"
+
 [[field]]
 name = "seen_at"
 label = "Last changed on GitHub, as read"

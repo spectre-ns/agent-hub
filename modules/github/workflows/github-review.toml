@@ -1,0 +1,123 @@
+id = "github-review"
+title = "Review a pull request"
+summary = """When a review is asked for on a pull request in a repository set for it, the review agent reads the change and
+posts its findings on the pull request as a comment, signed as the agent's and not a person's. It only comments: it never
+approves, requests changes or merges, and GitHub's own review and merge still move the story. No person reads the findings
+before they go (that is the one exception to the rule that an agent's words from outside are read first), so the
+findings are checked, twice, before they are sent, and only for a pull request still at the version the agent read. If
+they cannot be posted (no token, a refusal, a limit), the project lead is given them to send by hand or drop."""
+record = "PullRequest"
+
+# Started by the sync, which sets review_wanted (nova's github module: lib/review.py ``wanted``: the repository opted in
+# with review = "comment", a review is asked for, it is not a draft or closed, it is within the size caps, under three
+# reviews and not this head already, and under the hour's cap), and ended without a trace when it no longer is. Started by
+# hand ("Review again") by a project lead only while the pull request still wants one.
+#
+# The agent's step is OUTSIDE WORK (its context names the provider of words strangers wrote), so the core checks this
+# workflow's shape: the state has exactly one edge, which carries exactly one automation, the one that sends the agent's
+# words unread (github.post-review, which takes the findings and the verdict and nothing else, re-checks the words, and
+# posts only to the pull request's own comments address with the review agent's own token). What comes after reads that
+# automation's output and never the agent's. If it cannot post, on_fail goes to a person's own work.
+[trigger]
+event = "record.updated:PullRequest"
+where = "record.review_wanted"
+ends_when_not = true
+one_open_per = "record"
+starters = ["project-lead"]
+
+[start]
+to = "reviewing"
+label = "A review was asked for"
+
+[[state]]
+id = "reviewing"
+label = "Being reviewed"
+tone = "active"
+
+[[state.work]]
+id = "review"
+title = "Review the change"
+kind = "task"
+role = "github-reviewer"
+skill = "github-review"
+risk = "low"
+context = ["provider:github-pr"]
+due = "1h"
+people_role = "project-lead"
+instructions = """Read the change and give a verdict and your findings. The findings are posted on the pull request as a
+comment, signed as the review agent's, with nobody reading them first: keep to what you found in the change."""
+
+[[edge]]
+id = "reviewed"
+label = "Reviewed"
+from = "reviewing"
+to = "recorded"
+
+[[edge.do]]
+id = "post"
+title = "Post the findings on the pull request"
+action = "github.post-review"
+unread = true
+on_fail = "not-posted"
+[edge.do.params]
+text = "{{review.findings}}"
+verdict = "{{review.verdict}}"
+
+[[state]]
+id = "recorded"
+label = "Recording the review"
+tone = "active"
+
+[[state.work]]
+id = "note-review"
+title = "Note the review on the pull request"
+kind = "automation"
+action = "github.review-recorded"
+[state.work.params]
+posted = "{{post.posted}}"
+stale = "{{post.stale}}"
+url = "{{post.url}}"
+id = "{{post.id}}"
+head_sha = "{{post.head_sha}}"
+
+[[edge]]
+id = "recorded-done"
+label = "Recorded"
+from = "recorded"
+to = "posted"
+
+[[state]]
+id = "posted"
+label = "Reviewed"
+tone = "done"
+
+[[state]]
+id = "not-posted"
+label = "The review was not posted"
+tone = "attention"
+
+[[state.work]]
+id = "by-hand"
+title = "Send the review's findings by hand, or drop them"
+kind = "task"
+role = "project-lead"
+persons_only = true
+context = ["review"]
+instructions = """The review agent's comment could not be posted (the attention notice says why). Its findings are
+shown here. Read them: if they are worth sending, copy them into Comment on a pull request (Send to GitHub) on the pull
+request's page, and say so below; otherwise drop them."""
+[[state.work.fields]]
+name = "note"
+label = "What you did"
+type = "text"
+
+[[edge]]
+id = "handled"
+label = "Done"
+from = "not-posted"
+to = "handled-by-hand"
+
+[[state]]
+id = "handled-by-hand"
+label = "Handled by a person"
+tone = "done"

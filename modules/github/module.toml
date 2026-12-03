@@ -30,6 +30,10 @@ someone to work it, In progress to In review when a review is asked for, back to
 and to Done once a pull request is merged and none is still open. A pull request linked to a finished story tells the
 project lead and the assignee; nothing is reopened. A person can send a comment to a pull request, signed with their
 name; a missing write token or a refusal by GitHub is said in words and the text kept. Nothing here approves or merges.
+A repository may opt in to the review agent (review = "comment" in [practice.github]): when a review is asked for on a
+pull request within the caps, an agent holding github-reviewer and the github-review skill reads the change (framed as
+words from outside) and posts its findings as a comment signed as the agent's, with a token of its own (review_env) and no
+person reading them first; the findings are checked twice before they go and kept in no record.
 Needs projects 10 and the core's module clock work and outside client."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]
@@ -47,4 +51,12 @@ read = ["github"]
 read = ["github"]
 
 [grants.project-admin]
+read = ["github"]
+
+[[roles]]
+id = "github-reviewer"
+name = "Pull request review agent"
+description = "For the agent that reviews a pull request and posts its findings on it as a comment. Reads pull requests (their numbers, no description or diff: it is shown those when it reviews) and writes nothing in Nova: its one act is the comment the workflow posts after it, with a token of its own. Give it only to an agent, never to a person's account."
+
+[grants.github-reviewer]
 read = ["github"]

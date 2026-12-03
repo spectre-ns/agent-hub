@@ -50,7 +50,8 @@ def stand_in_pulls(repo: str = "openteams/web", keys=None, *, authors=None, revi
                 "state": "closed" if scenario in ("merged", "closed") else "open", "draft": scenario == "draft",
                 "merged_at": at if merged else None, "created_at": at, "updated_at": at,
                 "user": {"login": author}, "head": {"ref": f"{key.lower()}-{scenario}", "sha": _sha(repo, n)},
-                "base": {"ref": "main"}, "body": f"Closes {key}\n\nA canned pull request for the demo.",
+                "base": {"ref": "main", "repo": {"private": False}}, "additions": 12 + i, "deletions": 3,
+                "changed_files": 2, "body": f"Closes {key}\n\nA canned pull request for the demo.",
                 "requested_reviewers": [{"login": reviewer}] if scenario == "review" else [], "requested_teams": [],
                 "reviews": [], "check_runs": ok, "combined_status": {"state": "success", "total_count": 0, "statuses": []}}
         if scenario == "changes":

@@ -90,12 +90,17 @@ def _member(hub, cfg: dict, login: str) -> str | None:
     return mid if row and row.get("kind") == "person" and row.get("status") == "active" else None
 
 
-def _existing(hub, name: str) -> dict[int, dict]:
-    """The repository's pull requests as records (with their ``id``), by number."""
+def _existing(hub, name: str, numbers=None, states=None) -> dict[int, dict]:
+    """The repository's pull requests as records (with their ``id``), by number: only those of ``numbers`` and, with
+    ``states``, only those in one of them, asked of the database itself (never every pull request the practice has)."""
+    flt = {"type": "PullRequest", "data.repo": name}
+    if numbers is not None:
+        flt["data.number"] = {"$in": sorted({int(n) for n in numbers})}
+    if states is not None:
+        flt["data.state"] = {"$in": list(states)}
     out = {}
-    for rec in hub.records.search("PullRequest", limit=None):
-        if str(rec.get("repo")).lower() != name.lower():
-            continue
+    for row in hub.db.records.find(flt, fields=["data"]):
+        rec = row["data"]
         try:
             out[int(rec["number"])] = rec
         except (KeyError, TypeError, ValueError):
@@ -131,12 +136,36 @@ def _fields(hub, cfg: dict, row: dict, project: str, p: dict, have: dict | None)
         out["checks"] = lb.rollup.checks_of(p.get("check_runs"), p.get("combined_status")) or "none"
     elif have is None:
         out["checks"] = "none"
+    for key in ("additions", "deletions", "changed_files"):
+        if isinstance(p.get(key), int) and not isinstance(p.get(key), bool):
+            out[key] = p[key]
+    private = ((p.get("base") or {}).get("repo") or {}).get("private")
+    if isinstance(private, bool):
+        out["repo_private"] = private
     from nova import schema
     hand = [schema.ref_of(r) for r in (have or {}).get("hand_linked") or [] if schema.ref_of(r)]
     keyed = lb.match.keyed(hub, row["project"], project, title=title, branch=branch, body=p.get("body"))
     out["keyed"] = keyed
     out["stories"] = sorted({*keyed, *hand})
     return out
+
+
+def _review(cfg: dict, repo_cfg: dict, p: dict, rec: dict | None, new: dict, asked: int) -> tuple[dict, bool]:
+    """``new`` (a pull request's fields as read) with whether the review agent is to review it (``review_wanted``) and,
+    when it is asked for but not to be, why not (``review_skip``). The second value is True when this poll turns the
+    review on (a new start: counted against the hourly cap). A repository that did not opt in is left alone."""
+    lb = lib   # noqa: F821
+    if repo_cfg.get("review") != "comment":
+        if rec and rec.get("review_wanted"):
+            new = {**new, "review_wanted": False}   # opted out since: no review is waiting
+        return new, False
+    merged = {**(rec or {}), **new}
+    for key in ("additions", "deletions", "changed_files"):
+        if key in p and isinstance(p[key], int):
+            merged[key] = p[key]
+    ok, why = lb.review.wanted(cfg, repo_cfg, p, merged, recent=asked)
+    out = {**new, "review_wanted": ok, "review_skip": None if ok else (why or None)}
+    return out, bool(ok and not (rec or {}).get("review_wanted"))
 
 
 def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=None) -> list[str]:
@@ -152,8 +181,19 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
     if project is None:
         raise ValueError(f"{repo_cfg['name']}: there is no project coded {repo_cfg['project']}: make it, or correct the "
                          f"repository's project in [practice.github]")
-    have = _existing(hub, repo_cfg["name"])
-    stamp = _iso(instant(hub, now))
+    numbers = []
+    for p in payloads:
+        try:
+            numbers.append(int(p["number"]))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            pass
+    have = _existing(hub, repo_cfg["name"], numbers)
+    t = instant(hub, now)
+    stamp = _iso(t)
+    state = load_state(hub)
+    rs = repo_state(state, repo_cfg["name"])
+    starts = [x for x in rs.get("review_starts") or [] if (_parse(x) or t) > t - timedelta(hours=1)]
+    asked = len(starts)
     changed, dropped = [], set()
     for p in payloads:
         if not isinstance(p, dict):
@@ -172,12 +212,23 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
                     str((p.get("head") or {}).get("sha") or "")) else None)}.items() if v is not None}
         else:
             new = _fields(hub, cfg, repo_cfg, project, p, rec)
+            new, turned_on = _review(cfg, repo_cfg, p, rec, new, asked)
+            if turned_on and rec is not None:
+                asked += 1
+                starts.append(stamp)
         if rec is None:
-            made = hub.create_record(actor, "PullRequest", {k: v for k, v in new.items() if v not in (None, "")}
-                                     | {"seen_at": stamp})
-            changed.append(f"PullRequest/{made['id']}")
+            made = hub.create_record(actor, "PullRequest", {k: v for k, v in new.items() if v not in (None, "", False)
+                                                            and k != "review_wanted"} | {"seen_at": stamp})
+            ref = f"PullRequest/{made['id']}"
+            changed.append(ref)
+            if new.get("review_wanted"):   # a second write, so the review's own start (an update) sees the new record
+                asked += 1
+                starts.append(stamp)
+                hub.update_record(actor, ref, {**(hub.records.read(*ref.split("/", 1)) or made), "review_wanted": True})
             continue
         diff = {k: v for k, v in new.items() if not _same(k, rec.get(k), v)}
+        if "review_wanted" in new and bool(rec.get("review_wanted")) == bool(new["review_wanted"]):
+            diff.pop("review_wanted", None)
         if not diff:
             continue
         ref = f"PullRequest/{rec['id']}"
@@ -185,6 +236,10 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
             dropped |= {r for r in (schema.ref_of(x) for x in rec.get("stories") or []) if r} - set(new["stories"])
         hub.update_record(actor, ref, {**rec, **diff, "seen_at": stamp})
         changed.append(ref)
+    if starts != (rs.get("review_starts") or []):   # what the hourly cap counts: kept with the repository's own state
+        state = load_state(hub)
+        repo_state(state, repo_cfg["name"])["review_starts"] = starts
+        save_state(hub, state)
     for issue in sorted(dropped):   # a story the pull request stopped naming: its roll-up without this one
         lb.rollup.settle_issue(hub, issue, actor)
     return changed
@@ -222,6 +277,10 @@ def _read_repo(hub, cfg: dict, row: dict, rs: dict, t: datetime, deadline: float
         try:
             p["reviews"] = lb.client.get_reviews(client, name, number)
             p["check_runs"], p["combined_status"] = lb.client.get_checks(client, name, sha)
+            if row.get("review") == "comment" and p.get("state") == "open" and not p.get("draft"):
+                one = lb.client.get_pull(client, name, number)   # the list has no size: the pull request itself does
+                p.update({k: one[k] for k in ("additions", "deletions", "changed_files") if isinstance(one.get(k), int)})
+                p["base"] = one.get("base") or p.get("base")
         except o.Refused:   # this one cannot be read in full: it is kept with what the list says, and the rest go on
             p["reviews"], p["check_runs"], p["combined_status"] = [], [], {}
         payloads.append(p)
@@ -231,8 +290,8 @@ def _read_repo(hub, cfg: dict, row: dict, rs: dict, t: datetime, deadline: float
         keep.update(cursor=rs.get("cursor"), etag=rs.get("etag"))
     seen = {int(p["number"]) for p in payloads}
     picked = []
-    openn = sorted((n, r) for n, r in _existing(hub, name).items()
-                   if r.get("state") in ("draft", "open") and n not in seen and r.get("head_sha"))
+    openn = sorted((n, r) for n, r in _existing(hub, name, None, ("draft", "open")).items()
+                   if n not in seen and r.get("head_sha"))
     if openn:
         start = int(rs.get("check_from") or 0) % len(openn)
         picked = (openn[start:] + openn[:start])[:MAX_STALE]
@@ -282,6 +341,8 @@ def sync(hub, now=None) -> dict:
         try:
             payloads, keep, again = _read_repo(hub, cfg, row, rs, t, deadline)
             refs = apply_pulls(hub, row, payloads, ACTOR, now=t)
+            state = load_state(hub)   # apply_pulls keeps the repository's review count in it: this poll's changes go on that
+            rs = repo_state(state, row["name"])
             rs.update(keep, backoff_until=None)
             save_state(hub, state)
             for ref in refs:

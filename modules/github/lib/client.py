@@ -15,6 +15,7 @@ returned."""
 from datetime import datetime, timezone
 
 # sizes: a pull request is long, and a model must read it whole or not at all, so each part has a cap
+COMMENTS_ONLY = r"/repos/[^/]+/[^/]+/issues/\d+/comments"   # the one address a post may go to (nova.outside checks it)
 PER_PAGE = 50            # pull requests a page
 MAX_PAGES = 6            # pages one poll reads (300 pull requests): the first poll of a busy repository stops there
 BODY_CAP = 8000          # characters of a description read for a review
@@ -40,11 +41,12 @@ def _outside():
     return outside
 
 
-def connect(hub, cfg: dict, actor: dict | None = None):
-    """The hub's outside client for GitHub: reads with the variable ``read_env`` names, posts only when ``write_env`` is
-    named (and set)."""
-    return hub.outside("github", base=cfg["api"], read_env=cfg["read_env"],
-                       write_env=cfg["write_env"] or None, actor=actor)
+def connect(hub, cfg: dict, actor: dict | None = None, *, token: str = "write"):
+    """The hub's outside client for GitHub: reads with the variable ``read_env`` names; posts only with the variable named
+    for ``token`` (``"write"``: ``write_env``, a person's comment; ``"review"``: ``review_env``, the review agent's own
+    token): never the read one, and never one for the other."""
+    env = cfg["review_env"] if token == "review" else cfg["write_env"]
+    return hub.outside("github", base=cfg["api"], read_env=cfg["read_env"], write_env=env or None, actor=actor)
 
 
 def explain(exc: Exception, cfg: dict, what: str) -> str:
@@ -161,9 +163,12 @@ def get_files(client, repo: str, number: int) -> list[dict]:
 
 
 def post_comment(client, repo: str, number: int, text: str) -> tuple[int, dict]:
-    """Comment on a pull request: ``POST /repos/{owner}/{repo}/issues/{number}/comments`` and nothing else. Returns
-    (status, GitHub's answer); an unset write token, a refusal and a rate limit are the outside client's exceptions."""
-    status, headers, body = client.post(f"/repos/{repo}/issues/{int(number)}/comments", {"body": str(text)})
+    """Comment on a pull request: ``POST /repos/{owner}/{repo}/issues/{number}/comments`` and nothing else (the outside
+    client is told the one address pattern a post may go to, so a mistake here cannot reach a review or a merge).
+    Returns (status, GitHub's answer); an unset write token, a refusal and a rate limit are the outside client's
+    exceptions."""
+    status, headers, body = client.post(f"/repos/{repo}/issues/{int(number)}/comments", {"body": str(text)},
+                                        only=COMMENTS_ONLY)
     return status, body if isinstance(body, dict) else {}
 
 

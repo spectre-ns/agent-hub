@@ -11,15 +11,18 @@ def sha_of(repo: str, number: int) -> str:
 
 
 def pull(repo: str, number: int, title: str = "A change", *, state="open", draft=False, merged=False, login="ethan-b",
-         body="", branch="topic", updated="2026-12-01T10:00:00Z", reviews=None, checks="success", asked=()) -> dict:
+         body="", branch="topic", updated="2026-12-01T10:00:00Z", reviews=None, checks="success", asked=(), size=(10, 2, 3),
+         files=None) -> dict:
     """One pull request as GitHub's list gives it, with its reviews and check runs attached."""
     runs = [] if checks is None else [{"name": "tests", "status": "completed" if checks != "pending" else "in_progress",
                                        "conclusion": None if checks == "pending" else checks}]
     return {"number": number, "title": title, "state": "closed" if merged else state, "draft": draft,
             "merged_at": updated if merged else None, "updated_at": updated, "created_at": updated,
-            "user": {"login": login}, "head": {"ref": branch, "sha": sha_of(repo, number)}, "base": {"ref": "main"},
+            "user": {"login": login}, "head": {"ref": branch, "sha": sha_of(repo, number)},
             "body": body, "requested_reviewers": [{"login": a} for a in asked], "requested_teams": [],
-            "reviews": list(reviews or []), "check_runs": runs, "combined_status": {"state": "success", "statuses": []}}
+            "reviews": list(reviews or []), "check_runs": runs, "combined_status": {"state": "success", "statuses": []},
+            "additions": size[0], "deletions": size[1], "changed_files": size[2],
+            "base": {"ref": "main", "repo": {"private": False}}, **({"files": files} if files else {})}
 
 
 def review(login: str, state: str, at="2026-12-01T11:00:00Z") -> dict:
@@ -34,6 +37,7 @@ class FakeGitHub:
         self.version = 1
         self.fail: dict[str, Exception] = {}          # path prefix -> what is raised there
         self.posted: list[tuple[str, dict]] = []
+        self.only: list = []                          # the pattern each post was limited to (None: none was given)
 
     # ---- setting the scene
     def put(self, repo: str, p: dict) -> dict:
@@ -62,17 +66,18 @@ class FakeGitHub:
                 return 304, {"ETag": tag}, None
             rows = sorted(held.values(), key=lambda p: p["updated_at"], reverse=True)
             per, page = int((params or {}).get("per_page", 30)), int((params or {}).get("page", 1))
-            return 200, {"ETag": tag}, [self._listed(p) for p in rows[(page - 1) * per: page * per]]
+            return 200, {"ETag": tag}, [self._listed(p, False) for p in rows[(page - 1) * per: page * per]]
         if parts[3] == "pulls":
             p = held.get(int(parts[4]))
             if p is None:
                 return 404, {}, {"message": "Not Found"}
             if len(parts) == 4 + 1:
-                return 200, {}, self._listed(p)
+                return 200, {}, self._listed(p, True)
             if parts[5] == "reviews":
                 return 200, {}, p["reviews"]
             if parts[5] == "files":
-                return 200, {}, [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x"}]
+                return 200, {}, p.get("files") or [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0,
+                                                    "patch": "@@ -1 +1 @@\n+x"}]
         if parts[3] == "commits":
             p = next((q for q in held.values() if q["head"]["sha"] == parts[4]), None)
             if p is None:
@@ -84,12 +89,91 @@ class FakeGitHub:
         return 404, {}, {"message": "Not Found"}
 
     @staticmethod
-    def _listed(p: dict) -> dict:
-        """What the list and the pull endpoint give: the pull request, without what GitHub serves elsewhere."""
-        return {k: v for k, v in p.items() if k not in ("reviews", "check_runs", "combined_status")}
+    def _listed(p: dict, single: bool) -> dict:
+        """What the list and the pull request endpoint give: the pull request without what GitHub serves elsewhere (its
+        reviews, checks, files), and, as GitHub does, its size only from the pull request's own endpoint."""
+        gone = ("reviews", "check_runs", "combined_status", "files") + (() if single else ("additions", "deletions", "changed_files"))
+        return {k: v for k, v in p.items() if k not in gone}
 
-    def post(self, path, body):
+    def post(self, path, body, only=None):
+        """As the outside client's: ``only`` is a pattern the path must match in full, else nothing is sent."""
+        import re
         self.calls.append(("POST", path))
+        self.only.append(only)
+        if only is not None and not re.fullmatch(only, "/" + str(path).lstrip("/")):
+            from nova import outside
+            raise outside.Blocked("this address is not one this post is allowed to go to, so nothing was sent")
         self._raise(path)
         self.posted.append((path, body))
         return 201, {}, {"id": len(self.posted), "body": body.get("body")}
+
+
+# ------------------------------------------------------------------------------------------------ over real HTTP
+import json as _json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qsl, urlsplit
+
+
+class HttpGitHub(FakeGitHub):
+    """The same fake, answering over HTTP on 127.0.0.1 (an ephemeral port), so the module's own calls go through the
+    real ``hub.outside`` (``nova/outside.py``: its address rules, its tokens, its limits). Reached only through the test
+    hook (``mcp_client._allow_for_tests(netloc)``). ``hits`` keeps every request's method, path and ``Authorization`` and
+    ``If-None-Match`` headers; ``answer[prefix] = (status, headers, body)`` makes every request whose path starts with
+    ``prefix`` get that answer (a 403, a rate limit), before the data is consulted."""
+
+    def __init__(self):
+        super().__init__()
+        self.hits: list[dict] = []
+        self.answer: dict[str, tuple] = {}
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def reply(self, status, headers, body):
+                raw = b"" if body is None else _json.dumps(body).encode()
+                self.send_response(status)
+                if raw:
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                if raw and status != 304:
+                    self.wfile.write(raw)
+
+            def handle_any(self, method):
+                parts = urlsplit(self.path)
+                size = int(self.headers.get("Content-Length") or 0)
+                data = self.rfile.read(size) if size else b""
+                fake.hits.append({"method": method, "path": parts.path, "query": dict(parse_qsl(parts.query)),
+                                  "authorization": self.headers.get("Authorization", ""),
+                                  "if_none_match": self.headers.get("If-None-Match", ""), "body": data})
+                for prefix, (status, headers, body) in fake.answer.items():
+                    if parts.path.startswith(prefix):
+                        return self.reply(status, headers, body)
+                if method == "GET":
+                    status, headers, body = FakeGitHub.get(fake, parts.path, dict(parse_qsl(parts.query)),
+                                                           self.headers.get("If-None-Match"))
+                else:
+                    status, headers, body = FakeGitHub.post(fake, parts.path, _json.loads(data or b"{}"))
+                self.reply(status, headers, body)
+
+            def do_GET(self):
+                self.handle_any("GET")
+
+            def do_POST(self):
+                self.handle_any("POST")
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.netloc = f"127.0.0.1:{self.srv.server_address[1]}"
+        self.url = f"http://{self.netloc}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()

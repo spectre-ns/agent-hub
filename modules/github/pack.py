@@ -25,16 +25,42 @@ def summarize(rec: dict) -> str:
 
 
 # ----------------------------------------------------------------------------------------------------------- actions
-def _act(name):
+def _act(part, name):
     def run(engine, run, step, params, actor):
-        return getattr(lib.follow if name != "comment" else lib.send, f"act_{name}")(engine, run, step, params, actor)   # noqa: F821
+        return getattr(getattr(lib, part), f"act_{name}")(engine, run, step, params, actor)   # noqa: F821
     run.__name__ = f"act_{name}"
     return run
 
 
-ACTIONS = {"github.settle": _act("settle"), "github.assign": _act("assign"), "github.advance": _act("advance"),
-           "github.move": _act("move"), "github.tell": _act("tell"), "github.link": _act("link"),
-           "github.comment": _act("comment")}
+ACTIONS = {"github.settle": _act("follow", "settle"), "github.assign": _act("follow", "assign"),
+           "github.advance": _act("follow", "advance"), "github.move": _act("follow", "move"),
+           "github.tell": _act("follow", "tell"), "github.link": _act("follow", "link"),
+           "github.comment": _act("send", "comment"),
+           "github.post-review": _act("review", "post_review"), "github.review-recorded": _act("review", "recorded")}
+
+
+# ------------------------------------------------------------------------------------------------ the review agent
+def _provide_pull(engine, run, step, member):
+    return lib.review.provide_pull(engine, run, step, member)   # noqa: F821
+
+
+def _guard(values, ctx, hub=None):
+    return lib.review.guard(values, ctx, hub=hub)   # noqa: F821
+
+
+def _standin(ctx):
+    return lib.review.standin(ctx)   # noqa: F821
+
+
+PROVIDERS = {"github-pr": _provide_pull}
+GUARDS = {"github-review": _guard}
+STANDINS = {"github-review": _standin}
+
+# What the core's check of outside work reads (nova/web_access.py): the provider whose words strangers wrote, and the one
+# action that may send an agent's words unread. The review agent posts its findings to the pull request itself.
+OUTSIDE = {"github-pr": "the title, description and changes of a pull request, written by whoever opened it"}
+UNREAD = {"github.post-review": {"params": ["text", "verdict"],
+                                 "words": "posts the review agent's findings as a comment on the pull request the run is about"}}
 
 
 # -------------------------------------------------------------------------------------------------------------- clock

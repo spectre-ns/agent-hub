@@ -18,15 +18,16 @@ ROOT = Path(__file__).parent.parent
 PACK = str(Path(__file__).parent / "packs" / "accounting")
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 WEB, OPS = "openteams/web", "openteams/ops"
+TOKENS = {"GITHUB_READ_TOKEN": "ghp_readtokenvalue", "GITHUB_WRITE_TOKEN": "ghp_writetokenvalue",
+          "GITHUB_REVIEW_TOKEN": "ghp_reviewtokenvalue"}
 SETTINGS = {"github": {"read_env": "GITHUB_READ_TOKEN", "write_env": "GITHUB_WRITE_TOKEN", "poll_seconds": 60,
                        "repo": [{"name": WEB, "project": "WEB"}, {"name": OPS, "project": "OPS"}],
                        "logins": {"ethan-b": "kim", "dana-r": "ana", "lee-l": "lee"}}}
 
 
-@pytest.fixture
-def gh(monkeypatch):
-    """The firm with projects and github; Kim is ethan-b on GitHub, Ana is dana-r, Lee is lee-l (a lead). Returns the
-    hub with a fake GitHub in place of the outside client, the module's own code (``lib``), and the fake."""
+def built(monkeypatch):
+    """The firm with projects and github, and the two tokens in the environment (values the tests look for): the hub and
+    the module's own code (``lib``). Kim is ethan-b on GitHub, Ana is dana-r, Lee (the lead of both projects) is lee-l."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
 
     def build(h):
@@ -46,12 +47,19 @@ def gh(monkeypatch):
         project(h, lee, "OPS", "projects-simple")
         h.db.set_setting("practice_local", SETTINGS)
     h = snapshot_hub("github:firm", PACK, build, modules=["projects", "github"])
-    lib = h.pack.actions["github.settle"].__globals__["lib"]
+    for name, value in TOKENS.items():
+        monkeypatch.setenv(name, value)
+    h._lib = h.pack.actions["github.settle"].__globals__["lib"]
+    return h
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    """``built``, with a fake GitHub (tests/fake_github.py, in process) in place of the outside client."""
+    h = built(monkeypatch)
     fake = FakeGitHub()
-    monkeypatch.setattr(lib.client, "connect", lambda hub, cfg, actor=None: fake)
-    monkeypatch.setenv("GITHUB_READ_TOKEN", "ghp_readtokenvalue")
-    monkeypatch.setenv("GITHUB_WRITE_TOKEN", "ghp_writetokenvalue")
-    h._lib, h._fake = lib, fake
+    monkeypatch.setattr(h._lib.client, "connect", lambda hub, cfg, actor=None, token="write": fake)
+    h._fake = fake
     return h
 
 
@@ -88,7 +96,12 @@ def settings_with(h, **changes):
 def test_the_settings_are_checked_and_a_token_is_never_one_of_them(gh):
     cfg = gh._lib.config.settings(gh)
     assert [r["name"] for r in cfg["repos"]] == [WEB, OPS] and cfg["poll_seconds"] == 60 and cfg["logins"]["ethan-b"] == "kim"
-    for bad in ({"poll_seconds": 5}, {"api": "http://api.github.com"}, {"read_env": "ghp_" + "a" * 36},
+    assert cfg["review_env"] == "GITHUB_REVIEW_TOKEN" and cfg["review_max_lines"] == 1500 and cfg["review_per_hour"] == 10
+    assert not any(r["review"] for r in cfg["repos"])   # nothing is reviewed until a repository opts in
+    settings_with(gh, api="http://127.0.0.1:9")          # whether an address may be reached is nova.outside's rule
+    assert gh._lib.config.settings(gh)["api"] == "http://127.0.0.1:9"
+    for bad in ({"poll_seconds": 5}, {"api": "https://user:pw@api.github.com"}, {"read_env": "ghp_" + "a" * 36},
+                {"review_max_lines": 0}, {"repo": [{"name": WEB, "project": "WEB", "review": "approve"}]},
                 {"repo": [{"name": "nope", "project": "WEB"}]}, {"repo": [{"name": WEB, "project": "WEB"}, {"name": WEB, "project": "OPS"}]}):
         settings_with(gh, **bad)
         with pytest.raises(ValueError):
@@ -242,18 +255,63 @@ def test_a_pull_request_opened_for_a_finished_story_reopens_nothing_and_says_so(
     assert any(t.startswith("finished:") for t in prs(gh)[8]["told"])
 
 
-def test_a_story_with_two_pull_requests_follows_both_together(gh):
+def test_a_story_is_finished_when_none_of_its_pull_requests_is_open_and_one_is_merged(gh):
     s = story(gh, "OPS", "Big")
     started(gh, s)
     k = gh.key_of(s)
     gh._fake.put(OPS, pull(OPS, 1, f"{k} part one", merged=True))
     gh._fake.put(OPS, pull(OPS, 2, f"{k} part two"))
+    gh._fake.put(OPS, pull(OPS, 3, f"{k} an idea dropped", state="closed"))    # closed, never merged
     sync(gh)
     assert read(gh, s)["github_state"] == "open" and read(gh, s)["status"] == "in-progress"   # one is still open
-    gh._fake.pulls[OPS][2].update(state="closed", merged_at="2026-12-01T16:00:00Z", updated_at="2026-12-01T16:00:00Z")
+    gh._fake.pulls[OPS][2].update(state="closed", updated_at="2026-12-01T16:00:00Z")           # closed unmerged too
     gh._fake.version += 1
     sync(gh, T0 + timedelta(minutes=2))
-    assert read(gh, s)["github_state"] == "merged" and read(gh, s)["status"] == "done"
+    got = read(gh, s)
+    assert got["github_state"] == "merged" and got["status"] == "done"    # a pull request closed unmerged never blocks it
+
+
+def test_a_story_whose_pull_requests_were_all_closed_unmerged_is_not_finished_and_the_lead_is_told(gh):
+    s = story(gh, "OPS", "Dropped idea")
+    started(gh, s)
+    gh._fake.put(OPS, pull(OPS, 1, f"{gh.key_of(s)} x", state="closed"))
+    sync(gh)
+    assert read(gh, s)["github_state"] == "closed" and read(gh, s)["status"] == "in-progress"
+    assert any(t.startswith("closed:") for t in prs(gh)[1]["told"])
+
+
+def test_a_story_still_to_do_with_a_merged_pull_request_walks_to_done_in_the_one_run_with_an_assignee_from_the_author(gh):
+    ops = story(gh, "OPS", "Quick fix")            # simple flow: To do, In progress, Done
+    gh._fake.put(OPS, pull(OPS, 1, f"{gh.key_of(ops)} fix", merged=True, login="ethan-b"))
+    sync(gh)
+    got = read(gh, ops)
+    assert got["status"] == "done" and schema.ref_of(got.get("assignee")) in ("kim", "Member/kim")
+
+
+def test_in_a_project_that_reviews_a_to_do_story_with_a_merged_pull_request_goes_through_review_to_done(gh):
+    web = story(gh, "WEB", "Reviewed fix")         # review flow: To do, In progress, In review, Done
+    gh._fake.put(WEB, pull(WEB, 1, f"{gh.key_of(web)} fix", merged=True, login="ethan-b"))
+    sync(gh)
+    assert read(gh, web)["status"] == "done"       # In review is sent to someone else (Lee, the lead), who is not Kim
+
+
+def test_a_to_do_story_with_a_merged_pull_request_and_nobody_to_work_it_stays_and_the_lead_is_told(gh):
+    ops = story(gh, "OPS", "Nobody")
+    gh._fake.put(OPS, pull(OPS, 1, f"{gh.key_of(ops)} fix", merged=True, login="stranger"))
+    sync(gh)
+    assert read(gh, ops)["status"] == "todo"
+    assert any(t.startswith("unassigned:") for t in prs(gh)[1]["told"])
+
+
+def test_a_story_sent_for_review_has_its_review_work_open_for_someone_other_than_who_works_it(gh):
+    web = story(gh, "WEB", "Form")
+    started(gh, web)
+    gh._fake.put(WEB, pull(WEB, 9, f"{gh.key_of(web)} form", asked=["dana-r"]))
+    sync(gh)
+    run = next(r for r in gh.engine.runs(record=web) if r["status"] == "running")
+    item = gh.db.items.find_one({"run_id": run["id"], "step_id": "review", "status": {"$in": ["open", "claimed"]}})
+    assert item and read(gh, web)["status"] == "in-review"
+    assert "kim" not in str({k: v for k, v in item.items() if k in ("assignee", "assigned_to", "claimed_by", "picked")})
 
 
 # ------------------------------------------------------------------------------------------------ links by hand

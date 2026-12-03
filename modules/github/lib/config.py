@@ -8,9 +8,14 @@ The practice's table, as an overlay sets it::
     write_env = "GITHUB_WRITE_TOKEN"     # empty: Nova never posts
     poll_seconds = 60                    # at least 30
     stand_in = false                     # true in a demo: no network, canned pull requests
+    review_env = "GITHUB_REVIEW_TOKEN"   # a SEPARATE token, used only for the review agent's comments
+    review_max_lines = 1500              # the most changed lines (additions + deletions) a pull request may have to be reviewed
+    review_max_files = 40
+    review_per_hour = 10                 # reviews started in an hour, for each repository
     [[practice.github.repo]]
     name = "openteams/web"               # owner/name
     project = "WEB"                      # the code of the project its pull requests belong to
+    review = "comment"                   # optional: the review agent comments on pull requests with a review asked for
     [practice.github.logins]             # GitHub login -> member id
     ethan-b = "ethan"
 
@@ -30,6 +35,8 @@ CODE = re.compile(r"[A-Z][A-Z0-9]{0,7}")
 MIN_POLL = 30
 DEFAULT_API = "https://api.github.com"
 TITLE_CAP = 200
+REVIEWS_PER_PULL = 3         # reviews the review agent makes of one pull request
+REVIEW_LINES, REVIEW_FILES, REVIEW_HOURLY = 1500, 40, 10
 # characters that are controls, or that reorder or hide what is read (bidi marks and overrides, zero-width spaces)
 _HIDDEN = {*range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2060, 0x2065), *range(0x2066, 0x206A), 0xFEFF}
 
@@ -88,32 +95,56 @@ def settings(hub) -> dict:
     if not isinstance(raw, dict):
         raise ValueError("[practice.github] is a table")
     api = str(raw.get("api") or DEFAULT_API).strip().rstrip("/")
-    parts = urlsplit(api)
-    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.query:
-        raise ValueError(f"[practice.github] api is an https address, such as {DEFAULT_API}, not {api!r}")
+    parts = urlsplit(api)   # whether it may be reached (https, and only public addresses) is nova.outside's rule, not ours
+    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username or parts.password or parts.query \
+            or TOKENISH.search(api):
+        raise ValueError(f"[practice.github] api is the address of GitHub's API, such as {DEFAULT_API}, with no "
+                         f"credentials or query in it, not {api[:60]!r}")
     web = raw.get("web")
-    if web and not str(web).startswith("https://"):
-        raise ValueError("[practice.github] web is an https address, such as https://github.com")
+    if web and (urlsplit(str(web)).scheme not in ("https", "http") or TOKENISH.search(str(web))):
+        raise ValueError("[practice.github] web is the address of GitHub's own pages, such as https://github.com")
     try:
         poll = int(raw.get("poll_seconds") or 60)
     except (TypeError, ValueError):
         raise ValueError("[practice.github] poll_seconds is a whole number of seconds, at least 30") from None
     if poll < MIN_POLL:
         raise ValueError(f"[practice.github] poll_seconds is at least {MIN_POLL}: GitHub limits how often a token may ask")
+    review_env = _name(raw.get("review_env"), "review_env", "GITHUB_REVIEW_TOKEN")
+    limits = {}
+    for key, default in (("review_max_lines", REVIEW_LINES), ("review_max_files", REVIEW_FILES),
+                         ("review_per_hour", REVIEW_HOURLY)):
+        try:
+            limits[key] = int(raw.get(key) or default)
+        except (TypeError, ValueError):
+            limits[key] = 0
+        if limits[key] < 1:
+            raise ValueError(f"[practice.github] {key} is a whole number, from 1")
     repos, seen = [], set()
     rows = raw.get("repo") or []
     for row in rows if isinstance(rows, list) else [rows]:
         name = str((row or {}).get("name") or "").strip() if isinstance(row, dict) else ""
         code = str((row or {}).get("project") or "").strip().upper() if isinstance(row, dict) else ""
+        review = str((row or {}).get("review") or "").strip().lower() if isinstance(row, dict) else ""
         if not REPO.fullmatch(name):
             raise ValueError(f"[[practice.github.repo]] name is owner/name (openteams/web), not {name!r}")
         if not CODE.fullmatch(code):
             raise ValueError(f"[[practice.github.repo]] {name}: project is the code of the project its pull requests "
                              f"belong to (WEB), not {code!r}")
+        if review not in ("", "comment"):
+            raise ValueError(f"[[practice.github.repo]] {name}: review is \"comment\" (the review agent comments on a "
+                             f"pull request) or left out, not {review!r}")
         if name.lower() in seen:
             raise ValueError(f"[[practice.github.repo]] {name} is named twice: a repository belongs to one project")
         seen.add(name.lower())
-        repos.append({"name": name, "project": code})
+        repos.append({"name": name, "project": code, "review": review})
+    if any(r["review"] for r in repos):   # a review token of its own: it never falls back to another one
+        if not review_env:
+            raise ValueError("[practice.github] review_env names the environment variable of the token the review "
+                             "agent's comments use (GITHUB_REVIEW_TOKEN): a repository asks for reviews")
+        if review_env in (_name(raw.get("read_env"), "read_env", "GITHUB_READ_TOKEN"),
+                          _name(raw.get("write_env"), "write_env", "GITHUB_WRITE_TOKEN")):
+            raise ValueError("[practice.github] review_env must name a different variable from read_env and write_env: "
+                             "the review agent's token is its own")
     logins = {}
     for login, member in ((raw.get("logins") or {}) if isinstance(raw.get("logins"), dict) else {}).items():
         if login_of(login) and str(member or "").strip():
@@ -121,6 +152,7 @@ def settings(hub) -> dict:
     return {"api": api, "web": web_base(api, str(web) if web else None),
             "read_env": _name(raw.get("read_env"), "read_env", "GITHUB_READ_TOKEN"),
             "write_env": _name(raw.get("write_env"), "write_env", "GITHUB_WRITE_TOKEN"),
+            "review_env": review_env, **limits,
             "poll_seconds": poll, "stand_in": raw.get("stand_in") is True, "repos": repos, "logins": logins}
 
 

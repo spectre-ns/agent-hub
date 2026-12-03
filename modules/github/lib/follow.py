@@ -113,17 +113,44 @@ def act_assign(engine, run, step, params, actor):
 
 
 # ---------------------------------------------------------------------------------------------------------- moving
+REVIEW_FLOW, REVIEW_STEP = "projects-review", "review"   # the projects workflow with a review, and the work In review
+
+
+def _workflow_of(hub, story: dict) -> str | None:
+    """The workflow id the story walks: its own (meta), else the project's."""
+    wid = (story.get("meta") or {}).get("workflow")
+    if wid:
+        return wid
+    proj = _read(hub, schema.ref_of(story.get("project")))
+    return (proj or {}).get("workflow")
+
+
+def _reviewer(hub, story: dict, pr: dict) -> str | None:
+    """Whom a story sent for review goes to: a person who holds project-member (the project's members only, when it
+    lists any) and is not the one who works it. The pull request's own reviewer first, then the project's lead, then the
+    others. None when there is nobody."""
+    proj = _read(hub, schema.ref_of(story.get("project"))) or {}
+    members = [str(m).removeprefix("member:") for m in proj.get("members") or []]
+    lead = str(proj.get("lead") or "").removeprefix("member:")
+    mine = str(story.get("assignee") or "").removeprefix("member:")
+    holders = {m["id"] for m in hub.active_holders("project-member", persons_only=True)}
+    first = str(schema.ref_of(pr.get("reviewer")) or pr.get("reviewer") or "").removeprefix("member:")
+    return next((m for m in dict.fromkeys([first, lead, *members, *sorted(holders)])
+                 if m and m != mine and m in holders and (not members or m in members)), None)
+
+
 def _answer(hub, story: dict, pr: dict, frm: str, to: str):
-    """What the story's open work is answered with when GitHub moves it, and who is given the next work: (answer, assign),
-    or (None, None) when it cannot be answered (a move to In progress with nobody assigned). Each answer names the pull
-    request, so the story's history says why it moved."""
+    """What the story's open work is answered with when GitHub moves it, and who is given the work the move sets going:
+    ``(answer, assign)``; ``assign`` is the engine's picks (``{"projects-review/review": "<member>"}``), empty when none
+    is needed. ``(None, {})`` when it cannot be answered (a move to In progress with nobody assigned). Each answer names
+    the pull request, so the story's history says why it moved."""
     link = pr.get("on_github") or _pull_words(pr)
     what = f"pull request {link}"
     if (frm, to) == ("todo", "in-progress"):
-        assignee = story.get("assignee")
-        return ({"assignee": assignee}, None) if assignee else (None, None)
+        assignee = str(schema.ref_of(story.get("assignee")) or story.get("assignee") or "").removeprefix("member:")
+        return ({"assignee": assignee}, {}) if assignee else (None, {})
     if (frm, to) == ("in-review", "in-progress"):
-        return {"comment": f"Changes were requested on the {what} on GitHub."}, None
+        return {"comment": f"Changes were requested on the {what} on GitHub."}, {}
     if to == "in-review":
         asked = {"requested": "review requested", "approved": "approved"}.get(pr.get("review"), "ready for review")
         if pr.get("state") == "merged":
@@ -131,22 +158,35 @@ def _answer(hub, story: dict, pr: dict, frm: str, to: str):
         answer = {"note": f"Sent for review because the {what} is {asked} on GitHub."}
         if not story.get("deliverable"):
             answer["deliverable"] = f"The {what} on GitHub."
-        who = pr.get("reviewer")
-        return answer, (who if who and who != story.get("assignee") and _person(hub, who) else None)
+        if _workflow_of(hub, story) == REVIEW_FLOW:
+            who = _reviewer(hub, story, pr)
+            return (answer, {f"{REVIEW_FLOW}/{REVIEW_STEP}": who}) if who else (None, {})
+        return answer, {}
     if to == "done":
         if frm == "in-review":
-            return {"comment": f"Merged on GitHub: the {what}."}, None
+            return {"comment": f"Merged on GitHub: the {what}."}, {}
         answer = {"note": f"Merged on GitHub: the {what}."}
         if not story.get("deliverable"):
             answer["deliverable"] = f"The {what}, merged on GitHub."
-        return answer, None
-    return {}, None
+        return answer, {}
+    return {}, {}
+
+
+def _stuck(engine, run, step, pr: dict, sref: str, story: dict, frm: str, to: str, words: str) -> None:
+    """Tell the project lead, once, that a story could not be moved (and why)."""
+    flag, told = f"stuck:{sref}:{frm}:{to}", list(pr.get("told") or [])
+    if flag not in told:
+        _tell(engine, run, step, f"{_name(engine.hub, sref, story)} could not be moved from {WORDS.get(frm, frm)} to "
+              f"{WORDS.get(to, to)} to follow the pull request {_pull_words(pr)}: {words}", sref, story)
+        _write_told(engine.hub, engine.automation_actor(run), run, str(run["record"]), told + [flag])
 
 
 def act_advance(engine, run, step, params, actor):
-    """``github.advance``: move the story ``ref`` to the state ``to`` through ``record.advance``, answering the open work
-    of its own run with what GitHub says. A project whose workflow has no such move (a simple one has no In review) is
-    passed over quietly. A refusal is told to the project lead once and returned, never raised."""
+    """``github.advance``: move the story ``ref`` to the state ``to`` through ``record.advance`` (the story's own
+    workflow takes its open work, answered with what GitHub says). Returns ``{advanced, why, summary}``. A project whose
+    workflow has no such move is passed over quietly; a story nobody is assigned to, or that has nobody to review it, is not
+    moved and the lead is told once; a refusal of the story's workflow is told to the project lead once and returned,
+    never raised."""
     from nova.engine import CORE_ACTIONS
     hub = engine.hub
     sref, to = str(params.get("ref") or ""), str(params.get("to") or "")
@@ -161,7 +201,11 @@ def act_advance(engine, run, step, params, actor):
         return {"advanced": False, "why": why, "summary": f"{_name(hub, sref, story)}: {why}."}
     answer, assign = _answer(hub, story, pr, frm, to)
     if answer is None:
-        return {"advanced": False, "why": "nobody is assigned to it", "summary": "Nobody is assigned: not moved."}
+        why = ("nobody is assigned to it" if to == "in-progress" else
+               "nobody who works in the project can be sent it to review")
+        if to == "in-review":
+            _stuck(engine, run, step, pr, sref, story, frm, to, why)
+        return {"advanced": False, "why": why, "summary": f"{_name(hub, sref, story)}: {why}; not moved."}
     advance = CORE_ACTIONS.get("record.advance")
     if advance is None:
         raise ValueError("this Nova's core has no record.advance: the github module needs a newer core")
@@ -169,12 +213,7 @@ def act_advance(engine, run, step, params, actor):
     try:
         out = advance(engine, run, step, given, actor) or {}
     except Exception as exc:  # noqa: BLE001 - the story's own workflow refused: told, not raised
-        pr_ref, flag = str(run["record"]), f"stuck:{sref}:{frm}:{to}"
-        told = list(pr.get("told") or [])
-        if flag not in told:
-            _tell(engine, run, step, f"{_name(hub, sref, story)} could not be moved from {WORDS.get(frm, frm)} to "
-                  f"{WORDS.get(to, to)} to follow the pull request {_pull_words(pr)}: {exc}", sref, story)
-            _write_told(hub, actor, run, pr_ref, told + [flag])
+        _stuck(engine, run, step, pr, sref, story, frm, to, str(exc))
         return {"advanced": False, "why": str(exc), "summary": f"{_name(hub, sref, story)} was not moved: {exc}"}
     moved = bool(out.get("advanced"))
     return {"advanced": moved, "why": str(out.get("why") or ""),
@@ -182,38 +221,46 @@ def act_advance(engine, run, step, params, actor):
             else f"{_name(hub, sref, story)} stays {WORDS.get(frm, frm)}" + (f": {out['why']}." if out.get("why") else ".")}
 
 
-# What the story's own roll-up (``github_state``, worked out from all of its pull requests) asks of its status: the states
-# to walk to, in order, by the status it is in. A walk stops at the first move that is not made (a project whose workflow
-# has no such move, a review that needs a person's signature): the story stays where it got to.
-PATHS = {
-    "draft": {"todo": ["in-progress"]},
-    "open": {"todo": ["in-progress"]},
-    "review-requested": {"todo": ["in-progress", "in-review"], "in-progress": ["in-review"]},
-    "approved": {"todo": ["in-progress", "in-review"], "in-progress": ["in-review"]},
-    "changes-requested": {"todo": ["in-progress"], "in-review": ["in-progress"]},
-    "merged": {"in-progress": ["done"], "in-review": ["done"]},
+# What the story's own roll-up (``github_state``, worked out from ALL of its pull requests) asks of its status, as the next
+# state to go to from each status; the walk goes on from where the story got to, and stops at the first move that is not
+# made (a project whose workflow has no such move, nobody to work or review it). "merged" is the owner's rule: no pull
+# request for the story is open or draft and at least one is merged (a pull request closed without merging never holds
+# it back); a story still To do then walks To do, In progress, (In review, in a project that reviews,) Done in the one
+# follow run. "done" from In progress is tried first and In review only when the story's workflow has no such edge.
+NEXT = {
+    "draft": {"todo": "in-progress"},
+    "open": {"todo": "in-progress"},
+    "review-requested": {"todo": "in-progress", "in-progress": "in-review"},
+    "approved": {"todo": "in-progress", "in-progress": "in-review"},
+    "changes-requested": {"todo": "in-progress", "in-review": "in-progress"},
+    "merged": {"todo": "in-progress", "in-progress": "done", "in-review": "done"},
 }
+MAX_WALK = 4
 
 
 def act_move(engine, run, step, params, actor):
-    """``github.move``: each story the pull request is for is moved as ``PATHS`` says of its roll-up (read after
-    ``github.settle``), one move at a time through ``github.advance``. A merged story still In progress goes to Done when
-    its workflow has that move, and to In review when it has not. Returns what each story did."""
+    """``github.move``: each story the pull request is for is moved as ``NEXT`` says of its roll-up (read after
+    ``github.settle``), one move at a time through ``github.advance``, until it gets nowhere. Returns what each story did."""
     hub = engine.hub
     pr_ref = str(params.get("ref") or run["record"])
     pr = _read(hub, pr_ref) or {}
     out = {}
     for sref in _refs(pr.get("stories")):
-        story = _read(hub, sref)
-        if story is None:
-            continue
-        walk = list((PATHS.get(story.get("github_state")) or {}).get(story.get("status")) or [])
-        moved = []
-        for to in walk:
+        moved, tried = [], set()
+        for _ in range(MAX_WALK):
+            story = _read(hub, sref)
+            if story is None:
+                break
+            to = (NEXT.get(story.get("github_state")) or {}).get(story.get("status"))
+            if not to or (story.get("status"), to) in tried:
+                break
+            tried.add((story.get("status"), to))
             res = act_advance(engine, run, step, {"ref": sref, "to": to}, actor)
-            if not res.get("advanced") and to == "done" and story.get("status") == "in-progress":
-                res = act_advance(engine, run, step, {"ref": sref, "to": "in-review"}, actor)   # no direct move: review
-                to = "in-review"
+            if not res.get("advanced") and to == "done" and story.get("status") == "in-progress" \
+                    and ("no edge" in str(res.get("why")) or "no move" in str(res.get("why"))):
+                to = "in-review"   # a project that reviews: the finished work goes to its review first
+                tried.add((story.get("status"), to))
+                res = act_advance(engine, run, step, {"ref": sref, "to": to}, actor)
             if not res.get("advanced"):
                 break
             moved.append(to)

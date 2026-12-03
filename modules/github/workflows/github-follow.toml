@@ -3,9 +3,12 @@ title = "Follow a pull request on its stories"
 summary = """A pull request that changed on GitHub moves the stories it is for, through their own project's workflow: opened
 for a story nobody has started, the story is started (its author is its assignee when it has none); sent for review,
 the story goes to In review; changes requested, back to In progress; merged, to Done. What moves a story is what all of
-its pull requests say together (the story's GitHub state), not this one alone, and a project whose workflow has no such move
-is left as it is. What a person has to see to (nobody to work a story, a pull request opened for a finished story, a story
-whose pull requests were all closed) is told to the project lead, once."""
+its pull requests say together (the story's GitHub state), not this one alone: a story is finished when none of its pull
+requests is open or a draft and at least one is merged (one closed without merging never holds it back), and a story
+still To do then walks To do, In progress, In review (in a project that reviews) and Done in the one run, when someone
+is assigned to work it. A project whose workflow has no such move is left as it is. What a person has to see to (nobody
+to work a story, nobody to review it, a pull request opened for a finished story, a story whose pull requests were all
+closed) is told to the project lead, once."""
 record = "PullRequest"
 
 # Started by the poll (github.sync) on each pull request that changed, and by github-link after a person links one by
@@ -17,8 +20,15 @@ record = "PullRequest"
 #   draft, open                In progress                 -                     -
 #   review requested, approved In progress, In review      In review             -
 #   changes requested          In progress                 -                     In progress
-#   merged                     -                           Done (else In review) Done
+#   merged (none open or draft, In progress, (In review),  Done (else In review) Done
+#     at least one merged)       Done
 #   closed, none               -                           -                     - (closed: told)
+#
+# A move to In progress needs an assignee (the story's own, else the pull request's author when the GitHub login is mapped
+# to a member; with none the lead is told and the story stays). A move to In review in a project that reviews is sent to a
+# person who holds project-member and is not the one who works it (the pull request's own reviewer, else the lead, else
+# another member); with none the lead is told. The agent review (github-review) is advice: only GitHub's own review and
+# merge move a story, here.
 
 [trigger]
 starters = ["project-lead", "project-admin"]
