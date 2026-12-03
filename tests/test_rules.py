@@ -20,7 +20,6 @@ from conftest import snapshot_hub
 from nova import web_access
 # fixtures of the behaviour tests that the rules below stand on (none of these files imports this one at its top)
 from test_advance import barred, chores, guarded  # noqa: F401 - fixtures
-from test_advance import chores, guarded  # noqa: F401 - fixtures
 from test_move_refused_first import parcels  # noqa: F401 - fixture: a made-up type whose edges have code checks
 from test_internet_isolation import team as web_team  # noqa: F401 - the openteams team of the web agent's rules
 from test_outside import fake, other, reach  # noqa: F401 - fixtures: a fake outside service, and a second one
