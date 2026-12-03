@@ -16,7 +16,7 @@ kind = "count"
 title = "Left to do"
 type = "Issue"
 via = "sprint"
-where = "record.status in ['todo', 'in-progress', 'in-review']"
+where = "record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
 grid = { x = 3, y = 0, w = 3, h = 2 }
 
 [[widget]]
@@ -24,7 +24,7 @@ kind = "count"
 title = "Points left"
 type = "Issue"
 via = "sprint"
-where = "record.status in ['todo', 'in-progress', 'in-review']"
+where = "record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
 measure = "sum(points)"
 grid = { x = 6, y = 0, w = 3, h = 2 }
 

@@ -710,7 +710,9 @@ required = true
 ```
 
 - It has everything of the types above it, and only adds fields, checks and links, or narrows a field (required,
-  fewer choices, tighter bounds). Its data class, lifecycle, `[base]` and numbering are theirs.
+  fewer choices, tighter bounds). Its data class, lifecycle, `[base]` and numbering are theirs. Its workflow is theirs
+  unless it names one of its own (`workflow = { id = "..." }`, with a state for each of the lifecycle's: an epic walks a
+  workflow of its own, while every other kind of issue walks its project's).
 - Wherever a type is named, its kinds count: a reference to an `Individual` takes a farmer, the list of individuals
   shows farmers (with a Type column), a workflow about individuals runs on a farmer, a grant on individuals covers
   farmers, and a view of individuals counts them.
@@ -880,6 +882,7 @@ name = "Visitor log"
 version = "1"
 summary = "Who came to the office, and whom they came to see."
 requires = []                        # modules this one builds on; "inventory>=6" also names the least version
+# replaces = ["visitors-old-flow"]   # workflows an older version had and this one does not, whose runs an upgrade stops
 shortcuts = ["Visitor"]              # listed in the sidebar
 
 [[roles]]
@@ -1030,6 +1033,15 @@ nova module upgrade --as dr-amara dms
 
 New definitions arrive, and changed ones become proposals for a policy owner to approve. Raise `version` in
 `pack.toml` or `module.toml` when you change one, and say what changed.
+
+A module that changes how its records are worked can carry them across. Its `pack.py` may have `UPGRADES = {"id": fn(hub,
+actor)}`, run once as Nova, in batches, as a practice pack's are (a function returns `None` while what it needs, such as a
+changed type, is not yet approved, and runs again after each approval); a module's own upgrades are marked done when it is
+first installed, since there are no older records to carry. A workflow the module no longer has is refused while runs of it are
+under way, unless the new version says it replaces it: `replaces = ["old-workflow"]` in `[module]` (each id begins with the
+module's own, and none is a workflow it still has) stops those runs, with the reason, in the upgrade itself. The projects
+module's epic workflow (`projects-epic`) is the example: its upgrade moves each open epic to the state of the new workflow that
+matches and the workflow takes it up there.
 
 **What a pack upgrade puts in force, and what it does not.** It puts in force the reviewed files' settings (the
 `[practice]` table is replaced, so a table the pack no longer has, such as `[practice.github]`, stops being read; what a

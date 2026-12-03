@@ -26,7 +26,7 @@ states = ["in-progress", "in-review"]
 
 [[widget.column]]
 label = "To do"
-states = ["todo"]
+states = ["todo", "drafting-stories", "reviewing-stories"]
 
 [[widget.column]]
 label = "Won't do"
@@ -53,7 +53,7 @@ states = ["in-progress", "in-review"]
 
 [[widget.column]]
 label = "To do"
-states = ["todo"]
+states = ["todo", "drafting-stories", "reviewing-stories"]
 
 [[widget.column]]
 label = "Won't do"
@@ -71,7 +71,7 @@ kind = "count"
 title = "Not done yet, at every level"
 type = "Issue"
 via = "parent"
-where = "record.status in ['todo', 'in-progress', 'in-review']"
+where = "record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
 grid = { x = 3, y = 1, w = 3, h = 1 }
 
 [[widget]]

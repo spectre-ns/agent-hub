@@ -16,7 +16,7 @@ import pytest
 
 from conftest import M, item_for
 from nova.hub import Invalid
-from test_projects import do, firm, issue, project, run_of, state  # noqa: F401 - firm is a fixture
+from test_projects import begin_epic, do, firm, issue, project, run_of, state  # noqa: F401 - firm is a fixture
 
 PARCEL = '''id = "Parcel"
 data_class = "visits"
@@ -235,9 +235,9 @@ def test_an_epic_with_open_issues_under_it_is_refused_at_the_call_with_its_work_
     role told."""
     lee, kim = firm.member("lee"), firm.member("kim")
     web = project(firm, lee, "WEB")
-    epic = issue(firm, lee, web, "Checkout", kind="Epic", assignee="kim")
+    epic = issue(firm, lee, web, "Checkout", kind="Epic", reporter="lee")
     issue(firm, lee, web, "Pay by card", kind="Story", parent={"reference": epic})
-    do(firm, kim, epic, "begin", "started")
+    begin_epic(firm, epic, "kim")  # in progress, with its story open under it
     run = run_of(firm, epic)
     item = item_for(firm, run, "work")
     notices = firm.db.items.count({"kind": "notice"})

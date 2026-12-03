@@ -482,8 +482,8 @@ policy owner reviews a module's code and another installs it (`nova module revie
   filed in document control as a new draft that links back to the page, and `dms-review` walks it from there. The
   page is not changed. It needs dms and wiki.
 - **wiki-epic**: plan an epic from a wiki page. A project lead starts **Plan an epic from this page**, names the project and
-  the epic's title, and the epic is made with the page as its source (Planned from); its stories are then drafted from the page
-  for the lead to review. The page is not changed. It needs projects 10 and wiki.
+  the epic's title, and the epic is made with the page as its source (Planned from) and is in Drafting stories; its stories are drafted from the page
+  for the lead to review. The page is not changed. It needs projects 12 and wiki.
 - **wiki-research**: ask for research on an empty draft wiki page. An agent with internet access searches the web and drafts
   the page with its sources and what it could not find; the person who asked reads the draft and its sources, and keeps it
   (the page gets the text, a note saying who drafted it, when, from the web and who kept it, a warning that the web was read, and stays a draft) or drops it. It does not start while the server's internet access is off. A
@@ -530,9 +530,11 @@ policy owner reviews a module's code and another installs it (`nova module revie
   - **Sprints and the backlog:** a sprint is started and completed by the project lead (one active at a time);
     completing it moves the unfinished issues on. The backlog is a project's open issues in the order people give them
     by dragging, in a section for each sprint; a sprint has a board with a row for each assignee and a burndown.
-  - **Epics:** an epic can be planned from a page (Planned from) and broken into stories (one for each stage the page lays out, at most 20 for a draft), its page
-    counts and charts everything under it at every level with its story points, and it closes by itself once everything
-    under it is complete; closing one by hand with something open under it is refused.
+  - **Epics:** an epic walks a workflow of its own: Drafting stories (an agent drafts them, from the page it was planned
+    from where it has one, one for each stage the page lays out, at most 20), Reviewing stories (the lead keeps, changes,
+    drops or adds rows, then makes the stories, which starts the epic; one with nothing to work on is refused), In
+    progress, then Done by itself once everything under it is complete. Its page counts and charts everything under it at
+    every level with its story points; closing one by hand with something open under it is refused.
   - **Agents:** triage a new issue, break an epic into stories, draft a release's notes and a sprint's summary: each
     for a person to accept. An agent may be an issue's assignee and do the work in progress; In review is always a
     person's.

@@ -252,7 +252,9 @@ so it does not find a record alone; the record's key does.
 A record of a tree type (one with a `parent`) lists what is under it, with an "Add a ... under this one" button for each
 kind that may sit there, in a row under the heading. They come in the order of `adds`, a list of type ids the type puts
 first (`adds = ["Page", "Procedure", "Note"]`); a kind it does not name follows, by label. Without `adds`, all
-follow by label. A name that is no kind of the tree is skipped.
+follow by label. A name that is no kind of the tree is skipped. `adds_when` is a condition over the record
+(`adds_when = "record.status != 'done' and record.status != 'wont-do'"`): the buttons are offered only while it holds, so a closed record
+is not offered new work under it (the rule that refuses it is a check).
 
 ### Following a record
 
@@ -350,10 +352,14 @@ required = true
   and screens are added to the parent's (a screen of the same id replaces the parent's; a parent's screen it keeps
   gets a last tab, named by its label, of the fields it adds, so its own fields are on every form). Its id, label,
   plural, slug and `abstract` are its own.
-- **It never changes what is its parent's.** Its data class, `[base]`, lifecycle, workflow, `[number]`, `reverses`,
+- **It never changes what is its parent's.** Its data class, `[base]`, lifecycle, `[number]`, `reverses`,
   `covers`, `[period]`, `[closing]`, `[members]`, `[access]`, `part_of`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`,
   `subject`, `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature or link meaning what
   one of the parent's means is refused.
+- **Its workflow is its own when it names one** (`workflow = { id = "..." }`), else its parent's: a kind of record that walks
+  a workflow of its own (an epic among issues) names it, over the same lifecycle states, and neither its parent's workflow
+  nor the scope record's choice of one (`workflow.from`) applies to it. The workflow must be about it (`record`), and its
+  states are states of the lifecycle it shares.
 - **A field named again is narrowed.** It gives only what it changes: it may make the field required, give fewer
   choices (not of the lifecycle's field), tighten `min`, `max`, `max_length` or a table's rows, let fewer roles be
   picked, point at types under the parent's target, and say its own label, help or default. Its type, path, list-ness,
@@ -631,7 +637,10 @@ required = true                 # in every row
 
 Every row is checked against its columns ("Lines, row 2: What is required"); a cell that is no column is refused, and
 decimal cells are rounded in every row. A column is read at `lines.*.amount`, so a reference column links its record
-(by the column's name) as a reference field does. The form shows a grid, a row left blank being dropped; the record
+(by the column's name) as a reference field does. The form shows a grid, a row left blank being dropped, each row with a
+Remove button (it clears the row, which is then dropped when the form is saved); a column that says `row_key = true` is the
+one a row cannot do without, so a row left without it is dropped as a blank one is (the draft stories of an epic: blank the
+story's title to take the row out), where a column that is only `required` refuses the row. The record
 page shows a table; a list, CSV or spreadsheet shows "2 rows" in its cell.
 
 A column may say `by = "workflow"` (what came in against an order's line): only a workflow writes it. The form's grid
@@ -765,6 +774,11 @@ when = "count(record.lines.*) > 0"                    # optional: the check appl
 must = "record.amount == sum(record.lines.*.amount)"
 message = "the amount is the sum of its lines"         # the refusal, in the pack's words
 ```
+
+A check may instead name code, for a rule a condition cannot say, such as one that reads another record
+(`code = "projects.parent-is-open"`: a `CHECKS` function of the pack's or module's `pack.py`, given the record as it would
+be written and, as `before`, as it was, none for a new one). It says what does not hold itself, so it has no `must` or
+`message`.
 
 A check reads the record's fields by name (`record.<field>`, wherever its path puts it) and `today`. A check that
 reads only fields a person never gives (`by = "workflow"` or `"move"`, a stamp, the number) and does not hold without

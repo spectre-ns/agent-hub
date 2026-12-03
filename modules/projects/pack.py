@@ -31,7 +31,7 @@ def summarize(rec: dict) -> str:
 
 
 # ------------------------------------------------------------------------------------------- what the agents are shown
-OPEN = ("todo", "in-progress", "in-review")
+OPEN = ("drafting-stories", "reviewing-stories", "todo", "in-progress", "in-review")
 
 
 def _issue(hub, run):
@@ -85,7 +85,7 @@ def provide_kinds(engine, run, step, member):
     return [{"value": k, "label": k.capitalize()} for k in kinds]
 
 
-STATUS_WORDS = {"todo": "To do", "in-progress": "In progress", "in-review": "In review", "done": "Done",
+STATUS_WORDS = {"drafting-stories": "Drafting stories", "reviewing-stories": "Reviewing stories", "todo": "To do", "in-progress": "In progress", "in-review": "In review", "done": "Done",
                 "wont-do": "Won't do"}
 
 
@@ -124,6 +124,25 @@ def provide_issue(engine, run, step, member):
         return []
     return [{"key": (rec.get("meta") or {}).get("key", ""), "kind": rec.get("resourceType", ""),
              "title": rec.get("title", ""), "description": rec.get("description") or ""}]
+
+
+def provide_redraft(engine, run, step, member):
+    """What an agent that drafts an epic's stories is given besides the epic: the issues already under it (each with its
+    key, kind, title and state, to a depth of every level: they are made, or were, and are not drafted again), and what
+    the lead asked to change when they asked again (or what more is needed). Nothing when the epic holds nothing yet and
+    nobody asked for anything."""
+    hub = engine.hub
+    ref, rec = _issue(hub, run)
+    if not rec:
+        return []
+    note = str(rec.get("breakdown_note") or "").strip()
+    held = [{"key": (r.get("meta") or {}).get("key") or r["id"], "kind": hub.record_type(r["resourceType"]).label,
+             "title": r.get("title", ""), "state": STATUS_WORDS.get(r.get("status"), r.get("status"))}
+            for r in _under(hub, ref)[:100]]
+    if not note and not held:
+        return []
+    return [{"asked": note, "drafted": [r.get("title", "") for r in rec.get("breakdown") or []],
+             "already_under_it": held, "already_made": [h["title"] for h in held if h["state"] != "Won't do"]}]
 
 
 SOURCE_CAP = 24000                      # characters of the source an agent reads
@@ -285,6 +304,28 @@ def fit_source(text: str, cap: int = SOURCE_CAP) -> tuple[str, bool]:
     return outline + "\n\n" + "\n\n".join(out), True
 
 
+def _source_shareable(hub, epic: dict, ref: str, source: dict) -> bool:
+    """Whether an epic's source may be shown to an agent that drafts from it: the agent reads it with its own access,
+    which may be wider than that of those it drafts for. It is given only when the person the draft goes to may read it
+    (the lead who raised the epic when they are a person, else the project's lead) and it is not in a project more
+    private than the epic's (a private project's records are not carried into one everyone who works there may read)."""
+    who = epic.get("reporter")
+    proj = hub.records.read(*schema.ref_of(epic.get("project")).split("/", 1)) if schema.ref_of(epic.get("project")) else None
+    if not who or not hub.db.members.exists({"_id": who}) or hub.member(who).get("kind") != "person":
+        who = (proj or {}).get("lead")
+    if who:
+        try:
+            hub.read_record(hub.member(who), ref)
+        except Exception:  # noqa: BLE001 - not theirs to read
+            return False
+    at = schema.ref_of(source.get("project"))
+    if at and at != schema.ref_of(epic.get("project")):
+        theirs = hub.records.read(*at.split("/", 1)) if "/" in at else None
+        if theirs and theirs.get("private") and not (proj or {}).get("private"):  # more private than the epic's
+            return False
+    return True
+
+
 def provide_source(engine, run, step, member):
     """What the run's issue was planned from (its ``source``), as an agent that drafts from it needs it: the record's
     title and the words of its markdown and text fields, as ``member`` (the agent) may read them, in at most
@@ -304,6 +345,11 @@ def provide_source(engine, run, step, member):
     rt = hub.record_type(got.get("resourceType") or ref.split("/", 1)[0])
     if not got or visibility.withheld(got) or rt is None:
         return []
+    if not _source_shareable(hub, rec, ref, got):  # the agent reads it, but those it drafts for may not: not a word of it
+        return [{"reference": "", "kind": "", "title": "", "truncated": False, "text": (
+            "[THE SOURCE THIS WORK WAS PLANNED FROM could not be shared with this work: the person who reviews your draft, "
+            "or the project the epic is in, may not read it. Draft from the epic's own words only, and do not guess what "
+            "the source said.]")}]
     parts = []
     for f in rt.fields:
         if f["type"] in ("markdown", "text") and "*" not in f["path"]:
@@ -365,7 +411,8 @@ def provide_sprint_issues(engine, run, step, member):
 
 PROVIDERS = {"projects-issue": provide_issue, "projects-components": provide_components, "projects-open-issues": provide_open_issues,
              "projects-kinds": provide_kinds, "projects-release-issues": provide_release_issues, "projects-sprints": provide_sprints,
-             "projects-sprint-issues": provide_sprint_issues, "projects-source": provide_source}
+             "projects-sprint-issues": provide_sprint_issues, "projects-source": provide_source,
+             "projects-redraft": provide_redraft}
 
 
 # --------------------------------------------------------------------------------------------------------- actions
@@ -511,47 +558,45 @@ def check_epic_open_under(record: dict, hub, record_type) -> list[str]:
                             f"still open: {named}.")]
 
 
-def _reviewer(hub, epic: dict, project: dict | None, assignee: str) -> str | None:
-    """Whom an epic closed straight through a review is sent to: a person who holds project-member (a project's
-    members only, when it lists any), its lead first, then whoever has the epic, then the others. None when there is
-    nobody."""
-    members = [str(m).removeprefix("member:") for m in (project or {}).get("members") or []]
-    lead = str((project or {}).get("lead") or "").removeprefix("member:")
-    holders = {m["id"] for m in hub.active_holders("project-member", persons_only=True)}
-    return next((m for m in dict.fromkeys([lead, assignee, *members])
-                 if m and m in holders and (not members or m in members)), None)
+def check_parent_is_open(record: dict, hub, before=None) -> list[str]:
+    """projects.parent-is-open, a rule of every write of an issue: it is not put under an epic that is done or won't do
+    (on create, or by a change of its Parent, so an issue already under one when it closed is left as it is). The words
+    say which epic and what to do. Nothing is open under a closed epic, so nothing is done about the epic's own count."""
+    up = schema.ref_of(record.get("parent"))
+    if not up or "/" not in up or (before and schema.ref_of(before.get("parent")) == up):
+        return []
+    kind, rid = up.split("/", 1)
+    if not hub.is_a(kind, "Epic"):
+        return []
+    epic = hub.records.read(kind, rid)
+    if not epic or epic.get("status") not in ("done", "wont-do"):
+        return []
+    how = "done" if epic.get("status") == "done" else "closed as won't do"
+    return [schema.Sentence(f"{_named(epic)} is {how}, so nothing is put under it. Choose an epic that is still open, "
+                            f"or none.")]
 
 
-def _complete_words(done: int, wont: int) -> str:
-    """What an epic is closed on, in words: ``every issue under it is complete (3 done, 1 won't do)``; a count of none is
-    not said."""
-    parts = [f"{n} {w}" for n, w in ((done, "done"), (wont, "won't do")) if n]
-    return "every issue under it is complete" + (f" ({', '.join(parts)})" if parts else "")
-
-
-def _close_path(hub, epic: dict, project: dict | None, assignee: str, reviewer: str | None,
-                counts: tuple = (0, 0)) -> list[dict]:
-    """The moves that take an open epic to done by its project's workflow, one after the other: from to do it is begun
-    first (by ``assignee``), and in a project that reviews it goes through In review, sent to ``reviewer``. Each is
-    ``{ref, to, answer, assign, say}`` for ``record.advance``; ``say`` is what the epic's History says Nova did, and why:
-    the move that closes it says ``Closed by Nova: every issue under it is complete (N done, M won't do)``
-    (``counts``: those two numbers, over everything under the epic)."""
-    ref, status = _ref_of(epic), epic.get("status")
-    review = ((epic.get("meta") or {}).get("workflow") or (project or {}).get("workflow")) == "projects-review"
-    on = _complete_words(*counts)
-    closed = f"Closed by Nova: {on}"
-    moves = []
-    if status == "todo":
-        moves.append({"ref": ref, "to": "in-progress", "answer": {"assignee": assignee}, "assign": {},
-                      "say": f"Started by Nova so it can be closed: {on}"})
-    if review:
-        if status in ("todo", "in-progress"):
-            moves.append({"ref": ref, "to": "in-review", "answer": {"note": closed},
-                          "assign": {"projects-review/review": reviewer}, "say": f"Sent for review by Nova: {on}"})
-        moves.append({"ref": ref, "to": "done", "answer": {"comment": closed}, "assign": {}, "say": closed})
-    else:
-        moves.append({"ref": ref, "to": "done", "answer": {"note": closed}, "assign": {}, "say": closed})
-    return moves
+def check_epic_has_work(record: dict, hub, record_type) -> list[str]:
+    """projects.epic-has-work, a check on the move from Reviewing stories to In progress (written on Issue, which every
+    kind shares; it passes every kind but an epic at once): an epic is started with something to work on, so it is
+    refused, in words that say what to do, when it has no draft stories (``breakdown`` rows) to make and nothing under
+    it: no story, task, bug or subtask at any level that was not dropped (won't do). A story added by hand counts as
+    the rows do; an epic inside it with nothing of its own under it does not, a story under that one does. The check
+    reads as the hub, so every issue under the epic counts, whether or not whoever moves it may see it. An overlay's
+    own kind of epic is held the same way."""
+    kind = record.get("resourceType") or getattr(record_type, "id", "")
+    if not kind or not hub.is_a(kind, "Epic") or not record.get("id"):
+        return []
+    rows = record.get("breakdown")
+    if rows is None:  # not among what the check was handed: the record as it is stored
+        rows = (hub.records.read(kind, record["id"]) or {}).get("breakdown")
+    if [r for r in rows or [] if r]:
+        return []
+    if any(r.get("status") != "wont-do" and not hub.is_a(r.get("resourceType") or "", "Epic")
+           for r in _under(hub, f"{kind}/{record['id']}")):
+        return []
+    return [schema.Sentence("This epic can't be started yet: it has no draft stories to make and nothing under it. Add a "
+                            "story under it, or draft again, then make the stories and start it.")]
 
 
 def _tell_lead(engine, run, step, epic: dict, text: str) -> list[str]:
@@ -567,62 +612,74 @@ def _tell_lead(engine, run, step, epic: dict, text: str) -> list[str]:
     return engine.alert(run, step, text, assignee=lead or None, role="project-lead", about=up)
 
 
+def _complete_words(done: int, wont: int) -> str:
+    """What an epic is closed on, in words: ``every issue under it is complete (3 done, 1 won't do)``; a count of none is
+    not said."""
+    parts = [f"{n} {w}" for n, w in ((done, "done"), (wont, "won't do")) if n]
+    return "every issue under it is complete" + (f" ({', '.join(parts)})" if parts else "")
+
+
+def _was_under(hub, ref: str, rec: dict) -> list[dict]:
+    """The issues the issue was under before its last write, nearest first: the parent it had in the version before, and
+    what is above that. Empty when it had none or this is its first version."""
+    rtype, rid = ref.split("/", 1)
+    last = hub.db.record_versions.find_one({"type": rtype, "id": rid}, sort=[("version", -1)])
+    prev = hub.db.record_versions.find_one({"type": rtype, "id": rid, "version": last["version"] - 1}) if last else None
+    rt = hub.record_type(rtype)
+    old = hub.parent_of(rt, prev["data"]) if prev and rt and rt.parent else None
+    if not old or "/" not in old or old == hub.parent_of(rt, rec):
+        return []
+    above = hub.records.read(*old.split("/", 1))
+    return ([above] if above else []) + _above(hub, old)
+
+
 def epic_settled(engine, run, step, params, actor):
-    """projects.epic-settled: which epics are settled, as the moves that close each. With nothing said (``params``) an
-    issue was completed (done or won't do) and the epics above it are taken, nearest first; with ``own`` true the run
-    is about an epic that a person moved, and it is the one epic. An open epic is settled when nothing under it, at
-    any level, is still open (an epic closed in this same pass counts as done, so epics nested in epics close from the
-    inside out) and at least one issue under it is done. The moves are ``{ref, to, answer, assign, say}`` in the
-    order they are made (``record.advance`` each), through its project's workflow to done, straight through a review;
-    ``ready`` are the epics. An epic nobody has is begun by its project's lead (else the one who did the last
-    issue, else another member). An epic with nothing done under it (all were dropped), or that cannot be walked
-    through (nobody to start it, nobody to review it) is not moved: the project's lead is told, and what is above it
-    waits too. It only reads, and tells."""
+    """projects.epic-settled: which epics are settled, as the moves that close each. An issue was completed (done or
+    won't do), or moved to another parent (``regrouped``: what it was under, and what it is under now, are looked at),
+    and the epics above it are taken, nearest first. An epic is settled when it is in progress, nothing
+    under it, at any level, is still open (an epic closed in this same pass counts as done, so epics nested in epics
+    close from the inside out) and at least one issue under it is done. Each move is ``{ref, to, answer, assign, say}``
+    for ``record.advance``, in the order they are made: the epic's own edge to Done, and ``say`` is what its History says
+    Nova did and why (``Closed by Nova: every issue under it is complete (4 done, 1 won't do)``); ``ready`` are the
+    epics. An epic that is not in progress (still being drafted or reviewed) is not closed, and what is above it waits
+    on it. An epic with nothing done under it (all were dropped) is not moved: the project's lead is told, and what is
+    above it waits too. It only reads, and tells."""
     hub = engine.hub
     ref, issue = _issue(hub, run)
-    own = bool(params.get("own"))
-    if not issue or (not own and issue.get("status") not in ("done", "wont-do")):
-        return {"moves": [], "ready": [], "told": []}
+    chains = []  # each a line of issues, nearest first, that waits on what is under it
+    if issue and params.get("regrouped"):
+        chains = [_was_under(hub, ref, issue), _above(hub, ref)]
+    elif issue and issue.get("status") in ("done", "wont-do"):
+        chains = [_above(hub, ref)]
     moves, ready, told, closing = [], [], [], set()
-    for epic in ([issue] if own else _above(hub, ref)):
+    for chain in chains:
+        _settle(hub, engine, run, step, chain, moves, ready, told, closing)
+    return {"moves": moves, "ready": ready, "told": told}
+
+
+def _settle(hub, engine, run, step, chain, moves, ready, told, closing) -> None:
+    for epic in chain:
         up = _ref_of(epic)
+        if up in closing:
+            continue  # settled by the line looked at before this one
         if not hub.is_a(epic.get("resourceType") or "", "Epic") or epic.get("status") not in OPEN:
             continue  # not an epic, or closed already: whatever is above it still waits on what is open under it
         below = _under(hub, up)
         if [r for r in below if r.get("status") in OPEN and _ref_of(r) not in closing]:
-            break  # open work under it, so under every epic above it as well
-        project = _project_of(hub, epic)
-
-        def tell(text, epic=epic):
-            told.extend(_tell_lead(engine, run, step, epic, text))
-
+            return  # open work under it, so under every epic above it as well
+        if epic.get("status") != "in-progress":
+            return  # still being drafted or reviewed: it is closed once started and complete, not before
         done = len([r for r in below if r.get("status") == "done" or _ref_of(r) in closing])
-        if not done and own:
-            break  # a person moved an epic with nothing done under it: nothing to close, nothing to say
         if not done:
-            tell(f"{_named(epic)}: everything under it was dropped, so it is not closed. Close it as Won't do, or add "
-                 f"stories to it.")
-            break
-        assignee = str(epic.get("assignee") or "").removeprefix("member:")
-        if epic.get("status") == "todo" and not assignee:  # Nova begins it, for the lead (else who did the last issue)
-            last = "" if own else str(issue.get("assignee") or "").removeprefix("member:")
-            assignee = _reviewer(hub, epic, project, last) or ""
-        if epic.get("status") == "todo" and not assignee:
-            tell(f"{_named(epic)}: everything under it is complete, but nobody has the epic and nobody who works in the "
-                 f"project can be given it, so Nova cannot start and close it. Start it and name who has it, or close "
-                 f"it as Won't do.")
-            break
-        review = ((epic.get("meta") or {}).get("workflow") or (project or {}).get("workflow")) == "projects-review"
-        reviewer = _reviewer(hub, epic, project, assignee) if review and epic.get("status") != "in-review" else None
-        if review and epic.get("status") != "in-review" and not reviewer:
-            tell(f"{_named(epic)}: everything under it is complete, but nobody who works in the project can "
-                 f"be sent it to review, so Nova cannot close it. Send it for review yourself.")
-            break
+            told.extend(_tell_lead(engine, run, step, epic,
+                                   f"{_named(epic)}: everything under it was dropped, so it is not closed. Close it as "
+                                   f"Won't do, or add stories to it."))
+            return
         wont = len([r for r in below if r.get("status") == "wont-do" and _ref_of(r) not in closing])
-        moves += _close_path(hub, epic, project, assignee, reviewer, (done, wont))
+        closed = f"Closed by Nova: {_complete_words(done, wont)}"
+        moves.append({"ref": up, "to": "done", "answer": {"note": closed}, "assign": {}, "say": closed})
         ready.append(up)
         closing.add(up)
-    return {"moves": moves, "ready": ready, "told": told}
 
 
 def _stuck(got) -> bool:
@@ -707,20 +764,47 @@ def check_one_active_sprint(record: dict, hub, record_type) -> list[str]:
     return []
 
 
+POINTS_WORD = re.compile(r"(\d+(?:\.\d+)?)\s*(?:story\s+points?|points?|pts?|sp)?\.?", re.I)
+TITLE_HEADS = ("title", "story", "story title", "name", "stories")
+POINTS_HEADS = ("points", "point", "pts", "story points", "estimate", "size", "sp")
+
+
+def _plain_title(text: str) -> str:
+    """A title as a person reads it: the emphasis a model puts round it (``**Stage 1**``, ``__x__``, a code span) is not
+    part of it."""
+    text = re.sub(r"(\*\*|__)(.+?)\1", r"\2", text.strip())
+    text = re.sub(r"^\*(?!\s)(.+?)\*$", r"\1", text)
+    return re.sub(r"^[*_`~\s]+|[*_`~\s]+$", "", text)
+
+
 def _story_line(line) -> dict | None:
-    """One drafted story, ``Title | points | what it is`` (a bullet or a number before it is dropped), as a table row."""
-    text = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", str(line or "")).strip()
+    """One drafted story, ``Title | points | what it is``, as a table row. What a model sends instead is read as it
+    means it: a bullet or a number before it is dropped; a markdown table row (``| Title | 3 | what |``) is the same
+    line; a header row (``Title | Points | What``) and a divider (``---|---``) are no story; emphasis round the title
+    (``**Stage 1: Baseline**``) is taken off; and the points may say so (``3 pts``, ``3 points``)."""
+    text = str(line or "").strip()
+    if text.startswith("|"):
+        text = text[1:]
+    if text.endswith("|"):
+        text = text[:-1]
+    text = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s+", "", text).strip()
     if not text:
         return None
     bits = [b.strip() for b in text.split("|")]
-    row = {"title": bits[0][:200]}
-    if len(bits) > 1 and re.fullmatch(r"\d+(\.\d+)?", bits[1]):
-        row["points"] = float(bits[1]) if "." in bits[1] else int(bits[1])
+    if all(re.fullmatch(r":?-{2,}:?", b) or not b for b in bits):  # a divider under a header
+        return None
+    head = _plain_title(bits[0]).lower()
+    if head in TITLE_HEADS and len(bits) > 1 and _plain_title(bits[1]).lower() in POINTS_HEADS:  # the header row
+        return None
+    row = {"title": _plain_title(bits[0])[:200]}
+    if len(bits) > 1 and POINTS_WORD.fullmatch(bits[1]):
+        n = POINTS_WORD.fullmatch(bits[1]).group(1)
+        row["points"] = float(n) if "." in n else int(n)
         bits = [bits[0], *bits[2:]]
     elif len(bits) > 1 and not bits[1]:
         bits = [bits[0], *bits[2:]]
     if len(bits) > 1 and bits[1]:
-        row["description"] = " | ".join(bits[1:])[:2000]
+        row["description"] = " | ".join(b for b in bits[1:] if b)[:2000]
     return row if row["title"] else None
 
 
@@ -857,13 +941,80 @@ def sprint_summary(engine, run, step, params, actor):
     return {"summary": "\n\n".join(p for p in parts if p), "issues": len(issues)}
 
 
+# ------------------------------------------------------------------------------------------------------- the upgrade
+EPIC_WORKFLOW = "projects-12-epic-workflow"
+
+
+def _epic_state(hub, rec: dict, ref: str) -> str | None:
+    """Where an epic an older version left belongs in the epic workflow, or None when it is left alone (closed). To do
+    with draft stories, or with stories already under it: Reviewing stories (the lead has them to look at, or the epic
+    to start); To do with neither: Drafting stories (the agent drafts them); In progress or In review: In progress."""
+    status = rec.get("status")
+    if status in ("drafting-stories", "reviewing-stories", "in-progress"):
+        return status  # already one of its own (this ran, or the epic was made since): only its run is made sure of
+    if status == "todo":
+        if [r for r in rec.get("breakdown") or [] if r] or [r for r in _under(hub, ref) if r.get("status") != "wont-do"]:
+            return "reviewing-stories"
+        return "drafting-stories"
+    if status == "in-review":
+        return "in-progress"
+    return None
+
+
+def upgrade_epic_workflow(hub, actor):
+    """projects-12-epic-workflow: each epic an older version left (it walked its project's workflow, To do, In progress
+    or In review, with a breakdown workflow beside it) is moved to the state of the epic workflow that matches, and
+    that workflow takes it up there (its work is set going where the epic is): To do with draft stories or stories
+    under it, Reviewing stories; To do with neither, Drafting stories; In progress or In review, In progress. Done and
+    Won't do are left alone. A run of the project's workflow still open on it is stopped (the type approved after
+    this upgrade would have stopped it). Each move is written to the epic's History, by Nova. None until the Issue
+    statuses, the Epic type and the workflow are in force (the owner approves the changed types), then a batch of
+    epics a call, in id order from where the last stopped."""
+    epic, issue = hub.record_type("Epic"), hub.record_type("Issue")
+    if epic is None or issue is None or hub._active_workflow("projects-epic") is None \
+            or (epic.workflow or {}).get("id") != "projects-epic" or not epic.lifecycle \
+            or not {"drafting-stories", "reviewing-stories"} <= set((issue.field("status") or {}).get("choices") or []):
+        return None
+    kinds = [t for t in hub.record_types() if hub.is_a(t, "Epic")]
+    rows = hub.db.records.find({"type": {"$in": kinds}, "_id": {"$gt": hub.upgrade_state.get("after") or ""}},
+                               sort="_id", limit=hub.UPGRADE_BATCH, fields=["_id"])
+    moved, taken = [], []
+    for row in rows:
+        hub.upgrade_state["after"] = row["_id"]
+        ref = row["_id"]
+        rec = hub.records.read(*ref.split("/", 1)) or {}
+        to = _epic_state(hub, rec, ref)
+        if to is None:
+            continue
+        rt = hub.type_for(hub.record_type(rec["resourceType"]), rec)
+        for run in hub.db.runs.find({"record": ref, "status": "running"}, fields=["id", "workflow_id"]):
+            if run["workflow_id"] != "projects-epic":
+                hub.engine.stop(actor, run["id"], "an epic now follows the epic workflow (Drafting stories, Reviewing "
+                                "stories, In progress)", None)
+        was = rec.get("status")
+        if was != to:
+            why = f"The projects module 12 moved it to {rt.state_label(to)} (an epic now has a workflow of its own)"
+            rec = hub.records.update(rec["resourceType"], rec["id"], {**rec, "status": to})
+            hub._write_version(rt, rec, actor, None, comment=why)
+            ev = hub.track.append(actor, "record.updated", ref, data={"changed": ["status"], "comment": why})
+            hub.track.append(actor, "record.transitioned", ref, cause=ev,
+                             data={"from": was, "to": to, "comment": why})
+            moved.append(f"{ref}: {to}")
+        if not hub.db.runs.find_one({"record": ref, "workflow_id": "projects-epic", "status": "running"}):
+            hub.engine.start(actor, "projects-epic", record=ref, via_automation=True, on_create=True, at_state=to)
+            taken.append(ref)
+    return {"epics_moved": moved, "epics_taken_up": taken, "more": len(rows) == hub.UPGRADE_BATCH}
+
+
 ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": draft_breakdown,
            "projects.release-notes": release_notes, "projects.sprint-summary": sprint_summary,
            "projects.assistant-can": assistant_can, "projects.close-sprint": close_sprint,
            "projects.found": found_project, "projects.epic-settled": epic_settled,
            "projects.close-epics": close_epics}
-CHECKS = {"projects.one-active-sprint": check_one_active_sprint, "projects.epic-open-under": check_epic_open_under}
+CHECKS = {"projects.one-active-sprint": check_one_active_sprint, "projects.epic-open-under": check_epic_open_under,
+          "projects.epic-has-work": check_epic_has_work, "projects.parent-is-open": check_parent_is_open}
 WRITES = {"projects.release-notes": release_move_writes}
+UPGRADES = {EPIC_WORKFLOW: upgrade_epic_workflow}
 
 
 # ---------------------------------------------------------------------------------------------------------- guards
@@ -901,6 +1052,7 @@ def guard_breakdown(values, ctx):
     lines = values.get("stories") or []
     if isinstance(lines, str):
         lines = lines.splitlines()
+    made = {str(t).strip().lower() for r in c.get("provider:projects-redraft") or [] for t in r.get("already_made") or []}
     given = [r for r in (_story_line(x) for x in lines) if r]
     if len(given) > MAX_ROWS:
         problems.append(f"{len(given)} stories given: at most {MAX_ROWS} stories: merge the smaller ones")
@@ -911,6 +1063,8 @@ def guard_breakdown(values, ctx):
         title = row["title"].strip().lower()
         if epic and title == epic.strip().lower():
             problems.append(f"{row['title']!r} is the epic's own title: a story is a part of it")
+        elif title in made:
+            problems.append(f"{row['title']!r} is a story already made under the epic: draft only what is not made")
         elif title in seen:
             problems.append(f"{row['title']!r} is given twice")
         seen.add(title)
@@ -1099,6 +1253,10 @@ def standin_breakdown(ctx):
     title = rec.get("title") or "the epic"
     if not parts:
         parts = [f"Plan {title}", f"Build {title}", f"Check {title}"]
+    made = {str(t).strip().lower() for r in c.get("provider:projects-redraft") or [] for t in r.get("already_made") or []}
+    parts = [p for p in parts if _word_cut(p, 120).strip().lower() not in made]  # what the epic holds is not drafted again
+    if not parts:
+        return {"answer": {}, "escalate": True, "reason": "everything it breaks into is under the epic already"}
     return {"answer": {"stories": [f"{_word_cut(p, 120)} | {3 if i else 5} | {p.replace('|', '/')}." for i, p in enumerate(parts)]},
             "reason": "a story for each part of the epic's description"}
 
@@ -1229,15 +1387,17 @@ def demo(hub) -> None:
     def earlier(n):
         return shift_date(today, "-", n, "d")
 
-    def step(r, outcome, assignee=None, review_by=None, **answer):
+    def step(r, outcome, assignee=None, review_by=None, by=None, **answer):
         """The issue's open work done as its assignee (anyone who holds the role when it has none), as on its page:
-        ``assignee`` is who does the work it starts, ``review_by`` who reviews what it sends for review."""
+        ``assignee`` is who does the work it starts, ``review_by`` who reviews what it sends for review, ``by`` who
+        does it when that is not its assignee (the agent that drafts an epic's stories, the lead who reviews them)."""
         item = _open_item(hub, r)
         if item is None:
             return
-        actor = hub.member(item["assignee"] or who(0))
+        actor = hub.member(by or item["assignee"] or who(0))
         pick = {"projects-review/review": review_by} if review_by else None
-        hub.engine.complete(actor, item["id"], {"outcome": outcome, **({"assignee": assignee} if assignee else {}),
+        hub.engine.complete(actor, item["id"], {**({"outcome": outcome} if outcome else {}),
+                                                **({"assignee": assignee} if assignee else {}),
                                                 **answer}, assign=pick, assign_required=bool(pick))
 
     def at(days_ago, when="10:00"):
@@ -1319,8 +1479,11 @@ def demo(hub) -> None:
         in_sprint(sprint1, done, dropped, saved_carts, contact, copy, hero)
     with at(21, "09:00"):
         sprint_step(sprint1, "started")
+    with at(21, "10:30"):  # the epic's stories: the assistant drafted them, and the lead kept them (one is made from the draft)
+        step(epic, None, by="projects-assistant", stories=[
+            "Checkout receipts | 2 | The visitor is emailed a receipt when they have paid."])
     with at(20):
-        step(epic, "started", assignee=who(0))
+        step(epic, "approved", by=boss, assignee=who(0))
     with at(19):
         step(done, "started", assignee=who(3))
     with at(18):
@@ -1408,7 +1571,10 @@ def demo(hub) -> None:
     issue("Bug", web, "Product photos load slowly on the checkout page", priority=None,
           description="The photos on the checkout page take several seconds to appear.")
 
-    # a lead asks for an epic to be broken down and a release's notes to be drafted: the agent drafts, the lead decides
-    hub.engine.start(hub.member(other), "projects-breakdown", record=ops_epic)
+    # an epic's stories are drafted (the agent drafts, the lead decides: the epic waits in Reviewing stories) and a
+    # release's notes are asked for
+    step(ops_epic, None, by="projects-assistant", stories=[
+        "Order and fit the shelving | 5 | Choose the shelving, order it and have it fitted on the new floor.",
+        "Update the signs and the address | 2 | New signs at the door and the address changed on the website and the letterhead."])
     hub.engine.start(hub.member(boss), "projects-release-notes", record=second)
     _count_open_work_from_now(hub)

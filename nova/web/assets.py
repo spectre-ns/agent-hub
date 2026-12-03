@@ -2850,6 +2850,17 @@ function grids(root) {  // "Add a row": a blank row more, its cells named for it
     const add = box.querySelector("[data-grid-add]"), body = box.querySelector("tbody");
     if (!add || !body || !body.rows.length) return;
     add.hidden = false;
+    // a row is taken out with its own button: its cells are cleared (a blank row is dropped when it is saved) and it is hidden
+    const head = box.querySelector("thead tr");
+    if (head) head.appendChild(el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Remove")));
+    [...body.rows].forEach((r) => r.appendChild(el("td", {}, el("button", { type: "button", class: "btn subtle", "data-grid-remove": "" }, "Remove"))));
+    body.addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-grid-remove]");
+      if (!b) return;
+      const row = b.closest("tr");
+      row.querySelectorAll("input, select, textarea").forEach((c) => { if (c.tagName === "SELECT") c.selectedIndex = 0; else c.value = ""; });
+      row.hidden = true;
+    });
     add.addEventListener("click", () => {
       const n = body.rows.length;
       if (n >= Number(box.dataset.max || 1000)) { add.disabled = true; return; }
@@ -2860,6 +2871,7 @@ function grids(root) {  // "Add a row": a blank row more, its cells named for it
         const lab = c.getAttribute("aria-label");
         if (lab) c.setAttribute("aria-label", lab.replace(/row \d+$/, "row " + (n + 1)));
       });
+      row.hidden = false;
       body.appendChild(row);
       const first = row.querySelector("input, select");
       if (first) first.focus();

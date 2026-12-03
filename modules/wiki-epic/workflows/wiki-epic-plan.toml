@@ -1,13 +1,14 @@
 id = "wiki-epic-plan"
 title = "Plan an epic from this page"
-summary = """Makes an epic in the project you choose, planned from this page, and opens it. The project assistant will
-draft stories from this page; you approve them before any story is made. The page itself is not changed."""
+summary = """Makes an epic in the project you choose, planned from this page, and opens it. The project assistant drafts
+stories from this page, and you review them before any story is made. The page itself is not changed."""
 record = "WikiPage"
 
 # Started by hand on a wiki page that is not archived (its page offers it to a project lead). The run ends at once, so
-# a page may be planned from again for another epic. It acts only: it makes the epic, then, when asked, starts the
-# breakdown on it (projects-breakdown, a workflow of its own the lead still has to approve). The form asks only for
-# the project and the title; the lead who started it lands on the new epic ([start] open).
+# a page may be planned from again for another epic. It acts only: it makes the epic, with the page as its source and
+# the lead as its reporter. The epic's own workflow (projects-epic) does the rest: it starts in Drafting stories, the
+# assistant drafts, and the epic waits in Reviewing stories for the lead who planned it (its reporter) to make the
+# stories. The form asks only for the project and the title; the lead who started it lands on the new epic ([start] open).
 [trigger]
 starters = ["project-lead"]
 where = "record.status != 'archived'"
@@ -34,14 +35,6 @@ label = "Goal"
 type = "text"
 hidden = true         # not asked on the form: the stories are drafted from the page; a call may still give it
 help = "what it is for, in a few sentences (the stories are drafted from this and from the page)"
-
-[[input]]
-name = "stories"
-label = "Draft the stories now"
-type = "boolean"
-default = true
-hidden = true         # not asked on the form: the stories are always drafted from it; a call may say false
-help = "ask for the epic to be broken into stories straight away, for you to review"
 
 [start]
 label = "Epic planned"
@@ -74,14 +67,3 @@ title = "Say where the epic is"
 action = "context.set"
 [start.do.params]
 summary = "Made the epic {{make.reference}}. Open it to read it and to see its stories."
-
-[[start.do]]
-id = "breakdown"
-title = "Ask for its stories to be drafted"
-when = "input.stories"
-action = "workflow.start"
-[start.do.params]
-workflow = "projects-breakdown"
-record = "{{make.reference}}"
-[start.do.params.input]
-lead = "{{run.started_by}}"   # the stories go to this lead for approval, not to any project lead

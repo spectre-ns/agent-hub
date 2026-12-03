@@ -630,6 +630,11 @@ def list_states(hub, rt, member) -> list[str]:
                 elif isinstance(w, str) and w in (f.get("choices") or []):
                     cards.append({"meta": {"workflow": w}})
     reach = set(card_states(hub, rt, cards))
+    for kind in hub.family(rt.id):  # a kind that walks a workflow of its own has its states too
+        krt = hub.record_type(kind)
+        if kind != rt.id and krt is not None and krt.workflow and krt.workflow.get("id") != rt.workflow.get("id") \
+                and hub.may_read(member, kind):
+            reach |= set(card_states(hub, krt, []))
     return [s for s in order if s in reach]
 
 

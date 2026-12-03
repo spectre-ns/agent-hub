@@ -23,7 +23,7 @@ from datetime import date, datetime
 from . import schema
 from . import decimals
 
-CORE_CONTRACT = "1.11"  # 1.1: a decimal field (exact text) and a table field (an array of rows); 1.2: a type under
+CORE_CONTRACT = "1.12"  # 1.1: a decimal field (exact text) and a table field (an array of rows); 1.2: a type under
 # another of the pack's (its extends names that type, its core the base at the root) and abstract types; 1.3: a key
 # from a scope record (``key = { from }``, a field marked ``key_code``) and a workflow chosen by a scope record
 # (``workflow = { id, from }``); 1.4: a move that names code working out what it writes (``writes``), a trigger's
@@ -44,7 +44,13 @@ CORE_CONTRACT = "1.11"  # 1.1: a decimal field (exact text) and a table field (a
 # own page (``PAGES``);
 # 1.11: a trigger's ``when`` reads ``event.by_kind`` and ``event.by_workflow`` (who made the change), a check that
 # names code may say a whole sentence of its own (``schema.Sentence``), a step may act after the run moving its record
-# has settled (``Engine.after_advancing``), and lists sort the numbers in text by value (``nova.natural``)
+# has settled (``Engine.after_advancing``), and lists sort the numbers in text by value (``nova.natural``);
+# 1.12: a type under another names a workflow of its own (``workflow`` is no longer fixed to its parent's), and a
+# module's ``UPGRADES`` run as a practice's do (what a new version does to the records an older one left), a module
+# names the workflows it ``replaces``, a record's own ``[[check]]`` may name code (``code``, given the record and what it
+# was) and a type's page offers to add under it only while ``adds_when`` holds, and a table's column may say ``row_key`` (a
+# row of its grid left without it is dropped, as a blank one is; each row has a Remove button), and ``record.advance`` may name the record the run's record
+# was taken out from under
 NAMESPACE = "ca.nova.core"
 
 # a base field's type, as Avro (datetimes and dates are ISO text: a booking keeps its local time as written)

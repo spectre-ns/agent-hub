@@ -747,6 +747,11 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         if pack_id != pack_dir.name:
             raise ValueError(f"the module in {pack_dir.name}/ calls itself {pack_id}: a module's id is its directory's "
                              f"name, so the practice finds it again when it starts")
+        replaces = doc["practice"].get("replaces", [])
+        if not isinstance(replaces, list) or not all(isinstance(r, str) and r.startswith(pack_id + "-") for r in replaces) \
+                or set(replaces) & set(workflows):
+            raise ValueError(f"module {pack_id}: replaces lists the ids of workflows an older version had and this one "
+                             f"does not (each starts with {pack_id + '-'!r}), the work done another way")
         prefix = pack_id + "-"
         for what, ids in (("workflow", workflows), ("block", blocks), ("view", pack.view_sources)):
             bad = [i for i in ids if not i.startswith(prefix)]
@@ -1031,8 +1036,10 @@ def too_old(m: Pack, versions: dict) -> list[str]:
             if r in versions and version_key(versions[r]) < version_key(want)]
 
 
-# the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
-CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks", "outside", "unread", "panels", "pages")
+# the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS, UPGRADES), merged into the
+# practice's: a module's upgrades are run as the practice's own are (``Hub.run_pack_upgrades``), under ids of their own
+CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks", "outside", "unread", "panels", "pages",
+               "upgrades")
 READ_TABLES = ("outside_read", "unread_read")  # declared in a pack.py and read, not run: never what is dispatched
 
 

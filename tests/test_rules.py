@@ -13529,7 +13529,7 @@ def test_a_move_s_check_may_be_code_that_reads_the_practice_and_one_not_loaded_r
     cannot say, such as one the practice sets: it is given the record as it would be once moved (by its fields'
     names), the hub to read the practice's settings, and the record's type, and says what does not hold in its own
     words. ``when`` limits it. A check that is not loaded refuses the move rather than let it through unchecked. Only
-    a move's check names code, and one that does has no must or message of its own."""
+    a check (a move's, or a record's own) names code, and one that does has no must or message of its own."""
     rana, jo = M(hub, "rana"), M(hub, "jo")
     _type(hub, DOSSIER + DOSSIER_CODE, "Dossier")
     d = f"Dossier/{hub.create_record(jo, 'Dossier', {'title': 'Year end'})['id']}"
@@ -13565,8 +13565,8 @@ def test_a_move_s_check_may_be_code_that_reads_the_practice_and_one_not_loaded_r
         return e.value.problems
 
     at = "lifecycle.transition to 'done': check 1: "
-    assert any("code is named only by a move's check" in p
-               for p in problems('[[check]]\ncode = "practice.titled"\n', move=False))
+    assert any("check 1: a check that names code says itself what does not hold" in p
+               for p in problems('[[check]]\ncode = "practice.titled"\nmessage = "m"\n', move=False))
     assert any(at + "a check that names code says itself what does not hold" in p
                for p in problems('[[lifecycle.transition.check]]\ncode = "practice.titled"\nmessage = "m"\n'))
     assert any(at + "code names a check in a pack's or module's pack.py (CHECKS)" in p
@@ -17277,18 +17277,70 @@ def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open(proj
     t.test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open_at_any_level(projects_firm)
 
 
-def test_an_epic_nobody_has_is_begun_by_the_lead_and_closed_and_the_history_says_so(projects_firm):
-    """An epic in To do that nobody has is begun by the project's lead and closed, and its History says "Closed by Nova:
-    every issue under it is complete (N done, M won't do)"; an epic that was complete before an upgrade is not closed by
-    it but when a person next moves it (``projects-epic-recheck``, which acts once the epic's own run has settled:
-    ``Engine.after_advancing``) (tests/test_projects_epic_close.py)."""
+def test_an_epic_nobody_has_is_closed_all_the_same_and_the_history_says_so(projects_firm):
+    """An epic in progress that nobody has is closed by Nova, and its History says "Closed by Nova: every issue under it is
+    complete (N done, M won't do)" (tests/test_projects_epic_close.py)."""
     import test_projects_epic_close as t
-    t.test_an_epic_nobody_has_is_begun_by_the_lead_and_closed_and_the_history_says_so(projects_firm)
+    t.test_an_epic_nobody_has_in_progress_is_closed_all_the_same_and_the_history_says_so(projects_firm)
 
 
-def test_an_epic_already_complete_closes_when_a_person_next_moves_it_and_not_at_an_upgrade(projects_firm, monkeypatch):
+def test_an_epic_already_complete_before_an_upgrade_closes_at_the_next_issue_completed_under_it(projects_firm, monkeypatch):
     import test_projects_epic_close as t
-    t.test_an_epic_already_complete_stays_open_until_a_person_moves_it_and_then_it_closes(projects_firm, monkeypatch)
+    t.test_an_epic_already_complete_before_the_upgrade_is_closed_when_the_next_issue_under_it_is_completed(
+        projects_firm, monkeypatch)
+
+
+def test_an_epic_walks_a_workflow_of_its_own_from_drafting_stories_to_in_progress(projects_firm):
+    """The Epic type names ``projects-epic``: a new epic starts in Drafting stories, the draft moves it to Reviewing
+    stories by itself, making the stories clears the draft and starts it (tests/test_projects_epics.py)."""
+    import test_projects_epics as t
+    t.test_a_new_epic_starts_in_drafting_stories_and_the_assistant_has_the_draft_to_do(projects_firm)
+
+
+def test_the_draft_moves_the_epic_to_reviewing_stories_by_itself(projects_firm):
+    import test_projects_epics as t
+    t.test_the_draft_moves_the_epic_to_reviewing_stories_on_its_own_with_the_rows_on_it(projects_firm)
+
+
+def test_making_the_stories_clears_the_table_hides_the_field_and_starts_the_epic(projects_firm):
+    import test_projects_epic_page as page
+    import test_projects_epics as t
+    with page.served(projects_firm) as w:
+        t.test_making_the_stories_clears_the_table_hides_the_field_and_starts_the_epic_with_someone_who_has_it(
+            projects_firm, w)
+
+
+def test_an_epic_with_nothing_to_work_on_is_not_started_and_is_told_what_to_do(projects_firm):
+    """"This epic can't be started yet: it has no draft stories to make and nothing under it. Add a story under it, or
+    draft again, then make the stories and start it." (``projects.epic-has-work``; tests/test_projects_epics.py)."""
+    import test_projects_epic_page as page
+    import test_projects_epics as t
+    with page.served(projects_firm) as w:
+        t.test_making_the_stories_with_no_rows_and_nothing_under_the_epic_is_refused_in_words_and_it_stays(
+            projects_firm, w)
+
+
+def test_an_epic_with_only_stories_added_by_hand_is_started_and_one_with_only_dropped_ones_is_not(projects_firm):
+    import test_projects_epics as t
+    t.test_making_the_stories_is_allowed_with_only_stories_added_by_hand_and_refused_with_only_dropped_ones(projects_firm)
+
+
+def test_drafting_again_and_asking_for_more_stories_go_back_to_drafting_stories_with_what_is_made(projects_firm):
+    import test_projects_epics as t
+    t.test_drafting_again_goes_back_to_drafting_stories_and_the_agent_is_given_what_was_asked_and_what_is_made(
+        projects_firm)
+
+
+def test_an_epic_that_is_not_in_progress_is_not_closed_and_what_is_above_it_waits(projects_firm):
+    import test_projects_epic_close as t
+    t.test_an_epic_still_being_drafted_or_reviewed_is_not_closed_and_what_is_above_it_waits(projects_firm)
+
+
+def test_the_projects_upgrade_carries_each_epic_to_the_state_that_matches(projects_firm):
+    """Module ``UPGRADES`` and ``replaces``: To do with rows or stories, Reviewing stories; To do with neither,
+    Drafting stories; In progress and In review, In progress; closed left alone (tests/test_projects_epics.py)."""
+    import test_projects_epics as t
+    t.test_the_upgrade_carries_each_open_epic_to_the_state_that_matches_and_leaves_closed_ones_alone(projects_firm)
 
 
 def test_a_check_that_says_a_whole_sentence_is_not_led_by_cant_and_the_keys_are_in_natural_order(projects_firm):
@@ -17304,14 +17356,6 @@ def test_advance_credits_only_the_record_it_advances_and_what_waits_for_a_run_to
     import test_advance as t
     t.test_a_change_made_while_a_record_is_advanced_is_the_asking_workflow_s_only_for_that_record(chores)
     t.test_a_callback_that_waited_for_a_run_to_settle_and_failed_is_noted_and_the_rest_still_run(chores)
-
-
-def test_the_recheck_hears_only_a_person_s_move_and_once(projects_firm, monkeypatch):
-    """A person's move by the work they did says ``event.by_kind`` person though its workflow writes it, so
-    ``projects-epic-recheck`` starts exactly once on it and not on a move no person made (tests/test_projects_epic_close.py)."""
-    import test_projects_epic_close as t
-    t.test_a_person_starting_a_complete_epic_in_a_project_with_a_review_starts_exactly_one_recheck(projects_firm, monkeypatch)
-    t.test_a_move_no_person_made_does_not_start_the_recheck(projects_firm)
 
 
 def test_text_with_numbers_in_it_sorts_by_their_value():

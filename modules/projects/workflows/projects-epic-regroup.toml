@@ -1,0 +1,32 @@
+id = "projects-epic-regroup"
+title = "Close an epic when its last open issue is moved out of it"
+summary = """When an issue is put under another parent, or taken out from under one, each epic it was under and each epic it is
+under now that is in progress is looked at again: one that has nothing left open under it, at any level, and at least one
+issue done, is closed (the epic's own edge to Done, as when the last issue is completed). Nothing moves otherwise."""
+record = "Issue"
+
+# The other way an epic is left complete: not an issue completed (projects-epic-close hears that) but the last open one
+# taken out from under it, by clearing its Parent or choosing another. Started by Nova on an update that changed the
+# parent (no one starts it by hand); it acts only. It reads what the issue was under in the version before this one.
+# Everything after that is projects-epic-close's: the same two actions, the same check on the move, the same words.
+
+[trigger]
+event = "record.updated:Issue"
+when = "before.parent.reference != record.parent.reference"
+
+[start]
+label = "An issue changed its parent"
+
+[[start.do]]
+id = "settle"
+title = "Find the epics that are settled"
+action = "projects.epic-settled"
+[start.do.params]
+regrouped = true
+
+[[start.do]]
+id = "close"
+title = "Close each settled epic"
+action = "projects.close-epics"
+[start.do.params]
+moves = "{{settle.moves}}"

@@ -134,15 +134,26 @@ def _projects(hub, make, people, owners, client) -> None:
     def earlier(n):
         return shift_date(today, "-", n, "d")
 
-    def step(r, outcome, assignee=None, review_by=None, **answer):
-        """The issue's open work done as its assignee (anyone who holds the role when it has none), as on its page."""
+    def step(r, outcome, assignee=None, review_by=None, by=None, **answer):
+        """The issue's open work done as its assignee (anyone who holds the role when it has none), as on its page;
+        ``by``: who does it when that is not its assignee (the assistant that drafts an epic's stories, the lead who
+        reviews them). An outcome of none is a state with one way out."""
         item = _open_item(hub, r)
         if item is None:
             return
-        actor = hub.member(item["assignee"] or who(0))
+        actor = hub.member(by or item["assignee"] or who(0))
         pick = {"projects-review/review": review_by} if review_by else None
-        hub.engine.complete(actor, item["id"], {"outcome": outcome, **({"assignee": assignee} if assignee else {}),
+        hub.engine.complete(actor, item["id"], {**({"outcome": outcome} if outcome else {}),
+                                                **({"assignee": assignee} if assignee else {}),
                                                 **answer}, assign=pick, assign_required=bool(pick))
+
+    def start_epic(epic_ref, lead, assignee):
+        """An epic whose stories are made already (by hand, as below) is begun: the assistant drafts, the lead who has
+        no use for the draft takes its rows out (the stories under the epic are the work) and makes the stories, which
+        starts the epic."""
+        step(epic_ref, None, by=assistant, stories=["Read through what is there | 1 | Look at what the epic already has."])
+        hub.update_record(hub.member(lead), epic_ref, {"breakdown": []})
+        step(epic_ref, "approved", by=lead, assignee=assignee)
 
     def sprint_step(r, outcome, by=boss, **answer):
         item = _open_item(hub, r)
@@ -252,7 +263,7 @@ def _projects(hub, make, people, owners, client) -> None:
     with at(21, "09:00"):
         sprint_step(sprint1, "started")
     with at(20):
-        step(epic, "started", assignee=who(0))
+        start_epic(epic, boss, who(0))
         step(shipped, "started", assignee=who(3))
     with at(19):
         step(dash, "started", assignee=who(3))
@@ -293,7 +304,7 @@ def _projects(hub, make, people, owners, client) -> None:
         issue("ProjectTask", lake, "Plan the analysts' training days", priority="medium", component=ref(training),
               due=later(20), assignee=p0)
         # a second story under the epic, still to do: an epic closes by itself once everything under it is done, and its
-        # breakdown (asked for below) is only for an epic that is open
+        # breakdown (drafted below) is only for an epic that is open
         issue("Story", lake, "Run the training days for the client's analysts", priority="medium",
               component=ref(training), assignee=p0, points=3, parent=ref(lake_epic),
               description="Two days with the client's analysts on the new data stack, once the pipeline runs in staging.")
@@ -358,7 +369,7 @@ def _projects(hub, make, people, owners, client) -> None:
         g_read = issue("Story", comm, "Proofread the whole guide", parent=ref(guide), points=2, component=ref(docs),
                        release=ref(new), assignee=who(2))
     with at(5, "11:00"):
-        step(guide, "started", assignee=who(2))
+        start_epic(guide, mid, who(2))
         step(g_intro, "started", assignee=who(2))
         step(g_example, "started", assignee=who(1))
     with at(3, "15:00"):
@@ -388,7 +399,7 @@ def _projects(hub, make, people, owners, client) -> None:
                      ("Document every flag", "medium", 3, "Each flag has a line in the reference."),
                      ("Measure start-up time", "low", 2, "How long the tool takes to start, before and after."))]
     with at(4, "11:00"):
-        step(cli, "started", assignee=mid)
+        start_epic(cli, mid, mid)
     with at(4, "12:00"):   # its documentation needed no pull request: a done story has none open, so none is made for it
         step(parts[7], "started", assignee=who(2))
     with at(3, "12:00"):
@@ -401,7 +412,10 @@ def _projects(hub, make, people, owners, client) -> None:
     hub.update_record(hub.member(boss), plat, {"triage": True})
     issue("Bug", plat, "Build logs vanish after a day", priority=None,
           description="The logs of a finished build are gone the next morning, so a failure cannot be looked at.")
-    hub.engine.start(hub.member(p0), "projects-breakdown", record=lake_epic)
+    # the private engagement's epic has its stories drafted, and waits in Reviewing stories for its lead to make them
+    step(lake_epic, None, by=assistant, stories=[
+        "Cut the nightly reports over | 5 | Run the new pipeline beside the old one for a week, then switch the reports.",
+        "Retire the old reporting jobs | 3 | Turn off each old job once its report is right on the new stack."])
     hub.engine.start(hub.member(mid), "projects-release-notes", record=new)
     _count_open_work_from_now(hub)
     return {"comm": comm, "lead": mid, "boss": boss, "epics": {"cli": cli, "guide": guide}, "pulls": gh}

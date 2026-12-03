@@ -558,6 +558,19 @@ def test_a_type_under_another_is_read_under_it():
     assert under('key = "PT"\nabstract = true\n').key == "PT" and under('abstract = true\n').abstract
 
 
+def test_a_type_under_another_names_a_workflow_of_its_own_and_its_siblings_keep_the_parents():
+    """Contract 1.12: a workflow is not fixed. A kind of record that walks its own workflow (over the same lifecycle
+    states) names it; the parent's workflow, and the scope's choice of one, do not apply to it; a sibling that names none
+    walks the parent's. The lifecycle is still the parent's."""
+    parent = schema.parse(PARENT.replace('abstract = true\n', 'abstract = true\nworkflow = { id = "kit-flow" }\n', 1))
+    own = schema.parse(UNDER + 'workflow = { id = "part-flow", when = "record.status == \'open\'" }\n', parent=parent)
+    plain = schema.parse('id = "Strap"\nextends = "Kit"\n', parent=parent)
+    assert own.workflow["id"] == "part-flow" and own.workflow.get("when") == "record.status == 'open'"
+    assert plain.workflow["id"] == "kit-flow" and parent.workflow["id"] == "kit-flow"
+    assert own.lifecycle["initial"] == "open"  # the lifecycle is still the parent's
+    assert [p for p in under_problems('[lifecycle]\nfield = "status"\ninitial = "shut"\n') if "lifecycle is Kit's" in p]
+
+
 @pytest.mark.parametrize("src, want", [
     ('data_class = "demographics"\n', "data_class is Kit's: a type under it adds to it, never changes it"),
     ('[lifecycle]\nfield = "status"\ninitial = "shut"\n', "lifecycle is Kit's"),

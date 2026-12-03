@@ -478,22 +478,24 @@ def test_the_demo_has_an_empty_question_ready_for_research(team):
                                                                 ref_of(one(team, "WikiPage", title=PLAN)))
 
 
-def test_the_epic_planned_from_the_plan_names_it_and_its_breakdown_waits_for_the_assistant(team):
+def test_the_epic_planned_from_the_plan_names_it_and_is_in_drafting_stories_for_the_assistant(team):
     plan = ref_of(one(team, "WikiPage", title=PLAN))
     epic = one(team, "Epic", title="Faster plugin loading")
     ref = ref_of(epic)
     assert epic["source"]["reference"] == plan and epic["reporter"] == OLIVIA
     assert epic["project"]["reference"] == ref_of(one(team, "Project", code="COMM"))
-    (run,) = running(team, ref, "projects-breakdown")
+    assert epic["status"] == "drafting-stories"
+    (run,) = running(team, ref, "projects-epic")
     row = team.db.items.get(item_for(team, run, "draft"))
     assert row["role"] == "project-assistant" and row["status"] == "open"
-    # the assistant drafts it from the page; nothing is made until the lead approves
+    # the assistant drafts it from the page; nothing is made until the lead makes the stories
     stories = len(team.records.search("Story", limit=None))
     run_all_local(team, ModelGateway(team, scripted=True), log=quiet)  # the assistant is on hosted Claude
     assert len(team.records.search("Story", limit=None)) == stories
-    (run,) = running(team, ref, "projects-breakdown")      # drafted, and the lead's approval is what is left
-    assert team.db.items.get(item_for(team, run, "approve"))["role"] == "project-lead"
-    assert team.records.read("Epic", epic["id"])["breakdown"]
+    (run,) = running(team, ref, "projects-epic")      # drafted, so the epic is in Reviewing stories: the lead's turn
+    assert team.db.items.get(item_for(team, run, "review"))["role"] == "project-lead"
+    got = team.records.read("Epic", epic["id"])
+    assert got["breakdown"] and got["status"] == "reviewing-stories"
     assert team.track.verify()["ok"]
 
 
@@ -598,13 +600,22 @@ def test_finishing_the_last_story_of_the_nearly_done_epic_closes_the_epic_by_its
     team.engine.complete(team.member(last["assignee"]), item_for(team, run, "work"),
                          {"outcome": "finished", "note": "Read it end to end."})
     assert status(team, ref_of(last)) == "done" and status(team, ref) == "done"
-    assert [r["status"] for r in team.engine.runs(record=ref) if r["workflow_id"] == "projects-simple"] == ["completed"]
+    assert [r["status"] for r in team.engine.runs(record=ref) if r["workflow_id"] == "projects-epic"] == ["completed"]
     assert team.track.verify()["ok"]
 
 
 def test_the_other_epics_keep_their_open_work_and_stay_open(team):
-    for title in ("Faster plugin loading", "Command line tool 4.0", "Migrate the reporting stack"):
-        assert status(team, ref_of(one(team, "Epic", title=title))) in ("todo", "in-progress"), title
+    for title, where in (("Faster plugin loading", "drafting-stories"), ("Command line tool 4.0", "in-progress"),
+                         ("Migrate the reporting stack", "reviewing-stories"), ("Self-service environments", "in-progress")):
+        assert status(team, ref_of(one(team, "Epic", title=title))) == where, title
+    lake = one(team, "Epic", title="Migrate the reporting stack")  # drafted, and the lead's to make the stories
+    assert lake["breakdown"] and len(lake["breakdown"]) == 2
+    assert not one_epic_with_rows_in_progress(team)
+
+
+def one_epic_with_rows_in_progress(h):
+    """An epic that is in progress with Draft stories still on it: there must be none."""
+    return [e for e in h.records.search("Epic", limit=None) if e["status"] == "in-progress" and e.get("breakdown")]
 
 
 # -------------------------------------------------------------------------------------------- the review agent's run

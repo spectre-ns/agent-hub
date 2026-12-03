@@ -992,3 +992,77 @@ def test_an_interaction_is_walked_by_its_follow_up_and_the_daily_sweep_never_mov
     hub.update_record(rana, now, {"status": "follow-up"})
     assert step_state(hub, waiting, "due") == "done" and step_state(hub, waiting, "taken") == "done"
     assert open_run(hub, "crm-follow-up", now)["id"] == waiting["id"]
+
+
+OLD_CHECK = ('id = "dms-old-check"\ntitle = "Check a document the old way"\nrecord = "Document"\n[trigger]\n'
+             'starters = ["document-controller"]\n[start]\nto = "checking"\n[[state]]\nid = "checking"\n'
+             '[[state.work]]\nid = "check"\nkind = "task"\nrole = "document-controller"\n'
+             '[[state.work.fields]]\nname = "note"\ntype = "text"\n'
+             '[[edge]]\nid = "checked"\nfrom = "checking"\nto = "checked"\n[[state]]\nid = "checked"\n')
+CARRY = '''
+
+def carry_on(hub, actor):
+    hub.db.set_setting("test_carried", [*(hub.db.get_setting("test_carried") or []), "dms-carry"])
+    return {"carried": 1}
+
+
+UPGRADES = {"dms-carry": carry_on}
+'''
+
+
+def test_a_module_upgrade_stops_the_runs_of_a_workflow_it_replaces_and_carries_records_on_with_its_upgrades(
+        hub, tmp_path, monkeypatch):
+    """Rule: an upgrade that drops a workflow with runs under way is refused, unless the new version says it replaces
+    that workflow (``[module] replaces``): then those runs are stopped, with the reason. A module's ``UPGRADES`` are not
+    run when it is first installed (there is nothing older to carry on), and run once when a newer version comes in, as a
+    practice pack's do (contract 1.12)."""
+    from nova import pack as packmod
+    shipped, d = packmod.MODULES_DIR / "dms", tmp_path / "modules" / "dms"
+    monkeypatch.setattr(packmod, "MODULES_DIR", d.parent)
+
+    def copy():
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.copytree(shipped, d, ignore=shutil.ignore_patterns("__pycache__"))
+
+    def edit(name, pattern, to):
+        text, n = re.subn(pattern, to, (d / name).read_text(), flags=re.M)
+        assert n == 1, (name, pattern, n)
+        (d / name).write_text(text)
+
+    copy()  # the earlier version: one workflow more, and a version less
+    (d / "workflows" / "dms-old-check.toml").write_text(OLD_CHECK)
+    edit("module.toml", r'^version = "(\d+)"$', lambda m: f'version = "{int(m.group(1)) - 1}"')
+    install(hub, "dms")
+    demo(hub, "dms")
+    ref = _document(hub, "Cover rota")
+    old = hub.engine.start(M(hub, "rana"), "dms-old-check", record=ref)
+    assert open_run(hub, "dms-old-check", ref)["id"] == old["id"]
+    copy()  # today's: without it, and with an upgrade of its own
+    (d / "pack.py").write_text((d / "pack.py").read_text() + CARRY)
+    hub.approve_module_code(M(hub, "dr-amara"), "dms")
+    with pytest.raises(Invalid) as refused:  # no word that it does that work another way: refused
+        hub.upgrade_module(M(hub, "rana"), "dms")
+    assert any("dms-old-check" in p and "under way" in p for p in refused.value.problems), refused.value.problems
+    assert not hub.db.get_setting("test_carried") and open_run(hub, "dms-old-check", ref)
+    edit("module.toml", r'^version = "(\d+)"$', lambda m: f'version = "{m.group(1)}"\nreplaces = ["dms-old-check"]')
+    hub.approve_module_code(M(hub, "dr-amara"), "dms")
+    hub.upgrade_module(M(hub, "rana"), "dms")
+    (stopped,) = runs(hub, "dms-old-check", ref)
+    assert stopped["status"] != "running" and "the dms module" in str(hub.engine.run(stopped["id"]).get("stopped_reason") or
+                                                                    [e for e in hub.db.events.find({"run_id": stopped["id"]})])
+    assert hub.db.get_setting("test_carried") == ["dms-carry"]  # carried on once, by the module's own code
+    assert "dms-carry" in hub.db.get_setting("pack_upgrades_done")
+    hub.run_pack_upgrades()
+    assert hub.db.get_setting("test_carried") == ["dms-carry"]  # and not again
+
+
+def test_a_module_may_not_say_it_replaces_a_workflow_it_still_has_or_one_that_is_not_its_own(tmp_path):
+    from nova import pack as packmod
+    d = tmp_path / "modules" / "dms"
+    shutil.copytree(packmod.MODULES_DIR / "dms", d, ignore=shutil.ignore_patterns("__pycache__"))
+    text = (d / "module.toml").read_text()
+    for bad in ('replaces = ["dms-review"]', 'replaces = ["qms-capa"]', 'replaces = "dms-old"'):
+        (d / "module.toml").write_text(re.sub(r'^version = "(\d+)"$', lambda m: f'version = "{m.group(1)}"\n' + bad, text,
+                                              count=1, flags=re.M))
+        with pytest.raises(ValueError, match="replaces"):
+            packmod.load_module(str(d))

@@ -71,9 +71,10 @@ def issue(h, who, proj, title="Checkout", kind="Story", **more):
 
 
 def run_of(h, ref):
-    """The run of the issue's own workflow that is going now (not a companion's: its triage, its breakdown)."""
+    """The run of the issue's own workflow that is going now (not a companion's: its triage): its project's, or an
+    epic's own."""
     return next(r for r in h.engine.runs(record=ref)
-                if r["status"] == "running" and r["workflow_id"] in ("projects-simple", "projects-review"))
+                if r["status"] == "running" and r["workflow_id"] in ("projects-simple", "projects-review", "projects-epic"))
 
 
 def do(h, who, ref, step, outcome, **answer):
@@ -92,6 +93,21 @@ def refused(fn, exc=Invalid):
 
 def state(h, ref):
     return h.read_record(h.member("lee"), ref)["status"]
+
+
+def begin_epic(h, ref, assignee="kim", lead="lee"):
+    """An epic walked to In progress the way its workflow has it, for tests that are about what happens after: the
+    assistant (made here when the practice has none) drafts, the lead takes the rows off (the stories under the epic are
+    the work, as an epic with stories added by hand has) and makes the stories, naming who has the epic. Stories
+    under the epic first: an epic with nothing to work on is not started."""
+    if not h.db.members.exists({"_id": "assist"}):
+        assistant(h)
+    if state(h, ref) == "drafting-stories":
+        run_all_local(h, log=quiet)
+    who = h.member(lead)
+    h.update_record(who, ref, {"breakdown": []})
+    do(h, who, ref, "review", "approved", assignee=assignee)
+    return ref
 
 
 def open_work(h, ref):
@@ -469,8 +485,11 @@ def test_the_demo_has_two_projects_on_different_workflows_issues_at_every_state_
     projects = {r["code"]: r for r in firm.records.search("Project", limit=None)}
     assert {k: v["workflow"] for k, v in projects.items()} == {"WEB": "projects-simple", "OPS": "projects-review"}
     issues = firm.search_records(lee, "Issue", limit=None)
-    assert {r["status"] for r in issues} == {"todo", "in-progress", "in-review", "done", "wont-do"}
+    assert {r["status"] for r in issues} == {"reviewing-stories", "todo", "in-progress", "in-review", "done", "wont-do"}
     assert {r["meta"]["key"].split("-")[0] for r in issues} == {"WEB", "OPS"}
+    drafted = [r for r in issues if r["status"] == "reviewing-stories"]  # the one epic whose stories wait for its lead
+    assert [r["title"] for r in drafted] == ["Office move"] and len(drafted[0]["breakdown"]) == 2
+    assert [r["title"] for r in issues if r["resourceType"] == "Epic" and r["status"] == "in-progress"] == ["New checkout"]
     assert {r["resourceType"] for r in issues} == {"Epic", "Story", "Bug", "ProjectTask", "Subtask"}
     assert [r for r in issues if r["status"] == "todo" and not r.get("assignee")]  # raised, nobody to do it yet
     assert len([r for r in issues if r.get("due", "9") < today(firm) and r["status"] not in ("done", "wont-do")]) == 1
@@ -481,8 +500,11 @@ def test_the_demo_has_two_projects_on_different_workflows_issues_at_every_state_
     for r in issues:
         ref = f"{r['resourceType']}/{r['id']}"
         flow = projects[r["meta"]["key"].split("-")[0]]["workflow"]
-        assert r["meta"]["workflow"] == flow
-        if r["status"] in ("todo", "in-progress", "in-review"):
+        if r["resourceType"] == "Epic":  # an epic walks its own workflow, whichever its project's
+            flow = "projects-epic"
+        if r["resourceType"] != "Epic":  # a project chooses its issues' workflow; an epic's type names its own
+            assert r["meta"]["workflow"] == flow
+        if r["status"] in ("reviewing-stories", "todo", "in-progress", "in-review"):
             assert run_of(firm, ref)["workflow_id"] == flow
     # nothing the demo did is stuck: no step failed and waits for someone to retry it
     assert [i["title"] for i in firm.db.items.find({"status": {"$in": ["open", "claimed"]}})
@@ -502,7 +524,8 @@ def test_the_demo_has_two_projects_on_different_workflows_issues_at_every_state_
     assert '"model"' not in (ROOT / "modules" / "projects" / "pack.py").read_text()  # it names none: the hub's default
     assert {m["profile"]["model"] for m in agents.values()} == {os.environ["NOVA_DEFAULT_MODEL"]}
     waiting = {i["step_id"] for i in firm.db.items.find({"status": {"$in": ["open", "claimed"]}, "role": "project-assistant"})}
-    assert {"suggest", "draft"} <= waiting
+    assert {"suggest"} <= waiting and "review" in {i["step_id"] for i in firm.db.items.find(
+        {"status": {"$in": ["open", "claimed"]}, "role": "project-lead"})}
     work = next(r for r in issues if r["title"].startswith("Update the copyright year"))
     assert open_work(firm, f"{work['resourceType']}/{work['id']}") == ("work", "projects-agent", "project-member")
     assert firm.read_record(lee, f"Project/{projects['WEB']['id']}")["triage"] is True
@@ -629,8 +652,10 @@ def test_its_record_views_list_what_names_the_project_the_epic_and_the_release(f
         return viewmod.compute(firm, lee, v, viewmod.context(firm, lee, v, of))
     board = next(w for w in widgets("projects-board", web) if w["kind"] == "board")
     cols = viewmod.board_columns(board["board_columns"], board["groups"], board["counts"])
-    assert [(c["label"], c["n"]) for c in cols] == [
-        ("To do", 2), ("In progress", 1), ("In review", 0), ("Done", 0), ("Won't do", 0)]
+    got = {c["label"]: c["n"] for c in cols}  # the epic is in Drafting stories: its own column, then the rest
+    assert got["Drafting stories"] == 1 and got["To do"] == 1 and got["In progress"] == 1
+    assert got["In review"] == 0 and got["Done"] == 0 and got["Won't do"] == 0
+    assert [c["label"] for c in cols].index("Drafting stories") < [c["label"] for c in cols].index("To do")
     assert next(c for c in cols if c["label"] == "In progress")["wip"] == 5
     assert next(w for w in widgets("projects-board", ops) if w["title"] == "Open")["total"] == 1
     assert next(w for w in widgets("projects-epic", epic) if w["title"] == "Under it, at every level")["total"] == 1
@@ -703,43 +728,41 @@ def test_an_epic_is_broken_into_stories_the_lead_keeps_changes_or_drops(firm):
     web = project(firm, lee, "WEB")
     epic = issue(firm, lee, web, "New checkout", kind="Epic",
                  description="A guest can pay without an account. A saved cart is kept for a week. Coupons apply once.")
-    run = start(firm, lee, "projects-breakdown", epic)
+    assert state(firm, epic) == "drafting-stories"  # an epic starts in the work of drafting its stories
     run_all_local(firm, log=quiet)
+    assert state(firm, epic) == "reviewing-stories"  # the draft moved it on by itself
     rows = firm.read_record(lee, epic)["breakdown"]
     assert [r["title"] for r in rows] == ["A guest can pay without an account", "A saved cart is kept for a week",
                                           "Coupons apply once"] and rows[0]["points"] == 5
-    assert not firm.search_records(lee, "Story", limit=None)  # nothing exists until the lead approves
+    assert not firm.search_records(lee, "Story", limit=None)  # nothing exists until the lead makes the stories
     firm.update_record(lee, epic, {"breakdown": [{**rows[0], "title": "Guest checkout"}, rows[2]]})  # changed, one dropped
-    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "approve"), {"outcome": "approved"})
+    do(firm, lee, epic, "review", "approved", assignee="kim")
     stories = firm.search_records(lee, "Story", limit=None)
     assert sorted(r["title"] for r in stories) == ["Coupons apply once", "Guest checkout"]
     assert all(r["parent"]["reference"] == epic and r["project"]["reference"] == web for r in stories)
     assert sorted(r["meta"]["key"] for r in stories) == ["WEB-2", "WEB-3"]  # keyed in the epic's project, after the epic
     assert all(run_of(firm, f"Story/{r['id']}")["workflow_id"] == "projects-simple" for r in stories)
-    assert not firm.read_record(lee, epic).get("breakdown")
+    assert not firm.read_record(lee, epic).get("breakdown") and state(firm, epic) == "in-progress"
     # dropped: nothing is made
     again = issue(firm, lee, web, "Other epic", kind="Epic", description="One thing to do first.")
-    run2 = start(firm, lee, "projects-breakdown", again)
     run_all_local(firm, log=quiet)
-    firm.engine.complete(lee, item_for(firm, firm.engine.run(run2["id"]), "approve"), {"outcome": "dropped"})
-    assert len(firm.search_records(lee, "Story", limit=None)) == 2 and not firm.read_record(lee, again).get("breakdown")
+    do(firm, lee, again, "review", "dropped", reason="Not now")
+    assert len(firm.search_records(lee, "Story", limit=None)) == 2 and state(firm, again) == "wont-do"
 
 
-def test_the_breakdown_dialog_does_not_say_the_epic_moves_to_done_and_the_status_line_has_no_stray_at(firm):
-    """The work about an epic (its breakdown) has a last stop of its own, "Done": the lead's dialog lists what making the
-    stories does, not a move to that stop as if the epic were done; and the status line names the step as "Now: <step>",
-    not "at <step>"."""
+def test_the_review_dialog_lists_what_making_the_stories_does_and_the_status_line_has_no_stray_at(firm):
+    """The lead's dialog lists what making the stories does (a story for each row, the draft cleared, who has the
+    epic), and the status line names the step as "Now: <step>", not "at <step>"."""
     from nova.web.server import App
     lee = firm.member("lee")
     assistant(firm)
     epic = issue(firm, lee, project(firm, lee, "WEB"), "New checkout", kind="Epic", description="A guest can pay.")
-    run = start(firm, lee, "projects-breakdown", epic)
     run_all_local(firm, log=quiet)
     app, auth = App(firm, dev=False), {"authorization": f"Bearer {firm.issue_token(lee, lee['id'], 'test')}"}
-    iid = item_for(firm, firm.engine.run(run["id"]), "approve")
+    iid = item_for(firm, run_of(firm, epic), "review")
     page = app.handle("GET", f"/items/{iid}/answer?outcome=approved", auth, b"")[2].decode()
     then = page.split('<ul class="plain then">', 1)[1].split("</ul>", 1)[0]
-    assert "Make a story for each row" in then and "Clear the draft" in then and "Move to" not in then, then
+    assert "Make a story for each row" in then and "Clear the draft" in then, then
     page = app.handle("GET", f"/records/{epic}", auth, b"")[2].decode()
     assert '<span class="muted">Now:</span> <b>Keep, change or drop the drafted stories</b>' in page
     assert '<span class="muted">at</span>' not in page
@@ -875,12 +898,11 @@ def test_the_breakdown_is_given_the_epic_s_words_and_refused_a_story_that_is_the
     agent = assistant(firm)
     web = project(firm, lee, "WEB")
     epic = issue(firm, lee, web, "New checkout", kind="Epic", reporter="kim", description="Guests can pay.")
-    run = start(firm, lee, "projects-breakdown", epic)
-    item = item_for(firm, firm.engine.run(run["id"]), "draft")
+    item = item_for(firm, run_of(firm, epic), "draft")
     ctx = firm.engine.context(agent, item)
     assert ctx["context"] == {"provider:projects-issue": [
         {"key": "WEB-1", "kind": "Epic", "title": "New checkout", "description": "Guests can pay."}],
-        "provider:projects-source": []}  # it names no source, so there is none to read
+        "provider:projects-source": [], "provider:projects-redraft": []}  # it names no source, and nobody asked for more
     assert refused(lambda: firm.engine.complete(agent, item, {"stories": ["New checkout | 5 | all of it"]})) == [
         "'New checkout' is the epic's own title: a story is a part of it"]
     assert refused(lambda: firm.engine.complete(agent, item, {"stories": ["Pay as a guest | 3 | a", "pay as a guest | 2 | b"]})) \
@@ -897,8 +919,7 @@ def test_a_project_agent_is_not_told_the_practice_s_trade_rules_and_the_module_h
     agent = assistant(firm)
     web = project(firm, lee, "WEB")
     epic = issue(firm, lee, web, "New checkout", kind="Epic")
-    run = start(firm, lee, "projects-breakdown", epic)
-    ctx = firm.engine.context(agent, item_for(firm, firm.engine.run(run["id"]), "draft"))
+    ctx = firm.engine.context(agent, item_for(firm, run_of(firm, epic), "draft"))
     assert ctx["skill"]["practice_rules"] is False
     rule = "You do not diagnose, prescribe, or give clinical advice: a question that needs clinical judgement is escalated."
     system, _ = models.build_prompt({"name": "A"}, ctx, "Harbourview", [rule])
@@ -1686,14 +1707,14 @@ def test_an_epic_made_on_its_form_is_broken_into_stories_in_its_project(firm, we
         "description": "A guest can pay without an account. A saved cart is kept for a week."})
     assert code == 303, page
     epic = made_ref(firm, "Epic", "New checkout")
-    run = start(firm, lee, "projects-breakdown", epic)
+    assert state(firm, epic) == "drafting-stories"  # made on its form: its own workflow starts, nothing is asked for
     run_all_local(firm, log=quiet)
-    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "approve"), {"outcome": "approved"})
+    do(firm, lee, epic, "review", "approved", assignee="kim")
     stories = firm.search_records(lee, "Story", limit=None)
     assert sorted(r["title"] for r in stories) == ["A guest can pay without an account",
                                                    "A saved cart is kept for a week"]
     assert all(r["parent"]["reference"] == epic and r["project"]["reference"] == proj for r in stories)
-    assert firm.engine.run(run["id"])["status"] == "completed"
+    assert state(firm, epic) == "in-progress"
 
 
 def test_adding_a_task_under_an_issue_made_on_its_form_fills_in_its_project(firm, web):
@@ -1917,8 +1938,11 @@ def test_the_status_picker_of_an_issue_list_offers_only_the_states_its_issues_ca
     plain, other = project(firm, lee, "WEB", "projects-simple"), project(firm, lee, "OPS", "projects-simple")
     issue(firm, lee, plain, "Total is wrong", kind="Bug")
     issue(firm, lee, other, "Door sensor", kind="Story")
-    for rtype in ("Bug", "Story", "Issue"):
+    for rtype in ("Bug", "Story"):
         assert dict(picked(rtype)) == {"todo": "To do", "in-progress": "In progress", "done": "Done", "wont-do": "Won't do"}, rtype
+    # the list of every issue also lists the epics, which walk a workflow of their own with two states of theirs
+    assert dict(picked("Issue")) == {"drafting-stories": "Drafting stories", "reviewing-stories": "Reviewing stories",
+                                     "todo": "To do", "in-progress": "In progress", "done": "Done", "wont-do": "Won't do"}
     project(firm, lee, "REV", "projects-review")  # a project that will have issues of the review workflow
     assert dict(picked())["in-review"] == "In review"
     assert [v for v, _ in picked()] == ["todo", "in-progress", "in-review", "done", "wont-do"]  # the lifecycle's order
@@ -2008,26 +2032,26 @@ def _drafted_epic(firm, web):
     proj = project(firm, lee, "WEB", triage=True)
     epic = issue(firm, lee, proj, "New checkout", kind="Epic",
                  description="A guest can pay without an account. A saved cart is kept for a week.")
-    run = start(firm, lee, "projects-breakdown", epic)
     run_all_local(firm, log=quiet)
-    return epic, run, token(firm, "lee")
+    return epic, run_of(firm, epic), token(firm, "lee")
 
 
 def _activity_block(page):
     return page.split('<section id="activity"', 1)[1].split("</section>", 1)[0]
 
 
-def test_approving_a_breakdown_leaves_no_still_going_on_notice_while_the_stories_wait_for_people(firm, web):
+def test_making_the_stories_leaves_no_still_going_on_notice_while_the_stories_wait_for_people(firm, web):
     """The stories it made wait for the project members: nothing more is going on, so the page says so at once,
     through the approving form's own redirect, and does not offer to refresh."""
     epic, run, tok = _drafted_epic(firm, web)
     item = firm.db.items.find_one({"run_id": run["id"], "status": {"$in": ["open", "claimed"]}})["id"]
-    code, _ = call(web, "POST", f"/items/{item}/complete", tok, form={"outcome": "approved", "_back": f"/records/{epic}"})
+    code, _ = call(web, "POST", f"/items/{item}/complete", tok,
+                   form={"outcome": "approved", "assignee": "kim", "_back": f"/records/{epic}"})
     assert code == 303
-    assert firm.engine.run(run["id"])["status"] == "completed"
+    assert state(firm, epic) == "in-progress"
     page = call(web, "GET", f"/records/{epic}", tok)[1]
     block = _activity_block(page)
-    assert "After “Make the stories”" in html.unescape(block) and "2 records started" in block
+    assert "After “Make the stories and start”" in html.unescape(block) and "2 records started" in block
     assert "still going on" not in block and "data-live" not in block and "Refresh" not in block
     code, alone = call(web, "GET", f"/records/{epic}/activity", tok)  # what the page's script would fetch
     assert code == 200 and "data-live" not in alone and "still going on" not in alone
@@ -2047,12 +2071,17 @@ def test_a_started_record_whose_work_an_agent_may_take_keeps_the_notice_until_it
     assert firm._goes_by_itself(triage["id"]) is False  # drafted: now the lead's to accept
 
 
-def test_work_about_a_record_folds_to_one_line_once_it_is_done_but_stays_open_while_it_goes_on(firm, web):
+def test_work_about_a_record_folds_to_one_line_once_it_is_done_but_stays_open_while_it_goes_on(firm, web, monkeypatch):
+    """A move of the record's own workflow just made is open (the epic's draft is that workflow's: its first move); once
+    it is not recent, a settled one is folded to its one line."""
+    from nova.web import record_work
     epic, run, tok = _drafted_epic(firm, web)
     page = call(web, "GET", f"/records/{epic}", tok)[1]
     block = _activity_block(page)
-    assert "After “Drafted”" in html.unescape(block)
-    assert '<details class="ra-fold">' in block  # done: the one line, though it was only just done
+    assert "After “Drafted”" in html.unescape(block) and '<details class="ra-fold" open>' in block  # just done
+    monkeypatch.setattr(record_work.RecordWork, "RECENT", 0)
+    block = _activity_block(call(web, "GET", f"/records/{epic}", tok)[1])
+    assert '<details class="ra-fold">' in block  # done and not recent: the one line
     assert "1 automation ran" in block
     assert "Keep, change or drop the drafted stories" in html.unescape(page)  # what waits on the viewer is open
 
@@ -2711,9 +2740,9 @@ def _release(h, who, proj, name="2.0"):
 
 
 def _drafted(h, who, epic):
-    """The breakdown asked for on ``epic``, and its drafting work."""
-    run = start(h, who, "projects-breakdown", epic)
-    return run, item_for(h, h.engine.run(run["id"]), "draft")
+    """The run walking ``epic`` (made with it, in Drafting stories), and its drafting work."""
+    run = run_of(h, epic)
+    return run, item_for(h, run, "draft")
 
 
 def test_an_issue_names_what_it_was_planned_from_and_both_pages_link_it(firm, web):
@@ -2872,7 +2901,7 @@ def test_the_stand_in_drafts_one_story_for_each_stage_of_the_source_in_its_order
     proj = project(firm, lee, "WEB")
     note = issue(firm, lee, proj, "Harbour gate plan", kind="Story", description=_plan_page())
     epic = issue(firm, lee, proj, "Harbour gate", kind="Epic", source={"reference": note})
-    run = start(firm, lee, "projects-breakdown", epic)
+    run = run_of(firm, epic)
     run_all_local(firm, log=quiet)
     rows = firm.read_record(lee, epic)["breakdown"]
     assert [r["title"] for r in rows] == [f"Stage {k}: {PARTS[k % len(PARTS)].capitalize()} for berths" for k in range(14)]
@@ -2908,27 +2937,29 @@ def test_a_source_the_agent_may_not_read_is_not_shown_to_it(firm):
     assert "Not for the agent" not in str(ctx) and "Private plan" not in str(ctx)
 
 
-def test_a_breakdown_is_refused_twice_on_one_epic_and_not_offered_on_a_done_or_dropped_epic(firm, web):
-    lee = firm.member("lee")
+def test_a_draft_is_asked_for_again_only_from_reviewing_or_in_progress_and_never_on_a_done_or_dropped_epic(firm, web):
+    lee, kim = firm.member("lee"), firm.member("kim")
     assistant(firm)
     proj = project(firm, lee, "WEB")
     epic = issue(firm, lee, proj, "New checkout", kind="Epic", description="Pay.")
+    assert [r["workflow_id"] for r in firm.engine.runs(record=epic) if r["status"] == "running"] == ["projects-epic"]
+    assert not [r for r in firm.engine.runs(record=epic) if r["workflow_id"] == "projects-breakdown"]  # there is none
     app = App(firm, dev=False)
-    assert "/start/projects-breakdown" in app.start_buttons(lee, "Epic", epic)
-    start(firm, lee, "projects-breakdown", epic)
-    assert "/start/projects-breakdown" not in app.start_buttons(lee, "Epic", epic)  # one is open: not offered
-    assert "already open for this" in refused(lambda: start(firm, lee, "projects-breakdown", epic), Exception)[0]
-    assert len([r for r in firm.engine.runs(record=epic) if r["workflow_id"] == "projects-breakdown"]) == 1
-    # an epic that is over is offered none, by hand or by address
+    assert "/start/projects-breakdown" not in app.start_buttons(lee, "Epic", epic)  # nothing to ask for: it is drafting
+    assert refused(lambda: firm.engine.start(lee, "projects-breakdown", record=epic), Exception)  # gone from the module
+    # asked again by the lead who reviews it, in the epic's own workflow, at most one at a time
+    run_all_local(firm, log=quiet)
+    do(firm, lee, epic, "review", "redraft", changes="Smaller stories")
+    assert state(firm, epic) == "drafting-stories" and len([r for r in firm.engine.runs(record=epic)
+                                                            if r["status"] == "running"]) == 1
+    # an epic that is over has no drafting work
     over = issue(firm, lee, proj, "Old epic", kind="Epic", description="Done.")
-    do(firm, lee, over, "begin", "started", assignee="lee")
-    do(firm, lee, over, "work", "finished", note="All of it")
-    assert state(firm, over) == "done"
-    assert "/start/projects-breakdown" not in app.start_buttons(lee, "Epic", over)
-    assert refused(lambda: start(firm, lee, "projects-breakdown", over), Exception)
-    dropped = issue(firm, lee, proj, "Dropped epic", kind="Epic")
-    do(firm, lee, dropped, "begin", "dropped", reason="Not wanted")
-    assert refused(lambda: start(firm, lee, "projects-breakdown", dropped), Exception)
+    story = issue(firm, lee, proj, "A story", kind="Story", parent={"reference": over})
+    begin_epic(firm, over, "lee")
+    do(firm, kim, story, "begin", "dropped", reason="Not needed")
+    do(firm, lee, over, "work", "abandoned-work", reason="Not wanted")
+    assert state(firm, over) == "wont-do"
+    assert not [r for r in firm.engine.runs(record=over) if r["status"] == "running"]
 
 
 def test_stories_made_from_an_epic_take_its_source_priority_labels_component_and_release(firm):
@@ -2941,9 +2972,8 @@ def test_stories_made_from_an_epic_take_its_source_priority_labels_component_and
     epic = issue(firm, lee, proj, "New checkout", kind="Epic", source={"reference": note}, priority="high",
                  labels=["web", "q4"], component={"reference": comp}, release={"reference": rel}, assignee="kim",
                  due="2030-01-01", description="A guest can pay without an account. A saved cart is kept for a week.")
-    run = start(firm, lee, "projects-breakdown", epic)
     run_all_local(firm, log=quiet)
-    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "approve"), {"outcome": "approved"})
+    do(firm, lee, epic, "review", "approved", assignee="kim")
     stories = [r for r in firm.search_records(lee, "Story", limit=None) if (r.get("parent") or {}).get("reference") == epic]
     assert len(stories) == 2
     for r in stories:
@@ -2957,13 +2987,12 @@ def test_an_epic_with_no_source_priority_or_labels_still_makes_its_stories(firm)
     assistant(firm)
     proj = project(firm, lee, "WEB")
     epic = issue(firm, lee, proj, "Bare epic", kind="Epic", description="A guest can pay without an account.")
-    run = start(firm, lee, "projects-breakdown", epic)
     run_all_local(firm, log=quiet)
-    firm.engine.complete(lee, item_for(firm, firm.engine.run(run["id"]), "approve"), {"outcome": "approved"})
+    do(firm, lee, epic, "review", "approved", assignee="kim")
     (story,) = [r for r in firm.search_records(lee, "Story", limit=None) if (r.get("parent") or {}).get("reference") == epic]
     assert story["title"] == "A guest can pay without an account"
     assert not story.get("source") and not story.get("priority") and not story.get("labels")
-    assert firm.engine.run(run["id"])["status"] == "completed"
+    assert state(firm, epic) == "in-progress"
 
 
 def test_a_breakdown_of_more_than_twenty_stories_is_refused_so_the_model_merges_them(firm):
@@ -2987,14 +3016,12 @@ def test_the_stand_in_breakdown_reads_the_source_when_the_epic_says_nothing_itse
     note = issue(firm, lee, proj, "Research", kind="Story", description=(
         "Checkout notes\n\n- Take card payments at checkout\n- Keep a saved cart for a week\n- Apply each coupon once"))
     epic = issue(firm, lee, proj, "New checkout", kind="Epic", source={"reference": note})  # no description
-    start(firm, lee, "projects-breakdown", epic)
     run_all_local(firm, log=quiet)
     assert [r["title"] for r in firm.read_record(lee, epic)["breakdown"]] == [
         "Take card payments at checkout", "Keep a saved cart for a week", "Apply each coupon once"]
     # with its own words the epic is read from them, as before
     own = issue(firm, lee, proj, "Own words", kind="Epic", source={"reference": note},
                 description="A guest can pay without an account.")
-    start(firm, lee, "projects-breakdown", own)
     run_all_local(firm, log=quiet)
     assert [r["title"] for r in firm.read_record(lee, own)["breakdown"]] == ["A guest can pay without an account"]
 

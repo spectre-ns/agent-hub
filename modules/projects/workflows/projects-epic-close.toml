@@ -1,22 +1,21 @@
 id = "projects-epic-close"
 title = "Close an epic once everything under it is complete"
-summary = """When an issue is completed (done or won't do), each epic above it is closed once nothing under it, at any level,
-is still open and at least one issue under it is done: it goes to Done by its own project's workflow, straight through
-a review where the project has one, and an epic nested in another closes from the inside out. An epic that cannot be
-closed this way (everything under it dropped, nobody who can be given it to start or review it, or a move that did not
-go through) is left where it got to and the project's lead is told, once, and an epic inside it stays closed. An epic
-nobody has is begun by the project's lead (else whoever did the last issue) so that it can be closed, and the epic's
-History says what Nova did and why: "Closed by Nova: every issue under it is complete (4 done, 1 won't do)"."""
+summary = """When an issue is completed (done or won't do), each epic above it that is in progress is closed once nothing
+under it, at any level, is still open and at least one issue under it is done: it goes to Done by its own workflow
+(projects-epic), and an epic nested in another closes from the inside out. An epic that cannot be closed this way
+(everything under it dropped, or a move that did not go through) is left where it got to and the project's lead is
+told, once, and an epic inside it stays closed. The epic's History says what Nova did and why: "Closed by Nova: every
+issue under it is complete (4 done, 1 won't do)"."""
 record = "Issue"
 
 # Started by Nova when an issue is moved to Done or Won't do (no one starts it by hand), and it only acts: it moves no
-# issue of its own. The action reads the epics above the issue and works out the moves that close the ones that are
-# settled (projects.epic-settled); each move is the epic's own workflow's edge, taken with record.advance, so its
-# History says the workflow did it. There is a flat list of moves: the epics above an issue are one chain, each
-# waiting on the one below it, so the moves follow one another. The epic's
-# own move to Done starts this again for the epic above it, and the check on the move (projects.epic-open-under) holds
-# whoever tries: an epic is never closed with something open under it. It runs for each issue completed, and ends at
-# once when no epic is settled.
+# issue of its own. It is the one thing an epic's own workflow cannot hear: what happens to the issues under it. The
+# action reads the epics above the issue and works out the moves that close the ones that are settled
+# (projects.epic-settled); each move is the epic's own edge ``finished``, taken with record.advance, so its History says
+# the workflow did it. There is a flat list of moves: the epics above an issue are one chain, each waiting on the one
+# below it, so the moves follow one another. The epic's own move to Done starts this again for the epic above it, and
+# the check on the move (projects.epic-open-under) holds whoever tries: an epic is never closed with something open
+# under it. It runs for each issue completed, and ends at once when no epic is settled.
 #
 # The moves are made by one action (projects.close-epics), an epic at a time, each epic's moves in a savepoint of their
 # own: the epics above an issue are a chain, and the one that cannot be moved (its move is refused, or the move does not

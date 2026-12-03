@@ -445,7 +445,7 @@ class RecordWork:
         readable = s.get("readable", True) and hub.may_read(me, rtype)
         name = (self._family_link(ref, rec) if readable and rec else
                 f'<span class="muted">{e(krt.label if krt else "a record")}</span>')
-        work = self._child_work(run or {}, viewer)[0]
+        work = self._child_work(run or {}, viewer, bool(st))[0]
         return f'<li>{name} {self._state_loz(st, krt) if st else ""} {work}</li>'
 
     def _move_buttons(self, rt, rec, st, url: str, may: list[dict]) -> str:
