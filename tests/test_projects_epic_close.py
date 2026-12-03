@@ -52,6 +52,8 @@ def test_an_epic_closes_once_everything_under_it_at_every_level_is_done_and_nest
     assert state(firm, inner) == "done"  # everything under it is done: it went through In progress to Done
     assert state(firm, outer) == "todo"  # Search is still open under the outer one
     assert [r["status"] for r in runs_of(firm, inner, "projects-simple")] == ["completed"]  # by its own workflow
+    said = " ".join(str(i) for r in runs_of(firm, inner, "projects-simple") for i in firm.db.items.find({"run_id": r["id"]}))
+    assert f"Closed by Nova: everything under it is done or dropped (the last was {firm.key_of(story)})." in said
     finish(firm, kim, elsewhere)
     assert state(firm, outer) == "done"  # the inner epic was done, and Search: it follows from the inside out
     assert firm.read_record(lee, outer)["assignee"] == "ana"  # begun by the one who has it

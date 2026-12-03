@@ -269,10 +269,10 @@ make a record itself in a chat, with the chat's own `create` tool, within what b
 planner (`projects-planner`) is the one agent there that has it, and it has no internet access: a write by an agent that
 reads outside words is refused. Its role (`projects-planner`) reads projects and their work and reads and writes the wiki,
 and makes or moves no issue and starts no workflow. Its skill says `chat = true`, so it is told how to plan in every chat. You
-plan a piece of work with it in short turns: the goal and who it is for, what is in and out, the stories in outline, the
-risks and what is still open, reading the wiki page, project or issue you name first and saying which it used. When you say
-the planning is complete (and not before), it writes the plan as one page (Goal, Scope, Out of scope, Stories in outline,
-Risks, Open questions, Sources), asks which page it goes under if you have not said, and makes the wiki page itself, as a
+plan a piece of work with it in short turns: the goal and who it is for, how it will work, the stages in order, what is out of scope, the
+risks, what is still open and how the whole is checked, reading the wiki page, project or issue you name first and saying which it used. When you say
+the planning is complete (and not before), it writes the plan as one page (Goal, Design, Stages, Out of scope,
+Risks, Open questions, Verification, Sources; each stage a `### Stage N: title` heading, grouped under a phase line when there are more than five), asks which page it goes under if you have not said, and makes the wiki page itself, as a
 draft, with you as its owner (it is told your member id at the start of the chat). It tells you the page's key. The page stays
 a draft until a person publishes it, and that is the code's rule, not only its instructions: it changes the page only while
 it is a draft, and cannot publish, flag, archive or restore one, or change a page that is not a draft. "Plan an epic from this page" (docs/projects.md) then starts from that page. Web

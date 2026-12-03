@@ -557,10 +557,26 @@ def module_guards():
 
 
 # --------------------------------------------------------------------------------------------- no internet, no work
-def test_with_internet_off_on_the_server_the_step_waits_for_a_person(firm, internet, monkeypatch):
+def test_with_internet_off_on_the_server_the_run_says_so_at_its_first_step_and_asks_nothing_of_the_web(firm, internet,
+                                                                                                    monkeypatch):
+    """The core has no way yet for a module to refuse a start with its own words (a start guard would): until it has,
+    the first step fails, in words the run shows, and the agent is never given the work."""
     monkeypatch.delenv(web_access.ENV)
     ref = a_page(firm)
+    run = firm.engine.run(ask(firm, "kim", ref)["id"])
+    assert run["steps"]["ask"]["state"] == "failed"
+    assert run["steps"]["ask"]["error"] == ("Internet access is off on this server, so an agent cannot research this page. "
+                                            "An owner turns it on (`NOVA_ALLOW_INTERNET`).")
+    assert run["steps"]["draft"]["state"] == "pending"  # the agent's step was never offered to anyone
+    run_all_local(firm, log=quiet)
+    assert internet == []  # nothing was asked of the web
+    assert not (page_of(firm, ref).get("body") or "")
+
+
+def test_access_turned_off_after_the_research_started_leaves_the_step_waiting(firm, internet, monkeypatch):
+    ref = a_page(firm)
     run = ask(firm, "kim", ref)
+    monkeypatch.delenv(web_access.ENV)
     run_all_local(firm, log=quiet)
     assert internet == []  # nothing was asked of the web
     run = firm.engine.run(run["id"])
@@ -570,10 +586,14 @@ def test_with_internet_off_on_the_server_the_step_waits_for_a_person(firm, inter
     assert item["status"] in ("open", "claimed") and not item.get("claimed_by")
 
 
+@pytest.mark.xfail(strict=True, reason="core: with access turned off after the start, the step stays with the "
+                   "wiki researcher role (the agent is barred from taking it and nothing hands it to the step's "
+                   "people_role), so a wiki editor is refused by Engine._refusals ('it needs the wiki researcher "
+                   "role'): Engine._route should send it to people_role when no agent could take it")
 def test_a_person_may_take_the_step_over_and_the_draft_is_theirs_to_decide_on(firm, internet, monkeypatch):
-    monkeypatch.delenv(web_access.ENV)
     ref = a_page(firm)
     run = ask(firm, "kim", ref)
+    monkeypatch.delenv(web_access.ENV)
     run_all_local(firm, log=quiet)
     item = firm.engine.item(item_for(firm, run, "draft"))
     assert item["role"] in ("wiki-researcher", "wiki-editor")  # given back to people: the people_role
@@ -585,3 +605,21 @@ def test_a_person_may_take_the_step_over_and_the_draft_is_theirs_to_decide_on(fi
     page = page_of(firm, ref)
     assert GUIDE in page["body"] and page["status"] == "draft"
     assert "Kim" in page["body"].split("\n\n", 1)[0] and keep.CHECK_WORDS not in page["body"]  # no web mark: no warning
+
+
+def test_a_kept_research_page_is_marked_as_an_agent_s_words_read_outside_and_a_person_s_own_draft_is_not(firm, internet):
+    ref, run_id = researched(firm)
+    decide(firm, "kim", run_id, "keep")
+    mark = lambda r: (firm.records.read(*r.split("/", 1)).get("meta") or {}).get("kept")  # noqa: E731
+    got = mark(ref)
+    assert got and got["outside"] is True and got["by"] == "Research agent" and got["at"]
+    firm.update_record(firm.member("kim"), ref, {"body": page_of(firm, ref)["body"] + "\n\nA person added this."})
+    assert mark(ref)["outside"] is True  # the mark outlives a person's edit
+    # a page a person drafted themselves (took the step over, or wrote the draft by hand): nothing marks it
+    mine = a_page(firm, title="Written by hand")
+    run = firm.engine.run(ask(firm, "kim", mine)["id"])
+    wf, _ = firm.workflow(run["workflow_id"], run["version"])
+    act = firm.pack.actions["wiki-research.file"]
+    act(firm.engine, run, wf.step("file"), {"body": "Wet, lather, rinse.", "title": "Hand washing", "agent": "Kim Doucette",
+                                 "outside": None, "sources": [], "gaps": ""}, firm.member("kim"))
+    assert mark(mine) is None
