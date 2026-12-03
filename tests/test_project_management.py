@@ -171,6 +171,12 @@ def test_the_overlay_makes_no_claim_about_where_its_data_stays(team, shop):
     assert app._residency_line(team.practice) == "some values are worked on by Anthropic, outside Canada"
     page = str(app.page_practice({**req, "me": team.member("sophie"), "path": "/settings/practice"}))
     assert "Ontario" not in page and "Data stays in" not in page
+    # no residency is claimed, so no "Data is kept in" row stands empty: the one row says whose words go where
+    assert "Data is kept in" not in page and "<th>Data" not in page
+    named = [team.member(a)["name"] for r in team.pack.models["hosted"] for a in r["agents"]]
+    assert named and "Worked on off the premises by" in page and "Anthropic, outside Canada: " in page
+    assert all(n in page for n in named)
+    assert "<td></td>" not in str(app.page_admin({**req, "me": team.member("sophie"), "path": "/settings"}))
     assert "Jurisdiction" not in page and "Canada</td>" not in page  # (the time zone list has its own Canada/ zones)
     base = App(shop, dev=False)
     assert "data stays in Canada" in base._sidebar({"path": "/", "query": {}}, shop.member("ava"))
