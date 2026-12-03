@@ -47,55 +47,55 @@ BREAKDOWN = SCRIPT + """
     out.marks = { n: edge.querySelector(".n-t").textContent, a: !!edge.querySelector(".ki-t"), title: edge.querySelector("title").textContent };
 
     // a click on a state opens its details beside the graph, and marks the state
-    click(pick("state:drafting"));
+    click(pick("state:drafting-stories"));
     await until(() => !panel.hidden, "the panel");
-    out.state = { title: panel.querySelector("h3").textContent, text: panel.textContent, pressed: pick("state:drafting").getAttribute("aria-pressed"),
-      marked: !!pick("state:drafting").closest("g.wf-node.sel"), region: panel.getAttribute("role"), named: !!panel.getAttribute("aria-labelledby"),
+    out.state = { title: panel.querySelector("h3").textContent, text: panel.textContent, pressed: pick("state:drafting-stories").getAttribute("aria-pressed"),
+      marked: !!pick("state:drafting-stories").closest("g.wf-node.sel"), region: panel.getAttribute("role"), named: !!panel.getAttribute("aria-labelledby"),
       says: view.querySelector("[data-wf-say]").textContent, beside: panel.getBoundingClientRect().left >= view.querySelector(".wf-canvas").getBoundingClientRect().right - 2,
       graphStill: !!view.querySelector(".wf-canvas svg"), agentTag: [...panel.querySelectorAll(".wf-tag.ai")].map((x) => x.textContent) };
 
     // a click on a way out: its automations in order, in words, with the action ids small
     click(pick("edge:approved"));
-    await until(() => panel.querySelector("h3").textContent === "Make the stories", "the way out");
+    await until(() => panel.querySelector("h3").textContent === "Make the stories and start", "the way out");
     out.edge = { text: panel.textContent, items: [...panel.querySelectorAll(".wf-item.do")].map((li) => li.textContent),
-      marked: !!pick("edge:approved").closest("g.wf-elabel.sel"), stateUnmarked: !pick("state:drafting").closest("g.wf-node.sel"),
+      marked: !!pick("edge:approved").closest("g.wf-elabel.sel"), stateUnmarked: !pick("state:drafting-stories").closest("g.wf-node.sel"),
       links: [...panel.querySelectorAll("button.wf-link")].map((b) => b.textContent) };
 
     // a link in the panel goes to what it names
     const toState = [...panel.querySelectorAll("button.wf-link")].find((b) => /^To: /.test(b.textContent));
     click(toState);
-    await until(() => panel.querySelector("h3").textContent === "Done", "the state the way out leads to");
+    await until(() => panel.querySelector("h3").textContent === "In progress", "the state the way out leads to");
     out.followed = panel.querySelector("h3").textContent;
 
     // a click on an automation box opens its way out with that automation marked
     const doBox = [...view.querySelectorAll("[data-pick^='do:approved:']")][0];
     click(doBox);
-    await until(() => panel.querySelector("h3").textContent === "Make the stories" && panel.querySelector(".wf-item.hl"), "the automation");
+    await until(() => panel.querySelector("h3").textContent === "Make the stories and start" && panel.querySelector(".wf-item.hl"), "the automation");
     out.doBox = { marked: panel.querySelector(".wf-item.hl").dataset.anchor, key: doBox.dataset.pick };
 
     // the keyboard: Enter on a state, Space on a way out; focus goes to the details; Escape puts them away and focus returns
     const start = pick("start");
     start.focus(); key(start, "Enter");
-    await until(() => panel.querySelector("h3").textContent === "Asked for" && document.activeElement === panel.querySelector("h3"), "Enter");
+    await until(() => panel.querySelector("h3").textContent === "Raised" && document.activeElement === panel.querySelector("h3"), "Enter");
     out.enter = { focus: document.activeElement.tagName, text: panel.textContent };
-    const s2 = pick("state:to-approve");
+    const s2 = pick("state:reviewing-stories");
     s2.focus(); key(s2, " ");
-    await until(() => panel.querySelector("h3").textContent === "To approve", "Space");
+    await until(() => panel.querySelector("h3").textContent === "Reviewing stories", "Space");
     out.space = { title: panel.querySelector("h3").textContent, text: panel.textContent, focus: document.activeElement === panel.querySelector("h3") };
     key(document.activeElement, "Escape");
     await until(() => panel.hidden, "Escape");
     out.escape = { hidden: panel.hidden, emptied: panel.textContent === "", focusBack: document.activeElement.dataset.pick, unmarked: !view.querySelector("g.wf-node.sel, g.wf-elabel.sel, .wf-row.sel, path.fl-edge.sel"),
       says: view.querySelector("[data-wf-say]").textContent };
     // the Close button does the same
-    click(pick("state:to-approve")); await until(() => !panel.hidden, "reopened");
+    click(pick("state:reviewing-stories")); await until(() => !panel.hidden, "reopened");
     click(panel.querySelector("button[aria-label='Close the details']")); await until(() => panel.hidden, "Close");
     out.close = { hidden: panel.hidden, focusBack: document.activeElement.dataset.pick };
     // a click on the same again puts it away
-    click(pick("state:drafting")); await until(() => !panel.hidden, "again"); click(pick("state:drafting")); await until(() => panel.hidden, "toggled");
+    click(pick("state:drafting-stories")); await until(() => !panel.hidden, "again"); click(pick("state:drafting-stories")); await until(() => panel.hidden, "toggled");
     out.toggled = true;
     out.page = sideways();
     out.under = null;
-    click(pick("state:drafting")); await until(() => !panel.hidden, "for the layout");
+    click(pick("state:drafting-stories")); await until(() => !panel.hidden, "for the layout");
     out.layout = { panelTop: panel.getBoundingClientRect().top, canvasBottom: view.querySelector(".wf-canvas").getBoundingClientRect().bottom,
       panelRight: panel.getBoundingClientRect().right, viewport: document.documentElement.clientWidth, page: sideways() };
   } catch (e) { out.error = String(e) + " | done: " + Object.keys(out) + " | " + JSON.stringify(out.edge && out.edge.links); }
@@ -168,23 +168,23 @@ def served(hub, path, script, width, height, propose=None):
 
 @pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
 def test_a_click_or_a_key_on_a_state_or_a_way_out_opens_its_details_beside_the_graph(firm, width, height):  # noqa: F811
-    got = served(firm, "/workflows/projects-breakdown", BREAKDOWN, width, height)
+    got = served(firm, "/workflows/projects-epic", BREAKDOWN, width, height)
     assert got.get("error") is None, got.get("error")
     assert got["start"]["hidden"] and got["start"]["hint"]
     for words in ("agent here could do", "taken with no one", "runs 2 automations"):
         assert words in got["start"]["legend"]
     # what can be reached: states, ways out, automations and where a record enters, each a button with a name
     picks = {p["k"]: p for p in got["pickable"]}
-    assert {"start", "state:drafting", "state:to-approve", "state:made", "edge:drafted", "edge:approved", "edge:dropped"} <= set(picks)
+    assert {"start", "state:drafting-stories", "state:reviewing-stories", "state:in-progress", "edge:drafted", "edge:approved", "edge:dropped"} <= set(picks)
     assert all(p["role"] == "button" and p["tab"] == "0" and p["label"] for p in picks.values())
     assert any(k.startswith("do:approved:") for k in picks)
     # the AI mark says which agent
     assert got["aiMark"] == 1 and got["ai"] and "Project assistant" in got["ai"][0]
-    assert got["marks"]["n"] == "2" and got["marks"]["a"] and "runs 2 automations" in got["marks"]["title"]
+    assert got["marks"]["n"] == "3" and got["marks"]["a"] and "runs 3 automations" in got["marks"]["title"]
     # a state: the work, the agent by name with its skill, model, thinking and risk; marked; the graph stays
     st = got["state"]
-    assert st["title"] == "Being drafted" and st["region"] == "region" and st["named"] and st["marked"] and st["pressed"] == "true"
-    assert st["graphStill"] and "Details of Being drafted are open" in st["says"]
+    assert st["title"] == "Drafting stories" and st["region"] == "region" and st["named"] and st["marked"] and st["pressed"] == "true"
+    assert st["graphStill"] and "Details of Drafting stories are open" in st["says"]
     for words in ("Draft the stories of the epic", "Project assistant", "Skill: Projects breakdown", "Thinking: medium",
                   "Highest risk it may take: low", "Due: in 1 day", "Ways out", "Drafted"):
         assert words in st["text"], words
@@ -192,18 +192,18 @@ def test_a_click_or_a_key_on_a_state_or_a_way_out_opens_its_details_beside_the_g
     # a way out: its automations in order, in plain English, with the raw action id small
     ed = got["edge"]
     assert ed["marked"] and ed["stateUnmarked"]
-    assert len(ed["items"]) == 2
+    assert len(ed["items"]) == 3
     assert "Makes one Story for each row of Draft stories." in ed["items"][0] and "action: record.create" in ed["items"][0]
     assert "clears Draft stories" in ed["items"][1] and "Waits for" in ed["items"][1]
-    assert "Whoever does the work in To approve" in ed["text"] and "Then the record moves to Done" in ed["text"]
-    assert got["followed"] == "Done"
+    assert "Whoever does the work in Reviewing stories" in ed["text"] and "Then the record moves to In progress" in ed["text"]
+    assert got["followed"] == "In progress"
     assert got["doBox"]["marked"] == "make" and got["doBox"]["key"] == "do:approved:make"
     # the keyboard
-    assert got["enter"]["focus"] == "H3" and "A person who holds Project lead may start it" in got["enter"]["text"]
-    assert got["space"]["title"] == "To approve" and got["space"]["focus"] and "Keep, change or drop the drafted stories" in got["space"]["text"]
-    assert got["escape"]["hidden"] and got["escape"]["emptied"] and got["escape"]["focusBack"] == "state:to-approve"
+    assert got["enter"]["focus"] == "H3" and "No one starts it by hand" in got["enter"]["text"]
+    assert got["space"]["title"] == "Reviewing stories" and got["space"]["focus"] and "Keep, change or drop the drafted stories" in got["space"]["text"]
+    assert got["escape"]["hidden"] and got["escape"]["emptied"] and got["escape"]["focusBack"] == "state:reviewing-stories"
     assert got["escape"]["unmarked"] and got["escape"]["says"] == "Details closed."
-    assert got["close"] == {"hidden": True, "focusBack": "state:to-approve"} and got["toggled"]
+    assert got["close"] == {"hidden": True, "focusBack": "state:reviewing-stories"} and got["toggled"]
     # the layout: the page never scrolls sideways; beside the graph on a wide page, under it on a phone
     lay = got["layout"]
     assert got["page"] <= 0 and lay["page"] <= 0 and lay["panelRight"] <= lay["viewport"] + 1
@@ -230,10 +230,10 @@ def test_a_way_out_taken_with_no_click_is_dotted_and_says_auto_and_a_decision_sa
 
 
 def test_the_proposed_version_is_drawn_the_same_and_opens_its_details(firm):  # noqa: F811
-    source = firm.workflow("projects-breakdown")[1]["source"].replace("Put the drafted stories on the epic",
+    source = firm.workflow("projects-epic")[1]["source"].replace("Put the drafted stories on the epic",
                                                                       "Put the drafted rows on the epic")
     firm.propose_workflow(firm.member("lee"), source, "Say it differently")
-    got = served(firm, "/workflows/projects-breakdown", PROPOSED, 1440, 900)
+    got = served(firm, "/workflows/projects-epic", PROPOSED, 1440, 900)
     assert got.get("error") is None, got.get("error")
     assert got["ids"] == ["wf-boot", "v2-boot"]
     assert "Put the drafted rows on the epic" in got["proposed"]["text"] and not got["proposed"]["activeOpen"] and got["closed"]

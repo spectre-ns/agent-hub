@@ -250,6 +250,9 @@ def test_a_web_agent_is_given_attachments_by_the_same_rule_and_gains_no_tool(tea
     open_ref = f"Project/{next(r['id'] for r in h.records.search('Project', limit=None) if r['code'] != 'LAKE')}"
     ethan = h.member(ETHAN)
     assert h.is_web_agent(h.member(RESEARCHER))
+    # the demo puts the researcher on the private engagement, as the assistant is: here it is taken off it
+    lake, rec = _project(h, "LAKE")
+    h.update_record(h.member(rec["lead"]), lake, {"members": [m for m in rec["members"] if m != RESEARCHER]})
     seen = scripted(h)
     ch = chat_of(h)
     cid = ch.start(ethan, RESEARCHER)["id"]

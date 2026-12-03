@@ -542,7 +542,9 @@ def test_a_closed_result_shows_what_its_last_move_set_going_and_the_follow_up_as
     hub.db.runs.update({"_id": fu["id"]}, {"$set": {"status": "completed"}})  # the call made and the Task done
     block = _block(call(server, "GET", f"/records/{ref}", tok)[1])
     assert "data-live" not in block and "Refresh" not in block
-    assert ">Done<" in block and "Ask a nurse to call the patient" in html.unescape(block)
+    # the Task's own state is shown beside it, so its finished run says nothing more ("Done" after "To call" would
+    # contradict the state)
+    assert ">Done<" not in block and "To call" in block and "Ask a nurse to call the patient" in html.unescape(block)
 
 
 def test_a_record_started_by_a_move_names_that_move_and_is_listed_on_the_record_that_made_it(hub, server):
