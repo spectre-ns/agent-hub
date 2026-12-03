@@ -15,7 +15,8 @@ from fake_github import FakeGitHub, HttpGitHub, pull, sha_of
 from nova import mcp_client, web_access
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid, member_ref
-from test_github import INSTALLER, OPS, SETTINGS, T0, TOKENS, WEB, prs, read, story, sync
+from test_github import ghweb  # noqa: F401 - a fixture: the hub served
+from test_github import INSTALLER, OPS, SETTINGS, T0, TOKENS, WEB, page_of, prs, read, side_panel, story, sync
 from test_projects import project
 
 ROOT = Path(__file__).parent.parent
@@ -604,7 +605,7 @@ def test_a_lead_sends_the_findings_as_their_own_comment_with_the_write_token_and
     gh.engine.complete(gh.member("lee"), item["id"], {"outcome": "send", "note": "worth sending"})
     (path, body), = gh._fake.posted
     assert path == f"/repos/{OPS}/issues/7/comments" and gh._fake.tokens == ["review", "write"]
-    assert "sent on by a person" in body["body"] and body["body"].rstrip().endswith("-- sent from Nova by Lee Park") or \
+    assert "sent on by a person" in body["body"] and body["body"].rstrip().endswith("-- sent from Nova by Lee Marsh, CPA") or \
         "-- sent from Nova by" in body["body"]
     assert "\n> " in body["body"]                                                             # quoted, as the agent's own are
     got = read(gh, ref)
@@ -628,14 +629,15 @@ def test_a_demo_review_says_it_was_kept_and_not_posted(gh):
     ref = pr_ref(gh)
     run = review_runs(gh, ref)[0]
     settings_review(gh, stand_in=True)
-    out = gh._lib.review.act_post_review(gh.engine, {**run, "ctx": {"review": {"by": AGENT}}}, None,
+    out = gh._lib.review.act_post_review(gh.engine, {**run, "ctx": {"review": {"by": AGENT, "by_kind": "agent"}}}, None,
                                          {"text": "Looks fine.", "verdict": "looks-fine"}, gh.engine.automation_actor(run))
     assert out["stand_in"] is True and not gh._fake.posted
     row = read(gh, ref)["comments_sent"][-1]
-    assert row["note"].startswith("Review agent: Demo: the review") and "not posted" in row["note"] and row["sent"] is False
+    assert row["note"] == "Review agent: Not sent: GitHub is not connected here." and row["sent"] is False
     said = gh._lib.review.act_recorded(gh.engine, run, None, {"posted": True, "stale": False, "stand_in": True,
                                                               "head_sha": sha_of(OPS, 7)}, gh.engine.automation_actor(run))
     assert said["summary"] == "Demo: the review was kept in Nova and not posted." and "stand-in" not in str(row).lower()
+    assert not read(gh, ref).get("review_url")           # a demo's comment has no page on GitHub to link to
     real = gh._lib.review.act_recorded(gh.engine, run, None, {"posted": True, "stale": False, "stand_in": False,
                                                               "head_sha": sha_of(OPS, 7)}, gh.engine.automation_actor(run))
     assert real["summary"] == "The review was posted and recorded."
@@ -647,6 +649,185 @@ def test_a_review_row_from_the_agent_says_so_and_that_it_is_not_kept(gh):
     reviewed(gh)
     row = read(gh, pr_ref(gh))["comments_sent"][-1]
     assert row["note"].startswith("Review agent: ") and row["text"] == "(not kept: it is on GitHub)" and row["sent"] is True
+    assert row["by"] == AGENT
+
+
+STAND_IN_PR = 102   # the canned pull request that has a review requested (second of the demo's scenarios)
+
+
+def stand_in_review(gh):
+    """The demo: GitHub is the stand-in (no network, no token), the repository opted in to reviews, and the canned pull request
+    with a review asked for has its review started by the demo's own poll path. Returns its reference."""
+    settings_review(gh, stand_in=True, repo=[{"name": OPS, "project": "OPS", "review": "comment"}])
+    a, b = story(gh, "OPS", "First"), story(gh, "OPS", "Second")
+    refs = gh._lib.sync.demo_pulls(gh, OPS, [gh.key_of(a), gh.key_of(b)])
+    ref = next(r for r in refs if read(gh, r)["number"] == STAND_IN_PR)
+    assert read(gh, ref)["review_wanted"] is True and len(review_runs(gh, ref)) == 1
+    return ref
+
+
+def test_in_a_demo_the_review_is_kept_on_the_page_exactly_as_it_would_have_been_posted_and_marked_not_sent(gh):
+    ref = stand_in_review(gh)
+    reviewed(gh)
+    assert not gh._fake.posted
+    got = read(gh, ref)
+    row, = [r for r in got["comments_sent"] if r["note"].startswith("Review agent: ")]
+    assert row["sent"] is False and row["note"] == "Review agent: Not sent: GitHub is not connected here."
+    assert row["by"] == AGENT
+    lines = row["text"].split("\n")
+    assert lines[0].startswith("Review by Nova's review agent, not a person. Verdict: ") and lines[1] == ""
+    assert "Demo review, written without a model" in row["text"] and all(x.startswith(">") for x in lines[2:])
+    assert got["reviews"] == 1 and not got.get("review_url")
+
+
+def test_with_real_github_no_text_is_kept_and_the_page_links_to_the_comment_built_from_the_configured_host(gh, ghweb):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    reviewed(gh)
+    (_, body), = gh._fake.posted
+    everything = json.dumps([r["data"] for r in gh.db.records.find({})], default=str)
+    assert "Demo review" not in everything and "A test file is among them" not in everything
+    got = read(gh, ref)
+    assert got["review_url"] == f"https://github.com/{OPS}/pull/7#issuecomment-1"
+    panel = side_panel(page_of(gh, ghweb, ref, "lee"), "On GitHub")
+    assert f'href="https://github.com/{OPS}/pull/7#issuecomment-1"' in panel and "The review&#x27;s comment on GitHub" in panel
+    assert 'target="_blank"' in panel and "noopener" in panel
+
+
+def test_the_comment_link_is_rebuilt_from_the_comments_id_never_taken_as_held_or_as_github_sent_it(gh, ghweb):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    reviewed(gh)
+    run = review_runs(gh, ref)[0]
+    # an answer that carries its own address (and a string id): only the integer id is used, with the configured host
+    gh._lib.review.act_recorded(gh.engine, run, None, {"posted": True, "stale": False, "stand_in": False, "id": "77",
+                                                       "url": "https://evil.example/x", "head_sha": sha_of(OPS, 7)},
+                                gh.engine.automation_actor(run))
+    assert read(gh, ref)["review_url"] == f"https://github.com/{OPS}/pull/7#issuecomment-77"
+    rec = read(gh, ref)
+    gh.update_record(gh.engine.automation_actor(run), ref, {**rec, "review_url": "https://evil.example/x#issuecomment-5"})
+    panel = side_panel(page_of(gh, ghweb, ref, "lee"), "On GitHub")
+    assert "evil.example" not in panel and f"https://github.com/{OPS}/pull/7#issuecomment-5" in panel
+    gh.update_record(gh.engine.automation_actor(run), ref, {**read(gh, ref), "review_url": "https://evil.example/x"})
+    assert "The review&#x27;s comment" not in side_panel(page_of(gh, ghweb, ref, "lee"), "On GitHub")   # no id: no link
+
+
+def test_the_stand_in_path_cannot_keep_text_when_stand_in_is_false(gh):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    run = review_runs(gh, ref)[0]
+    lb = gh._lib.review
+    lb._log(gh.engine, run, ref, read(gh, ref), False, "x", by=AGENT, kept="SECRET FINDINGS")     # stand_in is false here
+    assert "SECRET FINDINGS" not in json.dumps(read(gh, ref), default=str)
+    assert read(gh, ref)["comments_sent"][-1]["text"] == "(not kept)"
+    settings_review(gh, stand_in=True)
+    lb._log(gh.engine, run, ref, read(gh, ref), False, "x", by=AGENT, kept="SHOWN FINDINGS")
+    assert read(gh, ref)["comments_sent"][-1]["text"] == "SHOWN FINDINGS"
+
+
+# ------------------------------------------------------------ a person answers the escalated step: her words, her name
+def person_review(gh, who="lee", findings="The totals are wrong for a zero quantity. Please add a test for it.", agent_looked=True,
+                  ref=None):
+    """The review step passed up to a person, who answers it herself (the agent read the change first, as it does)."""
+    ref = ref or pr_ref(gh)
+    run, = review_runs(gh, ref)
+    item = gh.db.items.find_one({"run_id": run["id"], "step_id": "review", "kind": "task", "status": {"$in": ["open", "claimed"]}})
+    assert item, "the review step is open"
+    agent = gh.member(AGENT)
+    gh.engine.claim(agent, item["id"])
+    if agent_looked:
+        gh._lib.review.provide_pull(gh.engine, run, None, agent)
+    gh.engine.release(agent, item["id"], "The change shown is not the one the title describes.", escalate=True)   # passed up
+    gh.engine.complete(gh.member(who), item["id"], {"verdict": "concerns", "findings": findings})
+    return ref
+
+
+def test_a_review_a_person_wrote_is_posted_in_her_name_and_never_under_the_agents_signature(gh):
+    asked_for(gh)
+    sync(gh)
+    ref = person_review(gh)
+    (path, body), = gh._fake.posted
+    assert path == f"/repos/{OPS}/issues/7/comments" and gh._fake.tokens == ["write"]       # a person's comment: the write token
+    text = body["body"]
+    assert "The totals are wrong for a zero quantity." in text and "-- sent from Nova by Lee Marsh, CPA" in text
+    assert "review agent" not in text.lower() and "not a person" not in text and "\n> " not in text
+    got = read(gh, ref)
+    assert got["reviews"] == 1 and got["reviewed_sha"] == sha_of(OPS, 7) and not got["review_wanted"]
+    assert got["review_url"].endswith("/pull/7#issuecomment-1")
+    row, = got["comments_sent"]
+    assert row["by"] == "lee" and row["sent"] is True and row["note"] == "sent to GitHub"
+    assert not any(str(r.get("note")).startswith("Review agent") for r in got["comments_sent"])
+
+
+def test_in_a_demo_a_review_a_person_wrote_is_kept_under_her_name_marked_not_sent(gh):
+    ref = person_review(gh, agent_looked=False, ref=stand_in_review(gh))
+    assert not gh._fake.posted
+    row, = read(gh, ref)["comments_sent"]
+    assert row["by"] == "lee" and row["sent"] is False and row["note"] == "Not sent: GitHub is not connected here."
+    assert "The totals are wrong for a zero quantity." in row["text"] and row["text"].endswith("-- sent from Nova by Lee Marsh, CPA")
+    assert "review agent" not in (row["text"] + row["note"]).lower()
+    assert read(gh, ref)["reviews"] == 1
+
+
+def test_a_person_who_reviews_a_change_the_agent_never_read_posts_at_the_live_head(gh):
+    asked_for(gh)
+    sync(gh)
+    person_review(gh, agent_looked=False)
+    (_, body), = gh._fake.posted
+    assert "-- sent from Nova by Lee Marsh, CPA" in body["body"] and gh._fake.tokens == ["write"]
+    assert read(gh, pr_ref(gh))["reviewed_sha"] == sha_of(OPS, 7)
+
+
+def test_a_persons_review_for_a_version_that_moved_on_is_not_posted(gh):
+    asked_for(gh)
+    sync(gh)
+    ref = pr_ref(gh)
+    run, item = reviewer_item(gh)
+    gh.engine.claim(gh.member(AGENT), item["id"])
+    gh._lib.review.provide_pull(gh.engine, run, None, gh.member(AGENT))
+    gh._fake.pulls[OPS][7]["head"]["sha"] = "e" * 40
+    gh.engine.release(gh.member(AGENT), item["id"], "Not sure.", escalate=True)
+    gh.engine.complete(gh.member("lee"), item["id"], {"verdict": "concerns", "findings": "Please add a test."})
+    assert not gh._fake.posted and not read(gh, ref).get("reviewed_sha")
+
+
+def test_a_persons_review_that_could_not_be_posted_goes_to_the_lead_in_her_words_not_as_the_agents(gh):
+    from nova import outside
+    asked_for(gh)
+    sync(gh)
+    gh._fake.fail[f"/repos/{OPS}/issues/"] = outside.Refused(403, "no")
+    ref = person_review(gh, findings="The totals are wrong for a zero quantity.")
+    assert not gh._fake.posted
+    run, = review_runs(gh, ref)
+    item = gh.db.items.find_one({"run_id": run["id"], "step_id": "by-hand", "status": {"$in": ["open", "claimed"]}})
+    assert item, "the lead is given it to send by hand"
+    gh._fake.fail.clear()
+    gh.engine.complete(gh.member("lee"), item["id"], {"outcome": "send", "note": "worth sending"})
+    (_, body), = gh._fake.posted
+    assert "The totals are wrong for a zero quantity." in body["body"] and "-- sent from Nova by Lee Marsh, CPA" in body["body"]
+    assert "review agent" not in body["body"].lower() and "\n> " not in body["body"]     # nothing claims it as the agent's
+
+
+def test_the_agents_words_are_never_signed_as_a_persons_and_a_persons_never_as_the_agents(gh):
+    asked_for(gh)
+    sync(gh)
+    reviewed(gh)                                                   # the agent answered: the agent's signature, no person's name
+    (_, body), = gh._fake.posted
+    assert body["body"].startswith("Review by Nova's review agent, not a person.") and "sent from Nova by" not in body["body"]
+
+
+def test_the_review_agent_alone_is_asked_to_post_when_it_answered_and_a_person_when_one_did(gh):
+    asked_for(gh)
+    sync(gh)
+    run = review_runs(gh, pr_ref(gh))[0]
+    lbm = gh._lib.review
+    assert lbm._by_a_person(gh, {**run, "ctx": {"review": {"by": AGENT}}}) is None
+    assert lbm._by_a_person(gh, {**run, "ctx": {"review": {"by": "lee"}}})["id"] == "lee"
+    gh.db.members.set("lee", {"status": "inactive"})
+    assert lbm._by_a_person(gh, {**run, "ctx": {"review": {"by": "lee"}}}) is None      # an inactive person's is posted by no one
 
 
 # ------------------------------------------------------------- among agents, only one with internet access reads outside words
@@ -736,7 +917,7 @@ def test_a_pack_whose_review_agent_has_no_internet_access_is_not_loaded(tmp_path
     toml = (src / "pack.toml").read_text()
     loaded = packmod.load(str(d), run_code=False, run_modules=False)                      # as it ships: fine
     assert "pr-reviewer" in web_access.agent_ids(loaded)
-    cut = (toml.replace('agents = ["projects-researcher", "pr-reviewer"]', 'agents = ["projects-researcher"]')
+    cut = (toml.replace('agents = ["projects-researcher", "projects-planner", "pr-reviewer"]', 'agents = ["projects-researcher", "projects-planner"]')
            .replace('pr-reviewer = ["mcp:github"]\n', "")
            .replace('agents = ["pr-reviewer"]', 'agents = ["projects-researcher"]'))
     assert cut != toml

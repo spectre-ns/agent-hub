@@ -40,14 +40,17 @@ to an agent), project-lead and project-admin, and not to project-member.
 A repository may opt in to the review agent (review = "comment" in [practice.github]): when a review is asked for on a
 pull request within the caps, an agent holding github-reviewer and the github-review skill reads the change (framed as
 words from outside) and posts its findings as a comment signed as the agent's, with a token of its own (review_env) and no
-person reading them first; the findings are checked twice before they go and kept in no record.
+person reading them first; the findings are checked twice before they go and kept in no record (a demo's stand-in alone keeps
+its comment, on the pull request, marked not sent). A person who takes the review over posts it as their own comment, under their
+name, never as the agent's.
 A story's page has a Development panel, as Jira's has: its pull requests counted by state, the review and checks of the
 open ones, a row for each with its state and a link that opens it on GitHub in a new tab, and buttons that copy a branch
 name (the key and the title, lower case, at most 50 characters) and a commit message (the key and the title) that Nova
 links to the story. A pull request's page has an On GitHub panel: its link, state, review and checks, and its stories as
-links. Both read only what the person may, write nothing, and say when GitHub is not connected here. When github-follow
+links, and a link to the review's comment on GitHub once one is posted. Both read only what the person may, write nothing, and say when GitHub is not connected here. When github-follow
 moves a story, its History says why in words ("Moved to In review: pull request owner/name#105 was opened for review on
-GitHub").
+GitHub"). The poll starts github-follow only on a pull request that is new or whose state, review, checks, stories or
+head changed, never on an unchanged one.
 Needs projects 10 and the core's module clock work, outside client and record page panels."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]

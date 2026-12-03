@@ -28,7 +28,7 @@ A pull request keeps its repository, number, title, who opened it (the GitHub lo
 the first mapped reviewer, branch, state (draft, open, merged, closed), review (none, requested, changes requested,
 approved), checks (none, running, passing, failing), the day it was merged, the stories it is for, the comments sent to it
 from Nova, and, for the review agent, whether a review is wanted now, why not when one was asked for and is not coming, the
-version it last reviewed, how many reviews it has made and where its comment is. Never what the agent found. It keeps **no description and no comment of anyone else's**: what a stranger wrote stays on GitHub. Its
+version it last reviewed, how many reviews it has made and where its comment is. Never what the agent found (the demo's stand-in alone keeps its comment, marked not sent). It keeps **no description and no comment of anyone else's**: what a stranger wrote stays on GitHub. Its
 title has control characters and hidden marks taken out and is cut at 200 characters, and its link to GitHub is built from
 the repository's name and the number, never from an address GitHub sent.
 
@@ -106,7 +106,10 @@ after:
    finishing does not change a pull request's own time;
 3. the records: each pull request created or updated through one path, `apply_pulls`, which the stand-in and the tests use
    as well;
-4. `github-follow`, started on each pull request that changed. A pull request is written first and kept in the setting as
+4. `github-follow`, started on each pull request that is new or whose state, review, checks, stories, head, reviewer,
+   author, merge date or unlinked issues changed (`FOLLOWED` in lib/sync.py). A poll that finds none of that starts nothing,
+   so a pull request's History does not fill with “Update its stories now” every minute; a change nothing follows (its size,
+   its wording, a review wanted, when it was last seen) is still written. A pull request is written first and kept in the setting as
    waiting to be followed; one whose follow cannot start (it is said at the end of the poll, as any failure is) stays
    waiting and is started again at the next poll, up to ten times, so a story is not left behind because a start failed once.
    The demo's stand-in follows through the same list.
@@ -250,7 +253,11 @@ buttons copy what Nova links by: **Copy branch name** (`comm-17-print-the-versio
 lower case, words joined by dashes, cut at a dash to at most 50 characters) and **Copy commit message** (`COMM-17 Print the
 version in the help text`). The panel says how Nova links: “Nova links a pull request to this story when its title, branch
 or a “Closes COMM-17” line names the key.” A pull request's page has an **On GitHub** panel: its link on GitHub (new tab),
-its state, review and checks, and the stories it is for, as links with their state.
+its state, review and checks, the stories it is for, as links with their state, and, once a review's comment was posted
+to GitHub, “The review's comment on GitHub ↗”, a link to that comment. That link is built from the configured host, the
+repository, the number and the comment's id as GitHub gave it (an integer), never from an address GitHub's answer or the
+record carried. A story's **Pull requests** tab lists them in a table; its “On GitHub” column is a link to the pull request on
+GitHub (a formatted-text field in a view's table is shown as its reader sees it, links as links, never as raw marks).
 
 Both are drawn for the person looking (`PANELS` in pack.py): a person who may not read pull requests sees no Development
 panel, a pull request or story they may not open is not listed, and nothing is written or read from GitHub (the copy
@@ -262,7 +269,7 @@ and their GitHub pages do not exist.”
 ## The stand-in for a demo
 
 For a demo, `stand_in = true` in `[practice.github]` makes the module a stand-in for GitHub, as a model has a stand-in; a
-person reads it as “Demo: GitHub is not connected. The comment was kept here and not sent.” The
+person reads it as “Not sent: GitHub is not connected here.” (the comment is kept on the pull request's page, in Comments from Nova, as a row that did not reach GitHub). The
 poll makes no call at all. The module's `demo_pulls` makes canned pull requests, in GitHub's own shapes, against the demo's
 real story keys, one for each way a pull request can stand (draft, review requested, changes requested, approved, merged,
 failing checks, closed, and one for a story already finished), and they go through the same `apply_pulls` and
@@ -354,10 +361,21 @@ the lead's own comment (the person's way, with the write token, signed with thei
 them". Either way the pull request stops wanting a review for that head and the head is marked handled, so nothing starts it
 again and the hour's count stays true. No workflow takes that task for them. The same happens if the member who did the review is no longer active: nothing is posted in their name.
 
+**When a person answers instead.** If the review agent passes the review up and a person answers the task themselves, their
+review is theirs: it is posted as their own comment the way a person's comment is (the write token, signed "-- sent from Nova
+by <name>", not quoted), never under the review agent's signature, and the pull request's comments say it was sent by them.
+The agent's signature and its row ("Review agent") are only for what the agent wrote; the same holds when the lead sends on a
+review that could not be posted (the person's is sent as the person's, not as "Findings of Nova's review agent"). The same
+check of the head applies (the head the agent read, else the pull request's live head).
+
 **In the demo** (no GitHub connected) the agent writes findings from the file names alone ("Demo review, written without a
 model", and "partial review" when the change was cut); the post sends nothing, and History and the pull request's page say
-"Demo: the review was kept in Nova and not posted." The review agent's row in the pull request's comments says "Review agent"
-and "(not kept: it is on GitHub)".
+"Demo: the review was kept in Nova and not posted." The demo is the one place the review's words are kept in a record: the
+comment is kept in the pull request's Comments from Nova **exactly as it would have been posted** (the agent's signature, the
+verdict, the quoted findings), in the same place and form as a person's demo comment, with “Not sent: GitHub is not connected
+here.”, so a person can read it. A person's review is kept the same way under their name. The code that keeps it does so only
+while `stand_in` is true: with real GitHub no text is kept, and the agent's row says "Review agent" and "(not kept: it is on
+GitHub)", with the posted comment linked on the page.
 
 ## Not here yet
 

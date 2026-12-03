@@ -12,6 +12,7 @@ them, but the variable's name for whoever runs the server)."""
 from nova import schema
 
 SIGNATURE = "\n\n-- sent from Nova by {who}"
+NOT_SENT_DEMO = "Not sent: GitHub is not connected here."   # what a comment kept under the stand-in says of itself
 
 
 def _lb():
@@ -37,7 +38,7 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
     """Send ``text`` as a comment on the pull request record ``pull_ref`` (``"PullRequest/<id>"``), as ``actor``.
     ``signed``: add a line saying it was sent from Nova by the actor's name (GitHub shows only Nova's token holder).
     Returns ``{"sent": bool, "why": str, "real": bool}``: ``why`` is empty when it went, and in words when it did not (no
-    write token named or set, a refusal, a limit, the address blocked, GitHub down); ``real`` is false under the stand-in.
+    write token named or set, a refusal, a limit, the address blocked, GitHub down); ``real`` is false under the stand-in; ``id``: the comment's id as GitHub gave it (an integer; 0 when it gave none).
     Never raises for what GitHub does. It does raise for what is the caller's to put right: a pull request that is not
     there, or a comment with no words."""
     lb = _lb()
@@ -52,7 +53,7 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
         body += SIGNATURE.format(who=lb.config.plain(_who(hub, actor), 80))
     where = f"{pr.get('repo')}#{int(pr.get('number') or 0)}"
     if cfg["stand_in"]:
-        why = "Demo: GitHub is not connected. The comment was kept here and not sent."
+        why = NOT_SENT_DEMO
         _keep(hub, actor, pull_ref, body, False, why, run)
         return {"sent": False, "why": why, "real": False}
     row = lb.config.repo_of(cfg, pr.get("repo") or "")
@@ -69,7 +70,7 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
     o = lb.client._outside()
     try:
         client = lb.client.connect(hub, cfg, actor)
-        lb.client.post_comment(client, row["name"], int(pr["number"]), body)
+        _status, answer = lb.client.post_comment(client, row["name"], int(pr["number"]), body)
     except o.Unset:
         why = (f"Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set {cfg['write_env']} "
                f"(the token that may comment).")
@@ -89,7 +90,8 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
         why = lb.client.explain(exc, cfg, where).rstrip(". ") + ". Try again later."
     else:
         _keep(hub, actor, pull_ref, body, True, "sent to GitHub", run)
-        return {"sent": True, "why": "", "real": True}
+        cid = answer.get("id") if isinstance(answer.get("id"), int) and not isinstance(answer.get("id"), bool) else 0
+        return {"sent": True, "why": "", "real": True, "id": cid}
     _keep(hub, actor, pull_ref, body, False, why, run)
     return {"sent": False, "why": why, "real": True}
 

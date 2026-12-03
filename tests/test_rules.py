@@ -17417,6 +17417,45 @@ def test_the_review_comment_is_the_signature_then_the_findings_quoted_and_a_comm
     t.test_the_comment_starts_with_the_signature_and_every_line_of_the_findings_is_quoted(review_gh)
 
 
+def test_the_review_agents_words_are_kept_in_no_record_but_the_demos_and_a_persons_review_is_theirs_not_the_agents(review_gh):
+    """Rule: the review agent's findings are kept in no record, except under the stand-in (a demo, where nothing reaches GitHub),
+    where the comment is kept on the pull request exactly as it would have been posted, marked not sent; the code that keeps it
+    refuses to when ``stand_in`` is false. A review a person wrote after it was passed up to them is posted as their own comment
+    under their name and never under the agent's signature, and is kept under their name in a demo; the agent's is never
+    signed as a person's (tests/test_github_review.py)."""
+    import test_github_review as t
+    t.test_in_a_demo_the_review_is_kept_on_the_page_exactly_as_it_would_have_been_posted_and_marked_not_sent(review_gh)
+
+
+def test_the_stand_in_path_keeps_no_review_text_when_stand_in_is_off(review_gh):
+    import test_github_review as t
+    t.test_the_stand_in_path_cannot_keep_text_when_stand_in_is_false(review_gh)
+
+
+def test_a_review_a_person_wrote_is_posted_under_her_name_and_the_comment_link_is_built_not_taken(review_gh):
+    import test_github_review as t
+    t.test_a_review_a_person_wrote_is_posted_in_her_name_and_never_under_the_agents_signature(review_gh)
+
+
+def test_a_poll_that_finds_nothing_the_follow_reads_starts_no_follow(gh, monkeypatch):
+    """Rule: ``github-follow`` starts only on a pull request that is new or whose state, review, checks, stories, head or
+    people changed; an unchanged poll starts nothing (tests/test_github.py)."""
+    import test_github as t
+    t.test_an_unchanged_poll_starts_no_follow_and_only_a_change_the_follow_reads_starts_one(gh, monkeypatch)
+
+
+def test_a_formatted_text_field_in_a_views_table_is_shown_as_its_reader_sees_it_never_as_raw_marks():
+    """Rule: a ``markdown`` field in a view's table shows its links, bold and code, never the marks (``markup.inline``); a
+    value too long for a cell is cut to its plain words, so a mark is never cut in half."""
+    from nova import markup
+    assert markup.inline("[a/b#3](https://github.com/a/b/pull/3)") == \
+        '<a href="https://github.com/a/b/pull/3" rel="noopener noreferrer">a/b#3</a>'
+    assert markup.inline("**bold** and `code`\nsecond line") == "<strong>bold</strong> and <code>code</code> second line"
+    assert "javascript:" not in markup.inline("[x](javascript:alert(1))") and "<a " not in markup.inline("[x](javascript:alert(1))")
+    long = markup.inline("[w](https://e.example/x) " * 40)
+    assert "](" not in long and long.endswith("…")
+
+
 def test_a_review_that_could_not_be_posted_is_handled_by_the_lead_and_never_restarts(review_gh):
     """The lead sends the findings as their own comment, or drops them; either way the pull request stops wanting a review
     for that head and the head is marked handled."""

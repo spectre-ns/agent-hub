@@ -2897,11 +2897,11 @@ class RecordPages:
         section, for a record whose type is the panel's ``of`` or under it. ``show(hub, member, ref, record)`` reads as
         the member may and returns None (no panel) or what it says, all of it plain text that is escaped here::
 
-            {"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"},
+            {"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"}, "links": [{"href", "text"}],
              "rows": [{"ref", "text", "tags", "detail", "link"}], "copy": [{"label", "text"}], "note": text | [text]}
 
         ``tags`` are lozenges (``tone`` as a state's: waiting, active, attention, done, ended); a row's ``ref`` makes
-        its text a link to that record's page; ``link`` is a page outside Nova, opened in a new tab; ``copy`` is a
+        its text a link to that record's page; ``link`` (and each of ``links``) is a page outside Nova, opened in a new tab; ``copy`` is a
         button that puts its text on the clipboard, with the text shown beside it. A panel whose code fails is left
         out, and the page still opens."""
         out = []
@@ -2920,6 +2920,7 @@ class RecordPages:
                 html_.append(f'<p class="sp-tags">{self._tags(got["tags"])}</p>')
             if got.get("link"):
                 html_.append(f'<p>{self._outward(got["link"])}</p>')
+            html_ += [f'<p>{out_}</p>' for out_ in (self._outward(x) for x in got.get("links") or []) if out_]
             html_ += [f'<p class="sp-line">{e(str(t))}</p>' for t in got.get("lines") or [] if t]
             rows = []
             for r in got.get("rows") or []:
@@ -3864,11 +3865,24 @@ class RecordPages:
         key = self.hub.key_shown(r) if w["source"] == "records" else ""
         return f'<span class="key">{e(key)}</span> ' if key else ""
 
+    def _markdown_cell(self, w, path: str, val) -> str | None:
+        """A value of a formatted-text (markdown) field in a view's table, as its reader sees it (a link is a link, not its
+        marks); None for any other column. Raw marks such as ``[words](https://…)`` never show in a cell."""
+        if not isinstance(val, str) or w.get("source") != "records" or not w.get("type"):
+            return None
+        rt = self.hub.record_type(w["type"])
+        f = next((x for x in rt.fields if x["path"] == path), None) if rt else None
+        if not f or f["type"] != "markdown":
+            return None
+        from .. import markup
+        return markup.inline(val)
+
     def _view_cell(self, w, r, c, first, tag: bool = False) -> str:
         """A row's value in a view's table or list, as HTML: a date in it is kept whole ("2026-11-" / "30" never).
         ``tag``: the first cell of a list row, which is led by its record's key (a table has a Key column)."""
         val = w["value"](r, c["path"])
-        text = keep_dates(self._cell_words(val))
+        text = self._markdown_cell(w, c["path"], val) if not first else None
+        text = keep_dates(self._cell_words(val)) if text is None else text
         return (self._key_tag(w, r) if tag and first else "") + (
             f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text)
 

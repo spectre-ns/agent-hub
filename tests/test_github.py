@@ -251,6 +251,51 @@ def test_a_check_that_finishes_without_the_pull_request_changing_is_read_again(g
     assert prs(gh)[1]["checks"] == "failing"
 
 
+def follow_runs(h):
+    return [r for r in h.engine.runs() if r["workflow_id"] == "github-follow"]
+
+
+def test_an_unchanged_poll_starts_no_follow_and_only_a_change_the_follow_reads_starts_one(gh, monkeypatch):
+    s = story(gh, "OPS", "Report")
+    started(gh, s)
+    gh._fake.put(OPS, pull(OPS, 9, f"{gh.key_of(s)} report"))
+    sync(gh, T0)
+    ref = f"PullRequest/{prs(gh)[9]['id']}"
+    n = len(follow_runs(gh))
+    assert n == 1
+    tried = []
+    real = gh._lib.sync.start_follow
+    monkeypatch.setattr(gh._lib.sync, "start_follow", lambda *a, **k: tried.append(a[1]) or real(*a, **k))
+    for minutes in (2, 4):                                                       # nothing changed on GitHub: nothing starts
+        assert sync(gh, T0 + timedelta(minutes=minutes))["changed"] == [] and not tried
+    # something changed that no story reads (its size, its wording, a review wanted, when it was last seen): written, not followed
+    gh._fake.pulls[OPS][9].update(updated_at="2026-12-01T13:00:00Z", additions=77, title=f"{gh.key_of(s)} report, reworded")
+    gh._fake.version += 1
+    out = sync(gh, T0 + timedelta(minutes=6))
+    assert out["changed"] == [ref] and not tried and len(follow_runs(gh)) == n
+    assert prs(gh)[9]["additions"] == 77
+    # a review asked for, a new commit: the follow reads those
+    gh._fake.pulls[OPS][9].update(updated_at="2026-12-01T14:00:00Z", requested_reviewers=[{"login": "dana-r"}])
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=8))
+    assert tried == [ref] and len(follow_runs(gh)) == n + 1
+    gh._fake.pulls[OPS][9].update(updated_at="2026-12-01T15:00:00Z", head={**gh._fake.pulls[OPS][9]["head"], "sha": "c" * 40})
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=10))
+    assert tried == [ref, ref] and len(follow_runs(gh)) == n + 2
+
+
+def test_under_the_stand_in_an_unchanged_poll_starts_no_follow(gh):
+    settings_with(gh, stand_in=True, repo=[{"name": OPS, "project": "OPS"}])
+    stories = [story(gh, "OPS", f"Story {i}") for i in range(4)]
+    gh._lib.sync.demo_pulls(gh, OPS, [gh.key_of(x) for x in stories])
+    n = len(follow_runs(gh))
+    assert n > 0
+    for minutes in (2, 4, 6):
+        assert sync(gh, T0 + timedelta(hours=1, minutes=minutes)) == {"stand_in": True, "changed": []}
+    assert len(follow_runs(gh)) == n
+
+
 # ---------------------------------------------------------------------------------- stories follow their pull requests
 def test_a_story_follows_its_pull_request_to_review_back_for_changes_and_to_done(gh):
     ops = story(gh, "OPS", "Report")
@@ -513,7 +558,7 @@ def test_in_a_demo_a_comment_says_so_in_plain_words_and_never_the_word_stand_in(
     s = story(gh, "OPS")
     (ref,) = gh._lib.sync.demo_pulls(gh, OPS, [gh.key_of(s)])
     out = gh._lib.send.send_comment(gh, ref, "Hi", actor=gh.member("kim"))
-    assert out["why"] == "Demo: GitHub is not connected. The comment was kept here and not sent." and out["real"] is False
+    assert out["why"] == "Not sent: GitHub is not connected here." and out["real"] is False
     assert "stand-in" not in read(gh, ref)["comments_sent"][0]["note"].lower()
 
 
@@ -744,7 +789,7 @@ def test_under_the_stand_in_one_follow_that_cannot_start_does_not_stop_the_rest(
     state = gh.db.get_setting("github_sync")
     for held_one in state["stand_in"]:
         for p in held_one["pulls"][:3]:
-            p["title"] += " (edited)"                                             # three of the held pull requests changed
+            p["draft"] = not p["draft"]                                           # three of the held pull requests changed state
     gh.db.set_setting("github_sync", state)
     tried = []
 
@@ -876,6 +921,18 @@ def side_panel(page, title):
         if f">{title}<" in part:
             return part
     return None
+
+
+def test_a_stories_pull_requests_tab_shows_the_github_address_as_a_link_under_a_plain_title_and_no_raw_marks(gh, ghweb):
+    s = story(gh, "WEB", "Pay by card")
+    started(gh, s)
+    gh._fake.put(WEB, pull(WEB, 5, f"{gh.key_of(s)} card form"))
+    sync(gh)
+    from test_web import call, token
+    code, page = call(ghweb, "GET", f"/records/{s}?tab=view-github-pull-requests", token(gh, "lee"))
+    assert code == 200 and "<th scope='col'>On GitHub</th>" in page and "On github" not in page
+    assert f'<a href="https://github.com/{WEB}/pull/5" rel="noopener noreferrer">{WEB}#5</a>' in page
+    assert "](" not in page and f"[{WEB}#5]" not in page                              # no raw marks in the cell
 
 
 def test_a_story_page_has_a_development_panel_with_its_pull_requests_by_state_review_checks_and_links(gh, ghweb):

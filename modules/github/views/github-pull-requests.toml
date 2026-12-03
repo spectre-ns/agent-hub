@@ -10,6 +10,6 @@ kind = "table"
 title = "Pull requests"
 type = "PullRequest"
 via = "stories"
-columns = ["title", "on_github", "state", "review", "checks", "author", "merged_on"]
+columns = [{ path = "title", label = "Title" }, { path = "on_github", label = "On GitHub" }, { path = "state", label = "State" }, { path = "review", label = "Review" }, { path = "checks", label = "Checks" }, { path = "author", label = "Opened by" }, { path = "merged_on", label = "Merged on" }]
 sort = "state"
 grid = { x = 0, y = 0, w = 12, h = 1 }
