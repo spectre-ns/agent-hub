@@ -5449,7 +5449,7 @@ def make_handler(app, only: str | None = None, *, max_body=MAX_BODY, timeout: fl
             self.end_headers()
             self.wfile.write(payload)
 
-        do_GET = do_POST = do_PATCH = do_DELETE = _do
+        do_GET = do_POST = do_PATCH = _do
 
         def log_message(self, fmt, *args):  # no request lines with tokens or record ids in logs
             pass

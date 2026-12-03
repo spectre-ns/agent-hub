@@ -55,6 +55,7 @@ HISTORY = 20           # messages of the conversation the model is given
 RESULT_CHARS = 4000    # of one tool's result, for a model on the premises (a small local model's room)
 HOSTED_RESULT_CHARS = 24000   # of one tool's result, for a model off the premises (a hosted model has room for more)
 MAX_BODY = 4000        # of one message from the person
+ARCHIVED = "This conversation is archived. Restore it to continue."
 SEARCH_LIMIT = 25
 BEAT_SECONDS = 60      # how often a turn being answered says so (a model has no time limit, so a turn may be long)
 STALE_SECONDS = 300    # a turn another machine has not said it is answering for this long died with it
@@ -191,11 +192,12 @@ class Chat:
         self.hub.track.append(person, "chat.started", f"chat:{cid}", data={"chat": cid, "agent": agent["id"]})
         return self._out(doc)
 
-    def list(self, person: dict, limit: int = 50) -> list[dict]:
+    def list(self, person: dict, limit: int = 50, archived: bool = False) -> list[dict]:
+        """The person's conversations, the latest first: those they archived only with ``archived``."""
         if person.get("kind") != "person":
             return []
-        return [self._out(c) for c in self.db.chats.find({"person": person["id"]}, sort=[("updated_at", -1)],
-                                                          limit=limit)]
+        flt = {"person": person["id"], "archived": {"$ne": None} if archived else None}
+        return [self._out(c) for c in self.db.chats.find(flt, sort=[("updated_at", -1)], limit=limit)]
 
     def get(self, person: dict, cid: str) -> dict:
         """The chat, for its person only (anyone else is told there is none). A turn left unfinished by a hub that
@@ -232,29 +234,41 @@ class Chat:
         return [self._msg(m) for m in self.db.chat_messages.find({"chat": cid, "n": {"$gt": int(since)}},
                                                                  sort=[("n", 1)])]
 
-    def delete(self, person: dict, cid: str) -> int:
-        """Deletes the person's own conversation for good: the chat, its messages and the changes drafted in it go
-        from the database. What was kept from it elsewhere (a record or a comment made from an answer, a record an
-        agent wrote, a workflow it started) stays, and so do its events on the track, which hold ids, never what was
-        said. The track gains ``chat.deleted``: the chat, its person and how many messages went. Only its person
-        deletes it (anyone else, an agent too, is told there is none), and not while its agent is answering. Returns
-        the number of messages deleted."""
-        self.get(person, cid)  # NotFound unless it is the person's own; a turn a stopped hub left is closed here
+    def archive(self, person: dict, cid: str) -> dict:
+        """The person archives their own conversation: it leaves their list, and nothing of it is deleted (its
+        messages, the changes drafted in it and the records its agent read are kept, for the practice). ``archived``
+        says when and by whom; the track gains ``chat.archived`` (the chat, its person, how many messages). Only its
+        person archives it (anyone else, an agent too, is told there is none), and not while its agent is answering."""
+        c = self.get(person, cid)  # NotFound unless it is the person's own; a turn a stopped hub left is closed here
+        if c["archived"]:
+            return c
 
-        def gone() -> int:
-            if not self.db.chats.delete({"_id": cid, "person": person["id"], "busy": None}, many=False):
-                raise Invalid("Wait for the answer to finish, then delete the conversation.")
-            n = self.db.chat_messages.delete({"chat": cid})
-            self.db.config_drafts.delete({"chat": cid})
-            self.hub.track.append(person, "chat.deleted", f"chat:{cid}",
-                                  data={"chat": cid, "person": person["id"], "messages": n})
-            return n
-        return self.db.atomic(gone)
+        def put() -> None:
+            if not self.db.chats.update({"_id": cid, "person": person["id"], "busy": None, "archived": None},
+                                        {"$set": {"archived": {"at": utcnow(), "by": person["id"]}}}):
+                if (self.db.chats.get(cid) or {}).get("archived"):
+                    return
+                raise Invalid("Wait for the answer to finish, then archive the conversation.")
+            self.hub.track.append(person, "chat.archived", f"chat:{cid}",
+                                  data={"chat": cid, "person": person["id"], "messages": c["n"]})
+        self.db.atomic(put)
+        return self.get(person, cid)
+
+    def restore(self, person: dict, cid: str) -> dict:
+        """The person brings an archived conversation of their own back to their list (``chat.restored``)."""
+        if self.get(person, cid)["archived"]:
+            def put() -> None:
+                if self.db.chats.update({"_id": cid, "person": person["id"], "archived": {"$ne": None}},
+                                        {"$set": {"archived": None}}):
+                    self.hub.track.append(person, "chat.restored", f"chat:{cid}",
+                                          data={"chat": cid, "person": person["id"]})
+            self.db.atomic(put)
+        return self.get(person, cid)
 
     @staticmethod
     def _out(c: dict) -> dict:
         return {k: c.get(k) for k in ("id", "person", "agent", "title", "at", "updated_at", "n", "resources",
-                                      "thinking_level")} | {
+                                      "thinking_level", "archived")} | {
             "busy": bool(c.get("busy")), "thinking": c.get("thinking") if c.get("busy") else None}
 
     @staticmethod
@@ -294,6 +308,13 @@ class Chat:
         self.db.chats.update({"_id": cid, "resources": {"$not": {"$elemMatch": {"ref": ref, "how": how}}}},
                              {"$push": {"resources": {"ref": ref, "how": how, "at": utcnow(), "seq": seq}}})
 
+    def _reads(self, person: dict, agent: dict, cid: str, tool: str, refs: list[str], seq: int) -> None:
+        """The records a chat's call showed its agent, on the track as ids (``chat.records_read``: the chat, its
+        person, the tool, the refs; caused by the ``mcp.called``), so the practice can say what was read in it."""
+        if refs:
+            self.hub.track.append(agent, "chat.records_read", f"chat:{cid}", cause=seq,
+                                  data={"chat": cid, "person": person["id"], "tool": tool, "refs": list(refs)})
+
     # ------------------------------------------------------------------------------------------------ a turn
     def ask(self, person: dict, cid: str, body: str) -> tuple[dict, int]:
         """The person's message, stored, and the chat marked busy until the agent has answered: returns the message
@@ -304,10 +325,14 @@ class Chat:
             raise Invalid("say something to the agent")
         if len(body) > MAX_BODY:
             raise Invalid(f"a message is at most {MAX_BODY} characters")
+        if c["archived"]:
+            raise Invalid(ARCHIVED)
         person, agent = self._pair(person["id"], c["agent"])
         busy = {"at": utcnow(), "host": socket.gethostname(), "pid": os.getpid()}
         with _LOCK:
-            if not self.db.chats.update({"_id": cid, "busy": None}, {"$set": {"busy": busy}}):
+            if not self.db.chats.update({"_id": cid, "busy": None, "archived": None}, {"$set": {"busy": busy}}):
+                if (self.db.chats.get(cid) or {}).get("archived"):
+                    raise Invalid(ARCHIVED)
                 raise Invalid(f"{agent['name']} is still answering: wait for it")
             _RUNNING.add(cid)
         try:
@@ -675,6 +700,7 @@ class Chat:
         if out.get("item"):
             return {"body": f"{out['key']} is a work item, not a record: it is in the inbox of whoever has it"}
         self._used(cid, out["ref"], "listed", seq)
+        self._reads(person, agent, cid, "find", [out["ref"]], seq)
         return {"body": _json(self._summary(person, agent, out["ref"])), "refs": [out["ref"]]}
 
     def _search(self, person, agent, offer, cid, a, cause) -> dict:
@@ -705,6 +731,7 @@ class Chat:
         self.hub.note_list(person, recs, how="chat", what=f"records:{rtype}", text=a.get("text") or None)
         for r in refs:
             self._used(cid, r, "listed", seq)
+        self._reads(person, agent, cid, "search", refs, seq)
         return {"body": _json({"records": found, "count": len(found)}), "refs": refs}
 
     def _read(self, person, agent, offer, cid, a, cause) -> dict:
@@ -719,6 +746,7 @@ class Chat:
         gone = visibility.withheld(rec)
         self.hub.note_view(person, ref, how="withheld" if gone and gone.get("whole") else "chat")
         self._used(cid, ref, "read", seq)
+        self._reads(person, agent, cid, "read", [ref], seq)
         return {"body": _json({**mcp._summary(self.hub, self.hub.record_type_for_reading(rtype), rec),
                                "record": _bare(rec)}), "refs": [ref]}
 
