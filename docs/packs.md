@@ -1364,6 +1364,10 @@ a POST, never the other (an unset or unnamed one is said in words and nothing is
 `outside.called` (the service, the method, the path without its query, the status), never a header, a token or a body. An agent
 that only answers is refused it, and no chat tool or MCP call reaches it.
 
+A service with no key (a public JSON API, core contract 1.14) is `hub.outside("sbir-gov", base="https://api.www.sbir.gov/public/api", public=True)`: no variable is named
+(naming one with `public=True` is refused), a GET sends no `Authorization` header, a POST is refused (a public service is read only), and every other rule above
+still holds.
+
 **`OUTSIDE` and `UNREAD` are literal tables.** Write each out as a dict in pack.py (a table built in code is refused):
 
 ```python

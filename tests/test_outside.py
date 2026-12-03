@@ -496,3 +496,55 @@ def test_the_client_is_pure_it_imports_no_hub():
             mods.update(a.name for a in n.names)
     assert not [m for m in mods if "hub" in m or "engine" in m or "track" in m], mods
     assert ".|internet" in mods
+
+
+# ------------------------------------------------------------------------------------------- a public service
+def test_a_public_get_sends_no_authorization_header_and_reads_no_variable(reach, monkeypatch):
+    monkeypatch.delenv("OUTSIDE_READ")
+    s = outside.Service(f"{reach.url}/api", public=True)
+    status, headers, data = s.get("/ok", {"since": "2026-01-01"}, etag=None)
+    assert status == 200 and data["ok"] is True
+    [hit] = reach.hits
+    assert not any(k.lower() == "authorization" for k in hit["headers"])
+    assert s.get("/ok", etag=headers["etag"])[0] == 304  # the etag still works
+    with pytest.raises(outside.Refused):
+        s.get("/missing")
+
+
+def test_a_public_post_is_blocked_and_sends_nothing(reach):
+    s = outside.Service(f"{reach.url}/api", public=True)
+    with pytest.raises(outside.Blocked, match="read only"):
+        s.post("/things/1/comments", {"body": "x"})
+    assert reach.hits == []
+
+
+def test_a_public_service_that_names_a_variable_is_refused(reach):
+    for more in ({"read_env": "OUTSIDE_READ"}, {"write_env": "OUTSIDE_WRITE"}):
+        with pytest.raises(outside.Blocked, match="no key"):
+            outside.Service(f"{reach.url}/api", public=True, **more)
+
+
+def test_a_public_service_keeps_the_other_rules(reach):
+    s = outside.Service(f"{reach.url}/api", public=True)
+    for bad in ("/../ok", "http://example.com/x", "//example.com/x"):
+        with pytest.raises(outside.Blocked):
+            s.get(bad)
+    with pytest.raises(outside.Failed, match="redirect"):
+        s.get("/redirect")
+    with pytest.raises(outside.Blocked, match="https"):
+        outside.Service("http://203.0.113.9/api", public=True).get("/ok")
+    assert [h["path"] for h in reach.hits] == ["/api/redirect"]
+
+
+def test_hub_outside_public_is_keyless_and_on_the_track(hub, reach):
+    cli = hub.outside("open", base=f"{reach.url}/api", public=True)
+    assert cli.get("/ok")[0] == 200
+    [hit] = reach.hits
+    assert not any(k.lower() == "authorization" for k in hit["headers"])
+    [one] = _calls(hub)
+    assert one["data"] == {"service": "open", "method": "GET", "path": "/ok", "status": 200, "actor": "hub"}
+    with pytest.raises(outside.Blocked):
+        cli.post("/things/1/comments", {"body": "x"})
+    assert len(reach.hits) == 1 and _calls(hub)[-1]["data"]["error"] == "Blocked"
+    with pytest.raises(outside.Blocked):
+        hub.outside("open", base=f"{reach.url}/api", read_env="OUTSIDE_READ", public=True)
