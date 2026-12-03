@@ -157,7 +157,7 @@ def test_the_pack_pins_its_internet_table_and_an_overlay_may_set_it():
     sch = [r for r in p.roles if r["id"] == RESEARCHER]
     assert sch and p.grants[RESEARCHER] == {"read": ["projects", "project-work", "wiki", "directory", "relationships"]}
     (agent,) = [m for m in p.members if m["id"] == RESEARCHER]
-    assert agent["profile"]["model"] == "ollama/qwen3.5:4b"
+    assert agent["profile"]["model"] == "anthropic/claude-haiku-5-5"
     # it also drafts a wiki page for an editor's question (the wiki-research module's role and skill)
     assert agent["roles"] == [RESEARCHER, "wiki-researcher"]
     assert agent["profile"]["skills"] == ["projects-researcher", "wiki-research"]

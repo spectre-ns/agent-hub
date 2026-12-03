@@ -119,16 +119,16 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     agents = [m for m in p.members if m.get("kind") == "agent"]
     assert sorted(a["id"] for a in agents) == ["config-assistant", "pr-reviewer", "projects-agent", "projects-assistant",
                                                 "projects-planner", "projects-researcher"]
-    # the projects module's two are on the default model; the researcher and the reviewer name a local one (the planner,
-    # the third with internet access, is on the default)
+    # the projects agent is on the default model; the assistant, the researcher, the reviewer and the planner are on
+    # hosted Claude (the practice's decision, in [[models.hosted]])
     works = [a for a in agents if a["id"] not in ("projects-researcher", "pr-reviewer", "projects-planner",
-                                                   "config-assistant")]
+                                                   "config-assistant", "projects-assistant")]
     (cfg,) = [a for a in agents if a["id"] == "config-assistant"]
     assert cfg["roles"] == [] and cfg["profile"]["drafts_config"] is True
     assert all(a["sponsor"] in {m["id"] for m in people} for a in agents)
     assert all("model" not in a["profile"] for a in works) and only_project_roles(works)
     (web,) = [a for a in agents if a["id"] == "projects-researcher"]
-    assert web["profile"]["model"] == "ollama/qwen3.5:4b" and web["roles"] == ["projects-researcher", "wiki-researcher"]
+    assert web["profile"]["model"] == "anthropic/claude-haiku-5-5" and web["roles"] == ["projects-researcher", "wiki-researcher"]
     # the planner has internet access and so no direct writes (no agent here has them); the reviewer reads
     (planner,) = [a for a in agents if a["id"] == "projects-planner"]
     assert planner["roles"] == ["projects-planner"] and "direct_writes" not in planner["profile"]
@@ -163,10 +163,14 @@ def test_the_overlay_makes_no_claim_about_where_its_data_stays(team, shop):
     app = App(team, dev=False)
     req = {"me": team.member("jacob"), "query": {}, "path": "/"}
     side = app._sidebar(req, req["me"])
-    assert "data stays" not in side and "data is kept" not in side and "Canada" not in side and 'class="legal"' not in side
-    assert app._residency_line(team.practice) == ""
+    # it does say who works on its data off the premises (the hosted models its pack lists), and where: not a claim about
+    # where its own data stays
+    assert "data stays" not in side and "data is kept" not in side
+    assert 'class="legal">some values are worked on by Anthropic, outside Canada<' in side
+    assert side.replace("outside Canada", "").count("Canada") == 0
+    assert app._residency_line(team.practice) == "some values are worked on by Anthropic, outside Canada"
     page = str(app.page_practice({**req, "me": team.member("sophie"), "path": "/settings/practice"}))
-    assert "Ontario" not in page and "Data stays in" not in page and "Data is kept in" not in page
+    assert "Ontario" not in page and "Data stays in" not in page
     assert "Jurisdiction" not in page and "Canada</td>" not in page  # (the time zone list has its own Canada/ zones)
     base = App(shop, dev=False)
     assert "data stays in Canada" in base._sidebar({"path": "/", "query": {}}, shop.member("ava"))

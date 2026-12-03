@@ -106,3 +106,30 @@ def test_a_model_off_the_premises_is_shown_no_picture_and_given_nothing_read_fro
     assert seen["ctx"]["context"]["file:file"] == {**{k: slip[k] for k in models.FILE_FACTS},
                                                    "withheld": models.WITHHELD}
     assert seen["ctx"]["context"]["record:slips"] == [{"type": "T4", "box_14": "61250.00"}]  # a record's values go
+
+
+def test_the_openteams_overlay_lists_four_agents_on_hosted_claude_and_the_planner_is_on_opus():
+    from pathlib import Path
+
+    from nova import pack as packmod
+    p = packmod.load(str(Path(__file__).parent.parent / "overlays" / "openteams"))
+    got = {s: h["agents"] for h in p.models["hosted"] for s in h["models"]}
+    assert got == {"anthropic/claude-opus-5-5": ["projects-planner"],
+                   "anthropic/claude-haiku-5-5": ["pr-reviewer", "projects-assistant", "projects-researcher"]}
+    on = {m["id"]: (m.get("profile") or {}).get("model") for m in p.members}
+    assert on["projects-planner"] == "anthropic/claude-opus-5-5"
+    assert {a: on[a] for a in got["anthropic/claude-haiku-5-5"]} == {
+        a: "anthropic/claude-haiku-5-5" for a in got["anthropic/claude-haiku-5-5"]}
+    assert not on["projects-agent"] and not on["config-assistant"]  # the others stay on the default
+
+
+def test_a_hosted_model_without_the_flag_or_the_key_is_refused_saying_what_to_set(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    agent = {"id": "projects-researcher", "hosted_models": {"anthropic/claude-haiku-5-5": {"provider": "A", "region": "r"}}}
+    spec = "anthropic/claude-haiku-5-5"
+    with pytest.raises(models.NotAllowed, match="NOVA_ALLOW_EXTERNAL_MODELS=1"):
+        models.ModelGateway(None, allow_external=False).backend(spec, agent)
+    with pytest.raises(models.NotReady, match="set ANTHROPIC_API_KEY"):
+        models.ModelGateway(None, allow_external=True).backend(spec, agent)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    models.ModelGateway(None, allow_external=True).backend(spec, agent)

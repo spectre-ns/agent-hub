@@ -111,6 +111,10 @@ An agent uses one only when both of these hold:
 
 1. Nova's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`.
 2. The practice has approved it for that agent, in one of two ways. Its pack lists it:
+1. Nova's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`, and for Claude has `ANTHROPIC_API_KEY` in its environment. Without the
+   flag the agent's chat says its model is not one the practice allows it; without the key it says its model is not set up on
+   this server. Both name what to set, and nothing is sent.
+2. The practice's pack lists it for that agent:
 
 ```toml
 [[models.hosted]]
