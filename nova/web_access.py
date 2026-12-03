@@ -363,6 +363,38 @@ def read_tables(code) -> tuple[dict, list]:
     return tables, built
 
 
+def read_actions(code) -> set | None:
+    """The names of the actions a pack.py's ``ACTIONS`` table gives, read with ``ast`` when it is a dict written out
+    with string keys (never run); None when it is not (built in code, or the file does not read)."""
+    import ast
+    try:
+        tree = ast.parse((code or {}).get("pack.py") or "")
+    except (SyntaxError, ValueError):
+        return None
+    got = None
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        if any(isinstance(t, ast.Name) and t.id == "ACTIONS" for t in targets):
+            v = getattr(node, "value", None)
+            keys = v.keys if isinstance(v, ast.Dict) else None
+            got = {k.value for k in keys if isinstance(k, ast.Constant) and isinstance(k.value, str)} \
+                if keys is not None and all(isinstance(k, ast.Constant) and isinstance(k.value, str) for k in keys) else None
+    return got
+
+
+def unread_not_own(table: dict, own: set | None, where: str) -> None:
+    """Refuse (``ValueError``, in words) an ``UNREAD`` that names an action its own pack.py does not define: one of the
+    core's, or one another module gives. Only the code that declares an action may say it sends an agent's words as
+    they are. ``own``: the actions this pack.py gives (None: not known, so only the core's are refused here, and the
+    rest is refused where its code runs)."""
+    from .engine import CORE_ACTIONS
+    bad = [a for a in table if a in CORE_ACTIONS or (own is not None and a not in own)]
+    if bad:
+        raise ValueError(f"{where}: UNREAD lists {', '.join(sorted(bad))}, which this pack.py does not define: it may "
+                         f"list only the actions it gives itself (ACTIONS), never one of Nova's own or another "
+                         f"module's")
+
+
 def agree(run: dict, declared: dict, built: list, where: str) -> None:
     """Refuse (``ValueError``, in words) a pack.py whose ``OUTSIDE`` or ``UNREAD`` as it runs is not the literal table it
     declares: reviewers and ``module plan`` read the literal, so it must be what runs."""
@@ -560,6 +592,17 @@ def reads(s, sid: str) -> bool:
     return _holds(json.dumps(d, default=str), sid)
 
 
+PICKS = ("role", "assign_to", "people_role", "escalate_to", "for_each")   # what says who is given a step
+
+
+def _picked_by(w, work, at: str) -> list[str]:
+    """The pieces of ``work`` (the person's work that decides on W's draft) whose choice of who gets them reads the
+    draft: the agent's words would pick the person who decides on them."""
+    return [f"{at}: {x.id} reads what {w.id} wrote to say who is given it ({k.replace('_', ' ')}): the person who "
+            f"decides on a draft is not picked by the draft" for x in work for k in PICKS
+            if _holds(json.dumps(getattr(x, k), default=str), w.id)]
+
+
 def work_problems(wf, web_roles, pack, lifecycle=frozenset()) -> list[str]:
     """Why this workflow may not stand while an agent reads outside words in it (the web, or text a stranger wrote),
     in words; none when it may. The rule: an agent's answer to such a step is only that step's output, a draft, and the
@@ -672,6 +715,7 @@ def work_problems(wf, web_roles, pack, lifecycle=frozenset()) -> list[str]:
             if missing:
                 problems.append(f"{at}: {', '.join(missing)} decides on what the agent wrote and does not list "
                                 f"{w.id} in its context, so the person is not shown it")
+            problems += _picked_by(w, t_work, at)
             readers |= {x.id for x in t_work}
             for e2 in edges_from.get(e["to"], []):
                 readers |= {x.id for x in by_edge.get(e2["id"], [])}
@@ -694,6 +738,7 @@ def work_problems(wf, web_roles, pack, lifecycle=frozenset()) -> list[str]:
                     problems.append(f"{at}: {', '.join(lacking)} is where {a.get('id') or 'the send'} falls to a person "
                                     f"if it fails, and does not list {w.id} in its context, so the person is not shown "
                                     f"what the agent wrote")
+                problems += _picked_by(w, f_work, at)
                 readers |= {x.id for x in f_work}
                 for e2 in edges_from.get(fail, []):
                     readers |= {x.id for x in by_edge.get(e2["id"], [])}

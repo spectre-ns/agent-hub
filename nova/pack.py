@@ -758,8 +758,10 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         old = too_old(pack, {m.id: m.version for m in pack.modules})
         if old:
             raise ValueError(f"the practice {pack_dir.name} builds on {', '.join(old)}")
-    from .web_access import agree, read_tables
+    from .web_access import agree, read_actions, read_tables, unread_not_own
     declared, unreadable = read_tables(code)  # from the very bytes hashed above and run below
+    unread_not_own(declared["UNREAD"], set(getattr(mod, "ACTIONS", {})) if mod is not None else read_actions(code),
+                   f"the {kind} {pack_dir.name}")
     pack.outside_read, pack.unread_read = declared["OUTSIDE"], declared["UNREAD"]
     if mod is None:
         pack.built = [f"{pack_id}: {n}" for n in unreadable]

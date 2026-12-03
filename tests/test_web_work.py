@@ -9,6 +9,7 @@ is listed to the owners who approve it. Nothing leaves this machine, and nothing
 that use the ``team`` hub."""
 
 import shutil
+import sys
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -136,6 +137,24 @@ def test_a_draft_led_to_a_person_who_is_shown_it_is_allowed_and_anything_else_is
                                f"has decided on it")
 
 
+def test_the_draft_does_not_pick_the_person_who_decides_on_it():
+    """A placeholder over the draft in what says who is given the deciding work (its assign_to, people_role,
+    escalate_to, role, for_each) lets the agent's words choose the decider."""
+    base = source()
+    assert problems(wfmod.parse(base)) == []
+    for line, key in (('assign_to = "{{write.body}}"', "assign to"), ('people_role = "{{write.body}}"', "people role"),
+                      ('due = "1d"\nescalate_to = "{{write.body}}"', "escalate to")):
+        src = base.replace('persons_only = true\ncontext = ["write"]', f'persons_only = true\ncontext = ["write"]\n{line}')
+        assert src != base
+        says(wfmod.parse(src), f"check reads what write wrote to say who is given it ({key}): the person who decides "
+                               f"on a draft is not picked by the draft")
+    ok = base.replace('persons_only = true\ncontext = ["write"]', 'persons_only = true\ncontext = ["write"]\nassign_to = "{{run.started_by}}"')
+    assert problems(wfmod.parse(ok)) == []   # a person picked by something else is as before
+    # where a failed unread send falls to a person, who also is not picked by the draft
+    fall = falling('context = ["write"]\nassign_to = "{{write.body}}"\n')
+    assert any("is not picked by the draft" in p for p in problems(fall))
+
+
 def test_internet_is_for_a_plain_skill_task_and_unread_for_an_automation_only():
     for bad, text in ((dict(work='internet = true'), "not true: the step names each"),
                       (dict(work='internet = []'), "internet is the list"),
@@ -234,6 +253,9 @@ def test_only_a_person_decides_on_a_draft_so_no_workflow_takes_that_work():
 
 
 # ------------------------------------------------------------------------- tables read where the code is not run
+GO = 'ACTIONS = {"tmpmod.go": lambda *a: {}}\n'   # the action its UNREAD lists: a module lists only its own
+
+
 def _module(tmp_path, source: str, where: str = "a"):
     d = tmp_path / where / "tmpmod"
     d.mkdir(parents=True)
@@ -254,7 +276,7 @@ def test_the_overlay_that_names_a_module_s_unread_action_loads_wherever_its_code
 
 
 def test_a_module_that_builds_its_tables_in_code_is_refused_where_it_runs_and_says_why_where_it_does_not(tmp_path):
-    d = _module(tmp_path, 'WORDS = {"params": ["a"], "words": "w"}\nUNREAD = {"tmpmod.go": dict(WORDS)}\n')
+    d = _module(tmp_path, 'WORDS = {"params": ["a"], "words": "w"}\nUNREAD = {"tmpmod.go": dict(WORDS)}\n' + GO)
     cold = packmod.load_module(d, run_code=False)
     assert cold.unread_read == {} and cold.built == ["tmpmod: UNREAD"]
     assert web_access.unread_declared(cold) == ["unread: pack.py builds UNREAD in code: read it before approving"]
@@ -269,13 +291,33 @@ def test_a_module_that_builds_its_tables_in_code_is_refused_where_it_runs_and_sa
 
 def test_a_pack_py_whose_run_tables_differ_from_the_literal_ones_is_refused(tmp_path):
     d = _module(tmp_path, 'UNREAD = {"tmpmod.go": {"params": ["a"], "words": "w"}}\n'
-                          'UNREAD["tmpmod.more"] = {"params": ["a"], "words": "more"}\n')
+                          'UNREAD["tmpmod.more"] = {"params": ["a"], "words": "more"}\n' + GO)
     cold = packmod.load_module(d, run_code=False)
     assert list(cold.unread_read) == ["tmpmod.go"]  # what is read is the literal, and only it
     with pytest.raises(ValueError, match="UNREAD as pack.py runs it is not the literal table it declares"):
         packmod.load_module(d)
-    ok = _module(tmp_path, 'UNREAD = {"tmpmod.go": {"params": ["a"], "words": "w"}}\n', "b")
+    ok = _module(tmp_path, 'UNREAD = {"tmpmod.go": {"params": ["a"], "words": "w"}}\n' + GO, "b")
     assert packmod.load_module(ok).unread == packmod.load_module(ok, run_code=False).unread_read
+
+
+def test_unread_lists_only_the_actions_its_own_pack_py_defines(tmp_path):
+    """``UNREAD = {"message.send": ...}`` would let a module say a core action sends an agent's words unread, and one
+    module could say it of another's. Refused at load, where the code runs and where it is only read."""
+    table = 'UNREAD = {"%s": {"params": ["body"], "words": "w"}}\n'
+    for name, why in (("message.send", "one of Nova's own"), ("other.go", "another module's")):
+        d = _module(tmp_path, table % name + GO, name)
+        for kw in ({}, {"run_code": False}):
+            with pytest.raises(ValueError, match=f"UNREAD lists {name}, which this pack.py does not define"):
+                packmod.load_module(d, **kw)
+    packmod.load_module(_module(tmp_path, table % "tmpmod.go" + GO, "own"))
+    packmod.load_module(_module(tmp_path, table % "tmpmod.go" + GO, "own-cold"), run_code=False)
+    # an ACTIONS table built in code cannot be read: the core's are still refused, the rest where the code runs
+    d = _module(tmp_path, table % "other.go" + "ACTIONS = dict(GO=1)\n", "built")
+    packmod.load_module(d, run_code=False)
+    with pytest.raises(ValueError, match="UNREAD lists other.go"):
+        packmod.load_module(d)
+    assert web_access.read_actions({"pack.py": b'ACTIONS = {"a.b": f, "c": g}\n'}) == {"a.b", "c"}
+    assert web_access.read_actions({"pack.py": b"ACTIONS = {**x}\n"}) is None and web_access.read_actions(None) is None
 
 
 def test_tables_read_where_the_code_is_not_run_are_only_for_the_checks():
@@ -356,8 +398,16 @@ def test_the_openteams_reviewer_has_no_web_search_or_fetch():
 
 def test_the_reviewer_is_given_only_the_github_tools_in_a_chat(team, internet_on, fakes, monkeypatch):
     h = team
+    # the fake outside server (``fakes``) offers its own tool names; the real GitHub server offers the ones the pack names
+    # (and others, which a web agent is never given: a pack's ``tools`` is the list)
+    named = next(m for m in h.pack.internet["mcp"] if m["id"] == "github")["tools"]
+    offered = [{"name": n, "description": n, "input_schema": {"type": "object", "properties": {}}} for n in
+               [*named, "merge_pull_request"]]
+    monkeypatch.setattr(sys.modules["nova.mcp_client"], "list_tools", lambda server: offered)
+    web_access.forget_tools()
     tools = web_access.chat_tools(h, M(h, "pr-reviewer"))
     assert tools and {t["kind"] for t in tools} == {"mcp"} and {t["server"] for t in tools} == {"github"}
+    assert {t["tool"] for t in tools} == set(named) and "merge_pull_request" not in {t["tool"] for t in tools}
     kinds = {t["kind"] for t in web_access.chat_tools(h, M(h, RESEARCHER))}
     assert {"search", "fetch"} <= kinds
 
@@ -478,6 +528,57 @@ class Items:
     def set(self, i, change):
         self.rows[i].update(change)
 
+    # the few Mongo operators the engine's counters use, over rows kept in memory (the real ones are tested on a database)
+    @staticmethod
+    def _at(row, path, make=False):
+        *head, last = path.split(".")
+        for k in head:
+            row = row.setdefault(k, {}) if make else (row.get(k) if isinstance(row, dict) else None)
+            if row is None:
+                return None, last
+        return row, last
+
+    def _matches(self, row, flt):
+        for k, v in flt.items():
+            if k == "$or":
+                if not any(self._matches(row, f) for f in v):
+                    return False
+                continue
+            at, last = self._at(row, "id" if k == "_id" else k)
+            have, there = (at or {}).get(last), isinstance(at, dict) and last in at
+            for op, x in (v.items() if isinstance(v, dict) and v and all(o.startswith("$") for o in v) else [("$eq", v)]):
+                if not {"$eq": lambda: there and have == x, "$ne": lambda: not (there and have == x),
+                        "$lt": lambda: there and have < x, "$exists": lambda: there == x}[op]():
+                    return False
+        return True
+
+    def _apply(self, row, ops):
+        for op, fields in ops.items():
+            for path, v in fields.items():
+                at, last = self._at(row, path, make=True)
+                if op == "$set":
+                    at[last] = v
+                elif op == "$inc":
+                    at[last] = at.get(last, 0) + v
+                elif op == "$addToSet":
+                    at[last] = [*at.get(last, []), *[u for u in v["$each"] if u not in at.get(last, [])]]
+                elif op == "$push":
+                    at[last] = [*at.get(last, []), *v["$each"]][:v["$slice"]]
+
+    def update(self, flt, ops):
+        for row in self.rows.values():
+            if self._matches(row, flt):
+                self._apply(row, ops)
+                return 1
+        return 0
+
+    def find_one_and_update(self, flt, ops):
+        for row in self.rows.values():
+            if self._matches(row, flt):
+                self._apply(row, ops)
+                return row
+        return None
+
 
 SEARCH = {"name": "search", "kind": "search", "schema": {"type": "object", "properties": {"query": {"type": "string"}},
                                                          "required": ["query"]}}
@@ -494,16 +595,16 @@ def reading(monkeypatch):
         hub=SimpleNamespace(is_web_agent=lambda m: True, db=SimpleNamespace(items=Items(rows))),
         item=lambda i: rows[i], step_of=lambda item: ({}, None, SimpleNamespace(internet=["search", "fetch"])),
         context=lambda m, i: {"context": {"input": {"note": "also see https://given.example/page"}}})
-    for name in ("_internet_state", "_internet_keep", "internet"):
+    for name in ("_internet_state", "_internet_reserve", "_internet_keep", "internet"):
         setattr(eng, name, types.MethodType(getattr(Engine, name), eng))
-    ran = []
+    ran, eng.pad = [], ["x" * 5000]   # what each result is padded with
     monkeypatch.setattr(web_access, "work_barred", lambda *a, **kw: None)
     monkeypatch.setattr(web_access, "step_tools", lambda *a, **kw: [SEARCH, FETCH])
     monkeypatch.setattr(web_access, "server_allows", lambda: True)
 
     def run(hub, member, cid, subject, spec, args, cause):
         ran.append((spec["name"], args))
-        return {"body": "Result. See https://found.example/a and https://found.example/b. " + "x" * 5000, "error": False}
+        return {"body": "Result. See https://found.example/a and https://found.example/b. " + eng.pad[0], "error": False}
     monkeypatch.setattr(web_access, "run", run)
     monkeypatch.setattr(web_access, "refused", lambda hub, m, cid, subject, name, args, cause, text: {
         "body": text, "error": True})
@@ -523,13 +624,57 @@ def test_a_page_may_be_read_only_at_an_address_a_search_a_page_or_the_step_itsel
 
 def test_a_step_reads_at_most_eight_calls_and_a_limited_number_of_characters(reading):
     eng, rows, ran = reading
-    done = [eng.internet(BOT, "i1", "search", {"query": str(n)}) for n in range(web_access.MAX_CALLS + 2)]
-    assert len(ran) <= web_access.MAX_CALLS  # the characters (24000, five thousand a call here) may stop it sooner
-    assert all(d["error"] for d in done[web_access.MAX_CALLS:])
-    assert not any(d["error"] for d in done[:3])
+    eng.pad[0] = ""   # short results: the characters never stop it, only the count does
+    done = [eng.internet(BOT, "i1", "search", {"query": str(n)}) for n in range(12)]
+    assert len(ran) == web_access.MAX_CALLS == 8   # exactly eight ran
+    assert not any(d["error"] for d in done[:8])
+    assert all(d["error"] and d["body"] == "you have made 8 calls in this step, which is all it has" for d in done[8:])
+    assert rows["i1"]["internet_seen"]["calls"] == 8   # refused calls are not counted past the cap
     rows["i1"].update(step_started_at="t1")  # the step visited again starts afresh
     assert not eng.internet(BOT, "i1", "search", {"query": "again"})["error"]
     assert rows["i1"]["internet_seen"]["calls"] == 1
+
+
+def test_a_step_reads_at_most_so_many_characters_in_all_and_the_last_result_is_cut_to_what_is_left(reading):
+    eng, rows, ran = reading
+    eng.pad[0] = "x" * 5000   # about 5,060 characters a result: the characters stop it after five calls
+    done = [eng.internet(BOT, "i1", "search", {"query": str(n)}) for n in range(8)]
+    assert len(ran) == 5 and [d["error"] for d in done] == [False] * 5 + [True] * 3
+    assert sum(len(d["body"]) for d in done[:5]) == web_access.MAX_TOTAL == rows["i1"]["internet_seen"]["chars"]
+    assert done[5]["body"] == "you have read as much as this step allows"
+    assert rows["i1"]["internet_seen"]["calls"] == 5   # the ones refused for the characters are not counted
+
+
+def test_calls_made_together_cannot_pass_the_cap_on_calls_or_on_characters(store):
+    """The counts are taken in one update on the database each, so calls that arrive at once (a remote runner's) get
+    exactly the calls and the characters the step has, never more."""
+    import threading
+    from nova.store import Store
+    assert isinstance(store, Store)
+    store.items.insert({"_id": "i1", "id": "i1", "step_id": "write", "step_started_at": "t0"})
+    eng = SimpleNamespace(hub=SimpleNamespace(db=store))
+    for name in ("_internet_reserve", "_internet_keep"):
+        setattr(eng, name, types.MethodType(getattr(Engine, name), eng))
+    item = store.items.get("i1")
+    got, kept = [], []
+
+    def call():
+        if eng._internet_reserve(item):
+            got.append(1)
+            kept.append(len(eng._internet_keep(item, {"kept": []}, "x" * 5000)))
+    threads = [threading.Thread(target=call) for _ in range(24)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    seen = store.items.get("i1")["internet_seen"]
+    assert len(got) <= web_access.MAX_CALLS and seen["calls"] == len(got)
+    assert sum(kept) == seen["chars"] == min(5000 * len(got), web_access.MAX_TOTAL)
+    # and the cap on calls alone, with nothing read
+    store.items.set("i1", {"internet_seen": {"since": "t0", "step": "write", "urls": [], "calls": 0, "chars": 0}})
+    got.clear()
+    threads = [threading.Thread(target=lambda: got.append(eng._internet_reserve(item))) for _ in range(30)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sum(got) == web_access.MAX_CALLS and store.items.get("i1")["internet_seen"]["calls"] == web_access.MAX_CALLS
 
 
 def test_only_the_agent_working_on_the_step_reads_the_web_for_it(reading):
@@ -651,7 +796,9 @@ def test_a_step_with_no_internet_tools_reads_nothing_and_a_refused_call_sends_th
 def test_a_forged_work_event_on_a_step_a_web_agent_may_not_draft_is_refused(team):
     h = team
     R = M(h, RESEARCHER)
-    task = h.db.items.find({"status": "open", "kind": "task"}, limit=1)[0]
+    # any open task for a role, not one given to a person (which is refused for that first, whichever it finds first)
+    task = next(t for t in h.db.items.find({"status": "open", "kind": "task"}, limit=1000)
+                if t.get("role") and t["role"] not in h.web_roles() and not t.get("assignee") and not t.get("claimed_by"))
     for action in ("item.claimed", "item.completed", "item.released", "item.model_used", "agent.internet",
                    "record.created", "gate.decided", "workflow.started"):
         with pytest.raises(Denied):
@@ -667,7 +814,10 @@ def test_a_forged_work_event_on_a_step_a_web_agent_may_not_draft_is_refused(team
 def test_the_roles_of_the_web_agents_are_the_hub_s_not_a_member_row_s(team):
     """A member row holds no roles (they live in authz): ``web_roles`` and the guard read them as the hub fills them."""
     h = team
-    assert h.roles_of(RESEARCHER) and h.web_roles() == frozenset(h.roles_of(RESEARCHER))
+    # the practice has more than one web agent (the researcher and the pull request reviewer): its web roles are all of theirs
+    agents = h.pack.internet["agents"]
+    assert h.roles_of(RESEARCHER) and set(agents) > {RESEARCHER}
+    assert h.web_roles() == frozenset(r for a in agents for r in h.roles_of(a))
     assert h.web_roles() == web_access.web_roles_of(h.pack)  # what the pack file says it holds, at install
 
 

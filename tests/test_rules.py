@@ -16660,6 +16660,27 @@ def test_the_edge_out_of_an_agent_s_outside_work_never_moves_or_writes_the_recor
     t.test_an_agent_s_draft_does_not_move_the_record_or_write_into_it_before_a_person_decides_on_it(monkeypatch, note_pack)
 
 
+def test_the_person_who_decides_on_an_agent_s_draft_is_not_picked_by_the_draft():
+    """The deciding work's ``role``, ``assign_to``, ``people_role``, ``escalate_to`` and ``for_each`` may not read the
+    draft: the agent's words would choose who decides on them (``web_access.work_problems``)."""
+    import test_web_work as t
+    t.test_the_draft_does_not_pick_the_person_who_decides_on_it()
+
+
+def test_unread_lists_only_actions_its_own_pack_py_gives(tmp_path):
+    """A pack.py's ``UNREAD`` names only actions that pack.py defines in ``ACTIONS``: never a core action or another
+    module's (``web_access.unread_not_own``, at load)."""
+    import test_web_work as t
+    t.test_unread_lists_only_the_actions_its_own_pack_py_defines(tmp_path)
+
+
+def test_a_step_s_internet_calls_and_characters_are_counted_in_one_update_each(store):
+    """The 8-call and 24000-character caps of a step hold however the calls arrive: each count is taken in one atomic
+    update with its bound in the filter (``Engine._internet_reserve``, ``_internet_keep``)."""
+    import test_web_work as t
+    t.test_calls_made_together_cannot_pass_the_cap_on_calls_or_on_characters(store)
+
+
 def test_the_one_exception_is_an_unread_automation_its_module_lists_and_its_failure_falls_to_a_person_shown_the_draft():
     """``unread = true`` is allowed only on an action a module lists in ``UNREAD``, the only one in the workflow, with
     parameters that are one placeholder over the draft; its ``on_fail`` is a state for a person only whose work lists

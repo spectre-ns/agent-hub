@@ -4063,12 +4063,39 @@ class Engine:
                 urls.append(u)
         return {"kept": kept, "urls": urls, "calls": int(got.get("calls") or 0), "chars": int(got.get("chars") or 0)}
 
-    def _internet_keep(self, item: dict, state: dict, *, chars: int = 0, urls=()) -> None:
-        """One more call made, its characters counted and the addresses it named kept (at most ``MAX_SEEN``)."""
-        self.hub.db.items.set(item["id"], {"internet_seen": {
-            "since": item.get("step_started_at"), "step": item.get("step_id"),
-            "urls": list(dict.fromkeys([*state["kept"], *urls]))[:web_access.MAX_SEEN],
-            "calls": state["calls"] + 1, "chars": state["chars"] + chars}})
+    def _internet_reserve(self, item: dict) -> bool:
+        """Take one of the step's calls, atomically: the count goes up by one only while it is below ``MAX_CALLS`` and the
+        characters read are below ``MAX_TOTAL``, in one update, so calls that arrive together cannot both take the last.
+        False when none is left. A step visit that has none kept yet starts its count here."""
+        items, since, step = self.hub.db.items, item.get("step_started_at"), item.get("step_id")
+        items.update({"_id": item["id"], "$or": [{"internet_seen": {"$exists": False}}, {"internet_seen.since": {"$ne": since}},
+                                                 {"internet_seen.step": {"$ne": step}}]},
+                     {"$set": {"internet_seen": {"since": since, "step": step, "urls": [], "calls": 0, "chars": 0}}})
+        return items.find_one_and_update(
+            {"_id": item["id"], "internet_seen.since": since, "internet_seen.step": step,
+             "internet_seen.calls": {"$lt": web_access.MAX_CALLS}, "internet_seen.chars": {"$lt": web_access.MAX_TOTAL}},
+            {"$inc": {"internet_seen.calls": 1}}) is not None
+
+    def _internet_keep(self, item: dict, state: dict, body: str) -> str:
+        """The characters of a call's result counted and the addresses it named kept (at most ``MAX_SEEN``); the result
+        cut to what the step has left (``MAX_TOTAL``), counted atomically too. Returns the text kept."""
+        items = self.hub.db.items
+        after = items.find_one_and_update(
+            {"_id": item["id"], "internet_seen.since": item.get("step_started_at"), "internet_seen.step": item.get("step_id")},
+            {"$inc": {"internet_seen.chars": len(body)}})
+        if after is None:  # the step was left while it read: nothing of it is kept
+            return ""
+        over = max(int(after["internet_seen"]["chars"]) - web_access.MAX_TOTAL, 0)
+        if over:  # another call took the room first: this one keeps the rest, and gives back what it cannot
+            cut = min(over, len(body))
+            body = body[:len(body) - cut]
+            items.update({"_id": item["id"]}, {"$inc": {"internet_seen.chars": -cut}})
+        new = [u for u in web_access.addresses(body) if u not in state["kept"]]
+        if new:
+            got = items.find_one_and_update({"_id": item["id"]}, {"$addToSet": {"internet_seen.urls": {"$each": new}}})
+            if len(got["internet_seen"]["urls"]) > web_access.MAX_SEEN:
+                items.update({"_id": item["id"]}, {"$push": {"internet_seen.urls": {"$each": [], "$slice": web_access.MAX_SEEN}}})
+        return body
 
     def internet(self, member: dict, item_id: str, name: str, args) -> dict:
         """One internet call by a web agent for the step it holds: ``{"body", "error"}``, the framed text of what came
@@ -4101,20 +4128,17 @@ class Engine:
         if problems:
             return {"body": "the arguments have problems: " + "; ".join(problems), "error": True}
         refusal = None
-        if state["calls"] >= web_access.MAX_CALLS:
-            refusal = f"you have made {web_access.MAX_CALLS} calls in this step, which is all it has"
-        elif state["chars"] >= web_access.MAX_TOTAL:
-            refusal = "you have read as much as this step allows"
+        if not self._internet_reserve(item):  # the call is counted before it is made, so it holds however calls arrive
+            left = self._internet_state(self.item(item_id))
+            refusal = (f"you have made {web_access.MAX_CALLS} calls in this step, which is all it has"
+                       if left["calls"] >= web_access.MAX_CALLS else "you have read as much as this step allows")
         elif spec["kind"] == "fetch" and str(args.get("url") or "").rstrip(".,;:") not in state["urls"]:
             refusal = ("that address was not in a search result, a page you read, or this step's own words, so it is "
                        "not read: search for it, or read a page that names it")
         if refusal:
-            self._internet_keep(item, state)
             return web_access.refused(hub, member, None, subject, str(name), args, cause, refusal)
         got = web_access.run(hub, member, None, subject, spec, args, cause)
-        body = str(got.get("body") or "")[:max(web_access.MAX_TOTAL - state["chars"], 0)]
-        self._internet_keep(item, state, chars=len(body), urls=[u for u in web_access.addresses(body)
-                                                                if u not in state["kept"]])
+        body = self._internet_keep(item, state, str(got.get("body") or ""))
         return {"body": body, "error": bool(got.get("error"))}
 
     def web_work_ok(self, item_id: str, member: dict) -> bool:
