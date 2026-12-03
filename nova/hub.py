@@ -1528,9 +1528,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             with self.db:
                 mods = list(self.db.get_setting("modules", []) or [])
                 self.db.set_setting("modules", mods + [m.id])
-                if m.upgrades:  # a module installed on a version has nothing an older one left: its upgrades are done
+                if m.upgrades:  # records an earlier install left may be there: its upgrades run again (each is idempotent)
                     done = list(self.db.get_setting("pack_upgrades_done") or [])
-                    self.db.set_setting("pack_upgrades_done", done + [u for u in m.upgrades if u not in done])
+                    self.db.set_setting("pack_upgrades_done", [u for u in done if u not in m.upgrades])
+                    again = dict(self.db.get_setting(self.UPGRADE_PROGRESS) or {})
+                    if any(u in again for u in m.upgrades):
+                        self.db.set_setting(self.UPGRADE_PROGRESS, {k: v for k, v in again.items() if k not in m.upgrades})
                 root = self.track.append(actor, "module.installed", f"module:{m.id}",
                                          data={"module": m.id, "version": m.version, "pack_py_sha256": m.module_sha256,
                                                "digest": m.digest, "unread": web_access.unread_list(m)},
@@ -1550,6 +1553,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._defs_reset()
             raise
         self._modules_noted(m.id)
+        self._upgrades_after(actor)  # what the module does to records an earlier install left, when it can
         return {"module": m.id, "version": m.version, "unread": web_access.unread_list(m), **reach}
 
     EXT_BEGIN, EXT_END = "# >>> added by the {} module", "# <<< {}"

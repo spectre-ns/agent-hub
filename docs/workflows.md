@@ -719,7 +719,9 @@ status = "completed"
 The move's stamps name the signer and its checks hold, as for any move. A run no signature started makes no such
 move. dms-read-signed is the example: a reader who signs a document completes their training record for it.
 
-`{{path}}` in params is filled from the run: `run.record`, `run.subject`, `input.<name>`, `<work>.<field>`,
+`{{path}}` in params is filled from the run: `run.record`, `run.subject`, `run.before.<field>` (for a run a change to
+its record started: the fields that change altered, as they were, short values only: `{{run.before.parent}}` is what an
+issue was under), `input.<name>`, `<work>.<field>`,
 `<work>.by`, `<work>.outcome` (the edge chosen) and `record` (the record as it is now). Values are substituted as data
 and never evaluated. `{{<work>.by}}` inside a sentence (`"{{run.today}}, {{review.by}}: approved"`) is the member's
 name, as a reader knows them; where it is the whole value, sits only beside other placeholders, or is part of a
@@ -780,8 +782,8 @@ Every check and every pick is made before anything goes on the track, so a refus
 the move are caused by the calling run's step, so the chain reads from the calling run to the move.
 
 **Which record.** `ref` must be the record the run is about, a record that one of that record's reference fields names (a pull
-request's `stories`), or one above it by its type's own tree field, at any level (the epics above an issue), or one it sat under in the version
-before its last (an issue taken out from under an epic: the epic is still its workflow's to look after). Anything else is
+request's `stories`), or one above it by its type's own tree field, at any level (the epics above an issue), or, for a run a change to its record started, one the change took it out from
+under (`run.before`: an issue taken out from under an epic leaves the epic its workflow's to look after). Anything else is
 refused and fails the calling step: "this workflow may move only the record it is about, a record that one of its fields
 names, or one above it". The words are the same whether the record is there or not, so a refusal tells nothing of what exists.
 

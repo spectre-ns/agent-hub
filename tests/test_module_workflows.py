@@ -1013,9 +1013,9 @@ UPGRADES = {"dms-carry": carry_on}
 def test_a_module_upgrade_stops_the_runs_of_a_workflow_it_replaces_and_carries_records_on_with_its_upgrades(
         hub, tmp_path, monkeypatch):
     """Rule: an upgrade that drops a workflow with runs under way is refused, unless the new version says it replaces
-    that workflow (``[module] replaces``): then those runs are stopped, with the reason. A module's ``UPGRADES`` are not
-    run when it is first installed (there is nothing older to carry on), and run once when a newer version comes in, as a
-    practice pack's do (contract 1.12)."""
+    that workflow (``[module] replaces``): then those runs are stopped, with the reason. A module's ``UPGRADES`` run when
+    it is installed (each is idempotent: records an earlier install left may be there) and once when a newer version
+    comes in, as a practice pack's do (contract 1.12)."""
     from nova import pack as packmod
     shipped, d = packmod.MODULES_DIR / "dms", tmp_path / "modules" / "dms"
     monkeypatch.setattr(packmod, "MODULES_DIR", d.parent)
@@ -1066,3 +1066,18 @@ def test_a_module_may_not_say_it_replaces_a_workflow_it_still_has_or_one_that_is
                                               count=1, flags=re.M))
         with pytest.raises(ValueError, match="replaces"):
             packmod.load_module(str(d))
+
+
+def test_a_module_s_upgrades_run_when_it_is_installed_and_again_when_it_is_installed_again(hub, tmp_path, monkeypatch):
+    """Rule: a module's ``UPGRADES`` run on install (records an earlier install left may be there; each is idempotent),
+    not marked done unrun, and a second install runs them again."""
+    from nova import pack as packmod
+    shipped, d = packmod.MODULES_DIR / "dms", tmp_path / "modules" / "dms"
+    monkeypatch.setattr(packmod, "MODULES_DIR", d.parent)
+    shutil.copytree(shipped, d, ignore=shutil.ignore_patterns("__pycache__"))
+    (d / "pack.py").write_text((d / "pack.py").read_text() + CARRY)
+    install(hub, "dms")
+    assert hub.db.get_setting("test_carried") == ["dms-carry"] and "dms-carry" in hub.db.get_setting("pack_upgrades_done")
+    hub.uninstall_module(M(hub, "rana"), "dms")
+    install(hub, "dms")
+    assert hub.db.get_setting("test_carried") == ["dms-carry", "dms-carry"]

@@ -306,22 +306,29 @@ def fit_source(text: str, cap: int = SOURCE_CAP) -> tuple[str, bool]:
 
 def _source_shareable(hub, epic: dict, ref: str, source: dict) -> bool:
     """Whether an epic's source may be shown to an agent that drafts from it: the agent reads it with its own access,
-    which may be wider than that of those it drafts for. It is given only when the person the draft goes to may read it
-    (the lead who raised the epic when they are a person, else the project's lead) and it is not in a project more
-    private than the epic's (a private project's records are not carried into one everyone who works there may read)."""
-    who = epic.get("reporter")
-    proj = hub.records.read(*schema.ref_of(epic.get("project")).split("/", 1)) if schema.ref_of(epic.get("project")) else None
-    if not who or not hub.db.members.exists({"_id": who}) or hub.member(who).get("kind") != "person":
-        who = (proj or {}).get("lead")
-    if who:
-        try:
-            hub.read_record(hub.member(who), ref)
-        except Exception:  # noqa: BLE001 - not theirs to read
-            return False
+    which may be wider than that of those who read what it drafts. It is given when it is in the epic's own project, or
+    is in no private project and every person who can read the epic's project can read it (a public record, a published
+    page). One in another private project is never given, whoever raised the epic (its reporter can be edited, so
+    it decides nothing)."""
+    proj_ref = schema.ref_of(epic.get("project"))
     at = schema.ref_of(source.get("project"))
-    if at and at != schema.ref_of(epic.get("project")):
-        theirs = hub.records.read(*at.split("/", 1)) if "/" in at else None
-        if theirs and theirs.get("private") and not (proj or {}).get("private"):  # more private than the epic's
+    if at and at == proj_ref:
+        return True
+    theirs = hub.records.read(*at.split("/", 1)) if at and "/" in at else None
+    if theirs and theirs.get("private"):
+        return False
+    proj = hub.records.read(*proj_ref.split("/", 1)) if proj_ref and "/" in proj_ref else None
+    if proj and proj.get("private") is not False:  # a project is private unless it says it is not
+        who = [str(m).removeprefix("member:") for m in proj.get("members") or []] + [proj.get("lead")]
+    else:
+        who = [m["id"] for m in hub.members("person") if m.get("status") == "active"]
+    for mid in dict.fromkeys(x for x in who if x):
+        try:
+            person = hub.member(mid)
+            if person.get("kind") != "person":
+                continue  # an agent of the project reads what its own grants give it, not what a person may
+            hub.read_record(person, ref)
+        except Exception:  # noqa: BLE001 - one who reads the epic may not read this (or is not a member any more)
             return False
     return True
 
@@ -619,15 +626,12 @@ def _complete_words(done: int, wont: int) -> str:
     return "every issue under it is complete" + (f" ({', '.join(parts)})" if parts else "")
 
 
-def _was_under(hub, ref: str, rec: dict) -> list[dict]:
-    """The issues the issue was under before its last write, nearest first: the parent it had in the version before, and
-    what is above that. Empty when it had none or this is its first version."""
-    rtype, rid = ref.split("/", 1)
-    last = hub.db.record_versions.find_one({"type": rtype, "id": rid}, sort=[("version", -1)])
-    prev = hub.db.record_versions.find_one({"type": rtype, "id": rid, "version": last["version"] - 1}) if last else None
-    rt = hub.record_type(rtype)
-    old = hub.parent_of(rt, prev["data"]) if prev and rt and rt.parent else None
-    if not old or "/" not in old or old == hub.parent_of(rt, rec):
+def _was_under(hub, was, rec: dict) -> list[dict]:
+    """The issues an issue was under before the change that started this run (``was``: the parent it had, from the
+    trigger's own record of what the change altered), nearest first: that one and what is above it. Empty when it had none
+    or has it still."""
+    old = schema.ref_of(was)
+    if not old or "/" not in old or old == schema.ref_of(rec.get("parent")):
         return []
     above = hub.records.read(*old.split("/", 1))
     return ([above] if above else []) + _above(hub, old)
@@ -635,29 +639,31 @@ def _was_under(hub, ref: str, rec: dict) -> list[dict]:
 
 def epic_settled(engine, run, step, params, actor):
     """projects.epic-settled: which epics are settled, as the moves that close each. An issue was completed (done or
-    won't do), or moved to another parent (``regrouped``: what it was under, and what it is under now, are looked at),
-    and the epics above it are taken, nearest first. An epic is settled when it is in progress, nothing
-    under it, at any level, is still open (an epic closed in this same pass counts as done, so epics nested in epics
-    close from the inside out) and at least one issue under it is done. Each move is ``{ref, to, answer, assign, say}``
-    for ``record.advance``, in the order they are made: the epic's own edge to Done, and ``say`` is what its History says
-    Nova did and why (``Closed by Nova: every issue under it is complete (4 done, 1 won't do)``); ``ready`` are the
-    epics. An epic that is not in progress (still being drafted or reviewed) is not closed, and what is above it waits
-    on it. An epic with nothing done under it (all were dropped) is not moved: the project's lead is told, and what is
-    above it waits too. It only reads, and tells."""
+    won't do), or moved to another parent (``regrouped``: what it was under, ``was``, and what it is under now are
+    looked at), or an epic was just put In progress (``self``: it and what is above it), and the epics are taken, nearest
+    first. An epic is settled when it is in progress, nothing under it, at any level, is still open (an epic closed in
+    this same pass counts as done, so epics nested in epics close from the inside out) and at least one issue under it
+    is done. Each move is ``{ref, to, answer, assign, say}`` for ``record.advance``, in the order they are made: the
+    epic's own edge to Done, and ``say`` is what its History says Nova did and why (``Closed by Nova: every issue under
+    it is complete (4 done, 1 won't do)``); ``ready`` are the epics. An epic that is not in progress (still being drafted
+    or reviewed) is not closed, and what is above it waits on it. An epic with nothing done under it (all were dropped)
+    is not moved: the project's lead is told, and what is above it waits too. It only reads, and tells."""
     hub = engine.hub
     ref, issue = _issue(hub, run)
-    chains = []  # each a line of issues, nearest first, that waits on what is under it
-    if issue and params.get("regrouped"):
-        chains = [_was_under(hub, ref, issue), _above(hub, ref)]
+    chains, putting = [], set()  # each chain a line of issues, nearest first, that waits on what is under it
+    if issue and params.get("self"):  # the epic was just put In progress (its status is written as the move ends)
+        chains, putting = [[issue, *_above(hub, ref)]], {ref}
+    elif issue and params.get("regrouped"):
+        chains = [_was_under(hub, params.get("was"), issue), _above(hub, ref)]
     elif issue and issue.get("status") in ("done", "wont-do"):
         chains = [_above(hub, ref)]
     moves, ready, told, closing = [], [], [], set()
     for chain in chains:
-        _settle(hub, engine, run, step, chain, moves, ready, told, closing)
+        _settle(hub, engine, run, step, chain, moves, ready, told, closing, putting)
     return {"moves": moves, "ready": ready, "told": told}
 
 
-def _settle(hub, engine, run, step, chain, moves, ready, told, closing) -> None:
+def _settle(hub, engine, run, step, chain, moves, ready, told, closing, putting=frozenset()) -> None:
     for epic in chain:
         up = _ref_of(epic)
         if up in closing:
@@ -667,9 +673,11 @@ def _settle(hub, engine, run, step, chain, moves, ready, told, closing) -> None:
         below = _under(hub, up)
         if [r for r in below if r.get("status") in OPEN and _ref_of(r) not in closing]:
             return  # open work under it, so under every epic above it as well
-        if epic.get("status") != "in-progress":
+        if epic.get("status") != "in-progress" and up not in putting:
             return  # still being drafted or reviewed: it is closed once started and complete, not before
         done = len([r for r in below if r.get("status") == "done" or _ref_of(r) in closing])
+        if not done and up in putting:
+            return  # just started, with nothing done yet: nothing to settle, and nothing to tell
         if not done:
             told.extend(_tell_lead(engine, run, step, epic,
                                    f"{_named(epic)}: everything under it was dropped, so it is not closed. Close it as "
@@ -946,26 +954,41 @@ EPIC_WORKFLOW = "projects-12-epic-workflow"
 
 
 def _epic_state(hub, rec: dict, ref: str) -> str | None:
-    """Where an epic an older version left belongs in the epic workflow, or None when it is left alone (closed). To do
-    with draft stories, or with stories already under it: Reviewing stories (the lead has them to look at, or the epic
-    to start); To do with neither: Drafting stories (the agent drafts them); In progress or In review: In progress."""
+    """Where an epic an older version left belongs in the epic workflow, or None when it is left alone (closed). With
+    draft stories: Reviewing stories (the lead has them to look at). With none, and nothing under it that is not dropped
+    (a story, bug or task at any level; an epic holding nothing does not count): Drafting stories, whichever state it was
+    in, for an epic with nothing to work on is not In progress. To do with stories under it: Reviewing stories, for the
+    lead to start it; In progress or In review with stories under it: In progress, or Done at once when every one of them
+    is complete already (``done``: the automation that would have closed it never ran). One of its own states and
+    running its own workflow is left where it is."""
     status = rec.get("status")
-    if status in ("drafting-stories", "reviewing-stories", "in-progress"):
+    if status in ("drafting-stories", "reviewing-stories"):
         return status  # already one of its own (this ran, or the epic was made since): only its run is made sure of
-    if status == "todo":
-        if [r for r in rec.get("breakdown") or [] if r] or [r for r in _under(hub, ref) if r.get("status") != "wont-do"]:
-            return "reviewing-stories"
+    if status == "in-progress" and hub.db.runs.find_one({"record": ref, "workflow_id": "projects-epic",
+                                                          "status": "running"}):
+        return status  # an epic of the new workflow, put there by it
+    if status not in ("todo", "in-progress", "in-review"):
+        return None
+    if [r for r in rec.get("breakdown") or [] if r]:
+        return "reviewing-stories"
+    below = [r for r in _under(hub, ref) if not hub.is_a(r.get("resourceType") or "", "Epic")]
+    held = [r for r in below if r.get("status") != "wont-do"]
+    if not held:
         return "drafting-stories"
-    if status == "in-review":
-        return "in-progress"
-    return None
+    if status == "todo":
+        return "reviewing-stories"
+    if all(r.get("status") in ("done", "wont-do") for r in below) and any(r.get("status") == "done" for r in below):
+        return "done"
+    return "in-progress"
 
 
 def upgrade_epic_workflow(hub, actor):
     """projects-12-epic-workflow: each epic an older version left (it walked its project's workflow, To do, In progress
     or In review, with a breakdown workflow beside it) is moved to the state of the epic workflow that matches, and
-    that workflow takes it up there (its work is set going where the epic is): To do with draft stories or stories
-    under it, Reviewing stories; To do with neither, Drafting stories; In progress or In review, In progress. Done and
+    that workflow takes it up there (its work is set going where the epic is): with draft stories, Reviewing stories; with
+    none and nothing under it that is not dropped, Drafting stories (whatever state it was in); To do with stories under it,
+    Reviewing stories; In progress or In review with stories under it, In progress, or Done when they are all complete.
+    Done and
     Won't do are left alone. A run of the project's workflow still open on it is stopped (the type approved after
     this upgrade would have stopped it). Each move is written to the epic's History, by Nova. None until the Issue
     statuses, the Epic type and the workflow are in force (the owner approves the changed types), then a batch of
@@ -992,15 +1015,21 @@ def upgrade_epic_workflow(hub, actor):
                 hub.engine.stop(actor, run["id"], "an epic now follows the epic workflow (Drafting stories, Reviewing "
                                 "stories, In progress)", None)
         was = rec.get("status")
-        if was != to:
+        if to == "done":  # complete before the upgrade: closed as the automation would have, with no run to walk
+            done = [r for r in _under(hub, ref) if r.get("status") == "done"]
+            wont = [r for r in _under(hub, ref) if r.get("status") == "wont-do"]
+            why = f"Closed by Nova: {_complete_words(len(done), len(wont))}"
+        else:
             why = f"The projects module 12 moved it to {rt.state_label(to)} (an epic now has a workflow of its own)"
+        if was != to:
             rec = hub.records.update(rec["resourceType"], rec["id"], {**rec, "status": to})
             hub._write_version(rt, rec, actor, None, comment=why)
             ev = hub.track.append(actor, "record.updated", ref, data={"changed": ["status"], "comment": why})
             hub.track.append(actor, "record.transitioned", ref, cause=ev,
                              data={"from": was, "to": to, "comment": why})
             moved.append(f"{ref}: {to}")
-        if not hub.db.runs.find_one({"record": ref, "workflow_id": "projects-epic", "status": "running"}):
+        if to != "done" and not hub.db.runs.find_one({"record": ref, "workflow_id": "projects-epic",
+                                                        "status": "running"}):
             hub.engine.start(actor, "projects-epic", record=ref, via_automation=True, on_create=True, at_state=to)
             taken.append(ref)
     return {"epics_moved": moved, "epics_taken_up": taken, "more": len(rows) == hub.UPGRADE_BATCH}

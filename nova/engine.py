@@ -343,8 +343,8 @@ def act_record_child(engine, run, step, params, actor):
 
 def _advance_reaches(engine, run, ref: str) -> bool:
     """Whether ``record.advance`` may name ``ref`` from this run: the run's own record, a record one of its reference
-    fields names, one above it by its type's own tree field, at any level, or one it sat under in the version before
-    its last (it was taken out from under it, or moved from it). Read as the automation (which reaches
+    fields names, one above it by its type's own tree field, at any level, or, for a run its record's change started, one the
+    change took it out from under (``run.before``). Read as the automation (which reaches
     every record): it answers from the run's record alone, so it says nothing of whether an unrelated record exists."""
     hub = engine.hub
     mine = str(run.get("record") or "")
@@ -369,13 +369,12 @@ def _advance_reaches(engine, run, ref: str) -> bool:
         seen.add(up)
         rec = hub.records.read(*up.split("/", 1))
         rt = hub.record_type(up.split("/", 1)[0]) if rec else None
-    # what the record was taken out from under (or moved from) by the change that started this run: the one it sat
-    # under in the version before its last, and what is above that, so a workflow may look after what it left
-    rtype, rid = mine.split("/", 1)
-    rt = hub.record_type(rtype)
-    last = hub.db.record_versions.find_one({"type": rtype, "id": rid}, sort=[("version", -1)])
-    prev = hub.db.record_versions.find_one({"type": rtype, "id": rid, "version": last["version"] - 1}) if last else None
-    old = hub.parent_of(rt, prev["data"]) if prev and rt and rt.parent else None
+    # what the change that started this run took the record out from under (``run.before``, from the trigger): the one it
+    # sat under, and what is above that, so a workflow may look after what it left
+    held = ((run.get("ctx") or {}).get("run") or {}).get("before") or {}
+    rtype = mine.split("/", 1)[0]
+    rt0 = hub.record_type(rtype)
+    old = schema.ref_of(schema.first(held, rt0.parent)) if rt0 and rt0.parent and held else None
     while old and "/" in old and old not in seen and len(seen) <= 50:
         if old == ref:
             return True
@@ -395,8 +394,8 @@ def act_record_advance(engine, run, step, params, actor):
     in words a person reads: the record's History says them on the move, as a person's comment on a move by hand).
 
     Which record: ``ref`` is the record this run is about, a record that one of that record's reference fields
-    names, or one above it by its type's own tree field (at any level), or one it sat under in the version before its
-    last. Anything else is refused with ``Invalid`` in
+    names, or one above it by its type's own tree field (at any level), or, for a run its record's change started, one that
+    change took it out from under. Anything else is refused with ``Invalid`` in
     words that are the same whether the record is there or not (``_advance_reaches``).
 
     Returns ``{"advanced": bool, "why": str, "code": str | None}``. ``code`` is what a caller tests, never the words:
@@ -1031,8 +1030,10 @@ class Engine:
     def start(self, actor: dict, wid: str, *, record: str | None = None, inputs: dict | None = None,
               cause: int | None = None, via_automation: bool = False, parent: str | None = None,
               allow_duplicate: bool = False, on_create: bool = False, previous: str | None = None,
-              origin: dict | None = None, at_state: str | None = None) -> dict:
-        """``at_state``: the run takes the record up where it is, in that state of its workflow, with the work there
+              origin: dict | None = None, at_state: str | None = None, before: dict | None = None) -> dict:
+        """``before``: for a run a change to its record started (``Engine.on_record``), what the change altered, as it was
+        (``run.before.<field>``, only the fields that changed and are short).
+        ``at_state``: the run takes the record up where it is, in that state of its workflow, with the work there
         (a record handed over from another workflow: ``Hub._hand_over``), not from the start edge.
         ``allow_duplicate``: the starter confirmed starting another run although one with the same
         ``trigger.one_open_per`` value is open (only where the trigger has ``allow_duplicate = true``).
@@ -1127,7 +1128,8 @@ class Engine:
             None
         ctx = {"run": {"id": run_id, "record": record, "subject": subject, "started_by": actor["id"],
                        "start_state": start_state, **({"previous": previous} if previous else {}),
-                       "workflow": wid, "parent": parent, **({"origin": origin} if origin else {}), "blocks": pins, "skills": skills, "now": utcnow(),
+                       "workflow": wid, "parent": parent, **({"origin": origin} if origin else {}),
+                       **({"before": before} if before else {}), "blocks": pins, "skills": skills, "now": utcnow(),
                        "today": self.now().date().isoformat()},
                "input": values}
         with hub.db:  # checked in the transaction that starts it: two people pressing at once start one
@@ -5051,9 +5053,12 @@ class Engine:
                 continue
             starter = actor if actor.get("kind") in ("person", "agent", "service") else self.automation_actor_for(wf)
             inputs = {f["name"]: rec.get(f["name"]) for f in wf.inputs if f["name"] in rec}
+            altered = {k: v for k, v in (before or {}).items()  # what this change altered, as it was (short values only)
+                       if k != "meta" and v != rec.get(k) and len(json.dumps(v, default=str)) <= 2000} \
+                if change in ("updated", "transitioned") else {}
             try:
                 started.append(self.start(starter, wf.id, record=ref if wf.record in kin else None, inputs=inputs,
-                                          cause=cause, via_automation=True))
+                                          cause=cause, via_automation=True, before=altered or None))
             except Exception as exc:  # noqa: BLE001 - a trigger that cannot start is reported, not fatal to the write
                 self.hub.track.append(self.automation_actor_for(wf), "trigger.failed", ref, cause=cause,
                                       data={"workflow": wf.id, "event": wf.event, "error": str(exc)})

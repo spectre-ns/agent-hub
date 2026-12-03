@@ -102,7 +102,13 @@ and the epic's page offers no "Add a story under this one"); an issue moved out 
 epics as a completed issue does (projects-epic-regroup); the agent that drafts is given what is under the epic already (key,
 title, state) and a draft that repeats one is refused; a source is given to it only when the person the draft goes to may read it
 and it is not in a project more private than the epic's; and the lines a model sends are read as meant (bold titles, table rows, header and
-divider rows, "3 pts"). Draft stories are changed on the epic's Edit page, where each row has a Remove button and a row
+divider rows, "3 pts"). An epic put In progress with everything under it complete already (stories done while it was drafted or reviewed) is closed
+at once (projects-epic-started); one that goes back to Drafting stories and has its stories done meanwhile is closed the
+same way when it is started again. A source in another private project is never given to the draft agent, whoever is named
+reporter (it is given from the epic's own project, or when everyone who reads the epic's project may read it). The upgrade
+puts an epic that was In progress or In review with nothing under it that is not dropped in Drafting stories (Reviewing
+stories with draft rows), never In progress, and closes one that was complete already; installing the module runs its
+upgrades. A dropped epic's draft rows are cleared. Draft stories are changed on the epic's Edit page, where each row has a Remove button and a row
 left without its story is dropped (the table's column says row_key, contract 1.12), and the step says so; a Won't do story
 made from a row no longer reads "Done" beside its state in the lists of what a move made.
 

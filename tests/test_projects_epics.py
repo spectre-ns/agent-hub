@@ -14,7 +14,7 @@ from nova.agents.runner import run_all_local
 from nova.hub import Invalid
 from test_projects import (assistant, begin_epic, do, firm, issue, project, refused, run_of, state,  # noqa: F401
                            web)
-from test_projects_epic_close import finish, history, under  # noqa: E402
+from test_projects_epic_close import drop, finish, history, under  # noqa: E402
 from test_web import call, token
 
 NOT_YET = ("This epic can't be started yet: it has no draft stories to make and nothing under it. Add a story under "
@@ -267,9 +267,22 @@ def test_the_upgrade_carries_each_open_epic_to_the_state_that_matches_and_leaves
     dropped = issue(firm, lee, proj, "Dropped one", kind="Epic")
     _under(firm, with_stories, "A made story")
     _under(firm, with_stories, "A dropped story")
+    _under(firm, going, "Going story")
+    _under(firm, review, "Review story")
+    hollow = issue(firm, lee, proj, "In progress, nothing under it", kind="Epic", assignee="kim")
+    hollow_dropped = issue(firm, lee, proj, "In progress, everything dropped", kind="Epic", assignee="kim")
+    hollow_rows = issue(firm, lee, proj, "In progress, rows waiting", kind="Epic", assignee="kim")
+    finished = issue(firm, lee, proj, "Complete already", kind="Epic", assignee="kim")
+    inner = under(firm, lee, proj, finished, "Complete inside", kind="Epic")
+    _under(firm, hollow, "An epic is no work", kind="Epic")
+    drop(firm, firm.member("kim"), _under(firm, hollow_dropped, "Dropped story"))
+    finish(firm, firm.member("kim"), _under(firm, finished, "Finished story"))
+    finish(firm, firm.member("kim"), under(firm, lee, proj, inner, "Inner finished story"))
     for ref, status, found in ((waiting, "todo", rows), (empty, "todo", None), (with_stories, "todo", None),
                                (going, "in-progress", None), (review, "in-review", None), (done, "done", None),
-                               (dropped, "wont-do", None)):
+                               (dropped, "wont-do", None), (hollow, "in-progress", None),
+                               (hollow_dropped, "in-review", None), (hollow_rows, "in-progress", rows),
+                               (finished, "in-progress", None), (inner, "in-progress", None)):
         _as_before(firm, ref, status, found)
     firm.db.set_setting("pack_upgrades_done", [u for u in firm.db.get_setting("pack_upgrades_done") or [] if u != UPGRADE])
     out = firm.run_pack_upgrades()
@@ -277,6 +290,14 @@ def test_the_upgrade_carries_each_open_epic_to_the_state_that_matches_and_leaves
     assert {r: state(firm, r) for r in (waiting, empty, with_stories, going, review, done, dropped)} == {
         waiting: "reviewing-stories", empty: "drafting-stories", with_stories: "reviewing-stories",
         going: "in-progress", review: "in-progress", done: "done", dropped: "wont-do"}
+    # an epic that was In progress with nothing to work on is not In progress: drafting (or reviewing, with rows);
+    # one already complete is closed, an epic inside it too, with the History saying why
+    assert {r: state(firm, r) for r in (hollow, hollow_dropped, hollow_rows, finished, inner)} == {
+        hollow: "drafting-stories", hollow_dropped: "drafting-stories", hollow_rows: "reviewing-stories",
+        finished: "done", inner: "done"}
+    assert history(firm, finished)[-1].startswith("Closed by Nova: every issue under it is complete (")
+    assert "Closed by Nova: every issue under it is complete (1 done)" in history(firm, inner)
+    assert not firm.engine.runs(record=finished, status="running")
     assert len(_rows(firm, waiting)) == 1 and not _rows(firm, with_stories)  # what was drafted is kept
     for ref, step in ((waiting, "review"), (empty, "draft"), (with_stories, "review"), (going, "work"), (review, "work")):
         run = run_of(firm, ref)  # taken up where it is, with the work of that state set going
@@ -487,3 +508,93 @@ def test_a_wont_do_story_made_from_a_row_does_not_read_done_beside_it(firm, web)
     wont = [t for t in texts if re.search(r"won.t do", t, re.I)]
     assert wont, texts  # the lists that show a story's state say Won't do
     assert all("Done" not in t for t in wont), wont  # and never "Done" beside it
+
+
+# --------------------------------------------------------------------------------- what the second review found
+def test_a_source_in_another_private_project_is_never_shared_whoever_is_named_its_reporter(firm):
+    lee = firm.member("lee")
+    assistant(firm)
+    agent = firm.member("assist")
+    secret = project(firm, lee, "SEC", members=["lee", "assist"], private=True)
+    other = project(firm, lee, "OTH", members=["lee", "kim", "assist"], private=True)  # Kim is in it, not in SEC
+    plan = issue(firm, lee, secret, "Private plan", kind="Story", description="The secret acquisition of Acme.")
+
+    def given(epic):
+        return firm.engine.context(agent, item_for(firm, run_of(firm, epic), "draft"))["context"]["provider:projects-source"]
+    for who in ("lee", "kim"):  # the reporter is editable: it decides nothing
+        got = given(issue(firm, lee, other, f"Epic of {who}", kind="Epic", description="Do it.",
+                          source={"reference": plan}, reporter=who))
+        assert "could not be shared" in got[0]["text"] and "acquisition" not in str(got) and "Private plan" not in str(got)
+    # its own project's is given, private or not, and so is a record in no private project that all of the project may read
+    mine = issue(firm, lee, other, "Own plan", kind="Story", description="Guests pay by card.")
+    got = given(issue(firm, lee, other, "Epic with own", kind="Epic", description="Do it.", source={"reference": mine}))
+    assert got[0]["title"] == "Own plan" and "Guests pay by card" in got[0]["text"]
+    pub = project(firm, lee, "PUB")
+    open_plan = issue(firm, lee, pub, "Open plan", kind="Story", description="Coupons apply once.")
+    got = given(issue(firm, lee, other, "Epic with open", kind="Epic", description="Do it.", source={"reference": open_plan}))
+    assert got[0]["title"] == "Open plan" and "Coupons apply once" in got[0]["text"]
+
+
+def test_an_epic_put_in_progress_with_everything_under_it_complete_already_closes_itself(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    # a story finished by hand while the epic was being reviewed, then the rows taken off and the epic started
+    epic = _epic(firm)
+    story = _under(firm, epic, "By hand")
+    finish(firm, kim, story)
+    _drafted(firm, epic)
+    assert state(firm, epic) == "reviewing-stories"
+    firm.update_record(lee, epic, {"breakdown": []})
+    do(firm, lee, epic, "review", "approved", assignee="kim")
+    assert state(firm, epic) == "done" and not firm.engine.runs(record=epic, status="running")
+    assert "Closed by Nova: every issue under it is complete (1 done)" in history(firm, epic)
+    # asked for more stories, the only story finished while it was drafting again, nothing more made
+    again = _epic(firm, "Second", code="TWO")
+    only = _under(firm, again, "Only one")
+    _drafted(firm, again)
+    firm.update_record(lee, again, {"breakdown": [{"title": "Draft one", "points": 1}]})
+    do(firm, lee, again, "review", "approved", assignee="kim")
+    made = next(r for r in firm.search_records(lee, "Story", limit=None) if r["title"] == "Draft one")
+    finish(firm, kim, only)
+    assert state(firm, again) == "in-progress"  # the one that was made is open
+    finish(firm, kim, f"Story/{made['id']}")
+    assert state(firm, again) == "done"
+    third = _epic(firm, "Third", code="THR")
+    done = _under(firm, third, "Pay by card")
+    begin_epic(firm, third, "kim")
+    do(firm, kim, third, "work", "more", changes="more please")
+    assert state(firm, third) == "drafting-stories"
+    finish(firm, kim, done)
+    assert state(firm, third) == "drafting-stories"  # being drafted: not closed
+    _drafted(firm, third)
+    firm.update_record(lee, third, {"breakdown": []})
+    do(firm, lee, third, "review", "approved", assignee="kim")
+    assert state(firm, third) == "done"
+
+
+def test_the_former_parent_is_reached_only_by_the_run_its_change_started(firm):
+    from nova import engine as enginemod
+    lee, kim = firm.member("lee"), firm.member("kim")
+    epic = _epic(firm)
+    proj = _project_of(firm, epic)
+    one, last = _under(firm, epic, "Pay by card"), _under(firm, epic, "Saved carts")
+    begin_epic(firm, epic, "kim")
+    finish(firm, kim, one)
+    firm.update_record(lee, last, {"parent": None})
+    assert state(firm, epic) == "done"
+    regroup = next(r for r in firm.db.runs.find({"workflow_id": "projects-epic-regroup", "record": last}))
+    assert regroup["ctx"]["run"]["before"] == {"parent": {"reference": epic}}  # what the change altered, as it was
+    assert enginemod._advance_reaches(firm.engine, regroup, epic)
+    walking = next(r for r in firm.db.runs.find({"workflow_id": "projects-simple", "record": last}))
+    assert not enginemod._advance_reaches(firm.engine, walking, epic)  # a run the change did not start
+    other = issue(firm, lee, proj, "Other epic", kind="Epic", reporter="lee")
+    assert not enginemod._advance_reaches(firm.engine, regroup, other)
+
+
+def test_dropping_an_epic_from_reviewing_stories_clears_its_draft_stories(firm, web):
+    lee = firm.member("lee")
+    epic = _epic(firm)
+    _drafted(firm, epic)
+    assert _rows(firm, epic)
+    do(firm, lee, epic, "review", "dropped", reason="No")
+    assert state(firm, epic) == "wont-do" and not _rows(firm, epic)
+    assert "Draft stories" not in call(web, "GET", f"/records/{epic}?tab=details", token(firm, "lee"))[1]
