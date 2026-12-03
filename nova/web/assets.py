@@ -6157,6 +6157,16 @@ PANEL_CSS = """
 """
 CSS = CSS + PANEL_CSS
 
+MODULE_PAGE_CSS = """
+.mp-intro{max-width:720px}.mp-section{margin:20px 0 0}.mp-section h2{margin:0 0 8px}
+.mp-rows{list-style:none;margin:0;padding:0}.mp-rows>li{padding:10px 0;border-top:1px solid var(--border)}
+.mp-rows>li:first-child{border-top:0}.mp-rows .mp-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:flex-start}
+.mp-acts form.inline{margin:0}.mp-acts details>form{margin-top:6px;padding:10px;border:1px solid var(--border);border-radius:4px;
+background:var(--surface);min-width:260px}
+.mp-open{padding:12px;border:1px solid var(--border);border-radius:4px;background:var(--surface);max-width:560px}
+"""
+CSS = CSS + MODULE_PAGE_CSS
+
 PANEL_JS = r"""
 // A side panel's copy button (data-copy, nova/web/records_pages.py _side_panels): its text goes on the clipboard, and
 // the button says so for a moment. Where the browser will not, the text beside it is selected to copy by hand.

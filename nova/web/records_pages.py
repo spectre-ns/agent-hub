@@ -1576,6 +1576,8 @@ class RecordPages:
             return self.layout(req, title, back + table, crumbs=[("/records", "Records"), (f"/records/{rtype}", rt.plural),
                                                                  (self.record_href(linked), owner), (None, "Linked")],
                                subnav=self.navigator(me, rtype))
+        export += "".join(f'<a class="btn secondary" href="{e(l["href"])}">{e(l["text"])}</a>'
+                          for l in self.pack_page_links(me, list_of=rtype))   # a module's own page for this kind
         return self.layout(req, rt.plural, search + table + note,
                            crumbs=[("/records", "Records"), (None, rt.plural)], subnav=self.navigator(me, rtype),
                            actions=export + create)
@@ -2897,9 +2899,10 @@ class RecordPages:
         section, for a record whose type is the panel's ``of`` or under it. ``show(hub, member, ref, record)`` reads as
         the member may and returns None (no panel) or what it says, all of it plain text that is escaped here::
 
-            {"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"},
+            {"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"}, "page": "<module>.<name>",
              "rows": [{"ref", "text", "tags", "detail", "link"}], "copy": [{"label", "text"}], "note": text | [text]}
 
+        ``page`` names a page of the module's own (``PAGES``): a link to it is drawn for a person who may use it;
         ``tags`` are lozenges (``tone`` as a state's: waiting, active, attention, done, ended); a row's ``ref`` makes
         its text a link to that record's page; ``link`` is a page outside Nova, opened in a new tab; ``copy`` is a
         button that puts its text on the clipboard, with the text shown beside it. A panel whose code fails is left
@@ -2921,6 +2924,9 @@ class RecordPages:
             if got.get("link"):
                 html_.append(f'<p>{self._outward(got["link"])}</p>')
             html_ += [f'<p class="sp-line">{e(str(t))}</p>' for t in got.get("lines") or [] if t]
+            if got.get("page"):   # a page of a module's own (PAGES) the person may use, named by its id
+                html_ += [f'<p><a href="{e(l["href"])}">{e(l["text"])}</a></p>'
+                          for l in self.pack_page_links(me, page=str(got["page"]))]
             rows = []
             for r in got.get("rows") or []:
                 if not isinstance(r, dict):

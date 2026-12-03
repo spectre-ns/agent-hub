@@ -68,7 +68,8 @@ UNREAD = {"github.post-review": {"params": ["text", "verdict"],
 
 # ------------------------------------------------------------------------------------------------- record pages
 def _development(hub, member, ref, rec):
-    return lib.panel.development(hub, member, ref, rec)   # noqa: F821
+    out = lib.panel.development(hub, member, ref, rec)   # noqa: F821
+    return {**out, "page": "github.stand-in"} if out else out   # a link to the stand-in's page, where there is one
 
 
 def _on_github(hub, member, ref, rec):
@@ -79,6 +80,29 @@ def _on_github(hub, member, ref, rec):
 # a pull request's On GitHub panel, in the side column of their pages; they read as the person may and write nothing
 PANELS = {"github.development": {"of": "Issue", "show": _development},
           "github.on-github": {"of": "PullRequest", "show": _on_github}}
+
+
+# ------------------------------------------------------------------------------------------------- the stand-in's page
+def _stand_in_there(hub):
+    return lib.stage.available(hub)   # noqa: F821
+
+
+def _stand_in_may(hub, member):
+    return lib.stage.may(hub, member)   # noqa: F821
+
+
+def _stand_in_show(hub, member, query):
+    return lib.page.show(hub, member, query)   # noqa: F821
+
+
+def _stand_in_act(hub, member, verb, fields):
+    return lib.stage.act(hub, member, verb, fields)   # noqa: F821
+
+
+# where ``[practice.github]`` says ``stand_in = true``, a page that plays GitHub for the demo: open, review, check and merge
+# its pull requests; linked from the pull requests' list and a story's Development panel. Anywhere else it is not found.
+PAGES = {"github.stand-in": {"title": "GitHub stand-in", "exists": _stand_in_there, "may": _stand_in_may,
+                             "show": _stand_in_show, "act": _stand_in_act, "list_of": "PullRequest"}}
 
 
 # -------------------------------------------------------------------------------------------------------------- clock

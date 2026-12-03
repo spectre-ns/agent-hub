@@ -70,6 +70,7 @@ from .mcp_pages import McpPages
 from .passes import PassPages
 from .office_pages import OfficePages
 from .live_pages import LivePages
+from .module_pages import ModulePages
 from .chat_pages import ChatPages
 from .config_chat_pages import ConfigChatPages
 from .agent_builder_pages import AgentBuilderPages
@@ -118,7 +119,7 @@ def _json(obj) -> bytes:
 
 # ================================================================================================== the app
 class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, DashboardPages, DefinitionPages, StructurePages, OfficePages, LivePages, ChatPages, ConfigChatPages,
-          AgentBuilderPages, McpPages, AnalyticsPages, BpmnPages, HolderWords, PassPages):
+          AgentBuilderPages, McpPages, AnalyticsPages, BpmnPages, HolderWords, PassPages, ModulePages):
     def __init__(self, hub, *, dev: bool = False, oidc=None):
         self.hub, self.dev, self.oidc = hub, dev, oidc
         self._local = threading.local()  # per request (one thread each): who is reading
@@ -246,6 +247,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         self.mcp_routes(R)
         self.analytics_routes(R)
         self.bpmn_routes(R)
+        self.pack_page_routes(R)
         R("GET", rf"/api/keys/(?P<key>{KEY_PATH})", self.api_key)
         R("GET", rf"/(?P<key>{KEY_PATH})", self.page_key)  # last: every page with a name of its own first
 

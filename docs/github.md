@@ -6,8 +6,8 @@ to the stories it is for. A story shows where its pull requests stand and moves 
 comment to a pull request from Nova, and a repository may opt in to a review of its pull requests by an agent, posted as a
 comment. This page says what it holds, how it is set up, how a pull request finds its story, what it does to the story,
 how the review works, and what it will never do. It needs the projects module (`requires = ["projects>=10"]`) and
-core 1.6, for the clock work it polls with, the outside client it reads with and the action that moves a story by its
-own workflow. It assumes no kind of practice. On a hub that is already running, install it after approving everything the
+core 1.10, for the clock work it polls with, the outside client it reads with, the action that moves a story by its
+own workflow and a page of a module's own (the demo's stand-in page). It assumes no kind of practice. On a hub that is already running, install it after approving everything the
 projects upgrade proposed (the `Issue` type and the epic view): the install is refused until then. A pack upgrade installs
 no module and adds no agent; the steps are in docs/customizing.md, "Change what is already installed".
 
@@ -267,11 +267,53 @@ poll makes no call at all. The module's `demo_pulls` makes canned pull requests,
 real story keys, one for each way a pull request can stand (draft, review requested, changes requested, approved, merged,
 failing checks, closed, and one for a story already finished), and they go through the same `apply_pulls` and
 `github-follow` as a real one, each named for its story and carrying GitHub's word for its author (`author_association`).
+(A caller names as many stories as it wants pull requests for, in that order: the openteams demo names seven and leaves out
+the late one, so that each pull request agrees with its story: a done story's is merged, one in progress has one open or a
+draft, one still to do has none. The one exception it keeps on purpose, to show the lead's notice, is a story still To do
+whose pull request was closed without merging; the story's own description says so.)
 A caller may also name a story for a ninth, `stranger`: a pull request from a login the practice has not mapped and the
 repository does not know, which names that story and moves nothing (the lead is told how to link it). A comment "sent" is
 kept on the pull request and marked as not really sent, and the page says so. Nothing leaves Nova and no token is needed.
 Pointing a practice at real GitHub is a configuration step: take `stand_in` out, and set the tokens in the server's
 environment.
+
+**Each pull request has a change of its own.** A canned pull request carries a small change made from what it is called (a
+function and a test named for its title), so a reviewer reads a change that fits it. The same words always give the same
+change (nothing is random and no model is used). One that has no change of its own, such as one kept by an older demo or
+opened on the page below without a diff, is shown a change made the same way from its title and branch. Never another
+pull request's.
+
+### The GitHub stand-in page
+
+Where `stand_in = true`, a page called **GitHub stand-in** (`/pages/github/stand-in`, a `PAGES` entry of the module) plays
+GitHub for the demo. At its top it says: “GitHub is not connected here. This page plays GitHub for the demo: what you do
+here is what GitHub would tell Nova.” It lists the stand-in's pull requests for each repository, newest first, with their
+state, review and checks, who opened them and from which branch, which stories their title and branch name, and whether
+Nova has them yet (“Not in Nova yet: it comes with the next sync.”). A person who may change project work and read pull
+requests (a project lead) can:
+
+| Act | What it does to the stand-in's pull request |
+|---|---|
+| Open a pull request | Makes a new open one: repository, title, branch (made from the title when empty), the author's GitHub login and, if wanted, a diff to paste (otherwise the stand-in makes a small one from the title and branch). A login the practice has not mapped is a stranger's pull request, which moves nothing |
+| Mark ready, Mark draft | Sets the draft flag |
+| Request review, Approve, Request changes | Asks a reviewer, or adds that reviewer's decision (a reviewer is one of the practice's mapped logins, never the author); an approval or a request for changes ends the request |
+| Set checks | Passing, failing or pending |
+| Merge | Merges an open pull request that is not a draft |
+| Close without merging | Closes it |
+| Sync now | Runs the sync as the clock would |
+
+An act changes **only the stand-in's own data**: no record is written and nothing is sent. Nova sees it at the next poll (up
+to `poll_seconds`) or when someone presses Sync now, through the same `apply_pulls` and `github-follow` as GitHub's own, so a
+story moves to In progress when a pull request is opened for it, to In review when a review is asked for, and to Done when
+it is merged, by its project's own workflow. Each act goes on the track as `github.stand_in.<act>` by the person who did it,
+with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The open form says which keys a
+title or branch may name: a key of the repository's own project (`WEB-12` for a repository whose project is WEB), of a
+story, task or bug; an epic's key links the pull request to the epic itself, so it is for a pull request that is for the
+whole epic.
+
+The page is **not found (404)** when `stand_in` is not true, and refused (403), in words, to a person who may not change
+project work or may not read pull requests. A link to it is drawn only where it is there and for people who may use it: on the
+Pull requests list and in a story's Development panel.
 
 **A stand-in says it is one.** An overlay copied from `openteams` keeps `stand_in = true` until a reviewed pack upgrade
 removes it; while it is set the poll reads nothing. On a hub that is not a demo (`Hub.is_demo`: it was not set up with

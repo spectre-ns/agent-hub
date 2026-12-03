@@ -383,16 +383,20 @@ def _projects(hub, make, people, owners, client) -> None:
                      ("Complete flags in the shell", "medium", 3, "Tab finishes a flag in the common shells."),
                      ("Print the version in the help text", "low", 1, "The first line of the help names the version."),
                      ("Warn about deprecated flags", "medium", 2, "A flag that goes in the next release says so."),
-                     ("Rewrite the parser by hand", "low", 5, "A different parser, tried and set aside."),
+                     ("Rewrite the parser by hand", "low", 5, "A different parser, tried and set aside: its pull request was closed "
+                                                           "without merging, so the story stays To do and the project lead is told."),
                      ("Document every flag", "medium", 3, "Each flag has a line in the reference."),
                      ("Measure start-up time", "low", 2, "How long the tool takes to start, before and after."))]
     with at(4, "11:00"):
         step(cli, "started", assignee=mid)
-    with at(4, "12:00"):   # its documentation was done before its pull request: a late one for it is told, not reopened
+    with at(4, "12:00"):   # its documentation needed no pull request: a done story has none open, so none is made for it
         step(parts[7], "started", assignee=who(2))
     with at(3, "12:00"):
         step(parts[7], "finished", note="Every flag has its line.")
-    gh = _github_pulls(hub, comm_code="COMM", stories=parts[:8])
+    # the pull requests agree with their stories (a done story's is merged, a story in progress has one open or a draft, a
+    # story to do has none), with one case kept on purpose to show a notice: "Rewrite the parser by hand" is still To do and
+    # its pull request was closed without merging, so the project lead is told it is not finished
+    gh = _github_pulls(hub, comm_code="COMM", stories=parts[:7])
 
     hub.update_record(hub.member(boss), plat, {"triage": True})
     issue("Bug", plat, "Build logs vanish after a day", priority=None,
@@ -407,8 +411,9 @@ def _github_pulls(hub, comm_code: str, stories: list[str]) -> list[str]:
     """The pull requests of the practice's repository for ``comm_code``'s project, made by the github module's own
     stand-in (no network, no token; the module refuses it where the practice does not say ``stand_in = true``), one for
     each story in the order the module names them: a draft, one with review asked for, one with changes requested, an
-    approved one, a merged one, one whose checks fail, one closed without merging, and a late one for a story that is
-    done. The stories move as they would on GitHub's word (a merged one is done). Nothing when the practice does not run
+    approved one, a merged one, one whose checks fail and one closed without merging (a shorter list makes fewer: the demo
+    leaves out the late one for a story that is done, which would be open under a finished story). The stories move as
+    they would on GitHub's word (a merged one is done). Nothing when the practice does not run
     the module, names no repository for the project, or does not use the stand-in."""
     if not _runs(hub, "github"):
         return []

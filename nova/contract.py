@@ -40,7 +40,8 @@ CORE_CONTRACT = "1.10"  # 1.1: a decimal field (exact text) and a table field (a
 # agent profile's ``thinking`` and ``max_thinking`` (low, medium or high), and a chat's thinking level; 1.9: a reference field's ``back`` (the record it names lists, under those words, the records naming it,
 # and the record shows it beside its title), a workflow's ``[start] open`` (the person who started it lands on the
 # record it made) and a start input's default read from the record (``default = "{{record.title}}"``); 1.10: a view's stacked bar chart (``stack`` on a chart, its parts as
-# ``[[widget.column]]``), a timeline's ``progress``, a widget's ``add`` and ``empty``
+# ``[[widget.column]]``), a timeline's ``progress``, a widget's ``add`` and ``empty``; a module's
+# own page (``PAGES``)
 NAMESPACE = "ca.nova.core"
 
 # a base field's type, as Avro (datetimes and dates are ISO text: a booking keeps its local time as written)
