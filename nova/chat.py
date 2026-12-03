@@ -220,6 +220,25 @@ class Chat:
         return [self._msg(m) for m in self.db.chat_messages.find({"chat": cid, "n": {"$gt": int(since)}},
                                                                  sort=[("n", 1)])]
 
+    def delete(self, person: dict, cid: str) -> int:
+        """Deletes the person's own conversation for good: the chat, its messages and the changes drafted in it go
+        from the database. What was kept from it elsewhere (a record or a comment made from an answer, a record an
+        agent wrote, a workflow it started) stays, and so do its events on the track, which hold ids, never what was
+        said. The track gains ``chat.deleted``: the chat, its person and how many messages went. Only its person
+        deletes it (anyone else, an agent too, is told there is none), and not while its agent is answering. Returns
+        the number of messages deleted."""
+        self.get(person, cid)  # NotFound unless it is the person's own; a turn a stopped hub left is closed here
+
+        def gone() -> int:
+            if not self.db.chats.delete({"_id": cid, "person": person["id"], "busy": None}, many=False):
+                raise Invalid("Wait for the answer to finish, then delete the conversation.")
+            n = self.db.chat_messages.delete({"chat": cid})
+            self.db.config_drafts.delete({"chat": cid})
+            self.hub.track.append(person, "chat.deleted", f"chat:{cid}",
+                                  data={"chat": cid, "person": person["id"], "messages": n})
+            return n
+        return self.db.atomic(gone)
+
     @staticmethod
     def _out(c: dict) -> dict:
         return {k: c.get(k) for k in ("id", "person", "agent", "title", "at", "updated_at", "n", "resources")} | {

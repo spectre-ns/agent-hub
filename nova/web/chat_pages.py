@@ -34,6 +34,7 @@ class ChatPages:
         R("GET", rf"/api/chats/{C}", self.api_chat)
         R("POST", rf"/api/chats/{C}/messages", self.api_chat_say)
         R("POST", rf"/api/chats/{C}/messages/{M}/keep-on", self.api_chat_keep_on)
+        R("DELETE", rf"/api/chats/{C}", self.api_chat_delete)
         R("GET", r"/chat", self.page_chat)
         R("GET", rf"/chat/{C}", self.page_chat)
 
@@ -96,6 +97,11 @@ class ChatPages:
         me = self._chatter(req)
         part = keep.keep_on(self.hub, self.chat, me, cid, mid, self.body_json(req).get("to"))
         return {"part": self._kept_part(me, part)}
+
+    def api_chat_delete(self, req, cid):
+        """The person deletes their own conversation for good (``Chat.delete``): anyone else's is "no such
+        conversation", and one whose agent is answering is refused, in words."""
+        return {"deleted": cid, "messages": self.chat.delete(self._chatter(req), cid)}
 
     def page_chat(self, req, cid=None):
         """The whole page: ``/chat`` (the conversations, and the agents to start one with) and ``/chat/<id>`` (one of
