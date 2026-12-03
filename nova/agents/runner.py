@@ -42,7 +42,7 @@ class Refused(Exception):
     """The hub said no (403) or the agent is not active."""
 
 
-RESEARCH_CALLS = 8      # tool calls the loop before an answer makes, at most (the hub counts them too)
+RESEARCH_CALLS = 100    # tool calls the loop before an answer makes, at most (the hub counts them too: web_access.MAX_CALLS)
 RESEARCH_SYSTEM = (
     "You are gathering what one step of a workflow needs, from the web, for {name}. You have only the tools listed. "
     "Search, then read the pages a search result or a page gave you; the practice's system refuses an address it has "
@@ -349,7 +349,8 @@ class AgentRunner:
         """What the step's internet tools bring back, for the answer to be made from: ``[{tool, args, text, error}]``,
         in order, the text each the hub's framed one. The model asks for tools in rounds, at most
         :data:`RESEARCH_CALLS` calls in all; what it says besides is dropped. A string: why the work goes to a person
-        instead (the model failed, the hub refused a call, or what was sent off the premises was not written)."""
+        instead (the model failed, the hub refused a call, or what was sent off the premises was not written). The loop
+        ends at once when the hub says the step's calls or characters are spent, and after two refusals in a row."""
         tools = [{k: t[k] for k in ("name", "description", "schema")} for t in (ctx.get("internet") or {}).get("tools") or []]
         if not tools:
             return []
@@ -364,6 +365,7 @@ class AgentRunner:
             f"Find what it needs on the web with your tools ({', '.join(t['name'] for t in tools)}).") if p)
         messages = [{"role": "person", "body": ask}]
         results: list[dict] = []
+        refused = 0  # calls the hub refused, one after another
         audit = lambda data: sent({**data, "what": "answer"})  # noqa: E731 - a chat's use is the step's, to the track
         while len(results) < RESEARCH_CALLS:
             try:
@@ -389,6 +391,9 @@ class AgentRunner:
                 results.append({"tool": name, "args": args, "text": text, "error": bad})
                 messages.append({"role": "tool", "id": call.get("id") or f"call-{len(results)}", "tool": name,
                                  "args": args, "body": text, "error": bad})
+                refused = refused + 1 if got.get("refused") else 0
+                if got.get("spent") or refused >= 2:  # the step has read all it may, or the model keeps asking for
+                    return results                    # what is refused: the answer is made from what it has
         return results
 
     def handle(self, me: dict, item: dict) -> str:

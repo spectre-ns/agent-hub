@@ -737,7 +737,11 @@ moved or started), and the track has `chat.started`, `chat.asked`, each tool as 
 by the question it answers) and `chat.answered` or `chat.failed`; chat events carry ids, never what was said.
 Nothing carries over from one conversation to another, and nothing said in one changes the agent. The model's tool
 calls are data: an unknown tool or arguments that are not its own go back to the model as an error, and one answer
-makes at most eight calls.
+makes at most 100 calls (a backstop against a model calling in a loop).
+The model is given the whole conversation, every message and every tool result in full, for as long as its context
+window holds it (Claude's own, 1M tokens for Opus; a local model's `OLLAMA_NUM_CTX`); only when it would not fit are
+earlier tool results shortened to a one-line note, then the oldest messages left out (the person's first message
+always stays; a trim is kept for many rounds so Claude's cache of the conversation keeps hitting), and the chat shows how much of the window the last call used as a meter beside the message box.
 The person who started a chat may archive it (`Chat.archive`, `POST /api/chats/<id>/archive`, Archive in the chat list
 and in the open chat's header, after a confirm): it leaves their list and search, and nothing of it is deleted. Its
 messages, the changes drafted in it and the records its agent read are kept for the practice; **Show archived** under
@@ -755,7 +759,7 @@ The track has `chat.answer_kept`, with ids and counts, never what was said.
 **Agents that read outside words.** An agent with internet access, or one given text a stranger wrote, writes no record, sends
 nothing and starts nothing. In a chat it only answers. In a workflow it may be given a step whose answer is only a draft, and
 the workflow must lead the draft to a person's own decision before anything is saved, sent or started (checked when a workflow
-is proposed, a pack loaded, a role given and the work taken). A step reads the web only through the tools it names, at most 8
+is proposed, a pack loaded, a role given and the work taken). A step reads the web only through the tools it names, at most 100
 calls, and only at addresses it has already seen. The one exception is an automation a module lists as sending an agent's
 words unread, which the approving owners are told of (on the module's page and in `nova module review` before they
 sign, and again at install and upgrade).

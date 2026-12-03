@@ -69,6 +69,8 @@ def _load(hub, chat, person: dict, mid) -> tuple[dict, dict]:
         raise Invalid("only an agent's answer can be kept")
     if msg.get("error"):
         raise Invalid("that message is an error, not an answer: there is nothing to keep")
+    if msg.get("notice"):
+        raise Invalid("that message is Nova's note that the agent gave no answer, not an answer: there is nothing to keep")
     if not str(msg.get("body") or "").strip():
         raise Invalid("that message has no words to keep")
     return c, msg

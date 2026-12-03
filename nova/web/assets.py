@@ -6470,7 +6470,7 @@ CHAT_JS = r"""
   // under an agent's answer: ONE "Keep…" button that shows the ways to keep it (as a record of a type that can be made
   // from it, or as a comment on a record the person finds by typing its key or name)
   function keepBar(m, c, ctx) {
-    if (m.role !== "agent" || m.error || !String(m.body || "").trim() || !m.id) return null;
+    if (m.role !== "agent" || m.error || m.notice || !String(m.body || "").trim() || !m.id) return null;  // a note of Nova's (the agent gave no answer) is not one to keep
     const bar = node("div", "chat-keep");
     const id = "ko-" + String(m.id).replace(/[^\w-]/g, "");
     const was = (Array.isArray(m.parts) ? m.parts : []).some((p) => p && p.kind === "kept");
@@ -6685,6 +6685,29 @@ CHAT_JS = r"""
         if (ui.announce) ui.announce(`Thinking: ${thinkSel.selectedOptions[0].textContent}. It applies from the next answer.`);
       } catch (err) { ui.problem(err); thinkFor = null; }
     });
+    // how much of the model's context window the last call used: "Context 182k / 1M tokens (18%)", and what was left
+    // out to fit, if anything. Numbers only, from the chat (c.context); hidden until the model has been asked once.
+    const ctxMeter = node("span", "chat-context"), ctxBar = node("span", "chat-context-bar"), ctxText = node("span");
+    ctxBar.append(node("i"));
+    ctxMeter.append(ctxBar, ctxText);
+    ctxMeter.hidden = true;
+    writeRow.append(ctxMeter);
+    function tokens(x) {
+      if (x >= 1000000) { const m = Math.round(x / 100000) / 10; return `${m}M`; }
+      return x >= 1000 ? `${Math.round(x / 1000)}k` : String(x);
+    }
+    const LEFT = { results: "older tool results left out", messages: "earlier messages left out", current: "some of this answer's tool results left out" };
+    function contextNow(x) {
+      if (!x || !x.window) { ctxMeter.hidden = true; return; }
+      const pct = Math.min(100, Math.round(100 * x.used / x.window));
+      const out = (x.trimmed || []).map((k) => LEFT[k]).filter(Boolean);
+      ctxText.textContent = `Context ${tokens(x.used)} / ${tokens(x.window)} tokens (${pct}%)` + (out.length ? ` \u00b7 ${out.join("; ")}` : "");
+      ctxBar.firstChild.style.width = pct + "%";
+      ctxMeter.dataset.near = pct >= 85 ? "1" : "";
+      ctxMeter.dataset.trimmed = out.length ? "1" : "";
+      ctxMeter.title = `${x.model || "The model"} reads up to ${x.window.toLocaleString()} tokens at a time; the last call used ${x.used.toLocaleString()}` + (x.source === "estimate" ? " (an estimate)." : ".");
+      ctxMeter.hidden = false;
+    }
     function thinkingNow(t) {
       const live = ui.live, was = live.querySelector("details"), pre = live.querySelector("pre");
       const open = was ? was.open : false;
@@ -6710,6 +6733,7 @@ CHAT_JS = r"""
       ui.send.disabled = busy;
       ui.form.classList.toggle("busy", busy);
       thinkingChoices(c);
+      contextNow(c.context);
       ui.onChat(c);
       if (bottom || got.messages.length) sc.scrollTop = sc.scrollHeight;
       // a screen reader hears the answer once, when the turn ends: not each tool line, nor the thinking as it grows
@@ -7340,6 +7364,11 @@ pre.chat-diff:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .chat-thinking{display:inline-flex;align-items:center;gap:6px;margin:0 0 0 12px;font-size:13px;font-weight:400;color:var(--muted)}
 .chat-thinking[hidden]{display:none}
 .chat-say .chat-thinking select,.cp-say .chat-thinking select{width:auto;height:auto;min-height:28px;margin:0;padding:2px 8px;font-size:13px}
+.chat-context{display:inline-flex;align-items:center;gap:6px;margin:0 0 0 12px;font-size:13px;font-weight:400;color:var(--muted)}
+.chat-context[hidden]{display:none}
+.chat-context-bar{display:inline-block;width:48px;height:6px;border-radius:3px;background:var(--border);overflow:hidden;flex:none}
+.chat-context-bar i{display:block;height:100%;background:var(--muted)}
+.chat-context[data-near="1"] .chat-context-bar i,.chat-context[data-trimmed="1"] .chat-context-bar i{background:var(--danger-fg)}
 .chat-keep .chat-problem{margin:4px 0 0}
 .chat-kept{margin:8px 0 0;min-width:0;max-width:100%;font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--subtle)}
 /* ---- the full page */

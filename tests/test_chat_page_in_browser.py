@@ -102,7 +102,7 @@ window.fetch = (url, opts) => {
     else if (window.turn === 2) { window.turn = 3; more.push({ n: 90, role: "tool", tool: "read", line: "Read PRJ-1", body: "x" }, { n: 91, role: "agent", body: "All **done** now." }); }
     return json({ chat: { id: CFG.cid, agent: "a1", agent_name: "Config assistant", title: "A conversation", busy,
                          resources: [{ ref: "Project/x", how: "read", label: "PRJ-1 · A project", href: "/records/Project/x" }],
-                         agent_facts: CFG.facts, keep: CFG.keep || [] }, messages: window.turn ? more : CFG.messages });
+                         agent_facts: CFG.facts, keep: CFG.keep || [], context: CFG.context || null }, messages: window.turn ? more : CFG.messages });
   }
   return json({ agents: CFG.agents, chats: CFG.chats });
 };
@@ -699,3 +699,51 @@ def test_a_card_is_drawn_on_its_tool_line_and_a_document_agent_lists_the_sources
     assert got["docs"]["items"][0].startswith("Controlled document: POL-001") and "1 document" in got["docs"]["items"][0]
     assert got["docs"]["hrefs"] == ["/records/Document/d1"]                         # a link that is not safe is text
     assert "2 more sources you may not read" in got["docs"]["text"]
+
+
+def test_the_meter_shows_how_much_of_the_models_window_the_last_call_used_and_what_was_left_out():
+    script = SCRIPT + """
+(async () => {
+  try {
+    await until(() => document.querySelector(".cp-item"), "the list");
+    out.before = document.querySelector(".chat-context") ? document.querySelector(".chat-context").hidden : "none";
+    document.querySelector(".cp-item").click();
+    await until(() => document.querySelector(".chat-context") && !document.querySelector(".chat-context").hidden, "the meter");
+    const m = document.querySelector(".chat-context");
+    out.text = m.innerText.trim();
+    out.bar = m.querySelector(".chat-context-bar i").style.width;
+    out.near = m.dataset.near;
+    out.spill = outsiders(document.querySelector(".cp-col"), document.querySelector(".cp-col")).length + scrollsSideways();
+    say();
+  } catch (e) { out.error = e.message; say(); }
+})();
+"""
+    ctx = {"used": 182345, "window": 1000000, "model": "claude-opus-5-5", "trimmed": ["results"], "source": "usage",
+           "at": "2026-12-03T10:00:00Z"}
+    for width in (1024, 390):
+        cfg = {"cid": CID, "messages": MESSAGES[:2], "chats": CHATS, "agents": AGENTS, "facts": FACTS, "draft": part(),
+               "context": ctx}
+        got = _run(_doc(script, ChatPages._chat_page_html(None, False, "list"), cfg), width, 800, "/chat")
+        assert got["text"] == "Context 182k / 1M tokens (18%) \u00b7 older tool results left out", got["text"]
+        assert got["bar"] == "18%" and got["near"] == "" and got["spill"] <= 0
+
+
+def test_the_keep_bar_is_under_an_answer_and_not_under_nova_s_note_that_there_was_none():
+    script = SCRIPT + """
+(async () => {
+  try {
+    await until(() => document.querySelector(".cp-item"), "the list");
+    document.querySelector(".cp-item").click();
+    await until(() => document.querySelectorAll(".chat-msg").length >= 3, "the messages");
+    await wait(100);
+    out.bars = document.querySelectorAll(".chat-keep").length;
+    out.texts = [...document.querySelectorAll(".chat-msg")].map((m) => !!m.querySelector(".chat-keep"));
+    say();
+  } catch (e) { out.error = e.message; say(); }
+})();
+"""
+    messages = MESSAGES[:2] + [{"id": "cm-9", "n": 9, "role": "agent", "notice": True,
+                                "body": "I used as many tools as I may for one answer. What I looked up: read X. Ask me to go on."}]
+    cfg = {"cid": CID, "messages": messages, "chats": CHATS, "agents": AGENTS, "facts": FACTS, "draft": part()}
+    got = _run(_doc(script, ChatPages._chat_page_html(None, False, "list"), cfg), 1024, 800, "/chat")
+    assert got["bars"] == 1 and got["texts"][-1] is False and got["texts"][-2] is True

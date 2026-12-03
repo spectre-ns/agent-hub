@@ -3,7 +3,7 @@ person approves. What is shown here: the rule the graph of a workflow must meet 
 the agent writes is led to a person's own decision before an edge saves, sends, posts or starts anything, and what
 else may read it; the one exception, an automation that says ``unread = true`` on an action its module lists in
 ``UNREAD``; the bottom guard (which events a web agent may write, and on which items); the routes its token may call;
-the reading a step does before it answers (at most eight calls, an address read must have been seen, what came back
+the reading a step does before it answers (at most ``MAX_CALLS`` calls, an address read must have been seen, what came back
 framed as untrusted and the model's own words in that stage thrown away); the mark the hub puts on a draft; and what
 is listed to the owners who approve it. Nothing leaves this machine, and nothing here needs a database but the tests
 that use the ``team`` hub."""
@@ -698,7 +698,7 @@ def reading(monkeypatch):
         return {"body": "Result. See https://found.example/a and https://found.example/b. " + eng.pad[0], "error": False}
     monkeypatch.setattr(web_access, "run", run)
     monkeypatch.setattr(web_access, "refused", lambda hub, m, cid, subject, name, args, cause, text: {
-        "body": text, "error": True})
+        "body": text, "error": True, "refused": True})
     return eng, rows, ran
 
 
@@ -713,14 +713,17 @@ def test_a_page_may_be_read_only_at_an_address_a_search_a_page_or_the_step_itsel
     assert rows["i1"]["internet_seen"]["calls"] == 4 and rows["i1"]["internet_seen"]["step"] == "write"
 
 
-def test_a_step_reads_at_most_eight_calls_and_a_limited_number_of_characters(reading):
+def test_a_step_reads_at_most_max_calls_calls_and_a_limited_number_of_characters(reading):
     eng, rows, ran = reading
     eng.pad[0] = ""   # short results: the characters never stop it, only the count does
-    done = [eng.internet(BOT, "i1", "search", {"query": str(n)}) for n in range(12)]
-    assert len(ran) == web_access.MAX_CALLS == 8   # exactly eight ran
-    assert not any(d["error"] for d in done[:8])
-    assert all(d["error"] and d["body"] == "you have made 8 calls in this step, which is all it has" for d in done[8:])
-    assert rows["i1"]["internet_seen"]["calls"] == 8   # refused calls are not counted past the cap
+    most = web_access.MAX_CALLS
+    done = [eng.internet(BOT, "i1", "search", {"query": str(n)}) for n in range(most + 4)]
+    assert len(ran) == most == 100   # exactly that many ran
+    assert not any(d["error"] for d in done[:most])
+    assert all(d["error"] and d["body"] == f"you have made {most} calls in this step, which is all it has"
+               for d in done[most:])
+    assert all(d.get("spent") and d.get("refused") for d in done[most:])  # and it says the step has read all it may
+    assert rows["i1"]["internet_seen"]["calls"] == most   # refused calls are not counted past the cap
     rows["i1"].update(step_started_at="t1")  # the step visited again starts afresh
     assert not eng.internet(BOT, "i1", "search", {"query": "again"})["error"]
     assert rows["i1"]["internet_seen"]["calls"] == 1
@@ -733,6 +736,7 @@ def test_a_step_reads_at_most_so_many_characters_in_all_and_the_last_result_is_c
     assert len(ran) == 5 and [d["error"] for d in done] == [False] * 5 + [True] * 3
     assert sum(len(d["body"]) for d in done[:5]) == web_access.MAX_TOTAL == rows["i1"]["internet_seen"]["chars"]
     assert done[5]["body"] == "you have read as much as this step allows"
+    assert all(d.get("spent") for d in done[5:]) and not any(d.get("spent") for d in done[:5])
     assert rows["i1"]["internet_seen"]["calls"] == 5   # the ones refused for the characters are not counted
 
 
@@ -762,7 +766,8 @@ def test_calls_made_together_cannot_pass_the_cap_on_calls_or_on_characters(store
     # and the cap on calls alone, with nothing read
     store.items.set("i1", {"internet_seen": {"since": "t0", "step": "write", "urls": [], "calls": 0, "chars": 0}})
     got.clear()
-    threads = [threading.Thread(target=lambda: got.append(eng._internet_reserve(item))) for _ in range(30)]
+    threads = [threading.Thread(target=lambda: got.append(eng._internet_reserve(item)))
+               for _ in range(web_access.MAX_CALLS + 20)]
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert sum(got) == web_access.MAX_CALLS and store.items.get("i1")["internet_seen"]["calls"] == web_access.MAX_CALLS
@@ -865,12 +870,48 @@ def test_the_model_reads_in_rounds_with_only_the_step_s_tools_and_its_own_words_
     assert [m["tool"] for m in tool_messages] == ["search", "fetch"]
 
 
-def test_the_model_makes_at_most_eight_calls_whatever_it_asks_for():
-    many = [call("search", query=str(n)) for n in range(20)]
+def test_the_model_makes_at_most_research_calls_calls_whatever_it_asks_for():
+    many = [call("search", query=str(n)) for n in range(RESEARCH_CALLS + 20)]
     runner, client, gateway, sent = _runner([{"text": "", "calls": many}, {"text": "", "calls": many}])
     got = runner._research({"id": "bot", "name": "Bot"}, "i1", _ctx(), sent)
-    assert RESEARCH_CALLS == 8 and len(got) == 8 and len(client.made) == 8
-    assert len(gateway.seen) == 1  # the eight were made, so it asks no more
+    assert RESEARCH_CALLS == web_access.MAX_CALLS == 100
+    assert len(got) == RESEARCH_CALLS and len(client.made) == RESEARCH_CALLS
+    assert len(gateway.seen) == 1  # the calls were all made, so it asks no more
+
+
+class _Spending(Client):
+    """A hub that refuses the calls from the ``at``-th on: because the step's reads are spent (``spent``), or for another
+    reason each time (``refused`` only)."""
+
+    def __init__(self, at, spent=True):
+        super().__init__()
+        self.at, self.spent, self.asked = at, spent, 0
+
+    def internet(self, iid, name, args):
+        self.asked += 1
+        if self.asked < self.at:
+            return super().internet(iid, name, args)
+        return {"body": "you have read as much as this step allows", "error": True, "refused": True,
+                **({"spent": True} if self.spent else {})}
+
+
+def test_a_model_that_keeps_calling_after_the_step_s_reads_are_spent_is_stopped_at_once():
+    endless = [{"text": "", "calls": [call("search", query=str(n))]} for n in range(RESEARCH_CALLS)]
+    runner, client, gateway, sent = _runner(endless, _Spending(at=3))
+    got = runner._research({"id": "bot", "name": "Bot"}, "i1", _ctx(), sent)
+    assert [r["error"] for r in got] == [False, False, True] and client.asked == 3
+    assert len(gateway.seen) == 3  # not the ninety-odd rounds more a looping model would make of refusals as data
+
+
+def test_a_model_that_is_refused_twice_in_a_row_is_stopped_but_one_refusal_between_reads_is_not():
+    endless = [{"text": "", "calls": [call("search", query=str(n))]} for n in range(RESEARCH_CALLS)]
+    runner, client, gateway, sent = _runner(endless, _Spending(at=2, spent=False))
+    got = runner._research({"id": "bot", "name": "Bot"}, "i1", _ctx(), sent)
+    assert [r["error"] for r in got] == [False, True, True] and len(gateway.seen) == 3
+    both = [{"text": "", "calls": [call("search", query="a"), call("search", query="b")]}, {"text": "", "calls": []}]
+    runner, client, gateway, sent = _runner(both, Client())
+    client.internet = lambda iid, name, args: {"body": "x", "error": args["query"] == "a", "refused": args["query"] == "a"}
+    assert len(runner._research({"id": "bot", "name": "Bot"}, "i1", _ctx(), sent)) == 2
 
 
 def test_a_step_with_no_internet_tools_reads_nothing_and_a_refused_call_sends_the_step_to_a_person():

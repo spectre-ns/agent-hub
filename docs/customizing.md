@@ -479,7 +479,7 @@ no tools are named, so it gives none" as a warning to owners: on the command lin
 
 **A step that reads the web.** A step reads the web only when it says so: `internet = ["search", "fetch", "mcp:<server id>"]`
 on a plain skill task, for a role a web agent holds. Its work goes in two stages. In the first the agent has only the tools
-the step names, at most 8 calls and 24000 characters of results in all, and its own words in that stage are thrown away.
+the step names, at most 100 calls and 24000 characters of results in all, and its own words in that stage are thrown away.
 A page may be fetched only at an address the step has already seen: in a search result, in a page it fetched, or in the
 step's own context. This keeps what it knows from leaving in an address. A long page comes in parts, in a chat and in a step: `web_fetch` takes a `start`
 (a character offset into the page's text), each part's last line says where the next one starts while more remains, and the

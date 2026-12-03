@@ -811,7 +811,8 @@ class Standin:
                   **({"thinking_level": level} if level else {})}, **taken(fn, is_a=self.is_a)) or {}
         return {"text": str(out.get("text") or ""),
                 "calls": _calls(out.get("calls"), lambda c: c.get("name"), lambda c: c.get("args"),
-                                lambda c: c.get("id"))}
+                                lambda c: c.get("id")),
+                **({"usage": out["usage"]} if isinstance(out.get("usage"), dict) else {})}
 
 
 class Ollama:
@@ -925,7 +926,15 @@ class Ollama:
                        lambda c: (c.get("function") or {}).get("arguments"), lambda c: c.get("id"))
         if not calls and not (msg.get("content") or "").strip():
             raise ModelError(f"the model gave no answer (stopped: {resp.get('done_reason') or 'unknown'})")
-        return {"text": msg.get("content") or "", "calls": calls}
+        used = {k: resp[n] for k, n in (("input_tokens", "prompt_eval_count"), ("output_tokens", "eval_count"))
+                if isinstance(resp.get(n), int)}
+        return {"text": msg.get("content") or "", "calls": calls, **({"usage": used} if used else {})}
+
+    @staticmethod
+    def window(model: str) -> int:
+        """The context a chat to Ollama asks for (:func:`num_ctx`): what it is given is that, whatever the model could
+        hold."""
+        return num_ctx()
 
 
 class LiteLLM:
@@ -1013,8 +1022,11 @@ class LiteLLM:
         body = {"model": model, "messages": _openai_messages(system, rs, ollama=False),
                 "metadata": {"trace_user_id": ctx.get("agent", ""), "session_id": ctx.get("chat", ""),
                              "tags": [f"chat:{ctx.get('chat', '')}"]}}
-        if tools:
-            body["tools"] = _functions(tools)
+        held = [] if tools else ctx.get("held_tools") or []
+        if tools or held:
+            body["tools"] = _functions(tools or held)
+        if held:  # the conversation has tool calls in it, so tools are declared: and not to be used
+            body["tool_choice"] = "none"
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
         resp = _post(self.url + "/v1/chat/completions", body, headers, self.timeout)
         msg = ((resp.get("choices") or [{}])[0]).get("message") or {}
@@ -1024,7 +1036,26 @@ class LiteLLM:
                        lambda c: (c.get("function") or {}).get("arguments"), lambda c: c.get("id"))
         if not calls and not (msg.get("content") or "").strip():
             raise ModelError("the model gave no answer")
-        return {"text": msg.get("content") or "", "calls": calls}
+        got = resp.get("usage") or {}
+        used = {k: got[n] for k, n in (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens"))
+                if isinstance(got.get(n), int)}
+        return {"text": msg.get("content") or "", "calls": calls, **({"usage": used} if used else {})}
+
+    @staticmethod
+    def window(model: str) -> int:
+        """What a model behind the proxy is taken to hold: ``LITELLM_CONTEXT`` says, else 32768 tokens, the window a
+        local model is given (the proxy does not say what its models hold)."""
+        return int(os.environ.get("LITELLM_CONTEXT") or 0) or num_ctx()
+
+
+# The context window of each Claude model family, in tokens (Anthropic's model list, "max_input_tokens", cached
+# 2026-11): 1M for Opus 4.6 and later, Sonnet 4.6 and later, Haiku 5 and later, Fable and Mythos, with no beta flag
+# or header asked for; 200K for every earlier model (Haiku 4.5, Sonnet 4.5 and before). The API's own answer
+# (:meth:`Anthropic.models`) wins over this table when it has been asked.
+CLAUDE_WINDOW = 1_000_000
+CLAUDE_SMALL_WINDOW = 200_000
+CLAUDE_BIG = ("claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5",
+              "claude-sonnet-4-6", "claude-haiku-5", "claude-fable", "claude-mythos")
 
 
 class Anthropic:
@@ -1053,6 +1084,15 @@ class Anthropic:
         self.base = (base_url or os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/")
         self.timeout = timeout
         self.effort = effort or os.environ.get("NOVA_MODEL_EFFORT") or None
+        self.windows: dict[str, int] = {}  # each model's ``max_input_tokens`` as the API last listed it
+
+    def window(self, model: str) -> int:
+        """The tokens a request to this model may hold (its input, its answer and its thinking together): what the
+        models API said (``max_input_tokens``), else :data:`CLAUDE_BIG`'s 1M, else 200K."""
+        model = model or DEFAULT_ANTHROPIC_MODEL
+        if model in self.windows:
+            return self.windows[model]
+        return CLAUDE_WINDOW if model.startswith(CLAUDE_BIG) else CLAUDE_SMALL_WINDOW
 
     def models(self) -> list[dict]:
         """The Claude models the key may use, as the API lists them (every one takes pictures), each with the name
@@ -1060,6 +1100,8 @@ class Anthropic:
         if not self.api_key:
             raise ModelError("ANTHROPIC_API_KEY is not set")
         got = _get(self.base + "/v1/models?limit=100", self._headers(), 5).get("data") or []
+        self.windows.update({m["id"]: m["max_input_tokens"] for m in got
+                             if m.get("id") and isinstance(m.get("max_input_tokens"), int) and m["max_input_tokens"] > 0})
         return [{"name": m["id"], "sees": True, "label": m.get("display_name") or m["id"]} for m in got if m.get("id")]
 
     def _headers(self) -> dict:
@@ -1155,14 +1197,19 @@ class Anthropic:
                 msgs[-1]["content"] += blocks
             elif blocks:
                 msgs.append({"role": role, "content": blocks})
+        if msgs:  # the conversation so far is cached too: each round of an answer re-reads it, a prefix of the last
+            msgs[-1]["content"][-1] = {**msgs[-1]["content"][-1], "cache_control": {"type": "ephemeral"}}
         body = {"model": model, "max_tokens": ANSWER_TOKENS,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 "messages": msgs, "output_config": {"effort": level or self.effort_for(model)}}
         if self.thinking_for(model):
             body["thinking"] = self.thinking_for(model)
-        if tools:
+        held = [] if tools else ctx.get("held_tools") or []
+        if tools or held:  # tool calls in the conversation need the tools declared, even when none may be called now
             body["tools"] = [{"name": t["name"], "description": t["description"], "input_schema": t["schema"]}
-                             for t in tools]
+                             for t in tools or held]
+        if held:
+            body["tool_choice"] = {"type": "none"}
         resp = self._message(body, thinking)
         stop = resp.get("stop_reason")
         if stop == "refusal":
@@ -1203,6 +1250,27 @@ class ModelGateway:
         self.allow_external = allow_external
         self.backends = {"ollama": Ollama(), "litellm": LiteLLM(), "anthropic": Anthropic()}
         self._asked: dict[str, tuple[float, tuple[list, str | None]]] = {}  # what each server last said of its models
+
+    def spec_of(self, agent: dict | None) -> str:
+        """The model a chat with this agent is answered by: its profile's, and a stand-in when the gateway is
+        scripted or the profile names none."""
+        return "standin" if self.scripted else (((agent or {}).get("profile") or {}).get("model") or "standin")
+
+    def context_window(self, spec: str) -> int:
+        """The tokens one request to a model may hold, input and answer together (its backend says, for that model:
+        Claude's by its models API or table, Ollama's what :func:`num_ctx` asks for). A stand-in and a model the
+        gateway cannot place get the local window."""
+        name, _, model = (spec or "standin").partition("/")
+        b = self.backends.get(name)
+        check = getattr(b, "window", None)
+        return int(check(model)) if check else num_ctx()
+
+    def answer_room(self, spec: str) -> int:
+        """The tokens of a request's window kept free for the answer and its thinking: what Claude is asked for
+        (:data:`ANSWER_TOKENS`), a quarter of a local window up to 8192."""
+        window = self.context_window(spec)
+        name = (spec or "standin").partition("/")[0]
+        return min(ANSWER_TOKENS, window // 4) if name == "anthropic" else min(8192, window // 4)
 
     def external(self, spec: str) -> bool:
         """Whether a model sends what it is given off the premises (its backend says, for that model: an Ollama or
@@ -1516,12 +1584,15 @@ class ModelGateway:
         return {**out, "model": spec}
 
     def chat(self, agent: dict, system: str, messages: list[dict], tools: list[dict], ctx: dict | None = None,
-             thinking=None, audit=None, level: str | None = None) -> dict:
+             thinking=None, audit=None, level: str | None = None, held: list[dict] | None = None) -> dict:
         """``{"text", "calls", "model"}``: the agent's next move in a chat (:mod:`nova.chat`). ``messages``:
         the conversation (``person``, ``agent`` and ``tool`` messages); ``tools``: ``{name, description, schema}``.
         The calls are data: ``{id, name, args}``, ``args`` None when the model gave no object. Its stand-in is the
-        pack's ``chat``. ``level``: the thinking level the person chose for the chat (:meth:`level`)."""
-        spec = "standin" if self.scripted else ((agent.get("profile") or {}).get("model") or "standin")
+        pack's ``chat``. ``level``: the thinking level the person chose for the chat (:meth:`level`). ``held``: the
+        tools the model may not call this time (``tools`` is empty: it must answer in words) whose calls are in the
+        conversation; Claude and the proxy refuse a conversation with tool calls in it and no tools declared, so they
+        are declared and told not to be used (``tool_choice`` none)."""
+        spec = self.spec_of(agent)
         backend, model = self.backend(spec, agent)
         if thinking is not None:
             thinking.model = spec
@@ -1529,11 +1600,13 @@ class ModelGateway:
         sent = self._sent(spec, agent, level)
         try:
             out = backend.chat(model, system, rounds(messages), tools,
-                               {**(ctx or {}), "agent": agent.get("id", ""), "messages": messages}, thinking=thinking,
+                               {**(ctx or {}), "agent": agent.get("id", ""), "messages": messages,
+                                **({"held_tools": held} if held and not tools else {})}, thinking=thinking,
                                **({"level": level} if level else {}))
         except ModelError as exc:
             self._told(audit, sent, "chat", error=exc)
             raise
         self._told(audit, sent, "chat", out)
-        return {"text": out.get("text") or "", "calls": list(out.get("calls") or []), "model": spec}
+        return {"text": out.get("text") or "", "calls": list(out.get("calls") or []), "model": spec,
+                **({"usage": out["usage"]} if isinstance(out.get("usage"), dict) else {})}
 
