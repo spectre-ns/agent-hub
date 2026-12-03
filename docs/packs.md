@@ -1281,7 +1281,8 @@ UNREAD = {"github.post-review": {"params": ["text", "verdict"], "words": "posts 
 Nova reads them with `ast`, without running the file, from the same bytes that are hashed, because the checks on workflows
 and what owners are shown have to hold where the code is not running (a module whose code has not been reviewed, a plan of an
 upgrade). When the code does run, the tables it runs with must be the literal ones, or the pack.py is refused. A table that is
-only read never makes an action runnable or a provider loaded.
+only read never makes an action runnable or a provider loaded. `UNREAD` lists only actions the same pack.py gives in its
+`ACTIONS`: never one of Nova's own (`message.send`) or another module's, which the pack.py is refused for.
 
 **Names a pack.py reserves (core 1.6).** `TICKS`, `OUTSIDE` and `UNREAD` mean something to Nova now. A pack.py written for
 an earlier core that already uses one of these names for something of its own, outside this repository, fails to load until the

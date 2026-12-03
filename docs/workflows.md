@@ -824,6 +824,8 @@ person has decided on it:
   "person"`, or a task with `assign_to` and no role), and each piece lists the agent's step in its `context`, so the person
   is shown the draft;
 - nothing else reads the draft: no other state's work, edge, `when`, `[start]` or `on_cancel`;
+- the draft does not choose who decides on it: nothing in the deciding work that says who is given it (`role`, `assign_to`,
+  `people_role`, `escalate_to`, `for_each`) reads the draft;
 - the edge does not move the record: the state it leads to is not a value of the record type's state field (nor of a type
   under it), so finishing the agent's work would not change the record, copy the draft into it through the move's `asks`,
   or start other workflows before the person decides. A workflow already in force that does is held at run time: the record
