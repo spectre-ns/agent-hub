@@ -73,6 +73,7 @@ class Skill:
     source: str = ""
     reading: dict | None = None  # how a picture its step carries is read first (``[reading]``, :func:`parse_reading`)
     practice_rules: bool = True  # False: the practice's ``agent_rules`` are not said to this skill's agent
+    chat: bool = False  # True: how the agent talks with a person; its instructions are said to it in every chat
 
 
 def taken(fn, **offered) -> dict:
@@ -272,7 +273,9 @@ def parse_skill(source: str) -> Skill:
     """A skill: what an agent is told to do, and the shape of its answer (``kind = "skill"`` under change control).
     ``practice_rules = false``: its work touches nothing the practice's own rules for its agents (``agent_rules``,
     written for its trade) are about, so they are not said to it: a module that no one trade owns says so for its
-    skills, or an agent would carry a trade's words into work that has none."""
+    skills, or an agent would carry a trade's words into work that has none. ``chat = true``: this skill is how its
+    agent talks with a person, so its instructions are said to the agent in every chat (``Chat._rules``); a skill
+    that does not say so is for the steps that name it."""
     from .workflows import DefinitionError
 
     try:
@@ -290,11 +293,13 @@ def parse_skill(source: str) -> Skill:
     problems += more
     if not isinstance(s.get("practice_rules", True), bool):
         problems.append("practice_rules: true or false")
+    if not isinstance(s.get("chat", False), bool):
+        problems.append("chat: true or false")
     if problems:
         raise DefinitionError(problems)
     return Skill(id=sid, title=str(s.get("title", sid)), instructions=str(s.get("instructions", "")).strip(),
                  output=[normalize(f) for f in s.get("output", [])], source=source, reading=reading,
-                 practice_rules=s.get("practice_rules", True))
+                 practice_rules=s.get("practice_rules", True), chat=s.get("chat", False))
 
 
 READ_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")

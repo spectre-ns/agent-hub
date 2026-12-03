@@ -229,7 +229,7 @@ def reply_prompt(agent: dict, ctx: dict, practice: str = "the practice", rules=(
 
 
 CHAT_SYSTEM = """You are {name}{title}, an agent member of {practice}, working under the accountability of your \
-sponsor, {sponsor}. You are talking with {person}, a member of the practice, in a chat that is about no one record.
+sponsor, {sponsor}. You are talking with {person}, a member of the practice, in a chat that is about no one record.{id_line}
 
 Rules you always follow:
 - Answer from the practice's records: use your tools to look things up, and never guess or invent a fact. Say which \
@@ -269,6 +269,8 @@ def chat_system(agent: dict, person: dict, practice: str = "the practice", rules
     return CHAT_SYSTEM.format(name=agent.get("name", agent.get("id", "an agent")),
                               title=f", {agent['title']}" if agent.get("title") else "", practice=practice,
                               sponsor=agent.get("sponsor") or "a person", person=person.get("name") or "a member",
+                              id_line=(f" Their member id is `{person['id']}`: use it for a field that names a member."
+                                         if person.get("id") else ""),
                               rules=extra, menu="\n".join(lines) or "There are no records you may both look up.")
 
 

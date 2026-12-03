@@ -2159,6 +2159,43 @@ def test_a_skill_can_say_the_practice_s_rules_for_its_agents_are_not_about_its_w
                                            "P", [rule])[0]
 
 
+def test_a_skill_can_say_it_is_how_its_agent_talks_with_a_person():
+    """``chat = true``: the skill's instructions are said to its agent in every chat, whether or not it has internet
+    access; a web agent with some such skill is told only those (its step skills are for the step), one with none is
+    told all of its skills, and the system prompt of a chat names the person's member id for a field that names a member."""
+    from nova import models
+    from nova.chat import Chat
+    from nova.pack import parse_skill
+    from nova.workflows import DefinitionError
+    body = 'id = "s"\ninstructions = "Do it."\n'
+    assert parse_skill(body).chat is False and parse_skill(body + "chat = true").chat is True
+    with pytest.raises(DefinitionError) as e:
+        parse_skill(body + 'chat = "yes"')
+    assert e.value.problems == ["chat: true or false"]
+
+    class Stub:
+        def __init__(self, web, *skills):
+            self.web, self.skills = web, {k.id: k for k in skills}
+
+        def skill(self, sid):
+            return self.skills.get(sid)
+
+        def is_web_agent(self, agent):
+            return self.web
+
+    talk = parse_skill('id = "talk"\ntitle = "Talk"\nchat = true\ninstructions = "Ask one thing at a time."')
+    step = parse_skill('id = "step"\ntitle = "Step"\ninstructions = "Fill the form."')
+    agent = {"profile": {"skills": ["step", "talk", "gone"]}}
+    for web in (False, True):
+        assert Chat(Stub(web, talk, step)).skill_rules(agent) == ["Talk: Ask one thing at a time."]
+    assert Chat(Stub(True, talk, step)).skill_rules({"profile": {"skills": ["step"]}}) == ["Step: Fill the form."]
+    assert Chat(Stub(False, talk, step)).skill_rules({"profile": {"skills": ["step"]}}) == []
+    assert Chat(Stub(False, talk, step)).skill_rules({}) == []
+    system = models.chat_system({"name": "A"}, {"id": "ethan", "name": "Ethan"})
+    assert "Their member id is `ethan`: use it for a field that names a member." in system
+    assert "member id" not in models.chat_system({"name": "A"}, {"name": "Ethan"})
+
+
 def test_a_changed_practice_pack_waits_for_two_policy_owners(tmp_path, monkeypatch):
     """The practice pack's code and settings are under the same two-person rule as a module's."""
     import shutil

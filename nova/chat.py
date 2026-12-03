@@ -397,9 +397,22 @@ class Chat:
         rules = list((pack.practice.get("agent_rules") if pack else None) or [])
         if agent is not None and self.hub.is_web_agent(agent):  # what it reads is untrusted; it writes only here
             rules += web_access.system_rules(self.hub, agent)
+        if agent is not None:
+            rules += self.skill_rules(agent)
         if offer is not None:
             rules += [t for t in (ext.prompt(self, offer) for ext in CHAT_EXTENSIONS) if t]
         return rules
+
+    def skill_rules(self, agent: dict) -> list[str]:
+        """The words of the skills the agent's approved profile names that say ``chat = true`` (how it talks with a
+        person), as ``"<title>: <instructions>"``, for any agent. A web agent whose profile has none that says so is
+        told all of its skills, as before; one that has some is told only those, its step skills being for the step."""
+        skills = [self.hub.skill(sid) for sid in (agent.get("profile") or {}).get("skills") or []]
+        skills = [sk for sk in skills if sk is not None and sk.instructions.strip()]
+        chatty = [sk for sk in skills if sk.chat]
+        if not chatty and self.hub.is_web_agent(agent):
+            chatty = skills
+        return [f"{sk.title}: {sk.instructions.strip()}" for sk in chatty]
 
     def _menu(self, offer: Offer) -> dict:
         """What both may use, and the kinds of records the agent reads that this conversation does not reach (the

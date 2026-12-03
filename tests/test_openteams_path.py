@@ -115,6 +115,35 @@ def test_the_planner_makes_the_wiki_page_itself_as_a_draft_owned_by_the_person(t
     assert team.track.verify()["ok"]
 
 
+def test_the_planner_is_told_its_skill_and_who_it_talks_with_though_it_has_no_internet(team):
+    """Its whole behaviour is its chat skill (``chat = true``): said to an agent without internet access too, and the
+    person's member id is in the prompt, so it sets them as the page's owner."""
+    assert team.skill(PLANNER).chat is True and team.skill(RESEARCHER).chat is True and team.skill(REVIEWER).chat is True
+    assert team.member(PLANNER)["title"] == "Plans work with you"
+    seen, cid, _ = _talk(team, ETHAN, PLANNER, "Let us plan something.", {"text": "What is the goal?"})
+    system = seen[0]["system"]
+    skill = team.skill(PLANNER)
+    assert f"{skill.title}: {skill.instructions[:80]}" in system
+    assert "Owner is the person's member id" in system and "set owner to it" in system
+    assert "cannot change anything in Nova" not in system   # no web agent's rules
+    assert f"Their member id is `{ETHAN}`: use it for a field that names a member." in system
+
+
+def test_a_web_agent_is_told_its_chat_skill_and_not_its_step_skill_unless_none_says_chat(team):
+    researcher = team.member(RESEARCHER)
+    assert researcher["profile"]["skills"] == ["projects-researcher", "wiki-research"] and team.is_web_agent(researcher)
+    chat_words = team.skill("projects-researcher").instructions[:60]
+    step_words = team.skill("wiki-research").instructions[:60]
+    seen, _, _ = _talk(team, ETHAN, RESEARCHER, "Hello.", {"text": "Hello."})
+    system = seen[0]["system"]
+    assert chat_words in system and step_words not in system and "cannot change anything in Nova" in system
+    # with no skill that says chat = true, all of its skills are said, as before
+    team.db.members.set(RESEARCHER, {"profile": {**researcher["profile"], "skills": ["wiki-research"]}})
+    assert not team.skill("wiki-research").chat
+    seen, _, _ = _talk(team, ETHAN, RESEARCHER, "Hello.", {"text": "Hello."})
+    assert step_words in seen[0]["system"]
+
+
 def test_a_chat_with_the_planner_offers_a_page_to_make_and_no_issue_to_make_or_move(team):
     offer = Offer(team, team.member(ETHAN), team.member(PLANNER))
     assert "WikiPage" in offer.having("create") and "WikiPage" in offer.having("update")
