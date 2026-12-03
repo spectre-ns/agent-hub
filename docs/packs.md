@@ -491,7 +491,8 @@ restricted = "private"  # optional boolean field: only a record with it true is 
   members and holders of the override role: a form's picker leaves the others out, and a save that adds anyone else, by
   hand or over the API, is refused ("Reviewer: Dr. Liam Fraser is not a member of this client, so cannot be picked");
   whoever the field already names stays and is shown, so saving the other fields is never blocked. A member field
-  that starts as the person making the record (`default = "me"`, who raised it) is not limited. Taking the last member
+  that starts as the person making the record (`default = "me"`, who raised it) is not limited to the listed members,
+  but under a scope that limits who may read it still offers and accepts only people who can read the scope. Taking the last member
   off a limited scope is refused ("a client needs at least one member") unless the writer holds an override role.
 - **Kept in the database.** Each record of a scoped type has `scope` (its scope record; a part: its owner's, which
   follows the owner when it moves, in the same write; a scope record: itself) and a scope record has `scope_members` and

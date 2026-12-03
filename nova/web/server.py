@@ -1867,8 +1867,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             else:
                 pick = self._input(self._record_field(wf), {"_record": {"reference": want}} if want else None, me)
         kept = kept or {}
-        inputs = hub.engine.start_inputs(wf, self._seen(me, about) if about else None)  # read from the record
-        here = hub.records.read(*about.split("/", 1)) if about else None  # an input with ``same`` is of its scope
+        here = self._seen(me, about) if about else None  # as this reader sees it: withheld shows and narrows nothing
+        inputs = hub.engine.start_inputs(wf, here)  # read from the record
 
         def given(f):  # what was typed, on the record whose scope a ``same`` input shares (it is the record's own)
             if f.get("same") and here:

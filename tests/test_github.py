@@ -517,6 +517,33 @@ def test_the_link_dialog_offers_only_issues_of_the_pull_requests_own_project(gh,
     assert code == 422 and "is not of the same project as this pull request" in page, (code, page[:500])
 
 
+def test_the_link_dialog_does_not_narrow_by_a_field_the_reader_may_not_read(gh, ghweb):
+    """The start form reads the record as its reader sees it: a project the pull request's data class withholds from
+    them neither narrows the issues offered nor is shown, and a reader who may read it still gets the narrowed list."""
+    mine, theirs = story(gh, "OPS", "Mine here"), story(gh, "WEB", "Theirs there")
+    gh._fake.put(OPS, pull(OPS, 14, "No key here"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[14]['id']}"
+    from test_web import call, token
+    rt = gh.record_type("PullRequest")
+    field = next(f for f in rt.fields if f["name"] == "project")
+
+    def picker():
+        code, page = call(ghweb, "GET", f"/start/github-link?record={ref}", token(gh, "lee"))
+        assert code == 200
+        return page.split('name="story"', 1)[1].split("</select>", 1)[0]
+    shown = picker()
+    assert f'value="{mine}"' in shown and f'value="{theirs}"' not in shown  # as it reads it, it narrows
+    field["data_class"] = "unreadable-by-anyone"  # the field is withheld from every reader of the pull request
+    try:
+        assert gh.can(gh.member("lee"), "reader", "data_class:unreadable-by-anyone") is False
+        assert "project" not in gh.redact(gh.member("lee"), gh.records.read(*ref.split("/", 1)))
+        hidden = picker()
+    finally:
+        field.pop("data_class")
+    assert f'value="{mine}"' in hidden and f'value="{theirs}"' in hidden  # nothing narrowed it: nothing was read
+
+
 # ----------------------------------------------------------------------------------------------- comments
 def test_a_comment_goes_to_the_comments_path_only_is_signed_and_is_kept_on_the_pull_request(gh):
     s = story(gh, "OPS")

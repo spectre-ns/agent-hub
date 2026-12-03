@@ -551,7 +551,8 @@ members it offers only them (and holders of its override role), a save naming an
 API or chat, is refused the same way, and someone it already names who has since left the project still shows and
 does not block saving the other fields. (The New page filters once the project is known, as when it is opened from the
 project; before that a refusal on save says it. A field that starts as the person making the record, such as Reporter,
-is who raised it, not who the work goes to, and is not limited.)
+is who raised it, not who the work goes to, so the listed members do not limit it; a private project still limits it
+to the people who can read the project.)
 
 ### Moving the record on its page
 
