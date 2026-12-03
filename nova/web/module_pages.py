@@ -23,17 +23,39 @@ change is a POST that carries the verb; nothing a GET does changes anything."""
 from __future__ import annotations
 
 import html
-import urllib.parse
+import threading
+import time
 
 from ..hub import Denied, HubError, Invalid, NotFound
 
 e = html.escape
+
+SAID_FOR = 120  # seconds a message waits for the page that shows it
+_said_lock = threading.Lock()
+
 
 
 class ModulePages:
     def pack_page_routes(self, R) -> None:
         R("GET", r"/pages/(?P<mod>[a-z0-9-]+)/(?P<name>[a-z0-9-]+)", self.page_pack_page)
         R("POST", r"/pages/(?P<mod>[a-z0-9-]+)/(?P<name>[a-z0-9-]+)", self.post_pack_page)
+
+    # ------------------------------------------------------------------------------------------ what was just done
+    def say_next(self, me, where: str, what) -> None:
+        """Keep ``what`` for ``me`` to see once on their next load of ``where``, after a change redirects them there.
+        It is kept here, never put in the address, so a link someone else makes cannot put words on the page as Nova's."""
+        now = time.monotonic()
+        with _said_lock:
+            kept = self.__dict__.setdefault("_said", {})
+            for k in [k for k, (_, at) in kept.items() if now - at > SAID_FOR]:
+                kept.pop(k, None)
+            kept[(me["id"], where)] = (what, now)
+
+    def said_now(self, me, where: str):
+        """What was kept for ``me`` on ``where``, once (None when nothing is, or it has waited too long)."""
+        with _said_lock:
+            got = self.__dict__.setdefault("_said", {}).pop((me["id"], where), None)
+        return got[0] if got and time.monotonic() - got[1] <= SAID_FOR else None
 
     # ------------------------------------------------------------------------------------------ who may
     def pack_page(self, mod: str, name: str):
@@ -87,7 +109,7 @@ class ModulePages:
             raise NotFound("there is no such page")
         url = f"/pages/{mod}/{name}"
         out = []
-        said = said if said is not None else str(req["query"].get("said") or "")[:300]
+        said = said if said is not None else str(self.said_now(me, pid) or "")[:300]
         if said:
             out.append(f'<div class="flash success" role="status"><p>{e(str(said))}</p></div>')
         if error:
@@ -188,4 +210,5 @@ class ModulePages:
         except HubError:
             raise
         from .server import Redirect
-        raise Redirect(f"/pages/{mod}/{name}?said={urllib.parse.quote(str(said or 'Done.'))}")
+        self.say_next(me, pid, str(said or "Done."))
+        raise Redirect(f"/pages/{mod}/{name}")

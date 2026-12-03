@@ -87,10 +87,10 @@ class StructurePages:
         rts = st["types"]
         sel = str((kept or {}).get("type") or req["query"].get("type") or "")
         sel = sel if sel in rts else ""
-        notice = req["query"].get("proposed")
+        notice = self.said_now(req["me"], "structure")  # kept by the change, not read from the address
         out = []
         if notice:
-            t, _, ver = notice.partition(":")
+            t, ver = notice
             out.append(f'<div class="flash success" role="status"><p>Proposed version {e(ver)} of '
                        f'<a href="/define/types/{e(t)}#v{e(ver)}">{e(rts[t].label if t in rts else t)}</a>. It takes '
                        f'effect once a policy owner who did not propose it approves and signs it.</p></div>')
@@ -271,8 +271,8 @@ class StructurePages:
             from .server import Rendered
             raise Rendered(422, self.page_structure({**req, "query": {}}, problems=exc.problems or [str(exc)],
                                                     kept=kept)) from None
-        raise self._redirect(f"/define/structure?type={urllib.parse.quote(t)}"
-                             f"&proposed={urllib.parse.quote(t)}:{out['version']}#st-panel")
+        self.say_next(req["me"], "structure", (t, str(out["version"])))
+        raise self._redirect(f"/define/structure?type={urllib.parse.quote(t)}#st-panel")
 
     def _structure_change(self, t: str, op: str, one, many) -> tuple[str, str]:
         """The type's text in force with one change made, and the change in words (the proposal's note when the
