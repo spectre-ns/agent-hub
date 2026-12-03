@@ -5084,8 +5084,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                             run_id: str | None) -> None:
         """A member field, or a table's member column, names a person: a write by hand (a form, a tool) that adds an
         agent, a service or the hub's own automation to one is refused, unless the field says an agent may be
-        chosen for it (``agents = true``). Who a workflow writes (a run's write, a ``by = "workflow"`` field, a
-        move's stamp: whoever made the move), what a service writes (an import run by one) and what the record had
+        chosen for it (``agents = true``). Under a scope record that limits who may read (or lists its members), a
+        field names only those who reach it, and only its members where it lists them; a field that stamps who raised
+        the record (``default = "me"``) is bound by reach alone, not by the team. Who a workflow writes (a run's write, a
+        ``by = "workflow"`` field, a move's stamp: whoever made the move), what a service writes (an import run by one) and what the record had
         before are kept; a pack upgrade brings a record in as it was."""
         if member.get("kind") in ("automation", "service") or getattr(self, "_upgrading", False) or run_id is not None:
             return
@@ -5109,7 +5111,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             for col, label in cols:
                 agents = (col or f).get("agents")
                 stamp = (col or f).get("form_default") == "me"  # who raised it: no work goes to them, so no team limits it
-                if agents and (not scope or stamp):
+                if agents and not scope:
                     continue
                 had = set(named(before, f, col))
                 for mid in dict.fromkeys(named(rec, f, col)):
@@ -5117,9 +5119,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if m and m.get("kind", "person") != "person" and not agents:
                         problems.append(f"{label} is for a person: {m.get('name') or mid} is "
                                         f"{kinds.get(m['kind'], m['kind'])}")
-                    elif m and scope and not stamp and not self.may_be_named_in(m, scope) and not (
-                            col is None and f.get("roles") and not set(f["roles"]) & set(self.roles_of(mid))):
-                        # (someone outside the field's roles is refused for that, by ``_role_problems``)
+                    elif m and scope and not (self.reach(m).reaches(scope) if stamp else self.may_be_named_in(m, scope)) \
+                            and not (col is None and f.get("roles") and not set(f["roles"]) & set(self.roles_of(mid))):
+                        # (a stamp field is bound by reach only, not the team; someone outside the field's roles is
+                        # refused for that, by ``_role_problems``)
                         problems.append(f"{label}: {m.get('name') or mid} is not a member of this "
                                         f"{self._scope_label(rt.id)}, so cannot be picked")
         if problems:

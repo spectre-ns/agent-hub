@@ -2498,6 +2498,41 @@ def test_a_member_field_of_an_issue_in_an_open_project_names_only_its_members(fi
     firm.update_record(lee, other, {"assignee": "ana"})
 
 
+def test_a_stamp_field_is_free_of_the_team_but_not_of_a_private_projects_reach(firm, walled, web):
+    """Reporter and a work log's "who" (who raised it, who did it: "me") are not who work goes to, so the members an open
+    project lists do not limit them. A private project still limits them to the people who reach it: someone outside
+    it is neither offered nor accepted, so is never made a follower told of a record they may not read."""
+    lee, kim, ana = firm.member("lee"), firm.member("kim"), firm.member("ana")
+    tok = token(firm, "lee")
+    sec, secs = walled["sec_issue"], walled["sec"]
+    said = f"{ana['name']} is not a member of this project, so cannot be picked"
+
+    def offered(page, field):
+        return page.split(f'name="{field}"', 1)[1].split("</select>", 1)[0]
+    # an issue of the private project: Reporter is a member (Kim) or no one outside (Ana)
+    assert refused(lambda: firm.update_record(lee, sec, {"reporter": "ana"})) == [f"Reporter: {said}"]
+    assert refused(lambda: firm.create_record(lee, "Story", {"title": "X", "project": {"reference": secs},
+                                                              "reporter": "ana"})) == [f"Reporter: {said}"]
+    firm.update_record(lee, sec, {"reporter": "kim"})
+    assert firm.read_record(lee, sec)["reporter"] in ("kim", "member:kim")
+    # a work log on it: "who" is bound the same way
+    def log(who):
+        return firm.create_record(lee, "WorkLog", {"issue": {"reference": sec}, "hours": "1", "on": today(firm),
+                                                   "who": who})
+    assert refused(lambda: log("ana")) == [f"Who: {said}"]
+    assert log("kim")["who"] in ("kim", "member:kim")
+    # the pickers offer the same: no one outside the project
+    edit = call(web, "GET", f"/records/{sec}?edit=1", tok)[1]
+    assert kim["name"] in offered(edit, "reporter") and ana["name"] not in offered(edit, "reporter")
+    new = call(web, "GET", f"/records/Story/new?project={urllib.parse.quote(secs)}", tok)[1]
+    assert kim["name"] in offered(new, "reporter") and ana["name"] not in offered(new, "reporter")
+    # the open project lists only Lee, and anyone who reads it may still be its reporter (the team does not limit it)
+    opn = walled["opn_issue"]
+    firm.update_record(lee, opn, {"reporter": "kim"})
+    firm.update_record(lee, opn, {"reporter": "ana"})
+    assert firm.read_record(lee, opn)["reporter"] in ("ana", "member:ana")
+
+
 def test_a_project_admin_sees_every_project_and_the_agent_that_holds_the_role_does_too(firm, walled):
     pat = firm.member("pat")
     assert _seen(firm, pat, "Project") == ["Project OPN", "Project SEC"]
