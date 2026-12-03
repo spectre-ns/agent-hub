@@ -58,7 +58,7 @@ by = "workflow"
 
 [[field]]
 name = "author_login"
-label = "Opened by (GitHub)"
+label = "GitHub account"
 by = "workflow"
 max_length = 100
 

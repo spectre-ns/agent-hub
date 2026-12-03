@@ -6117,6 +6117,34 @@ STRUCTURE_JS = r"""
 """
 JS = JS + STRUCTURE_JS
 
+PANEL_CSS = """
+.side-panel .sp-tags{margin:0 0 6px}.side-panel .sp-line{margin:0 0 4px}
+.side-panel .sp-rows li{padding:6px 0;border-top:1px solid var(--border)}.side-panel .sp-rows li:first-child{border-top:0}
+.side-panel .sp-copy{margin:10px 0 0}.side-panel .sp-copy code{display:block;margin-top:4px;overflow-wrap:anywhere}
+.side-panel .sp-note{margin:8px 0 0}
+"""
+CSS = CSS + PANEL_CSS
+
+PANEL_JS = r"""
+// A side panel's copy button (data-copy, nova/web/records_pages.py _side_panels): its text goes on the clipboard, and
+// the button says so for a moment. Where the browser will not, the text beside it is selected to copy by hand.
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest && ev.target.closest("button[data-copy]");
+  if (!b) return;
+  const text = b.dataset.copy, label = b.dataset.label || b.textContent;
+  b.dataset.label = label;
+  const said = (words) => { b.textContent = words; setTimeout(() => { b.textContent = label; }, 1500); };
+  const byHand = () => {
+    const code = b.parentNode.querySelector("code");
+    if (code) { const r = document.createRange(); r.selectNodeContents(code); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    said("Selected: press Ctrl+C");
+  };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(() => said("Copied"), byHand);
+  else byHand();
+});
+"""
+JS = JS + PANEL_JS
+
 
 CHAT_JS = r"""
 // ---- talking to an agent (nova/web/chat_pages.py). One script draws a conversation for both the floating panel and

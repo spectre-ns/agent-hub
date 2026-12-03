@@ -16886,6 +16886,28 @@ def test_a_workflow_finishes_the_open_work_of_another_record_s_run_by_the_edge_t
     t.test_a_task_with_several_edges_is_finished_by_the_edge_that_leads_to_the_state(chores)
 
 
+def test_record_advance_s_say_is_the_move_s_history_line(chores):
+    """``say``: the words a person reads on the History line of the move ``record.advance`` makes, that move's only
+    (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_the_words_given_as_say_are_the_move_s_history_line_and_only_that_move_s(chores)
+
+
+def test_a_module_s_side_panel_reads_as_the_person_may_links_out_only_to_the_web_and_one_that_fails_hides(gh, monkeypatch):
+    """``PANELS``: checked at load; drawn for the person looking, as they may read (no Development panel for one who may
+    not read pull requests); escaped; a link outward only http or https without credentials, in a new tab; one that
+    raises draws nothing and the page still draws (tests/test_github.py)."""
+    import test_github as t
+    t.test_a_pack_s_side_panels_are_checked_when_it_loads()
+    web = t.ghweb.__wrapped__(gh)
+    base = next(web)
+    try:
+        t.test_a_story_page_has_a_development_panel_with_its_pull_requests_by_state_review_checks_and_links(gh, base)
+        t.test_a_side_panel_draws_only_a_web_link_opens_it_in_a_new_tab_and_one_that_fails_hides_itself(gh, base, monkeypatch)
+    finally:
+        next(web, None)
+
+
 def test_record_advance_checks_the_answer_and_the_move_as_a_person_s_is(chores):
     import test_advance as t
     t.test_the_work_s_fields_are_answered_by_the_answer_and_checked_as_a_person_s_is(chores)

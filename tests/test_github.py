@@ -808,7 +808,8 @@ def test_a_story_goes_to_review_on_approval_and_back_to_in_progress_on_changes_w
     p = gh._fake.put(WEB, pull(WEB, 43, f"{gh.key_of(web)} form", reviews=[review("dana-r", "APPROVED")]))
     sync(gh, T0)
     assert read(gh, web)["github_state"] == "approved" and read(gh, web)["status"] == "in-review"
-    p.update(updated_at="2026-12-01T15:00:00Z", reviews=[review("dana-r", "CHANGES_REQUESTED", "2026-12-01T14:30:00Z")])
+    p.update(updated_at="2026-12-01T15:00:00Z", requested_reviewers=[],
+             reviews=[review("dana-r", "CHANGES_REQUESTED", "2026-12-01T14:30:00Z")])
     gh._fake.version += 1
     sync(gh, T0 + timedelta(minutes=3))
     assert read(gh, web)["github_state"] == "changes-requested" and read(gh, web)["status"] == "in-progress"
@@ -846,3 +847,185 @@ def test_the_walk_asks_for_a_review_when_the_workflow_says_there_is_no_edge_to_d
     assert no_edge({"why": "no edge there: nothing leads to done"}) is True       # until the core's code is in: the words
     assert no_edge({"why": "its project's workflow has no move from A to B"}) is True
     assert no_edge({"why": "no open work"}) is False
+
+
+# ------------------------------------------------------------------------- the story's page: Development, and History
+@pytest.fixture
+def ghweb(gh):
+    """The hub served, as a person's browser reads it."""
+    import threading
+    from http.server import ThreadingHTTPServer
+    from nova.web.server import App, make_handler
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(gh, dev=False)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+def page_of(gh, base, ref, who):
+    from test_web import call, token
+    code, page = call(base, "GET", f"/records/{ref}", token(gh, who))
+    assert code == 200, page[:300]
+    return page
+
+
+def side_panel(page, title):
+    """The side panel titled ``title`` on a record's page, or None."""
+    for part in page.split('<section class="side-block side-panel"')[1:]:
+        part = part.split("</section>", 1)[0]
+        if f">{title}<" in part:
+            return part
+    return None
+
+
+def test_a_story_page_has_a_development_panel_with_its_pull_requests_by_state_review_checks_and_links(gh, ghweb):
+    s = story(gh, "WEB", "Pay by card <b>now</b>")
+    started(gh, s)
+    key = gh.key_of(s)
+    gh._fake.put(WEB, pull(WEB, 5, f"{key} card form", asked=("dana-r",), checks="failure"))
+    gh._fake.put(WEB, pull(WEB, 6, f"{key} first try", merged=True))
+    sync(gh)
+    panel = side_panel(page_of(gh, ghweb, s, "lee"), "Development")
+    assert panel, "the lead sees the story's Development panel"
+    assert "1 open" in panel and "1 merged" in panel                                  # counted by state
+    assert "2 pull requests. Review requested, checks failing." in panel              # the open one's review and checks
+    assert f"#5 {key} card form" in panel and f"#6 {key} first try" in panel
+    assert "Checks failing" in panel and "Review requested" in panel
+    for n in (5, 6):                                                                  # each opens on GitHub, in a new tab
+        assert (f'<a class="sp-out" href="https://github.com/{WEB}/pull/{n}" target="_blank" '
+                f'rel="noopener noreferrer">Open on GitHub') in panel
+    assert "(opens in a new tab)" in panel
+    assert f'href="/records/PullRequest/{prs(gh)[5]["id"]}"' in panel                # each row is the pull request's page
+    branch = f"{key.lower()}-pay-by-card-b-now-b"
+    assert f'data-copy="{branch}">Copy branch name</button>' in panel
+    assert f'data-copy="{key} Pay by card &lt;b&gt;now&lt;/b&gt;">Copy commit message</button>' in panel  # escaped
+    assert "<b>now</b>" not in panel
+    assert (f"Nova links a pull request to this story when its title, branch or a “Closes {key}” line names the key."
+            in panel)
+    assert "not connected" not in panel                                              # a connected hub says nothing of it
+    assert side_panel(page_of(gh, ghweb, s, "kim"), "Development") is None            # kim may not read pull requests
+
+
+def test_a_story_of_a_project_with_no_repository_and_no_pull_request_has_no_development_panel(gh, ghweb):
+    from test_projects import project
+    lee = gh.member("lee")
+    project(gh, lee, "DOC", "projects-simple")
+    s = story(gh, "DOC", "Write the guide")
+    assert side_panel(page_of(gh, ghweb, s, "lee"), "Development") is None
+    s2 = story(gh, "OPS", "Nothing yet")                                              # a repository, no pull request
+    panel = side_panel(page_of(gh, ghweb, s2, "lee"), "Development")
+    assert panel and "No pull request yet." in panel and "Copy branch name" in panel
+
+
+def test_the_branch_name_is_the_key_and_title_in_lower_case_words_cut_at_a_dash_to_fifty():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("panel_under_test", ROOT / "modules" / "github" / "lib" / "panel.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.branch_name("COMM-17", "Print the version in the help text") == "comm-17-print-the-version-in-the-help-text"
+    assert mod.branch_name("WEB-3", "Café: “naïve” résumé!") == "web-3-cafe-naive-resume"
+    long = mod.branch_name("WEB-3", "Make the checkout page remember the card a person used last time")
+    assert len(long) <= 50 and long.startswith("web-3-make-the-checkout") and not long.endswith("-")
+    assert long == "web-3-make-the-checkout-page-remember-the-card-a"
+    assert len(mod.branch_name("WEB-3", "x" * 80)) == 50                              # one long word is cut where it must
+
+
+def test_a_pull_request_page_has_an_on_github_panel_with_its_stories_as_links_and_says_github_is_not_connected(gh, ghweb):
+    s = story(gh, "OPS", "Report")
+    started(gh, s)
+    gh._fake.put(OPS, pull(OPS, 7, f"{gh.key_of(s)} report", draft=True))
+    sync(gh)
+    pr = f"PullRequest/{prs(gh)[7]['id']}"
+    page = page_of(gh, ghweb, pr, "lee")
+    panel = side_panel(page, "On GitHub")
+    assert panel and f'href="https://github.com/{OPS}/pull/7" target="_blank"' in panel
+    assert f"Open {OPS}#7 on GitHub" in panel and "For 1 story:" in panel
+    assert f'href="/records/{s}"' in panel and f"{gh.key_of(s)} Report" in panel and "In progress" in panel
+    assert "GitHub account" in page and "Opened by (GitHub)" not in page            # the login's label says what it is
+    assert "not connected" not in panel
+    settings_with(gh, stand_in=True)                                                  # a stand-in: the page says so
+    assert ("GitHub is not connected here, so nothing on this page is read from GitHub or changes with it."
+            in side_panel(page_of(gh, ghweb, pr, "lee"), "On GitHub"))
+    assert "GitHub is not connected here" in side_panel(page_of(gh, ghweb, s, "lee"), "Development")
+
+
+def test_when_the_follow_moves_a_story_its_history_says_why_in_words(gh):
+    web, ops = story(gh, "WEB", "Card"), story(gh, "OPS", "Report")
+    started(gh, web)
+    gh._fake.put(WEB, pull(WEB, 8, f"{gh.key_of(web)} card", asked=("dana-r",)))
+    gh._fake.put(OPS, pull(OPS, 9, f"{gh.key_of(ops)} report", login="ethan-b"))
+    sync(gh)
+
+    def said(ref):
+        t, i = ref.split("/", 1)
+        return [v.get("comment") for v in gh.db.record_versions.find({"type": t, "id": i}, sort="version")
+                if v.get("comment")]
+    assert f"Moved to In review: pull request {WEB}#8 was opened for review on GitHub" in said(web)
+    assert said(ops) == [f"Moved to In progress: pull request {OPS}#9 was opened on GitHub"]
+    p = gh._fake.pulls[WEB][8]
+    p.update(updated_at="2026-12-01T15:00:00Z", requested_reviewers=[], reviews=[review("dana-r", "CHANGES_REQUESTED", "2026-12-01T14:30:00Z")])
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert said(web)[-1] == f"Moved to In progress: changes were requested on pull request {WEB}#8 on GitHub"
+    assert "card" not in " ".join(said(web))                                          # the title is never in it
+
+
+# ------------------------------------------------------------------------------- the core: a module's side panels
+def test_a_side_panel_draws_only_a_web_link_opens_it_in_a_new_tab_and_one_that_fails_hides_itself(gh, ghweb, monkeypatch):
+    s = story(gh, "OPS", "Report")
+    shown = {"title": "Odd <i>one</i>", "tags": [{"text": "x", "tone": "attention"}], "lines": ["<b>a</b>"],
+             "link": {"href": "javascript:alert(1)", "text": "bad"},
+             "rows": [{"ref": s, "text": "me", "link": {"href": "https://u:p@example.com/x", "text": "creds"}},
+                      {"text": "plain", "link": {"href": "http://example.com/ok?a=1&b=2", "text": "ok"}}],
+             "copy": [{"label": "Copy", "text": "a\"b<c"}], "note": ["one", "two"]}
+
+    def boom(hub, me, ref, rec):
+        raise RuntimeError("broken")
+    panels = {**gh.pack.panels, "t.odd": {"of": "Issue", "show": lambda hub, me, ref, rec: shown},
+              "t.boom": {"of": "Issue", "show": boom}, "t.other": {"of": "PullRequest", "show": lambda *a: shown}}
+    monkeypatch.setattr(gh.pack, "panels", panels)
+    page = page_of(gh, ghweb, s, "lee")
+    panel = side_panel(page, "Odd &lt;i&gt;one&lt;/i&gt;")
+    assert panel and page.count("Odd &lt;i&gt;one&lt;/i&gt;") == 1          # of Issue: once; the PullRequest one is not here
+    assert "javascript:" not in panel and "bad" not in panel                  # only an http(s) address is a link
+    assert "u:p@" not in panel and "creds" not in panel                       # nor one that carries a credential
+    assert 'href="http://example.com/ok?a=1&amp;b=2" target="_blank" rel="noopener noreferrer"' in panel
+    assert f'href="/records/{s}"' in panel and "&lt;b&gt;a&lt;/b&gt;" in panel
+    assert 'data-copy="a&quot;b&lt;c"' in panel and "<p class=\"muted small sp-note\">two</p>" in panel
+    assert "broken" not in page and "Development" in page                     # the failing one hides; the page and others draw
+
+
+def test_a_pack_s_side_panels_are_checked_when_it_loads():
+    from nova.pack import _panels
+    show = lambda *a: None   # noqa: E731
+    assert _panels({"github.dev": {"of": "Issue", "show": show}}, "github", "the module github") == {
+        "github.dev": {"of": "Issue", "show": show}}
+    for bad, words in [({"dev": {"of": "Issue", "show": show}}, "<module>.<name>"),
+                       ({"other.dev": {"of": "Issue", "show": show}}, "(github.)"),
+                       ({"github.dev": {"of": "", "show": show}}, "of"),
+                       ({"github.dev": {"of": "Issue", "show": "x"}}, "show"),
+                       ([], "table")]:
+        with pytest.raises(ValueError) as e:
+            _panels(bad, "github", "the module github")
+        assert words in str(e.value), (bad, str(e.value))
+
+
+def test_the_copy_button_puts_its_text_on_the_clipboard_and_says_so_or_selects_it_to_copy_by_hand(gh):
+    from test_drag_in_browser import _in_chrome
+    frag = ('<section class="side-block side-panel"><p class="sp-copy"><button type="button" class="btn" '
+            'data-copy="web-3-pay-by-card">Copy branch name</button> <code>web-3-pay-by-card</code></p></section>')
+    got = _in_chrome(frag, """
+      const b = document.querySelector("button[data-copy]"), copied = [];
+      Object.defineProperty(window, "isSecureContext", { value: true });
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+      b.click();
+      until(() => b.textContent === "Copied", "the button to say Copied").then(() => {
+        out.copied = copied; out.said = b.textContent;
+        navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+        b.click();
+        return until(() => b.textContent.startsWith("Selected"), "the fallback");
+      }).then(() => { out.fallback = b.textContent; out.selected = String(getSelection()); say(); })
+        .catch((e) => { out.error = e.message; say(); });
+    """)
+    assert got["copied"] == ["web-3-pay-by-card"] and got["said"] == "Copied"
+    assert got["fallback"] == "Selected: press Ctrl+C" and got["selected"] == "web-3-pay-by-card"

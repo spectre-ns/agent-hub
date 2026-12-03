@@ -164,7 +164,9 @@ A story's **Pull request state** field is worked out over all of its pull reques
   whose only pull request was closed says Closed, and the project lead is told that it is not finished.
 
 What `github-follow` then does to the story, by its own project's workflow, as that workflow's own move (`record.advance`)
-with the pull request named in the answer, so the story's History says why it moved. It works from the story's whole state
+with the pull request named in the answer, so the story's History says why it moved, in words (`say`): “Moved to In review:
+pull request sandpiper-demo/sandpiper#105 was opened for review on GitHub”, “Moved to In progress: changes were requested
+on pull request …”, “Moved to Done: pull request … was merged on GitHub”. It works from the story's whole state
 (`follow.NEXT`), one move at a time, from where the story is, at most four moves in a run, and stops at the first move that is
 not made:
 
@@ -237,6 +239,25 @@ can be done:
 | GitHub is limiting the token | Start “Comment on this pull request” again in a few minutes |
 | The address is blocked, GitHub is down, or the answer was not usable | said in words, with the repository and number, and to try again later |
 | The repository is no longer in the settings | Ask a policy owner to add it back |
+
+## On the page: Development and On GitHub
+
+A story's page has a **Development** panel near the top of its side column, as Jira's development panel is: its pull
+requests counted by state (“1 open”, “1 merged”), a line with the review and checks of those still open (“Changes
+requested, checks passing.”), and a row for each: its number and title (a link to the pull request's page in Nova), its
+state, review and checks as lozenges, the repository, and “Open on GitHub ↗”, which opens it on GitHub in a new tab. Two
+buttons copy what Nova links by: **Copy branch name** (`comm-17-print-the-version-in-the-help-text`: the key and the title in
+lower case, words joined by dashes, cut at a dash to at most 50 characters) and **Copy commit message** (`COMM-17 Print the
+version in the help text`). The panel says how Nova links: “Nova links a pull request to this story when its title, branch
+or a “Closes COMM-17” line names the key.” A pull request's page has an **On GitHub** panel: its link on GitHub (new tab),
+its state, review and checks, and the stories it is for, as links with their state.
+
+Both are drawn for the person looking (`PANELS` in pack.py): a person who may not read pull requests sees no Development
+panel, a pull request or story they may not open is not listed, and nothing is written or read from GitHub (the copy
+buttons copy only). A link to GitHub is built from the repository and number on the configured host, never from an
+address GitHub sent. Under the stand-in, both say so: “GitHub is not connected here, so nothing on this page is read
+from GitHub or changes with it.”, and in a demo “GitHub is not connected in this demo: these pull requests are examples,
+and their GitHub pages do not exist.”
 
 ## The stand-in for a demo
 

@@ -112,6 +112,7 @@ class Pack:
     upgrades: dict = field(default_factory=dict)   # id -> fn(hub, actor): None until it can run, then what it did
     outside: dict = field(default_factory=dict)    # OUTSIDE: provider id -> words: the providers whose text strangers wrote
     unread: dict = field(default_factory=dict)     # UNREAD: action id -> {params, words}: actions that may send an agent's words unread
+    panels: dict = field(default_factory=dict)     # PANELS: "<module>.<name>" -> {"of": type, "show": fn}: a record page's side panels
     # the same two tables as pack.py DECLARES them, read from the bytes that are hashed without running them: for the
     # checks on workflows and what owners are shown, never to dispatch (nova/web_access.py); ``built``: those a part's
     # code builds, which cannot be read while it is not run ("<part>: UNREAD")
@@ -773,6 +774,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.checks = dict(getattr(mod, "CHECKS", {}))
         pack.writes = dict(getattr(mod, "WRITES", {}))
         pack.ticks = _ticks(getattr(mod, "TICKS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
+        pack.panels = _panels(getattr(mod, "PANELS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
         pack.outside = dict(getattr(mod, "OUTSIDE", {}))
         pack.unread = dict(getattr(mod, "UNREAD", {}))
         agree({"OUTSIDE": pack.outside, "UNREAD": pack.unread}, declared, unreadable, f"the {kind} {pack_dir.name}")
@@ -814,6 +816,29 @@ def _ticks(table, module: str | None, where: str) -> dict:
         if not callable(run):
             raise ValueError(f"{where}: TICKS {tid}: run is a function fn(hub, now)")
         out[tid] = {"every": every, "run": run}
+    return out
+
+
+def _panels(table, module: str | None, where: str) -> dict:
+    """``PANELS`` of a pack.py: ``{"<module id>.<name>": {"of": "<record type>", "show": fn(hub, member, ref, record)}}``,
+    checked in words: a panel in the side column of the page of each record whose type is ``of`` or under it. ``show``
+    returns what the panel says, or None for no panel (``RecordPages._side_panels`` draws it). Ids as ``TICKS``."""
+    if not isinstance(table, dict):
+        raise ValueError(f"{where}: PANELS is a table of \"<module>.<name>\" = {{\"of\": type, \"show\": fn}}")
+    out = {}
+    for pid, spec in table.items():
+        if not isinstance(pid, str) or not TICK_ID.match(pid):
+            raise ValueError(f"{where}: PANELS: {pid!r} is not an id like \"<module>.<name>\" (lower-case letters, "
+                             f"digits and dashes, one dot)")
+        if module and not pid.startswith(module + "."):
+            raise ValueError(f"{where}: PANELS: {pid!r} must start with the module's id and a dot ({module}.)")
+        of = spec.get("of") if isinstance(spec, dict) else None
+        show = spec.get("show") if isinstance(spec, dict) else None
+        if not isinstance(of, str) or not of.strip():
+            raise ValueError(f"{where}: PANELS {pid}: of is the record type whose pages show it")
+        if not callable(show):
+            raise ValueError(f"{where}: PANELS {pid}: show is a function fn(hub, member, ref, record)")
+        out[pid] = {"of": of.strip(), "show": show}
     return out
 
 
@@ -942,7 +967,7 @@ def too_old(m: Pack, versions: dict) -> list[str]:
 
 
 # the code tables a part's pack.py brings (ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS), merged into the practice's
-CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks", "outside", "unread")
+CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes", "ticks", "outside", "unread", "panels")
 READ_TABLES = ("outside_read", "unread_read")  # declared in a pack.py and read, not run: never what is dispatched
 
 
