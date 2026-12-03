@@ -939,8 +939,12 @@ grid = { x = 0, y = 0, w = 12, h = 4 }
 | `workflow`, `role`, `status` | for work items and runs (work items are work: a notice, such as the one telling someone their work was moved, is listed only when `where` names `row.kind`) |
 | `links` | `[{ label, href }]` for `links` |
 | `grid` | `{ x, y, w, h }`; no two widgets overlap. It places the widget among the others: its card is as tall as what it shows, never taller for a larger `h`, and not stretched to the card beside it |
-| `column` | a board's own columns, `[[widget.column]]` with `label`, `states` (a list) and `wip` (see below) |
+| `column` | a board's own columns, `[[widget.column]]` with `label`, `states` (a list) and `wip` (see below); on a stacked bar chart, its parts (`label` and `states`, no `wip`) |
 | `quick` | `[[widget.quick]]`, each a `label` and a `where`: a board's quick filters (see below) |
+| `stack` | on a `chart`: `stack = true` draws one bar split into its groups, each as wide as its share, with each group's words and number under it (see below) |
+| `add` | a record type: a widget of records with `via` offers "Add a …" (that type's create screen, its `via` field naming the viewed record; the person makes it, as any create), to whoever may create one |
+| `empty` | what the widget says when it has nothing to show (left out: "Nothing yet.") |
+| `progress` | on a timeline: `{ type, via, done, where }`, how much of what is under each bar is done (see below) |
 
 An unknown key is refused, with the nearest key it may mean.
 
@@ -1016,6 +1020,41 @@ line across for today, and each bar opens its record. A record with only one of 
 with neither is not drawn, and a line under the chart counts them. It only shows: nothing on it moves a record. `start` and
 `end` must be date or time fields of the type, and `group_by` a field of its own records (not a date by month, nor one a
 reference reaches). In a view `of` a type it draws that record's related records, as every widget does.
+
+A timeline's `progress = { type = "Issue", via = "parent", done = "record.status == 'done'", where = "record.status !=
+'wont-do'" }` says, on each bar, how much of what is under its record is done: the records of `type` whose `via` field
+names it (its whole subtree when `via` is that type's own tree field, as a widget's `via` reads it) that hold `where`,
+and of those, the ones that hold `done`. The bar is drawn faint with its done share solid from its start, and "4 of 9
+done" is in its name, its tooltip and the table of dates. Only what the reader may read is counted. `via` must point at
+the timeline's type and the conditions name fields `type` has, or the view is refused.
+
+A bar chart with `stack = true` is one bar split into its groups, each as wide as its share of the total, then each
+group's words and number (a measure's total for a chart with one). A chart of a lifecycle's states lists them in the
+lifecycle's order, stacked or not. Its own parts are `[[widget.column]]` (`label`, `states`), as a board's columns are:
+each part holds its states (in its order; the groups none names follow as "Other"), and a part of a lifecycle's states
+takes its first state's tone (done green, in progress blue). An epic's progress, by issue and by points:
+
+```toml
+[[widget]]
+kind = "chart"
+title = "Progress"
+type = "Issue"
+via = "parent"
+group_by = "status"
+stack = true
+[[widget.column]]
+label = "Done"
+states = ["done"]
+[[widget.column]]
+label = "In progress"
+states = ["in-progress", "in-review"]
+[[widget.column]]
+label = "To do"
+states = ["todo"]
+```
+
+A tree with `columns` lines them up on the right of each row under their names, a state as its lozenge; a column that
+only says the row's name again is left out.
 
 A number or a chart with a measure, a chart grouped by a date's day, week, month, quarter or year or by a field a reference
 reaches, every line, and every chart of sign-offs are worked out in the database, not counted from the rows a table

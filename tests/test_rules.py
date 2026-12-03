@@ -17145,6 +17145,37 @@ def test_a_records_widget_whose_via_is_its_own_tree_field_reads_the_whole_subtre
     t.test_via_reads_the_links_of_a_record_found_by_a_type_above_its_own(hub)  # any other field: one level
 
 
+def test_a_stacked_bar_chart_is_one_bar_split_into_its_parts_by_their_share_in_their_states_tones(projects_firm):
+    """``stack = true`` on a chart: one bar, its parts (``[[widget.column]]``, each some states) as wide as their share,
+    a lifecycle's part in its first state's tone; a chart of states lists them in the lifecycle's order, counted or
+    worked out, so the epic's bars, numbers, charts and table agree (tests/test_projects_epic_page.py)."""
+    import test_projects_epic_page as t
+    with t.served(projects_firm) as web:
+        t.test_the_epic_says_how_far_it_is_by_issue_and_by_points_and_the_bars_agree_with_its_numbers(projects_firm, web)
+    t.test_the_new_view_options_are_checked_as_any_view_s_are(projects_firm)
+
+
+def test_a_widgets_add_offers_a_create_naming_the_viewed_record_only_to_whoever_may_create_one(projects_firm, monkeypatch):
+    """A widget's ``add`` links that type's create screen with its ``via`` field naming the viewed record (the person
+    makes it, as any create), only for a member who may create one; ``empty`` is its words with nothing to show
+    (tests/test_projects_epic_page.py)."""
+    import test_projects_epic_page as t
+    with t.served(projects_firm) as web:
+        t.test_add_a_story_opens_the_create_with_the_epic_and_its_project_filled_in(projects_firm, web)
+        lee = projects_firm.member("lee")  # an epic of its own: the first made the project WEB
+        epic = t.issue(projects_firm, lee, t.project(projects_firm, lee, "ADD"), "Search", kind="Epic")
+        t.test_add_is_offered_only_to_someone_who_may_create_one(projects_firm, web, monkeypatch, epic=epic)
+
+
+def test_a_timelines_progress_counts_what_is_done_under_each_bar_of_what_the_reader_may_read(projects_firm):
+    """A timeline's ``progress`` counts, under each bar, the records of its type whose ``via`` names the bar's record
+    (the whole subtree by a tree field) that hold ``where``, and of those the ones that hold ``done``; only what the
+    reader may read (tests/test_projects_epic_page.py)."""
+    import test_projects_epic_page as t
+    with t.served(projects_firm) as web:
+        t.test_the_roadmap_says_how_much_of_each_epic_is_done_of_what_the_reader_may_read(projects_firm, web)
+
+
 def test_an_epic_closes_by_itself_when_nothing_under_it_is_open_and_by_hand_it_is_refused_while_anything_is(projects_firm):
     """``projects-epic-close`` closes an epic through its own project's workflow once nothing under it at any level is
     open and at least one is done; closing it by hand with anything open under it is refused, naming what is open
