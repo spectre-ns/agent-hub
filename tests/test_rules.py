@@ -19,7 +19,7 @@ from nova.models import PICTURE_TYPES, ModelError, ModelGateway, default_model
 from conftest import snapshot_hub
 from nova import web_access
 # fixtures of the behaviour tests that the rules below stand on (none of these files imports this one at its top)
-from test_advance import chores, guarded  # noqa: F401 - fixtures
+from test_advance import barred, chores, guarded  # noqa: F401 - fixtures
 from test_internet_isolation import team as web_team  # noqa: F401 - the openteams team of the web agent's rules
 from test_outside import fake, other, reach  # noqa: F401 - fixtures: a fake outside service, and a second one
 from test_projects import firm as projects_firm  # noqa: F401 - fixture: the firm with projects
@@ -11165,6 +11165,13 @@ def test_a_notice_about_a_record_is_done_once_that_record_is_final(hub):
     assert ev["data"]["why"] == "the posting it is about is posted"
 
 
+def test_a_notice_about_a_record_is_also_done_when_its_workflow_marks_the_state_done_or_ended(chores):
+    """A type with no ``final`` state (an issue) is done with a notice once the record reaches a state its lifecycle,
+    with its workflow's states' tones, marks ``done`` or ``ended`` (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_a_notice_about_a_record_closes_when_it_reaches_a_state_its_workflow_marks_done(chores)
+
+
 # ------------------------------------------------------------------- a lab result: closed by its review, not by hand
 def test_a_reviewed_result_is_closed_by_its_review_and_never_by_hand(hub):
     """A result its review is walking is moved only along the review's edges: nobody closes it by hand. The
@@ -16729,6 +16736,41 @@ def test_record_advance_runs_a_guard_on_the_workflow_s_answer_and_a_guard_that_i
     t.test_a_guard_whose_code_is_not_running_leaves_the_work_not_taken(guarded, monkeypatch)
 
 
+def test_record_advance_keeps_who_held_the_work_and_not_by_still_binds_them(barred):
+    """The step's history says the workflow did it (``by``) and keeps who held the work (``holder``: the claimer, else the
+    assignee); a later ``not_by`` counts the holder as having done it, by eligibility and at completion, and nothing
+    shows them as the doer (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_whoever_held_the_work_an_advance_finished_is_still_barred_from_the_work_after_it(barred, "claimed")
+    t.test_the_holder_is_not_shown_as_the_one_who_did_it(barred)
+
+
+def test_record_advance_checks_the_picks_before_anything_is_on_the_track_and_its_events_are_caused_by_the_calling_run(chores):
+    import test_advance as t
+    t.test_a_pick_that_is_refused_leaves_nothing_of_the_move_on_the_track(chores)
+    t.test_the_events_of_the_move_are_caused_by_the_calling_run(chores)
+
+
+def test_record_advance_says_why_it_did_not_advance_in_a_code_a_caller_tests_and_never_in_words(chores, monkeypatch):
+    import test_advance as t
+    t.test_the_codes_of_a_refusal_are_the_same_whatever_the_words(chores)
+    t.test_a_signed_move_has_its_code_too(chores, monkeypatch)
+
+
+def test_record_advance_joins_the_real_outside_draft_rule_on_a_real_outside_work_workflow(research_firm, internet):
+    import test_advance as t
+    t.test_the_work_that_decides_on_an_outside_draft_is_not_taken_by_the_real_predicate(research_firm, internet)
+
+
+def test_record_advance_moves_only_the_run_s_own_record_one_it_names_or_one_above_it_and_says_nothing_of_the_rest(chores):
+    """The target is the run's record, a record one of its reference fields names, or one above it by its type's own tree
+    field at any level; any other, there or not, is refused in the same words (tests/test_advance.py)."""
+    import test_advance as t
+    t.test_a_run_advances_only_its_own_record_one_it_names_and_the_ones_above_it(chores)
+    t.test_any_other_record_is_refused_in_the_same_words_whether_it_is_there_or_not(chores)
+    t.test_a_run_about_no_record_advances_none(chores)
+
+
 def test_another_workflow_still_cannot_write_a_walked_record_s_status(chores):
     import test_advance as t
     t.test_another_workflow_still_cannot_write_the_status_by_record_update(chores)
@@ -16759,6 +16801,13 @@ def test_a_failing_tick_function_is_logged_once_for_each_thing_it_says_and_stops
 def test_the_third_failure_in_a_row_gives_the_escalation_role_one_notice_the_next_success_closes(pollers):
     import test_ticks as t
     t.test_the_third_failure_in_a_row_gives_the_escalation_role_one_notice(pollers)
+
+
+def test_two_tickers_do_not_both_run_the_same_clock_work_in_one_period(pollers):
+    """A tick function's last run is claimed with one atomic compare-and-set on its stamp: a second ticker that read
+    the same stamp does not run it (tests/test_ticks.py)."""
+    import test_ticks as t
+    t.test_two_tickers_do_not_both_run_the_same_clock_work_in_one_period(pollers)
 
 
 def test_the_outside_client_sends_the_named_token_only_to_its_own_host_and_never_follows_a_redirect(reach, monkeypatch):

@@ -110,7 +110,7 @@ def test_a_function_runs_on_its_interval_and_not_before(pollers):
     assert len(_calls(hub, "poll")) == 1 and len(_calls(hub, "flaky")) == 1
     assert hub.engine.tick(T0 + timedelta(seconds=30))["ticks"] == ["pollers.flaky"]  # every 30
     assert len(_calls(hub, "poll")) == 1 and len(_calls(hub, "flaky")) == 2
-    assert hub.engine.tick(T0 + timedelta(seconds=59))["ticks"] == ["pollers.flaky"]
+    assert "ticks" not in hub.engine.tick(T0 + timedelta(seconds=59))  # flaky ran 29 seconds ago, poll 59
     assert len(_calls(hub, "poll")) == 1
     assert "pollers.poll" in hub.engine.tick(T0 + timedelta(seconds=60))["ticks"]  # every 60
     assert len(_calls(hub, "poll")) == 2
@@ -223,3 +223,33 @@ def test_two_failures_then_a_success_raise_nothing(pollers):
     hub.db.set_setting("pollers_ok", True)
     hub.engine.tick(T0 + timedelta(seconds=60))
     assert _notices(hub) == [] and not hub.db.get_setting("tick_failed")
+
+
+def test_two_tickers_do_not_both_run_the_same_clock_work_in_one_period(pollers):
+    """The last-run stamp is taken by one atomic update that matches only while it is still what the ticker read: the
+    second ticker that read the same stamp does not get the work."""
+    hub = pollers
+    eng = hub.engine
+    hub.engine.tick(T0)
+    old = hub.db.get_setting("tick_last")["pollers:poll"]
+    assert eng._claim_tick("pollers:poll", old, "2026-12-02T14:01:00Z") is True
+    assert eng._claim_tick("pollers:poll", old, "2026-12-02T14:01:00Z") is False  # the same old value again: taken
+    assert hub.db.get_setting("tick_last")["pollers:poll"] == "2026-12-02T14:01:00Z"
+    assert hub.db.get_setting("tick_last")["pollers:flaky"]  # what else was kept is not touched
+    # never run: the first of two claims gets it
+    assert eng._claim_tick("pollers:new", None, "2026-12-02T14:02:00Z") is True
+    assert eng._claim_tick("pollers:new", None, "2026-12-02T14:02:00Z") is False
+
+
+def test_a_ticker_that_lost_the_claim_does_not_run_the_work(pollers, monkeypatch):
+    hub = pollers
+    real = hub.engine._claim_tick
+    hub.engine.tick(T0)
+    before = len(_calls(hub, "poll"))
+
+    def other_ticker_first(key, old, new):  # the other ticker's claim lands between this one's read and its own
+        real(key, old, "2026-12-02T14:00:59Z")
+        return real(key, old, new)
+    monkeypatch.setattr(hub.engine, "_claim_tick", other_ticker_first)
+    assert "pollers.poll" not in hub.engine.tick(T0 + timedelta(seconds=60)).get("ticks", [])
+    assert len(_calls(hub, "poll")) == before
