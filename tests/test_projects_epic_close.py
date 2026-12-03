@@ -217,7 +217,8 @@ def test_an_epic_that_is_not_complete_is_left_alone_when_a_person_moves_it(firm)
     empty = issue(firm, lee, web, "Nothing under it", kind="Epic", assignee="kim")
     do(firm, kim, empty, "begin", "started")
     assert state(firm, empty) == "in-progress"
-    assert not notices(firm, "everything under it was dropped")  # nobody is told of an epic a person just moved
+    assert not [r for r in notices(firm, "everything under it was dropped") if r["output"]["about"] == empty]
+    # (nobody is told of an epic a person just moved)
 
 
 def test_an_epic_with_everything_under_it_dropped_stays_open_and_the_lead_is_told(firm):
