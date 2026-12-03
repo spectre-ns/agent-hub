@@ -556,7 +556,13 @@ requires = ["reason"]              # these must hold something once it has moved
 A move that leaves a `requires` field empty is refused, naming the field ("to move a job to on hold, fill in
 Reason"). This applies to every move: by hand, by a workflow, or by a signature. A person's work that makes the move
 when it is done (its one way on) is not done while the move would be refused so: its Done is refused in those words,
-read on the record as the answer would leave it, and the work stays open. A move with `sign` is made only by a
+read on the record as the answer would leave it, and the work stays open. The same holds for work in a state with
+several ways out: the move is that of the way its answer chose (its outcome), and its checks (a rule, or code a pack
+names) and its `requires` fields are decided when the work is finished, so a refused way out is
+refused at that call ("Can't do the work: ...", also in its dialog and for `record.advance`), the work left open, nothing
+written, no run stuck. What that way's own automations write (a `record.update` of the record) is not there yet: a field
+they fill is not asked of the record, and a rule that reads one is left to the edge, as is a way that may send the record
+elsewhere (a diversion) or move it itself. A move with `sign` is made only by a
 person's signature with that meaning. An agent never signs, and neither does a plain edit or a workflow.
 
 `Hub.move_record(actor, ref, to, values, signature)` makes any move. It is refused, in words, unless the actor may

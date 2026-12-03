@@ -20,6 +20,7 @@ from conftest import snapshot_hub
 from nova import web_access
 # fixtures of the behaviour tests that the rules below stand on (none of these files imports this one at its top)
 from test_advance import chores, guarded  # noqa: F401 - fixtures
+from test_move_refused_first import parcels  # noqa: F401 - fixture: a made-up type whose edges have code checks
 from test_internet_isolation import team as web_team  # noqa: F401 - the openteams team of the web agent's rules
 from test_outside import fake, other, reach  # noqa: F401 - fixtures: a fake outside service, and a second one
 from test_projects import firm as projects_firm  # noqa: F401 - fixture: the firm with projects
@@ -16949,3 +16950,19 @@ def test_outside_and_unread_are_literal_tables_read_never_run_and_must_agree_wit
     t.test_the_overlay_that_names_a_module_s_unread_action_loads_wherever_its_code_is_not_run()
     t.test_a_module_that_builds_its_tables_in_code_is_refused_where_it_runs_and_says_why_where_it_does_not(tmp_path / "a")
     t.test_a_pack_py_whose_run_tables_differ_from_the_literal_ones_is_refused(tmp_path / "b")
+
+
+def test_a_move_s_checks_are_decided_before_the_work_is_consumed(parcels):
+    """A person's work in a state with several ways out makes the move of the edge its outcome chose, and every check of
+    that move that can be decided before the edge runs is decided at the call: its rules and code, its required fields. The call raises ``Can't <step>: <why>.``, the item stays open, nothing is written and no run is
+    stuck or escalated; what the edge's own automations write is not asked of the record yet (a rule that reads it, a
+    field they fill that the move requires); ``record.advance`` finishing the work is refused the same way
+    (tests/test_move_refused_first.py)."""
+    import test_move_refused_first as t
+    t.test_finishing_work_whose_edge_move_is_refused_is_refused_at_the_call_and_nothing_is_consumed(parcels)
+
+
+def test_an_epic_with_open_issues_under_it_is_not_closed_by_finishing_its_work(projects_firm):
+    """The same rule for the projects module's check on closing an epic: refused in the dialog, the work still open."""
+    import test_move_refused_first as t
+    t.test_an_epic_with_open_issues_under_it_is_refused_at_the_call_with_its_work_still_open(projects_firm)

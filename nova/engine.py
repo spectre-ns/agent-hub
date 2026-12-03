@@ -1527,8 +1527,20 @@ class Engine:
         choice: an agent's skill may not state the record's), a field the move requires left empty (``requires``),
         or the move's checks (``[[lifecycle.transition.check]]``); None when it would not. The step is then not
         finished: the move would fail after it. Said bare, as what is wrong (``fill in Hours``, a check's message):
-        the caller leads it with what cannot be done (``Can't <step>: ...``)."""
+        the caller leads it with what cannot be done (``Can't <step>: ...``).
+
+        A person's work in a state with several ways out makes the move of the edge its outcome chose
+        (``_edge_move``), after that edge's own automations, which write what is not known here: the answer's fields
+        are not the move's (the edge moves the record, not the form), a field they write is not asked of the record
+        yet, and a rule that reads one is left to the edge. An edge that may send the record elsewhere, or move it
+        itself, is not decided here: its move is refused, if at all, when it is made."""
         ref = run.get("record") or ""
+        written = None  # an edge's move: the record's paths its automations write first
+        if not step.state and getattr(step, "outcomes", None) and "/" in ref:
+            edge = self._edge_move(run, step, values)
+            if edge is None:
+                return None
+            step, written = edge
         if not step.state or "/" not in ref:
             return None
         rt = self.hub.record_type(ref.split("/", 1)[0])
@@ -1540,6 +1552,12 @@ class Engine:
         t = rt.transition(now, step.state) if now != step.state else None
         if not t:
             return None
+        if written is not None:
+            t = {**t, "asks": [],
+                 "requires": [n for n in t.get("requires") or [] if not self._writes_field(rt, n, written)],
+                 "check": [c for c in t.get("check") or [] if not any(
+                     p.split(".")[0] == "record" and self._writes_field(rt, p.partition(".")[2].split(".")[0], written)
+                     for src in (c.get("must"), c.get("when")) if src for p in expr.paths(src))]}
         moved, given = schema.put(dict(rec), rt.lifecycle["path"], step.state), []
         for n in t.get("asks", []):
             f = rt.field(n)
@@ -1555,6 +1573,47 @@ class Engine:
             return empty
         moved = self.hub.stamped(rt, t, moved, member or {})  # as the move would stamp it, made by whoever does it
         return self.hub.move_check_refusal(rt, ref, t, schema.exact(rt, moved), bare=True)
+
+    def _edge_move(self, run: dict, step, values: dict):
+        """For a person's work in a state with several ways out, the move the way its answer chose makes: ``(a step
+        standing for the edge's move, the record paths the edge's automations write before it)``, as ``_refused_move``
+        reads a step; None when that cannot be told before the move is made: no such edge, or an edge whose
+        automations may send the record elsewhere (a diversion, ``on_fail``) or move it themselves. Of the others,
+        ``record.update`` of the run's own record writes the fields it names, the sending of a message and
+        ``context.set`` write none, and any other action may write any (``*``)."""
+        from types import SimpleNamespace
+        try:
+            wf = self.hub.workflow(run["workflow_id"], run["version"])[0]
+        except Exception:  # noqa: BLE001 - a workflow that cannot be read tells nothing
+            return None
+        edge = next((e for e in (wf.shape or {}).get("edges", [])
+                     if e["from"] == step.at_state and e["id"] == values.get("outcome") and e.get("to")), None)
+        if edge is None:
+            return None
+        written: set = set()
+        for s in wf.steps:
+            if s.on_edge != edge["id"] or s.id == ARRIVE.format(edge=edge["id"]):
+                continue
+            if s.state or s.params.get("by_signature"):  # sends the record elsewhere, or moves it itself
+                return None
+            if s.action in ("message.send", "context.set"):
+                continue
+            ref = re.sub(r"\s+", "", str(s.params.get("ref") or "{{run.record}}"))
+            if s.action != "record.update" or ref != "{{run.record}}" or s.skill:
+                written.add("*")  # it may write any of the record's fields
+                continue
+            for key in ("set", "append", "increment", "decrement"):
+                written |= {str(p) for p in (s.params.get(key) or [])}  # a table's names, or a list of them
+        return SimpleNamespace(state=edge["to"]), written
+
+    @staticmethod
+    def _writes_field(rt, name: str, written: set) -> bool:
+        """Whether the paths a move's automations write (``_edge_move``) include the field ``name`` of the type
+        (its path, or one inside or around it)."""
+        f = rt.field(name)
+        path = f["path"] if f else name
+        return any(w == "*" or path == w or path.startswith(w + ".") or w.startswith(path + ".") or w == name
+                   for w in written)
 
     def _moves_due(self, run: dict, wf, cause) -> bool:
         """Move the record for each step with a ``state`` that people or a wait finished (an automation moves it as it
