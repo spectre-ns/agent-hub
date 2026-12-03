@@ -12,11 +12,12 @@ import sys
 import tomllib
 import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from conftest import item_for, quiet, snapshot_hub
-from nova import web_access
+from nova import keep, web_access, workflows
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid, member_ref
 from test_internet_isolation import Blocked, InternetError, head, own_events
@@ -24,6 +25,8 @@ from test_internet_isolation import Blocked, InternetError, head, own_events
 ROOT = Path(__file__).parent.parent
 ACCOUNTING = ROOT / "tests" / "packs" / "accounting"
 MODULE = ROOT / "modules" / "wiki-research"
+FLOW = MODULE / "workflows" / "wiki-research-page.toml"  # a module's workflow ids start with the module's id and a dash
+WORKFLOW = "wiki-research-page"
 INSTALLER = {"id": "installer", "kind": "installer", "name": "Installer", "status": "active"}
 AGENT = "researcher"
 QUESTION = "How do we wash our hands?"
@@ -113,7 +116,7 @@ def a_page(h, who="kim", title="Hand washing", **more):
 
 
 def ask(h, who, ref, question=QUESTION):
-    return h.engine.start(h.member(who), "wiki-research", record=ref, inputs={"question": question})
+    return h.engine.start(h.member(who), WORKFLOW, record=ref, inputs={"question": question})
 
 
 def page_of(h, ref):
@@ -143,16 +146,76 @@ def decide(h, who, run_id, outcome, **answer):
                              {"outcome": outcome, **answer})
 
 
+# ----------------------------------------------------------------------------------- the module, without a database
+def test_the_module_loads_with_workflow_ids_that_start_with_its_own_and_the_workflow_leads_the_draft_to_a_person():
+    from nova import pack as packmod
+    m = packmod.load_module("wiki-research")
+    assert set(m.workflow_sources) == {WORKFLOW} and set(m.skills) == {"wiki-research"}
+    assert set(m.actions) == {"wiki-research.file"} and set(m.guards) == {"wiki-research"}
+    assert set(m.standins) == {"wiki-research", "research:wiki-research"}
+    wf = workflows.parse(FLOW.read_text())
+    assert wf.id == WORKFLOW
+    pack = SimpleNamespace(outside={}, unread={}, internet={"agents": ["x"], "mcp": []})
+    assert web_access.work_problems(wf, frozenset({"wiki-researcher"}), pack) == []
+    # the step names internet, so some agent with internet access must hold its role: the practice gives it
+    assert any("wiki-researcher" in p for p in web_access.work_problems(wf, frozenset(), pack))
+
+
+def test_a_draft_a_person_wrote_has_no_mark_and_its_placeholder_renders_to_nothing_not_to_an_error():
+    ours = workflows.render("{{draft.outside}}", {"draft": {"by": "kim", "by_name": "Kim Lee"}})
+    assert ours is None
+    mark = {"web": 2, "kind": "web"}
+    assert workflows.render("{{draft.outside}}", {"draft": {"outside": mark}}) == mark  # one placeholder keeps its type
+
+
+@pytest.mark.parametrize("mark, warned", [({"web": 2, "kind": "web"}, True), ({"web": 0, "kind": "words"}, True),
+                                          (None, False), ("", False), ({}, False), (False, False)])
+def test_the_page_warns_that_it_was_written_after_reading_outside_words_only_when_the_hub_says_so(monkeypatch, mark,
+                                                                                                warned):
+    from nova import engine as enginemod
+    wrote = []
+    monkeypatch.setitem(enginemod.CORE_ACTIONS, "record.update", lambda eng, run, step, params, actor: wrote.append(params))
+    hub = SimpleNamespace(records=SimpleNamespace(read=lambda rtype, rid: {"status": "draft", "body": ""}))
+    eng = SimpleNamespace(hub=hub, now=lambda: SimpleNamespace(date=lambda: SimpleNamespace(isoformat=lambda: "2026-12-02")))
+    params = {"title": "", "draft_title": "Washing hands", "body": f"Wet, lather, rinse ({GUIDE}).", "sources": [GUIDE],
+              "gaps": "", "agent": "Research agent", "date": "2026-12-02", "outside": mark}
+    out = firm_module().ACTIONS["wiki-research.file"](eng, {"record": "WikiPage/p1"}, None, params, {"id": "kim"})
+    (put,) = wrote
+    assert out["reference"] == "WikiPage/p1" and put["ref"] == "WikiPage/p1" and put["set"]["title"] == "Washing hands"
+    body = put["set"]["body"]
+    assert ("Research agent" in body and "2026-12-02" in body and "## Sources" not in body)  # the text names its source
+    assert (keep.CHECK_WORDS in body) is warned
+
+
+def test_a_source_the_text_does_not_name_is_listed_under_sources(monkeypatch):
+    from nova import engine as enginemod
+    wrote = []
+    monkeypatch.setitem(enginemod.CORE_ACTIONS, "record.update", lambda eng, run, step, params, actor: wrote.append(params))
+    hub = SimpleNamespace(records=SimpleNamespace(read=lambda rtype, rid: {"status": "draft", "body": ""}))
+    eng = SimpleNamespace(hub=hub, now=lambda: SimpleNamespace(date=lambda: SimpleNamespace(isoformat=lambda: "2026-12-02")))
+    params = {"draft_title": "Washing hands", "body": f"Wet, lather, rinse ({GUIDE}).", "sources": [GUIDE, OTHER],
+              "gaps": "Nothing on soap types.", "agent": "Research agent", "outside": {"web": 2, "kind": "web"}}
+    firm_module().ACTIONS["wiki-research.file"](eng, {"record": "WikiPage/p1"}, None, params, {"id": "kim"})
+    body = wrote[0]["set"]["body"]
+    assert "## What it could not establish\n\nNothing on soap types." in body
+    assert body.split("## Sources", 1)[1].strip() == f"- {OTHER}"  # only the one the text lacks
+
+
+def firm_module():
+    from nova import pack as packmod
+    return packmod.load_module("wiki-research").module
+
+
 # ------------------------------------------------------------------------------------------------------- the module
 def test_the_module_installs_with_the_wiki_and_its_workflow_passes_the_core_s_checks(firm):
     assert {m.id for m in firm.pack.modules} >= {"wiki", "wiki-research"}
     assert "wiki-research.file" in firm.pack.actions and "wiki-research" in firm.pack.guards
     assert {"wiki-research", "research:wiki-research"} <= set(firm.pack.standins)
     flows = {w["workflow"].id: w["workflow"] for w in firm.workflows()}
-    wf = flows["wiki-research"]
+    wf = flows[WORKFLOW]
     assert wf.record == "WikiPage" and wf.starters == ["wiki-editor"] and wf.one_open_per == "record"
     # the same text, checked again as the core checks a proposal: its roles, skill, action, and the outside-work shape
-    firm.check_workflow((MODULE / "workflows" / "wiki-research.toml").read_text())
+    firm.check_workflow(FLOW.read_text())
     assert firm.skill("wiki-research").practice_rules is False
 
 
@@ -166,7 +229,7 @@ def test_its_role_is_given_no_data_class_and_it_says_what_installing_it_allows()
 
 
 def test_the_agent_s_step_is_outside_work_that_leads_to_a_person_s_own_decision():
-    wf = tomllib.loads((MODULE / "workflows" / "wiki-research.toml").read_text())
+    wf = tomllib.loads(FLOW.read_text())
     states = {s["id"]: s for s in wf["state"]}
     (draft,) = states["drafting"]["work"]
     assert draft["internet"] == ["search", "fetch"] and draft["risk"] == "low" and draft["skill"] == "wiki-research"
@@ -221,7 +284,9 @@ def test_the_agent_searches_then_reads_a_page_and_drafts_the_page_for_the_person
     run_all_local(firm, log=quiet)
     assert len(internet) == 2 and internet[0][0] == "search" and internet[1] == ("fetch", GUIDE)
     draft = firm.engine.run(run["id"])["ctx"]["draft"]
-    assert draft["by"] == AGENT and draft["outside"] is True  # the hub's mark: written after reading the web
+    # the hub's mark, worked out from the step's own calls (a search and a fetch), never the model's: a table
+    assert draft["by"] == AGENT and draft["outside"] == {"web": 2, "kind": "web"}
+    assert draft["by_name"] == "Research agent"  # what the keep edge names in the page's note
     assert GUIDE in draft["sources"] and set(draft["sources"]) <= {GUIDE, OTHER}
     assert draft["title"] and draft["body"] and GUIDE in draft["body"]
     # the approver is the person who asked, and the agent's draft is what they are shown
@@ -230,7 +295,7 @@ def test_the_agent_searches_then_reads_a_page_and_drafts_the_page_for_the_person
     # the agent caused only what a web agent may, wrote no record, and each internet call is on the track
     events = own_events(firm, AGENT, before)
     actions = {e["action"] for e in events}
-    assert actions <= web_access.ALLOWED_ACTIONS and not [a for a in actions if a.startswith("record.") and a != "record.viewed"]
+    assert actions <= web_access.ALLOWED_ACTIONS | web_access.WORK_ACTIONS and not [a for a in actions if a.startswith("record.") and a != "record.viewed"]
     assert [e["data"]["kind"] for e in events if e["action"] == "agent.internet"] == ["search", "fetch"]
 
 
@@ -257,7 +322,8 @@ def test_keeping_the_draft_writes_the_title_the_text_the_note_and_the_sources_an
     assert "Research agent" in note and firm.engine.now().date().isoformat() in note and "web" in note.lower()
     assert draft["body"].split("\n\n", 1)[0].strip() in body or "What the pages say" in body
     assert "## What it could not establish" in body and "Only the pages found by one search were read." in body
-    assert "## Sources" in body and GUIDE in body.split("## Sources", 1)[1]
+    assert all(a in body for a in draft["sources"])  # every source is on the page: in the text, else in a Sources list
+    assert keep.CHECK_WORDS in body  # the agent read the web: the page says to check it
     assert version_of(firm, ref) != start  # a new version, written through the core's update: in the page's History
     assert firm.engine.run(run_id)["status"] == "completed"
     # the person publishes it with the page's own move, as any page
@@ -269,7 +335,7 @@ def test_a_title_left_empty_is_the_agent_s(firm, internet):
     ref, run_id = researched(firm)
     draft_title = firm.engine.run(run_id)["ctx"]["draft"]["title"]
     decide(firm, "kim", run_id, "keep", title="")
-    assert page_of(firm, ref)["title"] == draft_title and "## Sources" in page_of(firm, ref)["body"]
+    assert page_of(firm, ref)["title"] == draft_title and GUIDE in page_of(firm, ref)["body"]
 
 
 def test_dropping_the_draft_writes_nothing_and_the_page_can_be_asked_about_again(firm, internet):
@@ -351,7 +417,7 @@ def test_the_guard_refuses_pictures_raw_html_and_a_page_that_is_empty_or_too_lon
 def test_a_person_s_own_draft_is_held_to_the_text_rules_but_not_to_what_a_search_returned(firm):
     guard = firm.pack.guards["wiki-research"]
     assert guard({**GOOD, "sources": [GUIDE]}, sees(by="person")) == []  # the person read it themselves
-    assert guard({**GOOD, "sources": []}, sees(by="person")) == []
+    assert guard({**GOOD, "sources": [], "body": "Wet, lather, rinse."}, sees(by="person")) == []  # none needed
     assert any("picture" in p for p in guard({**GOOD, "body": f"![x]({GUIDE})"}, sees(by="person")))
     assert any("not one of your sources" in p for p in guard({**GOOD, "body": f"{OTHER}"}, sees(by="person")))
 
@@ -383,6 +449,41 @@ def test_the_stand_ins_script_the_tool_loop_and_build_the_answer_from_what_it_re
     assert nothing["escalate"] is True
 
 
+def test_the_answer_stand_in_writes_from_the_results_the_runner_put_in_the_step_s_context():
+    """The runner reads the web before it answers and gives the answer ``context["web:results"]`` (``ctx["internet"]`` is
+    as it was before that read, so it names only what the step's own words did): the stand-in works from the results."""
+    from nova.models import rounds
+    search = web_access.framed("search results", f"1. Washing hands\n   {GUIDE}\n   How.\n2. Other\n   {OTHER}\n   Else.")
+    page = web_access.framed(GUIDE, f"{GUIDE} (200, text/html)\nTitle: Washing hands\n{GUIDE_TEXT}")
+    loop = module_standins()["research:wiki-research"]
+    ctx = {"context": {"input.question": QUESTION}}
+    messages = [{"role": "person", "body": "ask"}]
+    for want in ("web_search", "web_fetch"):
+        out = loop({**ctx, "rounds": rounds(messages)})
+        (call,) = out["calls"]
+        assert call["name"] == want
+        messages.append({"role": "tool", "id": f"c{len(messages)}", "tool": want, "args": call["args"],
+                         "body": search if want == "web_search" else page})
+    assert call["args"] == {"url": GUIDE}  # the first address the search returned, which the hub has seen
+    assert "calls" not in loop({**ctx, "rounds": rounds(messages)})  # then it is done
+    results = [{"tool": "web_search", "text": search, "error": False}, {"tool": "web_fetch", "text": page, "error": False}]
+    got = module_standins()["wiki-research"]({"context": {**ctx["context"], "web:results": results},
+                                              "internet": {"seen": [], "tools": []}})
+    answer = got["answer"]
+    assert answer["sources"] == [GUIDE, OTHER] and "Wet your hands" in answer["body"]
+    assert "UNTRUSTED" not in answer["body"] and "(200" not in answer["body"]
+    assert module_guards()["wiki-research"](
+        answer, {"internet": {"seen": [GUIDE, OTHER]}, "by": {"id": AGENT, "kind": "agent"}}) == []
+
+
+def module_standins():
+    return firm_module().STANDINS
+
+
+def module_guards():
+    return firm_module().GUARDS
+
+
 # --------------------------------------------------------------------------------------------- no internet, no work
 def test_with_internet_off_on_the_server_the_step_waits_for_a_person(firm, internet, monkeypatch):
     monkeypatch.delenv(web_access.ENV)
@@ -409,4 +510,6 @@ def test_a_person_may_take_the_step_over_and_the_draft_is_theirs_to_decide_on(fi
     run = firm.engine.run(run["id"])
     assert run["ctx"]["draft"]["by"] == "kim" and not run["ctx"]["draft"].get("outside")
     decide(firm, "kim", run["id"], "keep")
-    assert "## Sources" in page_of(firm, ref)["body"] and page_of(firm, ref)["status"] == "draft"
+    page = page_of(firm, ref)
+    assert GUIDE in page["body"] and page["status"] == "draft"
+    assert "Kim" in page["body"].split("\n\n", 1)[0] and keep.CHECK_WORDS not in page["body"]  # no web mark: no warning

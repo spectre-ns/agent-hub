@@ -12,10 +12,10 @@
 requires_core = "1.6"
 id = "wiki-research"
 name = "Wiki research"
-# 1: "Ask for research" on an empty draft page (wiki-research): an agent with internet access searches the web and
-#  reads pages for the question asked, drafts the page with its sources and what it could not find, and the person who
-#  asked reads the draft and keeps or drops it. Kept, the page holds the text, a note naming the agent and the date,
-#  a warning that it was written after reading the web, and its Sources; it stays a draft.
+# 1: "Ask for research" on an empty draft page (the wiki-research-page workflow): an agent with internet access
+#  searches the web and reads pages for the question asked, drafts the page with its sources and what it could not
+#  find, and the person who asked reads the draft and keeps or drops it. Kept, the page holds the text, a note naming
+#  the agent and the date, a warning that it was written after reading the web, and its Sources; it stays a draft.
 version = "1"
 changes = """First version. A person with the wiki editor role may ask for research on a wiki page that has no text yet.
 An agent holding the wiki researcher role and the wiki-research skill, and named in the practice's [internet] agents,
