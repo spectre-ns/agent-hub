@@ -668,19 +668,39 @@ class RecordPages:
             return self.who(value.strip())
         return e(words)
 
+    # a table column's room: a date, a number, a yes or no stays as narrow as its words; a text column takes what is left
+    _SHORT_COLUMNS = ("number", "decimal", "boolean", "date", "datetime", "choice")
+
     def _table_html(self, f, rows) -> str:
-        """A table field's rows as a table: a column's values right-aligned when they are numbers."""
+        """A table field's rows as a table: a column's values right-aligned when they are numbers, a short column
+        (a date, a yes or no) no wider than its words and a long text column given the room (``col-short``,
+        ``col-long``)."""
         if not isinstance(rows, list):
             return self._plain_html(rows)
         cols = f["columns"]
-        num = lambda c: ' class="num"' if c["type"] in ("number", "decimal") else ""  # noqa: E731
-        head = "".join(f"<th{num(c)} scope='col'>{e(c['label'])}"
+
+        def cls(c):
+            kinds = ["num"] if c["type"] in ("number", "decimal") else []
+            kinds.append("col-short" if c["type"] in self._SHORT_COLUMNS else "col-long" if c["type"] == "text" else "col-mid")
+            return f' class="{" ".join(kinds)}"'
+        head = "".join(f"<th{cls(c)} scope='col'>{e(c['label'])}"
                        + (f" <span class='unit'>({e(c['unit'])})</span>" if c.get("unit") else "") + "</th>"
                        for c in cols)
-        body = "".join("<tr>" + "".join(f"<td{num(c)}>{self._value_html({**c, 'unit': None}, row)}</td>" for c in cols)
+        body = "".join("<tr>" + "".join(f"<td{cls(c)}>{self._value_html({**c, 'unit': None}, row)}</td>" for c in cols)
                        + "</tr>" for row in rows if isinstance(row, dict))
         return (f'<div class="tablewrap"><table class="rows"><thead><tr>{head}</tr></thead><tbody>{body}</tbody>'
                 f'</table></div>')
+
+    def _kv_row(self, f, rec, label: str | None = None) -> str:
+        """One field of a record's details, as a row of its table of labels and values. A field that is a table of
+        rows takes the whole width under its label (Jira's and Confluence's way): squeezed into the value column its
+        long text would wrap a word to a line and its last column would run over the side panel."""
+        label = label or f["label"]
+        html = self._value_html(f, rec)
+        if f["type"] == "table" and html.startswith('<div class="tablewrap">'):
+            return (f"<tr class='kv-wide'><th colspan=2 scope=colgroup>{e(label)}</th></tr>"
+                    f"<tr class='kv-wide'><td colspan=2>{html}</td></tr>")
+        return f"<tr><th>{e(label)}</th><td>{html}</td></tr>"
 
     def _table_grid(self, f, rows, me) -> str:
         """A table field as a grid of inputs: each row's cells named ``<table>.<row>.<column>``, its rows and a few
@@ -2649,7 +2669,7 @@ class RecordPages:
                 if schema.filled_in_by_hand(rt, f):  # a workflow's, a move's: not yet, rather than not filled in
                     empty.append(f["label"])
                 return ""
-            return f"<tr><th>{e(f['label'])}</th><td>{self._value_html(f, rec)}</td></tr>"
+            return self._kv_row(f, rec)
         view = rt.screen("view")
         if view is not None:  # the type's view screen: its tabs as headed groups, its fields in its order
             fields = "".join((f"<tr><th colspan=2 scope=colgroup class='group'>{e(t['label'])}</th></tr>"
@@ -2664,8 +2684,7 @@ class RecordPages:
         # (a list is not covered: a field on its first entry leaves the others unshown)
         covered = lambda f: (not any(isinstance(v, list) for v in schema.get(rec, f["path"]))
                              and any(g is not f and g["path"].startswith(f["path"] + ".") for g in rt.fields))
-        adv_rows = "".join(f"<tr><th>{e(re.sub(r'\s*\(as JSON\)$', '', f['label']))}</th>"
-                           f"<td>{self._value_html(f, rec)}</td></tr>"
+        adv_rows = "".join(self._kv_row(f, rec, re.sub(r'\s*\(as JSON\)$', '', f['label']))
                            for f in rt.fields if f.get("advanced") and f.get("show", True) is not False
                            and f not in unseen and not covered(f) and self._has_value(f, rec))
         if self.is_subject_type(rtype) and hub.is_policy_owner(me):
@@ -2716,7 +2735,7 @@ class RecordPages:
             used = hub.in_use_version(me, ref) if not is_page else None  # a page says so in its banner
             if used:
                 d = used["data"]
-                body = "".join(f"<tr><th>{e(f['label'])}</th><td>{self._value_html(f, d)}</td></tr>"
+                body = "".join(self._kv_row(f, d)
                                for f in rt.fields if f.get("show", True) is not False
                                and not (lc and f["path"] == lc["path"]) and schema.first(d, schema.locate(d, f["path"], f.get("with"))) not in (None, ""))
                 main.append(f'<section class="card in-use"><h3>In use: the {e(lc["in_use"])} version</h3>'
