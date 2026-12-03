@@ -530,6 +530,30 @@ def test_a_forged_work_event_on_a_step_a_web_agent_may_not_draft_is_refused(team
     assert h.takes_work(R) and h.is_answer_only(R)
 
 
+def test_the_roles_of_the_web_agents_are_the_hub_s_not_a_member_row_s(team):
+    """A member row holds no roles (they live in authz): ``web_roles`` and the guard read them as the hub fills them."""
+    h = team
+    assert h.roles_of(RESEARCHER) and h.web_roles() == frozenset(h.roles_of(RESEARCHER))
+    assert h.web_roles() == web_access.web_roles_of(h.pack)  # what the pack file says it holds, at install
+
+
+def test_the_guard_asks_for_a_step_the_agent_holds_with_the_roles_the_hub_gives_it(team, monkeypatch):
+    h = team
+    R = M(h, RESEARCHER)
+    for task in h.db.items.find({"status": "open", "kind": "task"}, limit=100):
+        if not task.get("assignee") and not task.get("claimed_by") and h.engine.step_of(task)[2].role:
+            break
+    else:
+        pytest.fail("no open task for a role")
+    role = h.engine.step_of(task)[2].role
+    monkeypatch.setattr(web_access, "work_barred", lambda *a, **kw: None)  # the workflow's own check is shown above
+    assert role not in R["roles"] and not h.engine.web_work_ok(task["id"], R)
+    real = h.roles_of
+    monkeypatch.setattr(h, "roles_of", lambda mid: [role] if mid == RESEARCHER else real(mid))
+    assert h.engine.web_work_ok(task["id"], {"id": RESEARCHER, "kind": "agent"})  # a bare actor, as the track gives it
+    assert role in h.web_roles()
+
+
 def test_the_install_event_carries_what_the_code_lets_go_unread_and_that_is_none_for_this_pack(team):
     ev = team.db.events.find({"action": "practice.installed"}, limit=1)[0]
     assert ev["data"].get("unread") == []
