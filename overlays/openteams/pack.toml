@@ -7,17 +7,31 @@
 # work and the policies that must be followed, approved) and relationships (the client organisations and contacts, and
 # the enquiries that become clients).
 #
-# Its agents are the projects module's two, on Nova's default model (a local Ollama one): an assistant that triages new
+# Its agents: the projects module's two, on Nova's default model (a local Ollama one): an assistant that triages new
 # issues, breaks an epic into stories and drafts release notes and sprint summaries for a project lead to accept, and an
-# agent that does the issues assigned to it. Neither reviews or signs. And a third, the project researcher, which is
-# the one agent here with internet access: it searches the web and reads pages for whoever is talking with it, and
-# answers in that chat. It reads projects, the wiki and the client directory, and writes nothing in Nova: an agent with
-# internet access never writes (docs/customizing.md, "Internet access"), so it holds a role that only reads and is given
-# no work. It needs the server's key too (NOVA_ALLOW_INTERNET=1) and a SearXNG instance, at [internet.search] below.
+# agent that does the issues assigned to it. Neither reviews or signs. Then three of the company's own, for the path
+# from an idea to finished work (plan or research in chat, a wiki page, an epic, stories, pull requests, review, closure):
+#
+#  - the project planner plans a piece of work with a person in chat, reading the projects and the wiki, and when the
+#    person says the plan is complete it writes it up as a wiki page itself, a draft the person owns (it holds a role that
+#    writes the wiki and nothing else, and its reviewed profile allows direct writes: this file is that record). It has no
+#    internet access, so it may write; it never publishes a page and cannot make or move an issue.
+#  - the project researcher reads the web for whoever is talking with it and answers in that chat, or drafts a wiki page
+#    for an editor's question that the editor then keeps or drops. It has internet access, so it writes nothing in Nova:
+#    in a chat it only answers, and as a workflow's step what it writes is a draft a person decides on before anything is
+#    saved (docs/customizing.md, "Internet access"). It needs the server's key too (NOVA_ALLOW_INTERNET=1) and a SearXNG
+#    instance, at [internet.search] below.
+#  - the pull request reviewer reads a pull request from GitHub, in a chat with a person who asks about one, and for the
+#    review of a pull request a repository has opted in. What it says is a comment a person reads, or the one comment the
+#    github module posts; it also has internet access and so writes nothing in Nova.
+#
+# From a plan to the work: "Plan an epic from this page" (wiki-epic) makes an epic that names its page, and the assistant
+# drafts its stories for a project lead to approve; the github module follows each story's pull requests (its stories
+# move with their review and merge), and an epic closes by itself when everything under it is done.
 base = "project-management"
 
-# listed with what each builds on (none here: each installs alone)
-modules = ["projects", "wiki", "dms", "crm"]
+# each listed after what it builds on: wiki-epic needs projects and the wiki, wiki-research the wiki, github projects
+modules = ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
 
 [practice]
 id = "openteams"
@@ -62,33 +76,79 @@ email = "{{record.email}}"
 active = true
 notes = """Came to us as the enquiry {{enquiry.reference}}, won {{run.today}}. They asked: {{record.message}}"""
 
+# ------------------------------------------------------------------------------------------------------ the github module
+# The pull requests of the company's repositories, followed on their stories. THE DEMO FAKES THE CONNECTION: with
+# stand_in = true Nova makes no call to GitHub and needs no token; the module makes canned pull requests (in every state a
+# pull request can be in) through the code the real poll uses, and a comment "sent" is kept on its pull request, marked
+# as not really sent. A real practice sets stand_in = false (or leaves it out), names the environment variables that hold
+# its tokens (read_env: reads pull requests, review_env: posts the review agent's comment, write_env: posts a person's
+# own comment; the variables hold the tokens, this file never does) and lists its own repositories and people.
+#
+# [[practice.github.repo]]: a repository ("owner/name") and the code of the one project its pull requests belong to; a
+# story key of that project in a pull request's title or branch links it. review = "comment" opts the repository in to the
+# pull request reviewer's comment when a review is asked for; leave it out and nothing is posted there.
+# [practice.github.logins]: a GitHub login and the member it is. The logins here are made up.
+[practice.github]
+stand_in = true
+api = "https://api.github.com"
+read_env = "GITHUB_READ_TOKEN"
+write_env = "GITHUB_WRITE_TOKEN"
+review_env = "GITHUB_REVIEW_TOKEN"
+poll_seconds = 60
+
+[[practice.github.repo]]
+name = "sandpiper-demo/sandpiper"
+project = "COMM"
+review = "comment"
+
+[practice.github.logins]
+ethan-ot = "ethan"
+hannah-ot = "hannah"
+noah-ot = "noah"
+olivia-ot = "olivia"
+
 # ------------------------------------------------------------------------------------------------------ internet access
-# The one agent with internet access, and what it may reach. Pinned with the pack: it changes only by a reviewed upgrade,
-# and the server must allow it as well (NOVA_ALLOW_INTERNET=1). allow_domains is empty: any public host (never one on
-# this network). The search is the practice's own SearXNG, self-hosted (docker run -p 127.0.0.1:8260:8080 searxng/searxng).
+# The agents that read words from outside the company, and what they may reach. Pinned with the pack: it changes only by a
+# reviewed upgrade, and the server must allow it as well (NOVA_ALLOW_INTERNET=1). An agent with internet access writes no
+# record, sends nothing and starts nothing: in a chat it only answers, and in a workflow it may be given a step whose
+# answer is a draft that a person decides on first (the core checks each workflow's shape when this pack loads).
+# allow_domains is empty: any public host (never one on this network); it applies to every agent listed here. The search
+# is the company's own SearXNG, self-hosted (docker run -p 127.0.0.1:8260:8080 searxng/searxng).
 [internet]
-agents = ["projects-researcher"]
+agents = ["projects-researcher", "pr-reviewer"]
 allow_domains = []
 
 [internet.search]
 provider = "searxng"
 url = "http://127.0.0.1:8260"
 
-# No outside MCP server by default. One is approved here, by name, for the web agents that may use it, and its tools
-# reach the agent only as mcp_<id>_<tool>:
-#
-# [[internet.mcp]]
-# id = "docs"
-# title = "Library docs"
-# transport = "http"                      # or "stdio", with command = ["uvx", "some-mcp-server"]
-# url = "https://example.org/mcp"
-# agents = ["projects-researcher"]        # a subset of [internet] agents
-# tools = []                              # the tool names allowed; empty: every tool it lists
+# An outside MCP server is approved here, by name, for the agents that may use it, and its tools reach the agent only as
+# mcp_<id>_<tool>. The tools are always listed, by name (an empty list is refused): an outside server may have tools
+# that write. This one is GitHub's, read from a pull request's own page only: the tools below read a pull request, its
+# changed files and diff, its reviews and its status, and nothing else; none of GitHub's tools that comment, review,
+# merge or change anything is named. Check the names against the version of the server in use before relying on them,
+# and use a token that can only read (GITHUB_READ_TOKEN): the token, not this list, is the real limit.
+[[internet.mcp]]
+id = "github"
+title = "GitHub"
+transport = "http"
+url = "https://api.githubcopilot.com/mcp/"
+auth_env = "GITHUB_READ_TOKEN"
+agents = ["pr-reviewer"]
+tools = [
+  "get_pull_request",
+  "get_pull_request_files",
+  "get_pull_request_diff",
+  "get_pull_request_reviews",
+  "get_pull_request_status",
+]
 
 # ------------------------------------------------------------------------------------------------------------- roles
 # A list or table here replaces the base's whole, so the base's three roles and their grants are written again, and the
-# researcher's role is added to them: it reads the work (projects and their issues), the wiki and the client directory,
-# and holds no write, no approval and no workflow to start (a pack that gave an agent with internet access one is refused).
+# agents' roles are added to them. The researcher's and the reviewer's roles only read (the work, the wiki, the client
+# directory; the pull requests): an agent with internet access that held a write, or a workflow it may start, would be
+# refused when this pack loads. The planner's role writes the wiki and nothing else: it reads the work and cannot make or
+# move an issue, it has no workflow to start, and it holds no internet access.
 
 [[roles]]
 id = "director"
@@ -110,6 +170,16 @@ id = "projects-researcher"
 name = "Project researcher"
 description = "Reads projects and their issues, the wiki and the client directory, and the web, for whoever is talking with it. Reads; writes nothing in Nova. For an agent with internet access, which never writes."
 
+[[roles]]
+id = "projects-planner"
+name = "Project planner"
+description = "Reads projects and their issues and the wiki, and writes wiki pages (as drafts: a person publishes them). Makes and moves no issue, starts no workflow and reads no client. For the agent that plans work in a chat and writes the plan up as a wiki page; never for one with internet access."
+
+[[roles]]
+id = "pr-reviewer"
+name = "Pull request reviewer"
+description = "Reads projects and their issues and the pull requests of the company's repositories. Reads; writes nothing in Nova. For an agent with internet access, which never writes."
+
 [grants.director]
 write = ["clients"]
 read = []
@@ -125,6 +195,13 @@ read = ["clients"]
 
 [grants.projects-researcher]
 read = ["projects", "project-work", "wiki", "directory", "relationships"]
+
+[grants.projects-planner]
+read = ["projects", "project-work", "wiki"]
+write = ["wiki"]
+
+[grants.pr-reviewer]
+read = ["projects", "project-work", "github"]
 
 # ------------------------------------------------------------------------------------------------------------ people
 # A list here replaces the base's whole, so every member is written. The directors are the two policy owners. A person
@@ -215,11 +292,41 @@ sponsor = "daniel"
 roles = []
 profile = { max_risk = "low", skills = ["config-assistant", "config-drafting"], drafts_config = true }
 
+# The researcher: the one agent here that reads the web. It answers a person in a chat (skill projects-researcher), and
+# drafts a wiki page for an editor's question (role wiki-researcher and skill wiki-research, the wiki-research module's:
+# the editor reads the draft and its sources and keeps or drops it; the agent writes nothing itself).
 [[members]]
 id = "projects-researcher"
 kind = "agent"
 name = "Project researcher"
 title = "Researches on the web"
 sponsor = "jacob"   # a sponsor reaches as far as the agent does: the client directory and relationships are jacob's too
-roles = ["projects-researcher"]
-profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-researcher"] }
+roles = ["projects-researcher", "wiki-researcher"]
+profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-researcher", "wiki-research"] }
+
+# The planner: plans a piece of work with a person in a chat, then, when the person says the plan is complete, makes the
+# wiki page itself with the chat's create tool: a draft owned by that person, which a person publishes. direct_writes is
+# what lets an agent write outside the work it is given; this file is the reviewed record of it, and it is the only agent
+# here that has it. It has no internet access: a write by an agent that reads outside words is refused. A sponsor writes the
+# wiki as the agent does.
+[[members]]
+id = "projects-planner"
+kind = "agent"
+name = "Project planner"
+title = "Plans work with you and writes the plan up as a wiki page"
+sponsor = "daniel"
+roles = ["projects-planner"]
+profile = { max_risk = "low", skills = ["projects-planner"], direct_writes = true }
+
+# The pull request reviewer: reads a pull request through GitHub's own server ([[internet.mcp]] above) when a person asks
+# about one in a chat, and (github-reviewer, github-review) reviews a pull request a repository has opted in to, when a
+# review is asked for: its findings are the one comment that is posted, and are kept in no record. It reads; it never
+# approves, requests changes or merges.
+[[members]]
+id = "pr-reviewer"
+kind = "agent"
+name = "Pull request reviewer"
+title = "Reads pull requests and says what it found"
+sponsor = "daniel"
+roles = ["pr-reviewer", "github-reviewer"]
+profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["github-review", "pr-reviewer"] }
