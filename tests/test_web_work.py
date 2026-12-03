@@ -217,10 +217,17 @@ def test_a_state_a_failed_send_falls_to_is_for_a_person_only_and_nothing_else_re
                  + LEAVE)
     got = problems(wfmod.parse(src))
     assert any("on_fail names by-hand, which is not a state for a person only" in p for p in got), got
-    # a state that is not where the unread fails to is not allowed to read it just because one exists
-    other = FALL_WORK.replace("by-hand", "other").replace("send-it", "other-it") % 'context = ["write"]\n'
-    got = problems(wfmod.parse(source(edge_do=UNREAD, more=other + LEAVE.replace("by-hand", "other"))))
-    assert any("step other-it: reads what write wrote" in p for p in got), got
+
+
+def test_only_a_person_decides_on_a_draft_so_no_workflow_takes_that_work():
+    """``decides_on_draft`` is what ``record.advance`` asks before it takes a record's open work."""
+    wf = falling('context = ["write"]\n')
+    for sid in ("check", "send-it"):  # the person's task after the draft, and where a failed unread send falls to
+        assert web_access.decides_on_draft(wf, wf.step(sid), READER, PACK), sid
+    assert not web_access.decides_on_draft(wf, wf.step("write"), READER, PACK)  # the agent's own step reads no draft
+    plain = wfmod.parse(source().replace('context = ["write"]', "context = []"))
+    assert not web_access.decides_on_draft(plain, plain.step("check"), READER, PACK)  # it reads none (and is refused elsewhere)
+    assert not web_access.decides_on_draft(wf_of(work=""), wf_of(work="").step("check"), frozenset(), PACK)  # no outside work
 
 
 def test_the_owners_who_approve_a_workflow_and_an_install_are_told_what_goes_out_unread():

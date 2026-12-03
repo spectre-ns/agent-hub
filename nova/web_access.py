@@ -577,6 +577,15 @@ def work_problems(wf, web_roles, pack) -> list[str]:
     return problems
 
 
+def decides_on_draft(wf, step, web_roles, pack) -> bool:
+    """Whether this step reads what an agent wrote from outside words: the work that decides on that draft (the person's
+    task after it, or the one an unread send that failed falls to). Only a person does it: no workflow takes it by
+    an automation (``record.advance``), however it is asked to, because the person's own decision is what the rest of the
+    check leads the draft to."""
+    outside = getattr(pack, "outside", None) or {}
+    return any(w.id != step.id and outside_kind(w, web_roles, outside) and reads(step, w.id) for w in wf.steps)
+
+
 def unread_in(wf, pack=None) -> list[str]:
     """Each automation of the workflow that sends an agent's words unread, in words, for the owners who approve it:
     ``workflow <id>: <step> (<action>): <what the module says it does>``."""
