@@ -273,6 +273,8 @@ the file in ``field`` it is about, when it is about a file rather than the field
         if hidden:
             mention["quote"], thread = "", None  # a passage of a field they may not read is not theirs to see
         from . import keep  # (here: keep imports the hub, as this module does; an agent's kept words are framed for it)
+        for k in ("quote", "around"):  # words from the page: framed as the page's own text is
+            mention[k] = keep.framed_words(member, rec, mention[k])
         out = {"mention": mention,
                "record": {k: v for k, v in keep.framed_for(self.hub, member, rec).items() if k != "meta"},
                "thread": thread,

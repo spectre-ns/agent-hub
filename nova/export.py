@@ -549,6 +549,7 @@ def record(hub, member, ref: str, fmt: str) -> Export:
     _check_format(fmt, offered(hub, rtype, "record"), f"{a_label(rt)}")
     hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
     rec = hub.read_record(member, ref)  # without the fields they may not read; refused when out of their reach
+    rec = _framed(hub, member, [rec])[0]
     base = f"{rtype}-{rid}"
     if fmt == "fhir":
         body = json.dumps(fhir_resource(hub, rt, rec), indent=1, ensure_ascii=False, default=decimals.jsonable).encode()
@@ -560,6 +561,17 @@ def record(hub, member, ref: str, fmt: str) -> Export:
         body = odt(title, blocks) if fmt == "odt" else print_html(title, blocks).encode()
     _log(hub, member, [ref], fmt)
     return Export(body, fmt, safe_filename(base, FORMATS[fmt][2]), 1, 0)
+
+
+def _framed(hub, member: dict, recs: list[dict]) -> list[dict]:
+    """The records as the member is given them in a file: an agent's kept words, written after the agent read outside
+    ones, framed as content to read (``keep.framed_for``); for a person, the records themselves, so their files are
+    byte for byte as before. The frame is text, so it goes into every format that carries the field (json, FHIR, csv,
+    ods, print and document alike)."""
+    if member.get("kind") != "agent":
+        return recs
+    from . import keep
+    return keep.framed_all(hub, member, recs)
 
 
 TRACE_ROWS = 20000  # rows a trace export holds at most: a recall's whole reach, past what a page shows
@@ -618,6 +630,7 @@ def records_list(hub, member, rtype: str, fmt: str, *, text: str | None = None, 
         hub.require(member, "policy_owner", "practice:main", f"export every {rt.label.lower()} record (a bulk export)")
     hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
     recs = hub.search_records(member, rtype, limit=None if every else limit, text=None if every else (text or None))
+    recs = _framed(hub, member, recs)
     # a bulk export says how many it left out for want of reach (a list's own page says nothing of them)
     left = (hub.db.records.count({"type": {"$in": hub.family(rtype)}}) - hub.count_records(member, rtype)) if every else 0
     refs = [f"{r.get('resourceType') or rtype}/{r['id']}" for r in recs]
@@ -713,6 +726,7 @@ def subject_file(hub, member, ref: str, fmt: str) -> Export:
         raise NotFound(f"there is no {ref}")
     _check_format(fmt, offered(hub, rtype, "file"), f"{a_label(rt)}'s file")
     recs, hidden = gather(hub, member, ref)
+    recs = _framed(hub, member, recs)
     other = 0
     if fmt == "fhir":
         res = []
@@ -768,7 +782,7 @@ def everything(hub, member, fmt: str = "ndjson") -> tuple[dict[str, bytes], dict
             if n:
                 left_out.append({"type": t, "count": n})
             continue
-        recs = hub.redact_all(member, hub.records.search(t, limit=None, **hub._reach_arg(member, [t])))
+        recs = _framed(hub, member, hub.redact_all(member, hub.records.search(t, limit=None, **hub._reach_arg(member, [t]))))
         if n > len(recs):  # what is outside the scopes they are in: said by how many, never which
             left_out.append({"type": t, "count": n - len(recs), "reason": "outside what you may reach"})
         if not recs:

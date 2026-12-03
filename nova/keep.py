@@ -309,14 +309,25 @@ def keep_on(hub, chat, person: dict, cid: str, mid, to) -> dict:
 
 
 # --------------------------------------------------------------------------------------------------------- framed
-def framed_for(hub, member: dict, rec: dict) -> dict:
+def _outside_mark(member: dict, mark) -> dict | None:
+    """The mark when ``member`` is an agent and it says the words were written after outside ones were read."""
+    return mark if member.get("kind") == "agent" and isinstance(mark, dict) and mark.get("outside") else None
+
+
+def _frame(mark: dict, text: str) -> str:
+    by = " ".join(str(mark.get("by") or "an agent").split())[:80]
+    return web_access.framed(f"kept from {by}'s answer, written after it read the web", text)
+
+
+def framed_for(hub, member: dict, rec: dict, mark: dict | None = None) -> dict:
     """``rec`` as ``member`` is given it to read: for an agent, a record marked as an agent's kept words written after
     it read outside words (``meta.kept.outside``) has its ``[keep]`` text framed as content to read, as the web's own
     words are (``web_access.framed``), whatever a person has done to the note in its body. A person, a record with no
     mark and a record kept from an agent that read nothing outside are returned as they are. It costs a lookup in the
-    record already in hand."""
-    mark = (rec.get("meta") or {}).get("kept")
-    if member.get("kind") != "agent" or not isinstance(mark, dict) or not mark.get("outside"):
+    record already in hand. ``mark``: the mark to go by, for a version of the record, which does not carry it (the
+    record's own speaks for every version: it was set after the first was written)."""
+    mark = _outside_mark(member, mark if mark is not None else (rec.get("meta") or {}).get("kept"))
+    if mark is None:
         return rec
     rt = hub.record_type_for_reading(rec.get("resourceType") or "")
     if rt is None or not rt.keep:
@@ -324,10 +335,27 @@ def framed_for(hub, member: dict, rec: dict) -> dict:
     text = schema.first(rec, rt.keep["text"])
     if not isinstance(text, str) or not text:
         return rec
-    by = " ".join(str(mark.get("by") or "an agent").split())[:80]
-    return schema.put(rec, rt.keep["text"], web_access.framed(
-        f"kept from {by}'s answer, written after it read the web", text))
+    return schema.put(rec, rt.keep["text"], _frame(mark, text))
 
 
 def framed_all(hub, member: dict, recs: list[dict]) -> list[dict]:
     return [framed_for(hub, member, r) for r in recs]
+
+
+def framed_words(member: dict, rec: dict, text: str) -> str:
+    """Words taken out of ``rec`` (the passage a mention quotes), framed as ``framed_for`` frames its text, for an
+    agent and a record marked outside; as they are otherwise."""
+    mark = _outside_mark(member, (rec.get("meta") or {}).get("kept"))
+    return _frame(mark, text) if mark and text else text
+
+
+def framed_history(hub, member: dict, ref: str, rows: list[dict]) -> list[dict]:
+    """A record's versions (``Hub.record_history``) as ``member`` is given them: for an agent, each version's text framed
+    by the record's mark as it stands. One read of the record, for an agent only."""
+    if member.get("kind") != "agent":
+        return rows
+    cur = hub.records.read(*ref.split("/", 1)) or {}
+    mark = _outside_mark(member, (cur.get("meta") or {}).get("kept"))
+    if mark is None:
+        return rows
+    return [{**r, "data": framed_for(hub, member, r["data"], mark=mark)} for r in rows]
