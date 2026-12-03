@@ -1,8 +1,12 @@
 """A project-based organisation. The pack itself is lean (who the work is for, its directors and its people); the work is
 the projects module's. What is here is the demo: the records of a services company, a client engagement, an internal
 platform and a community release, made as projects with their issues and a sprint, and (for the modules a practice runs)
-a small handbook, a statement of work and a few client contacts. Nothing here knows any one organisation: the demo
-reaches its people by their roles, and makes only what the modules the practice runs can hold."""
+a small handbook, a statement of work and a few client contacts. A practice that runs the wiki-epic, wiki-research and
+github modules also gets the whole path from an idea to finished work, with no model and no network: a researcher's kept
+answer and a planner's plan as draft wiki pages, an epic planned from the plan, an epic whose stories are followed by
+pull requests in every state (the connection to GitHub is the module's stand-in), and an epic one story from closing.
+Nothing here knows any one organisation: the demo reaches its people by their roles, and makes only what the modules
+the practice runs can hold."""
 
 from nova import schema
 from nova.expr import shift_date
@@ -10,7 +14,7 @@ from nova.hub import member_ref
 
 # the modules' own demos are written for any practice (a clinic's handbook, a lab result's procedure, a tax enquiry);
 # this organisation's demo makes its own, for the modules it runs
-DEMO_REPLACES = ["projects", "wiki", "dms", "crm"]
+DEMO_REPLACES = ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
 
 
 def summarize(rec: dict) -> str | None:
@@ -71,11 +75,13 @@ def demo(hub) -> None:
              "maintainers@sandpiper.example")):
         client[key] = make("Client", {"name": name, "kind": kind, "contact_name": contact, "email": email,
                                       "account_manager": keeper, "active": True})
+    made = {}
     if _runs(hub, "projects"):
-        _projects(hub, make, people, owners, client)
+        made = _projects(hub, make, people, owners, client)
     if _runs(hub, "wiki"):
         _wiki(hub, people, owners)
         _wiki_helper(hub, owners)
+        _path(hub, owners, made)
     if _runs(hub, "dms"):
         _documents(hub, owners)
     if _runs(hub, "crm"):
@@ -114,6 +120,9 @@ def _projects(hub, make, people, owners, client) -> None:
                        ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"],
                        boss)
     agent = _agent(hub, "project-member", "projects-agent", "Project agent", ["projects-work"], boss)
+    # the practice's planner (an agent that plans in a chat and reads the projects it and the person may both reach), when
+    # it has one: on the private engagement as the assistant is, or it could read nothing of it
+    planner = [m["id"] for m in hub.members("agent") if m["id"] == "projects-planner" and m.get("status") == "active"]
     today = hub.engine.now().date().isoformat()
 
     def ref(r):
@@ -150,7 +159,7 @@ def _projects(hub, make, people, owners, client) -> None:
         lake = make("Project", {
             "name": "Lakeshore reporting migration", "code": "LAKE", "lead": p0, "workflow": "projects-review",
             "starts": earlier(20), "ends": later(80), "status": "active", "private": True,
-            "members": list(dict.fromkeys([p0, p1, who(2), assistant])),
+            "members": list(dict.fromkeys([p0, p1, who(2), assistant, *planner])),
             "description": "Move Lakeshore Credit Union's nightly reports onto an open-source data stack, and teach "
                            "their analysts to run it. Private to the people on the engagement. Each piece of work is "
                            "reviewed by someone other than whoever did it."})
@@ -283,6 +292,11 @@ def _projects(hub, make, people, owners, client) -> None:
                         component=ref(pipelines), assignee=p1, points=5, parent=ref(lake_epic))
         issue("ProjectTask", lake, "Plan the analysts' training days", priority="medium", component=ref(training),
               due=later(20), assignee=p0)
+        # a second story under the epic, still to do: an epic closes by itself once everything under it is done, and its
+        # breakdown (asked for below) is only for an epic that is open
+        issue("Story", lake, "Run the training days for the client's analysts", priority="medium",
+              component=ref(training), assignee=p0, points=3, parent=ref(lake_epic),
+              description="Two days with the client's analysts on the new data stack, once the pipeline runs in staging.")
         lake_sprint = make("Sprint", {"project": ref(lake), "name": "Sprint 1",
                                       "goal": "Know what runs today and fix the export.",
                                       "starts": earlier(5), "ends": later(9)})
@@ -329,12 +343,83 @@ def _projects(hub, make, people, owners, client) -> None:
     with at(2):
         step(installer, "started", assignee=who(1))
         step(api_docs, "started", assignee=who(2))
+
+    # the community release's guide: an epic with all but one of its stories done. Finishing the last one closes the epic
+    # by itself (projects-epic-close); the demo leaves that for whoever walks it
+    with at(5, "10:00"):
+        guide = issue("Epic", comm, "Finish the plugin guide", priority="medium", starts=earlier(5), due=later(10),
+                      release=ref(new), assignee=who(2),
+                      description="Everything a plugin author needs in one guide: what a plugin is, an example to copy "
+                                  "and a read-through before it ships.")
+        g_intro = issue("Story", comm, "Write the plugin guide's overview", parent=ref(guide), points=3,
+                        component=ref(docs), release=ref(new), assignee=who(2))
+        g_example = issue("Story", comm, "Add an example plugin to the guide", parent=ref(guide), points=3,
+                          component=ref(docs), release=ref(new), assignee=who(1))
+        g_read = issue("Story", comm, "Proofread the whole guide", parent=ref(guide), points=2, component=ref(docs),
+                       release=ref(new), assignee=who(2))
+    with at(5, "11:00"):
+        step(guide, "started", assignee=who(2))
+        step(g_intro, "started", assignee=who(2))
+        step(g_example, "started", assignee=who(1))
+    with at(3, "15:00"):
+        step(g_intro, "finished", note="The overview says what a plugin is for and who writes one.")
+    with at(2, "14:00"):
+        step(g_example, "finished", note="A plugin that counts the words in a file, with its tests.")
+        step(g_read, "started", assignee=who(2))   # the last story: still in progress
+
+    # the community release's command line work: an epic of nine stories, the pull requests of which the GitHub connection
+    # follows (the module's stand-in makes them: one of every kind, below)
+    with at(4, "10:00"):
+        cli = issue("Epic", comm, "Command line tool 4.0", priority="high", starts=earlier(4), due=later(25),
+                    release=ref(new), assignee=mid,
+                    description="A command line tool that is quieter, reads its settings from a file and says what is "
+                                "wrong in plain words.")
+        parts = [issue("Story", comm, title, parent=ref(cli), priority=prio, points=pts, component=ref(core),
+                       release=ref(new), description=text)
+                 for title, prio, pts, text in (
+                     ("Add a global --quiet flag", "medium", 2, "Every command is silent unless it fails."),
+                     ("Colour the error messages", "low", 3, "Errors are red on a terminal and plain in a file."),
+                     ("Read settings from a config file", "high", 5, "A file in the project folder sets the defaults."),
+                     ("Complete flags in the shell", "medium", 3, "Tab finishes a flag in the common shells."),
+                     ("Print the version in the help text", "low", 1, "The first line of the help names the version."),
+                     ("Warn about deprecated flags", "medium", 2, "A flag that goes in the next release says so."),
+                     ("Rewrite the parser by hand", "low", 5, "A different parser, tried and set aside."),
+                     ("Document every flag", "medium", 3, "Each flag has a line in the reference."),
+                     ("Measure start-up time", "low", 2, "How long the tool takes to start, before and after."))]
+    with at(4, "11:00"):
+        step(cli, "started", assignee=mid)
+    with at(4, "12:00"):   # its documentation was done before its pull request: a late one for it is told, not reopened
+        step(parts[7], "started", assignee=who(2))
+    with at(3, "12:00"):
+        step(parts[7], "finished", note="Every flag has its line.")
+    gh = _github_pulls(hub, comm_code="COMM", stories=parts[:8])
+
     hub.update_record(hub.member(boss), plat, {"triage": True})
     issue("Bug", plat, "Build logs vanish after a day", priority=None,
           description="The logs of a finished build are gone the next morning, so a failure cannot be looked at.")
     hub.engine.start(hub.member(p0), "projects-breakdown", record=lake_epic)
     hub.engine.start(hub.member(mid), "projects-release-notes", record=new)
     _count_open_work_from_now(hub)
+    return {"comm": comm, "lead": mid, "boss": boss, "epics": {"cli": cli, "guide": guide}, "pulls": gh}
+
+
+def _github_pulls(hub, comm_code: str, stories: list[str]) -> list[str]:
+    """The pull requests of the practice's repository for ``comm_code``'s project, made by the github module's own
+    stand-in (no network, no token; the module refuses it where the practice does not say ``stand_in = true``), one for
+    each story in the order the module names them: a draft, one with review asked for, one with changes requested, an
+    approved one, a merged one, one whose checks fail, one closed without merging, and a late one for a story that is
+    done. The stories move as they would on GitHub's word (a merged one is done). Nothing when the practice does not run
+    the module, names no repository for the project, or does not use the stand-in."""
+    if not _runs(hub, "github"):
+        return []
+    cfg = (hub.practice or {}).get("github") or {}
+    rows = cfg.get("repo") or []
+    row = next((r for r in rows if isinstance(r, dict) and str(r.get("project") or "").upper() == comm_code), None)
+    module = next((m.module for m in hub.pack.modules if m.id == "github" and m.module is not None), None)
+    if not (row and cfg.get("stand_in") is True and module is not None and hasattr(module, "demo_pulls")):
+        return []
+    keys = [hub.key_of(ref) for ref in stories]
+    return module.demo_pulls(hub, row["name"], keys)
 
 
 def _count_open_work_from_now(hub) -> None:
@@ -440,6 +525,116 @@ def _wiki_helper(hub, owners) -> None:
         pass
 
 
+# ---------------------------------------------------------------------------------- from an idea to finished work
+def _path(hub, owners, made) -> None:
+    """The start of the path the practice's modules walk: a researcher's kept answer, a planner's plan, an epic planned
+    from it, and a question waiting for research, each only where the module that makes it is run. All draft wiki pages,
+    made with no model and no network. The work that follows the epic (its stories, their pull requests, the epic one
+    story from closing) is the projects demo's, above."""
+    from nova import keep
+    me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
+    pages = {p["title"]: p for p in hub.records.search("WikiPage", limit=None)}
+    home = pages.get("Delivery handbook")
+    lead = made.get("lead") or owners[0]["id"]
+    keeper = hub.member(lead)   # a person who leads a project keeps the researcher's answer and plans with the planner
+    today = hub.engine.now().date().isoformat()
+
+    def page(actor, title, body, **more):
+        data = {"title": title, "status": "draft", "owner": lead, **more}
+        if body:
+            data["body"] = body
+        if home:
+            data["parent"] = {"reference": f"WikiPage/{home['id']}"}
+        return hub.create_record(actor, "WikiPage", data)
+
+    research = None
+    if _runs(hub, "wiki-research"):
+        # what the project researcher answered, as a person kept it ("Keep as a wiki page"): its note, the answer, the
+        # sources the answer used, all built by the keep code, a draft until someone publishes it
+        researcher = hub.db.members.get("projects-researcher")
+        answer = """# How other libraries load plugins
+
+Three ways are common. A library looks in a folder and loads every file it finds there. Or it reads a list of names
+from its settings and loads those, in that order. Or the plugins announce themselves when they are installed, and the
+library asks the packaging tools which are present.
+
+Loading from a folder is the simplest and the slowest to start: every file is read to find out what it is. Announcing at
+install time is the quickest to start, and the hardest for a person to see why a plugin did not load.
+
+Most of the libraries read agree on two points: a plugin that fails to load is named in the error, and loads are in a
+fixed order so two runs behave alike. None of the pages said how to load plugins in parallel safely, so that is not
+settled here."""
+        title, body = keep.compose(answer, agent_name=(researcher or {}).get("name") or "Project researcher",
+                                   date=shift_date(today, "-", 3, "d"), outside=True,
+                                   sources=["https://docs.example.org/plugins/loading-by-folder",
+                                            "https://docs.example.org/plugins/entry-points",
+                                            "https://notes.example.net/plugin-load-order"])
+        with hub.as_of(3, "10:00"):
+            research = page(keeper, title, body)
+        # a question for "Research this": an empty draft page, titled as the question
+        page(me, "Which licences do plugin authors usually choose?", "")
+
+    if _runs(hub, "wiki-epic") and _runs(hub, "projects") and made.get("comm"):
+        # the plan a person made with the project planner, as the planner writes it up: the planner itself makes the page
+        # (its profile allows direct writes, and its role writes the wiki), a draft its person owns. Where the practice
+        # has no planner, a person makes the page and says so
+        found = hub.key_of(f"WikiPage/{research['id']}") if research else None
+        sources = f"- [[{found}]]" if found else "None"
+        plan = f"""## Goal
+
+Sandpiper starts quickly with ten plugins and slowly with fifty. Plugin authors and the people who run the library
+should not wait on loading.
+
+## Scope
+
+- Load plugins from a list of names in the settings, in a fixed order
+- Name a plugin that fails to load in the error
+- Show how long each plugin took to load
+
+## Out of scope
+
+- Loading plugins in parallel
+- A plugin store
+
+## Stories in outline
+
+- Load plugins from the settings' list, in order
+- Name the plugin that failed to load in the error
+- Show the load time of each plugin
+- Document the load order for plugin authors
+
+## Risks
+
+- A plugin that depends on another may be loaded before it
+- The settings' list can drift from what is installed
+
+## Open questions
+
+- Should a plugin that is installed and not in the list be loaded?
+- How long is too long to load, for the people who run it?
+
+## Sources
+
+{sources}
+"""
+        planner = hub.db.members.get("projects-planner")
+        by_agent = bool(planner and planner.get("status") == "active" and hub.writes_directly(planner)
+                        and hub.may_write(planner, "WikiPage"))
+        with hub.as_of(2, "11:00"):
+            if by_agent:
+                plan_page = page(planner, "Plan: faster plugin loading", plan.strip())
+            else:
+                plan_page = page(keeper, "Plan: faster plugin loading",
+                                 "> Written with a person's help, as the project planner would.\n\n" + plan.strip())
+        # the lead makes an epic from it: the plan is the epic's source, and the assistant drafts the stories, which wait
+        # for the lead to keep, change or drop them
+        hub.engine.start(keeper, "wiki-epic-plan", record=f"WikiPage/{plan_page['id']}",
+                         inputs={"project": made["comm"], "title": "Faster plugin loading",
+                                 "goal": "Sandpiper loads its plugins quickly and says which one failed.",
+                                 "stories": True})
+
+
+# ----------------------------------------------------------------------------------------- documents
 def _documents(hub, owners) -> None:
     _grant(hub, "document-controller", owners)
     _grant(hub, "document-author", owners)

@@ -1,6 +1,8 @@
 """The project-management pack (a project-based organisation, lean, naming no module) and the OpenTeams overlay on it:
-the projects, wiki, document control and relationships modules, its people and the projects module's two agents, and
-a demo of a client engagement (private to the people on it), an internal platform and a community release.
+the projects, wiki, document control and relationships modules and the three that carry work from a page to finished work
+(wiki-epic, wiki-research, github), its people and its agents (the projects module's two, a planner, a researcher and a
+pull request reviewer), and a demo of a client engagement (private to the people on it), an internal platform and a
+community release. The path from a plan to closed work is tested in test_openteams_path.py.
 
 What they rely on is stated here: the pack installs alone and names no module; the overlay's demo makes three projects,
 one private, and a person who is not on the private one is shown none of it (nor anything in it) while a project admin
@@ -99,29 +101,43 @@ def test_the_project_module_installs_on_it_beside_its_own_roles(monkeypatch):
 def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_name():
     p = packmod.load(str(ROOT / "overlays" / OVERLAY))
     base = packmod.load(str(ROOT / "packs" / BASE))
-    assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm"]
+    assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
     assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
     assert p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
-    # the base's roles and grants, written again in the overlay with the one more: the web agent's read-only role
+    # the base's roles and grants, written again in the overlay with three more: the web agent's read-only role, the
+    # planner's (reads the work, writes the wiki) and the pull request reviewer's (reads the work and the pull requests)
     assert p.practice["escalation_role"] == "director"
-    assert p.roles[:len(base.roles)] == base.roles and [r["id"] for r in p.roles[len(base.roles):]] == [
-        "projects-researcher"]
-    assert {k: v for k, v in p.grants.items() if k != "projects-researcher"} == base.grants
-    assert not p.grants["projects-researcher"].get("write") and p.internet["agents"] == ["projects-researcher"]
+    added = ["projects-researcher", "projects-planner", "pr-reviewer"]
+    assert p.roles[:len(base.roles)] == base.roles and [r["id"] for r in p.roles[len(base.roles):]] == added
+    assert {k: v for k, v in p.grants.items() if k not in added} == base.grants
+    assert not p.grants["projects-researcher"].get("write") and not p.grants["pr-reviewer"].get("write")
+    assert p.internet["agents"] == ["pr-reviewer", "projects-researcher"]
+    # the planner writes the wiki and nothing else: it reads the work and has no write on it
+    assert p.grants["projects-planner"] == {"read": ["projects", "project-work", "wiki"], "write": ["wiki"]}
     # its people replace the base's whole: two directors who are policy owners, one owner, every agent sponsored
     people = [m for m in p.members if m.get("kind", "person") == "person"]
     assert sum(1 for m in people if "director" in m["roles"]) == 2 and sum(1 for m in p.members if m.get("owner")) == 1
     agents = [m for m in p.members if m.get("kind") == "agent"]
-    assert sorted(a["id"] for a in agents) == ["config-assistant", "projects-agent", "projects-assistant",
-                                                         "projects-researcher"]
-    # the projects module's two are on the default model; the researcher, the one with internet access, names a local one
-    works = [a for a in agents if a["id"] not in ("projects-researcher", "config-assistant")]
+    assert sorted(a["id"] for a in agents) == ["config-assistant", "pr-reviewer", "projects-agent", "projects-assistant",
+                                                "projects-planner", "projects-researcher"]
+    # the projects module's two are on the default model; the researcher and the reviewer, the two with internet access,
+    # name a local one
+    works = [a for a in agents if a["id"] not in ("projects-researcher", "pr-reviewer", "projects-planner",
+                                                   "config-assistant")]
     (cfg,) = [a for a in agents if a["id"] == "config-assistant"]
     assert cfg["roles"] == [] and cfg["profile"]["drafts_config"] is True
     assert all(a["sponsor"] in {m["id"] for m in people} for a in agents)
     assert all("model" not in a["profile"] for a in works) and only_project_roles(works)
     (web,) = [a for a in agents if a["id"] == "projects-researcher"]
-    assert web["profile"]["model"] == "ollama/qwen3.5:4b" and web["roles"] == ["projects-researcher"]
+    assert web["profile"]["model"] == "ollama/qwen3.5:4b" and web["roles"] == ["projects-researcher", "wiki-researcher"]
+    # the planner has no internet access and the one reviewed profile that allows direct writes; the reviewer reads
+    (planner,) = [a for a in agents if a["id"] == "projects-planner"]
+    assert planner["roles"] == ["projects-planner"] and planner["profile"]["direct_writes"] is True
+    assert "projects-planner" not in p.internet["agents"] and not [a for a in agents if a["profile"].get(
+        "direct_writes") and a["id"] != "projects-planner"]
+    (reviewer,) = [a for a in agents if a["id"] == "pr-reviewer"]
+    assert reviewer["roles"] == ["pr-reviewer", "github-reviewer"] and "direct_writes" not in reviewer["profile"]
+    assert reviewer["profile"]["skills"] == ["github-review", "pr-reviewer"]
     assert len({m["id"] for m in p.members}) == len(p.members)
     assert not (ROOT / "overlays" / OVERLAY / "pack.py").exists()  # an overlay brings no code
 
@@ -192,7 +208,7 @@ def test_its_demo_makes_three_projects_one_of_them_private_with_epics_stories_bu
 
 def test_a_private_project_is_shown_only_to_its_members_and_a_project_admin(team):
     lake, rec = _project(team, "LAKE")
-    assert sorted(rec["members"]) == ["ethan", "hannah", "priya", "projects-assistant"]
+    assert sorted(rec["members"]) == ["ethan", "hannah", "priya", "projects-assistant", "projects-planner"]
     sophie, ethan, noah, chloe = (team.member(m) for m in ("sophie", "ethan", "noah", "chloe"))
     everything = {r["title"] for r in team.search_records(sophie, "Issue", limit=None)}
     private = {r["title"] for r in team.search_records(sophie, "Issue", limit=None)

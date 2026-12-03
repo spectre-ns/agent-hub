@@ -145,14 +145,21 @@ def scripted(hub, *script):
 # ------------------------------------------------------------------------------------------------ the pack's table
 def test_the_pack_pins_its_internet_table_and_an_overlay_may_set_it():
     p = packmod.load("openteams", run_code=False, run_modules=False)
-    assert p.internet["agents"] == [RESEARCHER] and p.internet["allow_domains"] == []
-    assert p.internet["search"] == {"provider": "searxng", "url": "http://127.0.0.1:8260"} and p.internet["mcp"] == []
+    assert p.internet["agents"] == ["pr-reviewer", RESEARCHER] and p.internet["allow_domains"] == []
+    assert p.internet["search"] == {"provider": "searxng", "url": "http://127.0.0.1:8260"}
+    # the one outside server is GitHub's, for the pull request reviewer alone, and it names only tools that read
+    (gh,) = p.internet["mcp"]
+    assert gh["id"] == "github" and gh["agents"] == ["pr-reviewer"] and gh["auth_env"] == "GITHUB_READ_TOKEN"
+    assert gh["tools"] and all(t.startswith("get_pull_request") for t in gh["tools"])
     base = packmod.load("project-management", run_code=False, run_modules=False)
     assert base.internet == {}  # the base says nothing: only an overlay (or a pack) names its web agents
     sch = [r for r in p.roles if r["id"] == RESEARCHER]
     assert sch and p.grants[RESEARCHER] == {"read": ["projects", "project-work", "wiki", "directory", "relationships"]}
     (agent,) = [m for m in p.members if m["id"] == RESEARCHER]
-    assert agent["profile"]["model"] == "ollama/qwen3.5:4b" and agent["profile"]["skills"] == ["projects-researcher"]
+    assert agent["profile"]["model"] == "ollama/qwen3.5:4b"
+    # it also drafts a wiki page for an editor's question (the wiki-research module's role and skill)
+    assert agent["roles"] == [RESEARCHER, "wiki-researcher"]
+    assert agent["profile"]["skills"] == ["projects-researcher", "wiki-research"]
 
 
 def test_the_table_is_read_strictly_and_each_refusal_says_why():
@@ -286,7 +293,7 @@ def test_a_real_overlay_that_gives_the_web_agent_a_write_role_is_not_loaded(tmp_
     d = tmp_path / "bad"
     d.mkdir()
     toml = (ROOT / "overlays" / "openteams" / "pack.toml").read_text().replace(
-        'roles = ["projects-researcher"]\nprofile', 'roles = ["projects-researcher", "director"]\nprofile')
+        'roles = ["projects-researcher", "wiki-researcher"]\nprofile', 'roles = ["projects-researcher", "director"]\nprofile')
     assert toml != (ROOT / "overlays" / "openteams" / "pack.toml").read_text()
     (d / "pack.toml").write_text(toml)
     (d / "skills").mkdir()
@@ -295,7 +302,7 @@ def test_a_real_overlay_that_gives_the_web_agent_a_write_role_is_not_loaded(tmp_
     with pytest.raises(ValueError, match="the agent projects-researcher has internet access.*writes clients"):
         packmod.load(str(d), run_code=False, run_modules=False)
     # an MCP server for an agent that is not a web agent, in the same overlay, is refused too
-    good = toml.replace('roles = ["projects-researcher", "director"]', 'roles = ["projects-researcher"]')
+    good = toml.replace('roles = ["projects-researcher", "director"]', 'roles = ["projects-researcher", "wiki-researcher"]')
     (d / "pack.toml").write_text(good.replace('allow_domains = []', 'allow_domains = []\n\n[[internet.mcp]]\n'
                                               'id = "docs"\ntransport = "http"\nurl = "https://example.org/mcp"\n'
                                               'agents = ["projects-agent"]\n').replace(
