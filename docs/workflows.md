@@ -248,6 +248,42 @@ label = "Closed"
 tone = "done"
 ```
 
+### Reading a workflow's page
+
+A workflow's page draws its states and edges as a graph, and the graph opens its details (the same graph is drawn under
+each proposed version, so an approver reads what an automation does before signing). Select a state, a way out (an
+edge's name), an automation box or where a record enters (**Enters**), by a click, a tap, or the keyboard (Tab to it,
+then Enter or Space). Its details open in the page's right-hand column on a wide window and under the graph on a
+narrow one; the graph stays in view with the selection marked. Escape or **Close** puts them away and gives focus back
+to what was selected; selecting the same thing again does too.
+
+What the marks on the graph say:
+
+- **AI** on a piece of work: an active agent of this practice could take it (hover for the agents' names).
+- **A 2** on a way out: it runs two automations as it is taken, each drawn as a box on the way.
+- **auto** and a dotted line: a way out of an automated state, taken with no one's click, by the first one whose
+  condition holds. A dashed line is a way offered only when its condition holds.
+
+What the details say, all in words (the raw action or step id is small beside it):
+
+- **A state:** what it is for (its `help`), then for each piece of work who does it (a person who holds the role, a
+  person picked in the dialog that moves the record there, the person `assign_to` names first, or an agent; people
+  only, or a decision a person signs), the agents that could take it with their skill, model, thinking level and
+  highest risk, and whether what an agent that reads outside words writes is only a draft a person decides on; what the
+  work gets and asks for, its due time, waits, who is told when it is late, what signing says; then its ways out and
+  the ways in.
+- **A way out:** where it goes (and where an automation may send the record instead), who takes it (a person's choice,
+  the one way on once the work is done, or automatic with its place in the order tried), the condition that offers it
+  and the record type's checks on the move (fields that must be filled in, a signature, a rule), then each automation in
+  order: what it does, `for each` and its `where`, its own condition, what it waits for, where the record goes if it
+  fails, and a mark when it sends an agent's words unread.
+- **Where a record enters:** how the workflow starts (who by hand, which event, which schedule, the condition, one open
+  run at a time), its deadline, and the automations that run on the way in.
+
+The details are built on the server from the compiled workflow and put in the page with the graph. They say nothing a
+member who may open the page does not already see in it (the page carries the workflow's text), and of an agent only
+what the Team pages say to every member. Nothing on the page writes.
+
 ### The record
 
 A workflow is about a record (`record = "<Type>"`). The states form moves that record:

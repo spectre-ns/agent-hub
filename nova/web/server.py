@@ -62,6 +62,7 @@ from .assets import CSS, ICONS, JS
 from .bpmn_pages import BpmnPages
 from .dashboard_pages import DashboardPages
 from .definitions_pages import DefinitionPages
+from .flow_details import FlowDetails
 from .structure_pages import StructurePages
 from .calendar_pages import CalendarPages
 from .work_panel import WorkPanel
@@ -119,7 +120,7 @@ def _json(obj) -> bytes:
 
 # ================================================================================================== the app
 class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, DashboardPages, DefinitionPages, StructurePages, OfficePages, LivePages, ChatPages, ConfigChatPages,
-          AgentBuilderPages, McpPages, AnalyticsPages, BpmnPages, HolderWords, PassPages, ModulePages):
+          AgentBuilderPages, McpPages, AnalyticsPages, BpmnPages, HolderWords, PassPages, ModulePages, FlowDetails):
     def __init__(self, hub, *, dev: bool = False, oidc=None):
         self.hub, self.dev, self.oidc = hub, dev, oidc
         self._local = threading.local()  # per request (one thread each): who is reading
@@ -3128,18 +3129,29 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         except Exception:  # noqa: BLE001 - its problems are said by the check, not here
             return []
 
-    def _workflow_graph(self, wf, source: str, fallback: str) -> str:
+    def _workflow_graph(self, wf, source: str, fallback: str, uid: str = "wf", slot: str = "") -> str:
         """The workflow drawn as the editor draws it (states, the automations on the way, the ways out), read only;
-        without the script, its states as a list."""
+        without the script, its states as a list. Each state, way out and place a record enters opens a panel of its
+        details (``FlowDetails``: built here, from the compiled workflow, and put in the page with the graph). On a
+        wide window they open in the element ``slot`` names (the page's right-hand column), else under the graph.
+        ``uid`` tells two graphs of one page apart (the proposed versions are drawn under the active one)."""
         data = tomllib.loads(source)
         boot = json.dumps({"data": data, "catalog": self._catalog(), "problems": [], "words": condition_words(data),
-                           "old": False, "readonly": True, "agent_work": sorted(self._agent_work(wf))},
+                           "old": False, "readonly": True, "agent_work": sorted(self._agent_work(wf)),
+                           "details": self.flow_details(wf)},
                           default=str).replace("</", "<\\/")
-        return ('<div id="wf-editor" class="wf-view"><div class="flowwrap wf-canvas" id="wf-canvas"></div>'
+        return (f'<div class="wf-view" data-wf-view="{e(uid)}-boot"{f" data-wf-slot={chr(34)}{e(slot)}{chr(34)}" if slot else ""}><div class="wf-split">'
+                f'<div class="flowwrap wf-canvas"></div>'
+                f'<aside class="wf-detail" hidden role="region" aria-label="Details of the selected state or way out">'
+                f'</aside></div><div class="visually-hidden" role="status" aria-live="polite" data-wf-say></div>'
+                '<p class="muted wf-hint">Select a state, a way out or an automation to see what it does.</p>'
                 '<div class="legend"><span><span class="ki task">T</span> task</span><span><span class="ki gate">D</span> '
                 'decision (signed)</span><span><span class="ki automation">A</span> automation: a stop of its own on the '
-                f'way</span>{self.AGENT_KEY}<span>- - - only when its condition holds</span></div></div>'
-                f'<noscript>{fallback}</noscript><script type="application/json" id="wf-boot">{boot}</script>')
+                f'way</span>{self.AGENT_KEY}<span>- - - only when its condition holds</span>'
+                '<span><svg class="key-auto" width="26" height="8" viewBox="0 0 26 8" aria-hidden="true"><path d="M1 4h24"/></svg> '
+                '<b class="auto-tag">auto</b> taken with no one\'s click: the record leaves by itself</span>'
+                '<span><b class="n-mark">A 2</b> a way out that runs 2 automations</span></div></div>'
+                f'<noscript>{fallback}</noscript><script type="application/json" id="{e(uid)}-boot">{boot}</script>')
 
     def page_workflow(self, req, wid):
         me, hub = req["me"], self.hub
@@ -3154,7 +3166,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if wf:
             if wf.shape:
                 main.append(f'<p>{e(wf.summary)}</p><div class="section"><h2>Where it stops, and how it moves on</h2>'
-                            f'{self._workflow_graph(wf, active["source"], self._states_view(wf) + self._flow(wf))}</div>')
+                            f'{self._workflow_graph(wf, active["source"], self._states_view(wf) + self._flow(wf), slot="wf-slot")}</div>')
             else:
                 main.append(f'<p>{e(wf.summary)}</p><div class="section"><h2>How it flows</h2>{self._flow(wf)}</div>')
             could = self._agent_work(wf)
@@ -3189,7 +3201,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                 f'{"Withdraw" if v["author"] == me["id"] else "Decline"}</button></form>')
                 try:
                     pwf, _ = hub.workflow(wid, v["version"])
-                    pflow = f'<h3>The proposed flow</h3>{self._flow(pwf, legend=False).replace(f"flow-{wid}-def", f"flow-{wid}-v{v["version"]}")}'
+                    # drawn as the active one is, and as clickable: an approver reads what each automation does first
+                    pflow = ('<h3>The proposed flow</h3>' + (self._workflow_graph(pwf, v["source"], "", f"v{v['version']}")
+                                                             if pwf.shape else self._flow(pwf, legend=False).replace(
+                                                                 f"flow-{wid}-def", f"flow-{wid}-v{v['version']}")))
                 except (NotFound, Invalid):  # a proposal today's rules no longer pass: its text below, no drawing
                     pflow = ""
                 extra = (f'<div class="card"><h3>What changes for agents</h3>{impact_html}{pflow}<details><summary>'
@@ -3201,8 +3216,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                         + (f'<tr><td colspan="5">{extra}</td></tr>' if extra else ""))
         main.append(f'<div class="section"><h2>Versions</h2><table><tr><th></th><th>Status</th><th>Author</th><th>Note</th>'
                     f'<th>Approved by</th></tr>{"".join(rows)}</table></div>')
-        details = ('<aside class="details"><h3>Details</h3><dl>'
-                   + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in dl) + "</dl></aside>") if dl else "<div></div>"
+        details = ('<div class="issue-side"><aside class="details"><h3>Details</h3><dl>'
+                   + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in dl) + '</dl></aside><div id="wf-slot"></div></div>') if dl else "<div></div>"
         return self.layout(req, wf.title if wf else wid, f'<div class="issue"><div>{"".join(main)}</div>{details}</div>',
                            crumbs=[("/workflows", "Workflows")],
                            actions=f'<a class="btn" href="/workflows/{e(wid)}/edit">Edit workflow</a>'

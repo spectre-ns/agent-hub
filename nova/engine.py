@@ -3615,9 +3615,15 @@ class Engine:
         the work when it fits so (``_route``); a step with no role is one person's own work, which no agent takes.
         What a run adds (who did the work before, an earlier step's data, a directive of its subject) may still keep
         an agent from one item of it. What the workflow's pages mark as work an agent may do."""
+        return bool(self.agents_that_could(step))
+
+    def agents_that_could(self, step) -> list[dict]:
+        """The agents ``agents_could`` finds for a step: each active agent of this hub that could take its work, as the
+        members stand now (the workflow's page names them, so a person may see which agent would do it)."""
         capability = self._agent_capability(step)
-        return bool(capability) and any(self._agent_fits(m, step, capability)
-                                        for m in self.hub.active_holders(step.role))
+        if not capability:
+            return []
+        return [m for m in self.hub.active_holders(step.role) if self._agent_fits(m, step, capability)]
 
     def answer_agents(self, run: dict, step, f: dict) -> set[str] | None:
         """The agents a member field of ``step``'s answer with ``agents = true`` may offer: those that could take the

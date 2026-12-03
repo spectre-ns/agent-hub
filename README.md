@@ -368,6 +368,10 @@ type's key is ever the practice's code.
 
 The diagram editor's step panel sets a wait's condition, duration, moment and timeout; the workflow panel its
 schedule and deadline. The workflow's page says them in words.
+A workflow's page also draws its graph read only, and a click or a key on a state, a way out or where a record
+enters opens what it does in words beside it: who works there (an agent by name, with its model, thinking and risk),
+each automation in order, how an automatic way out is taken. The proposed version under it works the same
+(`docs/workflows.md`, "Reading a workflow's page").
 
 To see where a workflow loses time, a policy owner opens **Settings → Process analytics** (`/settings/analytics`;
 `/api/analytics?days=30` as JSON; `nova analytics --as <policy owner> --days 30` on the command line). For
