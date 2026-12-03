@@ -427,7 +427,7 @@ class _Cells:
             mine, theirs = col["scope"]
             within = self.hub.resolve_ref(schema.ref_of(schema.first(rec or {}, mine["path"])))
             if within is None:
-                raise Invalid(f"{f['label']}: a {target.label.lower()} is found within the record's "
+                raise Invalid(f"{f['label']}: {schema.a_an(target.label.lower())} is found within the record's "
                               f"{mine['label'].lower()}, and it has none")
         k = (target.id, bf["name"], within, _unique_value(want, bf))
         if k not in self.found:

@@ -643,6 +643,13 @@ class _Journey:
                 line.update(status="withdrawn", done_at=withdrawn["at"])
             elif not running:
                 line.update(status=undone)
+                # work its run left open belongs where its run ended (a record handed to another workflow, stopped
+                # in its state then), not at the foot of the history, where it would read as work left undone by a
+                # record that has since gone on and finished
+                end = next((e for e in self.events if e["run_id"] == run["id"]
+                            and e["action"] in ("run.cancelled", "run.stopped", "run.completed")), None)
+                if end is not None and closing is None:
+                    where, seq = self.stage_at(stages, end["seq"]), end["seq"] - 0.5
             else:
                 # where the work is now is the item's to say: handed on, it is no longer for the role the step names
                 mine = item if (item or {}).get("step_id") == sid else {}

@@ -1371,13 +1371,45 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return f"A member admin ({e(joined)})"
 
     # ------------------------------------------------------------------------------------------ your work
-    def _item_rows(self, items, show_reason=False):
+    def _about_state(self, me, item, reach=None):
+        """``(record type, state)`` of the record a piece of work is about, when it has a lifecycle and ``me`` may read
+        it (work about a record out of their reach says nothing of it), else None."""
+        ref = item.get("record")
+        rt = self.hub.record_type(ref.partition("/")[0]) if ref else None
+        if rt is None or not rt.lifecycle or (reach or self.hub.reach(me)).keeps_from(ref):
+            return None
+        rec = self.hub.records.read(*ref.split("/", 1))
+        state = schema.first(rec, rt.lifecycle["path"]) if rec else None
+        return (rt, state) if state else None
+
+    def _under_way_with(self, me, item, reach=None) -> bool:
+        """Whether a piece of work is "in progress with" ``me``: they took it, or it is theirs (given to them, not yet
+        taken) and the record it is about already reads as under way (its state's tone). A task is the record's step:
+        a person given the work on a story that is in progress is working on that story, taken or not."""
+        if item["kind"] in ("notice", "hold"):
+            return False
+        if item.get("claimed_by") == me["id"]:
+            return True
+        if holder(item)["member"] != me["id"]:
+            return False
+        about = self._about_state(me, item, reach)
+        return about is not None and self._state_tone(about[1], about[0]) == "inprogress"
+
+    def _item_status(self, me, item, reach=None) -> str:
+        """The Status of a row of work: the state of the record it is about (the lifecycle's own words and tone, as the
+        record's page shows it), since it is the record that is "to do" or "in progress" and the person reads the row
+        for it; work about no record, or one that is kept from ``me``, says the work's own status."""
+        about = self._about_state(me, item, reach) if item["kind"] != "hold" else None
+        return self._state_loz(about[1], about[0]) if about else self._item_loz(item)
+
+    def _item_rows(self, items, show_reason=False, me=None):
         """Rows of work: Work says what to do (``Engine.what``: the step it is at, else its own title, a notice's
         words), never the workflow's name, which reads the same at every step; About says what the work is about
-        (``Hub.run_title``)."""
+        (``Hub.run_title``); Status the state of the record it is about, when it has one (given ``me``)."""
         if not items:
             return '<div class="empty-state">Nothing here.</div>'
         rows = []
+        reach = self.hub.reach(me) if me else None
         for it in items:
             note = f'<div class="note">{e(it["note"])}</div>' if it.get("note") else ""
             reason = f'<div class="note">Not for you: {e(it["reason"])}</div>' if show_reason and it.get("reason") else ""
@@ -1387,8 +1419,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                         f'</span></td><td><a href="/items/{it["id"]}">{e(self.hub.engine.what(it))}</a>{self._urgency(it)}{flag}{note}{reason}</td>'
                         f'<td><a href="{e(self.run_href(it["run_id"]))}">{e(it.get("run_title", ""))}</a></td>'
                         f'<td>{e(self._role_words(it["role"]))}</td><td>{self.holder_html(it) if it["kind"] != "notice" else ""}</td>'
-                        f'<td>{self._item_loz(it)}</td><td class="muted" style="white-space:nowrap">'
-                        f'{self._at(it["created_at"])}</td></tr>')
+                        f'<td>{self._item_status(me, it, reach) if me else self._item_loz(it)}</td>'
+                        f'<td class="muted" style="white-space:nowrap">{self._at(it["created_at"])}</td></tr>')
         return ('<table class="list"><tr><th>Key</th><th>Work</th><th>About</th><th>Role</th><th>Held by</th>'
                 f'<th>Status</th><th>Created</th></tr>{"".join(rows)}</table>')
 
@@ -1585,8 +1617,9 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         mine = [i for i in items if i["eligible"]]
         notices = [i for i in mine if i["kind"] == "notice"]
         holds = [i for i in mine if i["kind"] == "hold"]
-        doing = [i for i in mine if i["kind"] not in ("notice", "hold") and i["claimed_by"] == me["id"]]
-        ready = [i for i in mine if i["kind"] not in ("notice", "hold") and i["claimed_by"] != me["id"]]
+        reach = self.hub.reach(me)
+        doing = [i for i in mine if self._under_way_with(me, i, reach)]
+        ready = [i for i in mine if i["kind"] not in ("notice", "hold") and i["id"] not in {d["id"] for d in doing}]
         other = [i for i in items if not i["eligible"]]
         urgent = self._urgent(me, items)
         folded = {n["id"] for g in urgent for n in g["notices"]}
@@ -1595,14 +1628,14 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if holds:
             parts.append(f'<h2>Waiting for your approval ({len(holds)})</h2>'
                          f'<p class="muted">High-risk work by agents you sponsor. Nothing happens until you decide.</p>'
-                         + self._item_rows(holds))
+                         + self._item_rows(holds, me=me))
         parts.append(self._approvals_section(me))
-        parts.append(f'<h2>In progress with you ({len(doing)})</h2>{self._item_rows(doing)}')
-        parts.append(f'<h2>Ready for you ({len(ready)})</h2>{self._item_rows(ready)}')
-        parts.append(f'<h2>Notices ({len(notices)})</h2>{self._item_rows(notices)}')
+        parts.append(f'<h2>In progress with you ({len(doing)})</h2>{self._item_rows(doing, me=me)}')
+        parts.append(f'<h2>Ready for you ({len(ready)})</h2>{self._item_rows(ready, me=me)}')
+        parts.append(f'<h2>Notices ({len(notices)})</h2>{self._item_rows(notices, me=me)}')
         if other:
             parts.append(f'<details class="section"><summary><b>Work in your roles that you cannot take ({len(other)})</b>'
-                         f'</summary>{self._item_rows(other, True)}</details>')
+                         f'</summary>{self._item_rows(other, True, me)}</details>')
         sponsored = [m for m in self.hub.members() if m["sponsor"] == me["id"]]
         if sponsored:
             rows = "".join(f'<tr><td>{self.who(m["id"])}</td><td>{e(self._role_words(m["roles"]))}</td>'
@@ -3793,16 +3826,35 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return
         self.hub.reauthenticate(req["me"], given)
 
+    def _already_done(self, req, iid: str, back: str | None) -> Rendered | None:
+        """The page for a move on work that was finished already (a second click, two people or two tabs at once):
+        what it was, who finished it and when, and the way back to its record. None while the work is still open."""
+        item = self.hub.engine.item(iid)
+        if item["status"] not in ("done", "cancelled"):
+            return None
+        who = holder(item)["member"] or next((h["by"] for h in reversed(item.get("history") or [])
+                                                 if h.get("by") and ":" not in h["by"]), None)
+        word = "cancelled" if item["status"] == "cancelled" else "done"
+        href = self.safe_back(back) or self.run_href(item["run_id"])
+        said = (f'<p>{e(self.hub.engine.what(item))} was already {word}'
+                + (f' by {self.who(who)}' if who else "") + f' on {self._at(item["updated_at"])}.</p>'
+                f'<p class="muted">Nothing was changed by this one.</p>')
+        return Rendered(409, self.layout(req, "Already done", f'<div class="card" role="status">{said}</div>'
+                                              f'<p><a class="btn" href="{e(href)}">Back to the record</a></p>'))
+
     def post_item(self, req, iid, verb):
         me, eng = req["me"], self.hub.engine
         f = self.form(req)
         item = eng.item(iid)
         back = self.safe_back(f.get("_back"))  # from the record's page (or the board): back to it
+        if verb != "ack" and (done := self._already_done(req, iid, back)) is not None:  # finished by someone, or by this form once before
+            raise done
         if verb == "claim":
             try:
                 eng.claim(me, iid)
             except Denied as exc:  # the refusal names who holds it
-                raise Denied(self.holder_refusal(me, item, str(exc))) from None
+                raise (self._already_done(req, iid, back)  # finished while this was on its way
+                       or Denied(self.holder_refusal(me, item, str(exc)))) from None
             raise Redirect(back or f"/items/{iid}")
         if verb == "release":
             eng.release(me, iid, f.get("note", ""))
@@ -3829,6 +3881,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                        if k != "_dialog" and not k.startswith("assign:")},
                              assign=assign, assign_required=True)
         except (Denied, Invalid) as exc:  # the page again, saying what went wrong, with what was typed kept
+            if (done := self._already_done(req, iid, back)) is not None:  # finished while this was on its way
+                raise done from None
             if isinstance(exc, Denied):
                 exc = Denied(self.holder_refusal(me, eng.item(iid), str(exc)))
             kept = {k: v for k, v in f.items() if k not in ("passphrase", "credential", "seen", "_back")}

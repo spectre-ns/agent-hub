@@ -1268,11 +1268,11 @@ class Engine:
         rec = self.hub.records.read(*record.split("/", 1))
         state = schema.first(rec, rt.lifecycle["path"]) if rec else None
         if schema.sealed(rt, state):
-            return (f"a {rt.label.lower()} that is {rt.state_label(state).lower()} is final: no work is started on "
+            return (f"{schema.a_an(rt.label.lower())} that is {rt.state_label(state).lower()} is final: no work is started on "
                     f"it, and {wf.title} would change it")
         if state not in rt.lifecycle.get("locked", []) or schema.starts_workflow(rt, rec) == wf.id:
             return None
-        return (f"a {rt.label.lower()} that is {rt.state_label(state).lower()} is not started again: it is kept as "
+        return (f"{schema.a_an(rt.label.lower())} that is {rt.state_label(state).lower()} is not started again: it is kept as "
                 f"it is, and {wf.title} would take it back to its first step")
 
     def _refuse_start_over(self, wf, record: str | None) -> None:
@@ -1472,7 +1472,7 @@ class Engine:
         sub_f = self._subject_field(rt, subject.split("/", 1)[0])
         link_f = self._parent_field(rt, parent.split("/", 1)[0], params.get("link"))
         if sub_f is None or link_f is None:
-            raise ValueError(f"record.child: a {rt.label.lower()} has no field for "
+            raise ValueError(f"record.child: {schema.a_an(rt.label.lower())} has no field for "
                              f"{'its subject' if sub_f is None else 'the record it comes from'}")
         data = params.get("data") or {}
         if not isinstance(data, dict):

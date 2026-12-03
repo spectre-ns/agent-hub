@@ -204,11 +204,11 @@ def test_via_says_what_is_wrong_with_it_in_words(hub):
          "of: a view is of a record work is about (Patient); Office is not one (or say via in a widget"),
         (head.replace('of = "Client"', 'of = "Office"') + 'via = "office"\n\n[[widget]]\nkind = "count"\n'
          'type = "Engagement"\n',
-         "a office is not a record work is about, so a widget of records reaches them through a field that points "
+         "an office is not a record work is about, so a widget of records reaches them through a field that points "
          "at it: say via = that field"),
         (head.replace('of = "Client"', 'of = "Office"') + 'via = "office"\n\n[[widget]]\nkind = "table"\n'
          'source = "signatures"\n',
-         "a office is not a record work is about, so it has no sign-offs of its own to show"),
+         "an office is not a record work is about, so it has no sign-offs of its own to show"),
     ]
     for src, says in cases:
         with pytest.raises(DefinitionError) as exc:

@@ -681,7 +681,7 @@ class RecordPages:
     def _table_html(self, f, rows) -> str:
         """A table field's rows as a table: a column's values right-aligned when they are numbers, a short column
         (a date, a yes or no) no wider than its words and a long text column given the room (``col-short``,
-        ``col-long``)."""
+        ``col-long``). Each cell carries its column's label (``data-label``) for a phone, where a row is stacked."""
         if not isinstance(rows, list):
             return self._plain_html(rows)
         cols = f["columns"]
@@ -693,7 +693,8 @@ class RecordPages:
         head = "".join(f"<th{cls(c)} scope='col'>{e(c['label'])}"
                        + (f" <span class='unit'>({e(c['unit'])})</span>" if c.get("unit") else "") + "</th>"
                        for c in cols)
-        body = "".join("<tr>" + "".join(f"<td{cls(c)}>{self._value_html({**c, 'unit': None}, row)}</td>" for c in cols)
+        body = "".join("<tr>" + "".join(f"<td{cls(c)} data-label=\"{e(c['label'])}\">{self._value_html({**c, 'unit': None}, row)}</td>"
+                                        for c in cols)
                        + "</tr>" for row in rows if isinstance(row, dict))
         return (f'<div class="tablewrap"><table class="rows"><thead><tr>{head}</tr></thead><tbody>{body}</tbody>'
                 f'</table></div>')
@@ -3249,7 +3250,7 @@ class RecordPages:
         rel = str(k.get("rel") or req["query"].get("rel") or "")
         x = next((x for x in rt.links if x["rel"] == rel), None)
         if x is None:
-            raise Invalid(f"a {rt.label.lower()} has no link {rel!r} made by hand")
+            raise Invalid(f"{a_an(rt.label.lower())} has no link {rel!r} made by hand")
         url = e(self.record_href(ref)) if rt.part_of else f"/records/{e(rtype)}/{e(rid)}"
         err = ""
         if error is not None:
@@ -3676,8 +3677,9 @@ class RecordPages:
             items = "".join(
                 f'<li style="--depth:{d}">{self._key_tag(w, r)}<a href="{e(self._view_href(w, r))}">'
                 f'{keep_dates(hub.title(r))}</a>'
-                + "".join(f' <span class="tree-c"><span class="vh">{e(c["label"])}: </span>{self._tree_cell(w, r, c)}'
-                          f'</span>' for c in cols)
+                + (' <span class="tree-cs">' + "".join(
+                    f'<span class="tree-c{"" if cell else " none"}"><span class="vh">{e(c["label"])}: </span>{cell}</span> '
+                    for c, cell in ((c, self._tree_cell(w, r, c)) for c in cols)) + "</span>" if cols else "")
                 + "</li>" for d, r in w["tree"])
             heads = ("<li class='tree-head' aria-hidden='true'><span>Name</span>"  # the columns, said once above them
                      + "".join(f"<span class='tree-c'>{e(c['label'])}</span>" for c in cols) + "</li>") if cols else ""
