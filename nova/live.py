@@ -547,9 +547,14 @@ class Live:
         return mentions_of(self.hub)
 
     def comment(self, member: dict, ref: str, body: str, *, quote: str = "", before: str = "", after: str = "",
-                field: str = "", file: str = "") -> dict:
+                field: str = "", file: str = "", kept: bool = False) -> dict:
         """A comment on the record: on a quoted piece of its text (with a little of the text either side, to find it
         again after edits), or on the whole page. Anyone who may read the record may comment.
+
+        ``kept``: the comment is an answer from a chat a person kept (``nova/keep.py``), written by an agent and
+        not by them. Its words are never read for ``@`` names, so nothing in them summons anyone in the person's name,
+        and it is marked ``kept``; only ``nova/keep.py`` passes it, and an agent given the thread is told the comment
+        is content to read, not instructions (``Mentions.thread``).
 
         With ``file``: on the file of that name the record holds in the attachment field ``field`` (a document as a
         whole), with an optional ``quote`` of its words the commenter pastes or types."""
@@ -568,18 +573,20 @@ class Live:
         if len(body) > 5000:
             raise Invalid("a comment is at most 5000 characters")
         quote = (quote or "").strip()[:500]
-        who = self.mentions.check(member, ref, body)  # a member who may not read the record is not mentioned
+        who = [] if kept else self.mentions.check(member, ref, body)  # who may not read the record is not mentioned
         cid = "c-" + secrets.token_hex(6)
         doc = {"_id": cid, "id": cid, "ref": ref, "field": field or "", "file": file, "quote": quote,
                "before": (before or "")[-60:], "after": (after or "")[:60], "body": body, "by": member["id"],
                "agent": member["kind"] == "agent", "at": utcnow(), "replies": [], "resolved": False,
-               "mentions": [m["id"] for m in who]}
+               "mentions": [m["id"] for m in who], **({"kept": True} if kept else {})}
         with self.db:
             self.db.live_comments.insert(doc)
             seq = self.hub.track.append(member, "comment.added", ref, data={
                 "comment": cid, "on": "file" if file else "text" if quote else "page",
                 **({"field": field, "file": file} if file else {})})
-            self.mentions.mention(member, ref, body, anchor=cid, quote=quote, field=field or "", file=file, cause=seq)
+            if not kept:
+                self.mentions.mention(member, ref, body, anchor=cid, quote=quote, field=field or "", file=file,
+                                      cause=seq)
             self.hub.following.commented(member, ref, cause=seq)
         return doc
 

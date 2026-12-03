@@ -1762,6 +1762,7 @@ class RecordPages:
     def page_record_new(self, req, rtype, kept: dict | None = None, error: Exception | None = None):
         """A record type's create form, on its own: the Create dialog shows it over the page (``data-modal``), and
         without the script it is a page. A refusal shows it again, saying why, with what was typed kept."""
+        from ..chat import chat_of
         me, hub = req["me"], self.hub
         rt = hub.record_type(rtype)
         if not rt or rtype in hub.member_types():
@@ -1777,7 +1778,13 @@ class RecordPages:
             one = a_an(self._lower(rt.label))
             raise Denied(f"{one[0].upper()}{one[1:]} is made by a workflow, not by hand: {why}")
         under = q.get("parent", "") or (kept or {}).get("_parent", "")
-        seed = {k: v for k, v in (kept or {}).items() if k not in ("_parent", "_owner", "_files")} or None
+        seed = {k: v for k, v in (kept or {}).items() if k not in ("_parent", "_owner", "_files", "_answer")} or None
+        answer = str(q.get("answer") or (kept or {}).get("_answer") or "")
+        if answer and kept is None and error is None:  # a chat answer the person keeps as one of these (nova/keep.py)
+            from .. import keep
+            if not rt.keep:
+                raise Invalid(f"{rt.plural} are not made from a kept answer")
+            seed = keep.seed(hub, chat_of(hub), me, answer, rt, seed)
         if rt.parent and under.split("/", 1)[0] in hub.concrete(rt.field(rt.parent)["target"]):
             seed = {"resourceType": rtype, **(seed or {}), **schema.put({}, rt.parent, {"reference": under})}
         for f in rt.fields:  # a link named in the address (New visit, from a patient's page): filled in
@@ -1816,8 +1823,10 @@ class RecordPages:
         files = self._new_files_html(rt, me, kept)
         enc = ' enctype="multipart/form-data"' if files else ""
         verb = "Add" if rt.part_of else "Create"
+        kept_from_chat = f'<input type="hidden" name="_answer" value="{e(answer)}">' if answer else ""
         body = (f'<div data-modal-body>{err}<form method="post" action="/records/{e(rtype)}"{enc} class="card stack" '
-                f'id="new">{own}<p class="muted">{e(rt.summary)}{start}</p>{self._req_note(inputs + files)}{inputs}{files}'
+                f'id="new">{own}{kept_from_chat}<p class="muted">{e(rt.summary)}{start}</p>'
+                f'{self._req_note(inputs + files)}{inputs}{files}'
                 f'<div class="filters"><button class="primary">{verb}</button>'
                 f'<a class="btn secondary" href="{cancel}" data-modal-close>Cancel</a>{back}</div></form></div>')
         return self.layout(req, f"{verb} {a_an(self._lower(rt.label))}", body, crumbs=crumbs)
@@ -2022,6 +2031,8 @@ class RecordPages:
         return {**(before or {"resourceType": rt.id}), **got}
 
     def post_record_create(self, req, rtype):
+        from .. import keep
+        from ..chat import chat_of
         me = req["me"]
         rt = self.hub.record_type(rtype)
         if not rt:
@@ -2039,10 +2050,19 @@ class RecordPages:
                 if isinstance(got, tuple) and got[2]:
                     att = self.hub.add_file(me, rtype, got[2], got[0], got[1])
                     data[key] = [att] if fld["path"].endswith(".*") else att
-            rec = self.hub.create_record(me, rtype, data)
+            answer = f.get("_answer") if isinstance(f.get("_answer"), str) else ""
+
+            def made():  # the record and the note that it was made from a kept answer: both or neither
+                rec = self.hub.create_record(me, rtype, data)
+                if answer:
+                    keep.kept(self.hub, chat_of(self.hub), me, answer, f"{rtype}/{rec['id']}", rtype)
+                return rec
+            rec = self.hub.db.atomic(made)
         except Invalid as exc:
             from .server import Rendered
             kept = self._typed(rt, f, op="create")
+            if isinstance(f.get("_answer"), str) and f["_answer"]:
+                kept["_answer"] = f["_answer"]
             if isinstance(f.get("_parent"), str) and f["_parent"]:
                 kept["_parent"] = f["_parent"]
             if of and isinstance(f.get(of["path"]), str):
