@@ -44,15 +44,17 @@ name = "description"
 label = "Description"
 type = "markdown"
 
-# the page, document or record the work was planned from (an epic made from a wiki page names it): its page links to
-# it and its own page lists what was planned from it. The breakdown agent reads it, framed as content and never as
-# instructions (provider projects-source)
+# the page, document or record the work was planned from (an epic made from a wiki page names it): its page shows it
+# beside its title, and the page lists what was planned from it under "Planned from here" (back), each with how many
+# of the stories under it are done. The breakdown agent reads it, framed as content and never as instructions
+# (provider projects-source)
 [[field]]
 name = "source"
 label = "Planned from"
 type = "reference"
 target = ["*"]
 rel = "planned from"
+back = "Planned from here"
 help = "the page, document or record the work was planned from"
 
 [[field]]

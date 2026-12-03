@@ -1018,8 +1018,10 @@ class Engine:
                     val = schema.first(got, f["path"])
                     if val not in (None, ""):
                         given[m.group(1)] = schema.ref_of(val) if f["type"] == "reference" else val
+        specs = self.start_inputs(wf, (got if via_automation else hub.redact(actor, got)) if wf.record and record
+                                  else None)  # read as the starter may read it
         try:
-            values = coerce([{**f, "required": False} for f in wf.inputs] if on_create else wf.inputs, given)
+            values = coerce([{**f, "required": False} for f in specs] if on_create else specs, given)
         except FieldError as exc:
             raise Invalid("the start form has problems", exc.problems) from None
         bad = self._check_references(wf, record or subject, values, None if via_automation else actor)
@@ -3983,6 +3985,14 @@ class Engine:
             return [{"name": "outcome", "label": "How it ended", "type": "choice", "required": True, "help": "",
                      "choices": self.open_outcomes(run, step), **self._outcome_words(step)}, *fields]
         return fields
+
+    def start_inputs(self, wf, rec: dict | None) -> list[dict]:
+        """A workflow's inputs, each whose ``default`` is read from the record the work is about (one placeholder:
+        ``{{record.title}}``) with that value as it is now (nothing, about no record): the start form opened on the
+        record starts filled in with it, and it is the value where none is given."""
+        return [{**f, "default": self._render(f["default"], {"record": rec or {}})}
+                if isinstance(f.get("default"), str) and (m := wfmod.TEMPLATE.fullmatch(f["default"].strip()))
+                and m.group(1).startswith("record.") else f for f in wf.inputs]
 
     @staticmethod
     def _read_default(f: dict) -> bool:

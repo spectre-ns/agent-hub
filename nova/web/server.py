@@ -1861,12 +1861,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             else:
                 pick = self._input(self._record_field(wf), {"_record": {"reference": want}} if want else None, me)
         kept = kept or {}
+        inputs = hub.engine.start_inputs(wf, self._seen(me, about) if about else None)  # read from the record
         fields = "".join(self._active_ref_input(me, f, about, kept.get(f["name"]))
                          if f["type"] == "reference" and f.get("active") and about else
                          self._input(self._ref_input(f), {f["name"]: kept[f["name"]]} if kept.get(f["name"]) else None,
                                      me) if f["type"] == "reference" else
                          self._field(f, [{"value": c, "label": c} for c in f["choices"]] if f.get("choices") else None,
-                                     kept.get(f["name"])) for f in wf.inputs if not f.get("hidden"))
+                                     kept.get(f["name"])) for f in inputs if not f.get("hidden"))
         err = self.duplicate_notice(me, error) if isinstance(error, Duplicate) else \
             f'<div class="flash error" role="alert"><p>{e(str(error))}</p></div>' if error else ""
         anyway = ('<button class="secondary" name="_anyway" value="1">Start another anyway</button>'
@@ -1979,6 +1980,16 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         more = (" If this is a separate request, you can start another anyway." if exc.allowed else "")
         return f'<div class="flash warning" role="alert"><p>{what}{e(more)}</p></div>'
 
+    def _opened_href(self, me, wf, run) -> str | None:
+        """Where a person who started the work by hand goes next, when its ``[start]`` says so (``open``): the page of
+        the record that automation made, once made and when they may read it; else None."""
+        sid = ((getattr(wf, "shape", None) or {}).get("start") or {}).get("open")
+        row = self.hub.db.runs.get(run["id"]) if sid else None
+        made = schema.ref_of((((row or {}).get("ctx") or {}).get(sid) or {}).get("reference")) if row else None
+        if made and "/" in made and self._may_read(me, made.split("/", 1)[0]) and self._seen(me, made):
+            return self.record_href(made)
+        return None
+
     def _start_from(self, req, f: dict):
         wid, rec = f.pop("_workflow", ""), f.pop("_record", "") or None
         f.pop("_fixed", None)
@@ -1997,7 +2008,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         tell = self.tell_the_caller(run["id"], me=req["me"])
         booked = self.booked_confirmation(run["id"])
         if not tell and not booked:
-            raise Redirect(self.run_href(run))
+            raise Redirect(self._opened_href(req["me"], wf, run) or self.run_href(run))
         # what the checks say to tell the caller is the page itself, not a link on a run page that may show nothing
         waiting = self.hub.db.items.find({"run_id": run["id"], "status": {"$in": ["open", "claimed"]}})
         roles = sorted({it.get("role") or "" for it in waiting} - {""})

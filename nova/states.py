@@ -68,6 +68,10 @@ waiting on the automation to move the record along its edge does not run.
 A workflow may also only act (a sweep that must never move its record): its ``[start]`` has automations
 (``[[start.do]]``) and no ``to``, and it has no states and no edges. Its automations run as any edge's; nothing moves
 the record, and the run ends once they are done.
+
+``[start] open = "<automation>"`` names one of its automations that makes a record (``record.create``): a person who
+starts the workflow by hand is taken to that record's page, once it is made and when they may read it, instead of
+back to the record the work is about (work planned from a page opens what it made).
 """
 
 from __future__ import annotations
@@ -87,7 +91,7 @@ KEYS = {
                  "cancel_by", "start", "state", "edge"},
     "trigger": {"starters", "event", "when", "schedule", "for_each", "where", "one_open_per", "allow_duplicate",
                 "one_open_while", "one_open_within", "one_open_same", "ends_when_not"},
-    "start": {"to", "label", "do"},
+    "start": {"to", "label", "do", "open"},
     "work": {"id", "title", "kind", "role", "when", "risk", "skill", "instructions", "context", "own_record_only",
              "fields", "review_of",
              "not_by", "signer", "meaning", "meanings", "meanings_if_did", "agent_criteria", "action", "params",
@@ -311,6 +315,13 @@ def compile_states(doc: dict, problems: list[str]) -> tuple[list[dict], dict]:
         problems.append(f"start: to {start['to']!r} is not one of the workflow's states")
     entry = {"id": START, "label": str(start.get("label") or "Filed"), "from": None, "to": start.get("to"),
              "when": None, "help": "", "do": _automations(start, "start", problems)}
+    if "open" in start:  # the record a person who started it by hand is taken to: one its automations make
+        if not any(isinstance(d, dict) and d.get("id") == start["open"] and d.get("action") == "record.create"
+                   for d in entry["do"]):
+            problems.append("start: open names one of its automations that makes a record ([[start.do]] with "
+                            "action = \"record.create\"), e.g. open = \"make\"")
+        else:
+            entry["open"] = start["open"]
     out_of: dict = {sid: [e for e in edges if e["from"] == sid] for sid in state_ids}
     names = {str(s.get("id", "")): str(s.get("label") or s.get("id", "")) for s in raw_states}
     loops = _loops(edges, state_ids)

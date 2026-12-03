@@ -134,6 +134,8 @@ answer that becomes a record, an engine calling the API.
                                   #   {"reference", "version", "sha256"}. A signature on this record covers what it
                                   #   pins; it is not signed while a pin is behind, and only "Use version M" (repin)
                                   #   moves one on. One field (``list = true`` for several), not a path through a list
+    # back = "Planned from here"  # how the link reads from the record it names: that record's page lists, under
+                                  #   these words, the records that name it here; this record shows it beside its title
     # fact = true                 # shown among a subject's headline facts
     # match = true                # with the name, how a second registration of the same subject is noticed
     # identifier = true           # what people name a record by (a string of one value: a document's number,
@@ -542,7 +544,7 @@ class RecordType:
             return own
         f = next((f for f in self.references if f["rel"] == rel), None)
         return {"rel": rel, "label": f["label"], "to": list(f["target"]), "many": bool(f.get("list")) or "*" in f["path"],
-                "field": f["name"], "help": f.get("help", ""), "back": ""} if f else None
+                "field": f["name"], "help": f.get("help", ""), "back": f.get("back") or ""} if f else None
 
     def allowed_links(self) -> list[dict]:
         """Every link a record of it may have: its reference fields', then those it declares to be made by hand."""
@@ -640,7 +642,8 @@ KEYS = {
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
               "roles", "required_unless", "scale", "unit", "column", "min_rows", "max_rows", "from_file", "graph",
-              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same", "default", "change_by"},
+              "identifier", "agents", "people", "empty", "note", "key_code", "rank", "same", "default", "change_by",
+              "back"},
     "lifecycle": {"field", "states", "initial", "starts", "transition", "locked", "final", "abandoned", "in_use", "labels",
                   "tones"},
     "transition": {"from", "to", "by", "label", "screen", "comment", "asks", "requires", "sign", "opens", "confirm",
@@ -764,7 +767,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
         problems += [f"{where}: {k} is said of the table, not of a column" for k in
                      ("path", "list", "data_class", "pin", "column", "min_rows", "max_rows", "live", "fact",
                       "match", "advanced", "required_unless", "with", "from_file", "identifier", "key_code", "rank", "same",
-                      "default", "change_by")
+                      "default", "change_by", "back")
                      if k in raw]
     scale = raw.get("scale")
     if typ == "decimal":
@@ -926,6 +929,10 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
     elif "same" in raw and (not isinstance(raw["same"], str) or not raw["same"].strip()):
         problems.append(f"{where}: same names a field of this record whose value the record it points at must "
                         f"share, e.g. same = \"site\"")
+    back = raw.get("back")
+    if back is not None and (typ != "reference" or not isinstance(back, str) or not back.strip() or len(back) > 60):
+        problems.append(f"{where}: back is for a reference field: a few words (at most 60) the record it names lists "
+                        f"the records naming it under, e.g. back = \"Planned from here\"")
     if raw.get("pin") is True and typ != "reference":
         problems.append(f"{where}: pin is for a reference field (it keeps the version of the record it points at)")
     elif raw.get("pin") is True and "*" in str(raw.get("path") or ""):
@@ -998,6 +1005,7 @@ def _spec(raw, i: int, table: str | None = None) -> tuple[dict | None, list[str]
          "same": raw["same"].strip() if isinstance(raw.get("same"), str) and raw["same"].strip() else None,
          "empty": str(raw.get("empty") or "").strip() or None, "note": raw.get("note") is True,
          "form_default": raw["default"] if raw.get("default") is not None else None,
+         "back": back.strip() if isinstance(back, str) and back.strip() else None,
          "change_by": ({"fields": list(raw["change_by"].get("fields") or []), "roles": list(raw["change_by"].get("roles") or [])}
                        if _change_by_shape(raw.get("change_by")) else None)}
     if typ == "decimal":  # its bounds, exactly

@@ -19,6 +19,7 @@ from __future__ import annotations
 import html
 import urllib.parse
 
+from .. import schema
 from ..visibility import Viewer
 
 e = html.escape
@@ -163,6 +164,13 @@ class RecordWork:
             quiet.append(f"<li>{e(m['why'])}</li>" if m["why"].startswith("Can't ")
                          else f"<li><b>{e(m['label'])}</b>: {e(m['why'])}</li>")
         moved_err = again.get("error") if not again.get("iid") else None
+        for f in (rt.references if rt is not None and rec else []):  # a link that reads back (``back``): where it
+            to = schema.ref_of(schema.first(rec, f["path"])) if f.get("back") else None  # came from, by its title
+            seen = self._seen(me, to) if to and "/" in to and to != ref and self._may_read(me, to.split("/")[0]) \
+                else None
+            if seen:
+                status.append(f'<span class="rs-item rs-back"><span class="muted">{e(f["label"])}</span> '
+                              f'{self._family_link(to, seen)}</span>')
         key = hub.key_of(ref)  # its key first, as an issue's (T1-12): what people quote for it
         if key:
             status.insert(0, f'<a class="rs-item key" href="/{e(key)}" title="Its key: this address opens it">{e(key)}</a>')

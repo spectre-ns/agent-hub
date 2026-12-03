@@ -1,13 +1,13 @@
 id = "wiki-epic-plan"
 title = "Plan an epic from this page"
-summary = """A project lead makes an epic from a wiki page: in a project they reach, with the title they give and the page as
-the epic's source ("Planned from"), called what the page is unless they name it. Unless they untick it, the epic's
-stories are then drafted from the page for them, and only them, to review (nothing is made until they approve). The page is not changed, and may seed other epics."""
+summary = """Makes an epic in the project you choose, planned from this page, and opens it. The project assistant will
+draft stories from this page; you approve them before any story is made. The page itself is not changed."""
 record = "WikiPage"
 
 # Started by hand on a wiki page that is not archived (its page offers it to a project lead). The run ends at once, so
 # a page may be planned from again for another epic. It acts only: it makes the epic, then, when asked, starts the
-# breakdown on it (projects-breakdown, a workflow of its own the lead still has to approve).
+# breakdown on it (projects-breakdown, a workflow of its own the lead still has to approve). The form asks only for
+# the project and the title; the lead who started it lands on the new epic ([start] open).
 [trigger]
 starters = ["project-lead"]
 where = "record.status != 'archived'"
@@ -19,18 +19,20 @@ type = "reference"
 target = ["Project"]
 of_record = false     # a project is no one the page is about
 required = true
-help = "the project the epic is made in: one you can reach"
+help = "the project the epic is made in"
 
 [[input]]
 name = "title"
 label = "Epic title"
 type = "string"
-help = "what the epic is called; left empty, it is called what the page is"
+default = "{{record.title}}"   # the page's title, filled in on the form; a leading "Plan:" is left off the epic's
+help = "starts as the page's title; a leading “Plan:” is left off"
 
 [[input]]
 name = "goal"
 label = "Goal"
 type = "text"
+hidden = true         # not asked on the form: the stories are drafted from the page; a call may still give it
 help = "what it is for, in a few sentences (the stories are drafted from this and from the page)"
 
 [[input]]
@@ -38,10 +40,12 @@ name = "stories"
 label = "Draft the stories now"
 type = "boolean"
 default = true
+hidden = true         # not asked on the form: the stories are always drafted from it; a call may say false
 help = "ask for the epic to be broken into stories straight away, for you to review"
 
 [start]
 label = "Epic planned"
+open = "make"         # the lead who planned it lands on the new epic, where its stories are being drafted
 
 [[start.do]]
 id = "named"

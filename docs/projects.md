@@ -2,7 +2,7 @@
 
 The projects module (`modules/projects`) keeps projects and the issues in them, the way an issue tracker does. An issue
 goes from To do to Done on its own page, each move is validated and kept in its History, and the work in each state is
-in its assignee's inbox. It installs alone (`requires = []`, core 1.6) and assumes no kind of practice: a clinic, a firm
+in its assignee's inbox. It installs alone (`requires = []`, core 1.7) and assumes no kind of practice: a clinic, a firm
 and a workshop run the same module. This page says what it holds, how an issue is walked, and what is not built yet.
 
 ## What it holds
@@ -264,10 +264,16 @@ the breakdown is one story for each, in the same order, with the item's own titl
 20 stories. Each story the breakdown makes takes the epic's source too.
 
 The `wiki-epic` module (`modules/wiki-epic`, it needs projects 10 and the wiki) starts it from the page. On a wiki page that is
-not archived, a project lead chooses **Plan an epic from this page**, names the project (one they can reach), the epic's title
-(left empty, the epic is called what the page is, without a leading "Plan:") and, if they like, its goal, and leaves ticked
-"Draft the stories now". It makes the epic in that project with the page as its source and the lead as its reporter, says
-"Made the epic" with a link to it (in the page's activity, after "Epic planned"), and starts the breakdown on it. The drafted
+not archived, a project lead chooses **Plan an epic from this page**. The form asks only for the project (one they can
+reach) and the epic's title, which starts as the page's title (the epic is called it without a leading "Plan:" and with
+a capital first letter; left empty, it is called what the page is), and says what happens next: the project assistant
+drafts stories from the page, and the lead approves them before any story is made (a call may still give a goal, or
+`stories = false`). It makes the epic in that project with the page as its source and the lead as its reporter, says
+"Made the epic" with a link to it (in the page's activity, after "Epic planned"), starts the breakdown on it, and takes
+the lead to the new epic. The epic, and each story made from the breakdown, shows "Planned from" and the page by its
+key and title beside its title; approving the stories lands back on the epic with them under it. The page lists the
+epics planned from it under "Planned from here", above its text, each with how many of its stories are done, and only
+those the reader may read. The drafted
 stories go to the lead who planned the epic, to read and approve (a breakdown asked for by hand on an epic's page goes to
 any project lead, as before). Nothing else is made until the lead has read the drafted stories and approved them. The page is not changed, and may seed other epics. The module gives the `project-assistant` role read
 access to the wiki, class-wide: an agent that holds the role reads every wiki page its other grants and scope allow, so give it

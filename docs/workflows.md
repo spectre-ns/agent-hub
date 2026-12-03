@@ -119,7 +119,9 @@ body = "Your renewal was cancelled: {{cancel.reason}}"
 `packs/general-practice/workflows/lab-result-review.toml` and `patient-follow-up.toml` are worked examples.
 
 - **`[start]`** is the edge a record enters by: `to` (the state it enters), an optional `label`, and automations of
-  its own (`[[start.do]]`). A run that starts on its record again (a corrected result) enters by it too.
+  its own (`[[start.do]]`). A run that starts on its record again (a corrected result) enters by it too. `open = "<id>"`
+  names one of its automations that makes a record (`record.create`): the person who started the workflow from its
+  form lands on that record's page, once it is made and when they may read it, instead of back where they were.
 - **A state** (`[[state]]`) is where the record waits. It takes `id`, `label`, `tone` (`active`, `attention`,
   `done`...), `help` and `work`. Its id is a value of the record type's state field; its label and tone are what the
   record page shows.
@@ -1111,7 +1113,9 @@ may be picked: an answer naming anyone else is refused), and `agents = true`: an
 several: its form ticks or picks any number, and sends each one. A `default` may be one placeholder read from the run
 as it is now: `default = "{{record.documents}}"` starts the answer with what the record holds (ticked in the form),
 and is the answer where none is given for the field (an agent's that leaves it out), so a CAPA's investigation names
-the documents it affects in its own dialog, starting from those the CAPA names already. On a task with outcomes (a
+the documents it affects in its own dialog, starting from those the CAPA names already. A start input may read its
+`default` from the record the work is about (`default = "{{record.title}}"`): the start form opened on the record
+starts filled in with that value as the starter may read it, and it is the value where none is given. On a task with outcomes (a
 state with several edges out: the edge ids), a field may name the `outcomes` that ask it, e.g.
 `outcomes = ["reached"]`: only those ways of ending it show the field in their dialog and, if it is `required`, refuse
 an answer without it; any other way it is neither asked nor taken, whatever is sent. Naming a way the task does not

@@ -1,7 +1,14 @@
 """Plan an epic from a wiki page (the wiki-epic module): a project lead starts it on a page, and the epic is made in a
 project they reach with the page as its source, its stories drafted from the page when asked."""
 
+import html
+import re
+import threading
 import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -9,8 +16,9 @@ import pytest
 from conftest import item_for, quiet, snapshot_hub
 from nova.agents.runner import run_all_local
 from nova.hub import Invalid, member_ref
-from nova.web.server import App
-from test_projects import INSTALLER, PACK, assistant, issue, project, refused, start  # noqa: F401
+from nova.web.server import App, make_handler
+from test_projects import INSTALLER, PACK, assistant, do, issue, project, refused, start  # noqa: F401
+from test_web import call, opener
 
 
 @pytest.fixture
@@ -145,3 +153,137 @@ def test_the_drafted_stories_go_for_approval_to_the_lead_who_planned_not_to_any_
     run_all_local(plan, log=quiet)
     item = plan.engine.item(item_for(plan, plan.engine.run(by_hand["id"]), "approve"))
     assert not item["assignee"] and item["role"] == "project-lead"
+
+
+# ------------------------------------------------------------------------------- planning from a page, on the web
+@pytest.fixture
+def web(plan):
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(plan, dev=False)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+def tok(h, mid):
+    return h.issue_token(h.member(mid), mid, "test")
+
+
+def where(base, path, token, form):
+    """The address a form posted with ``token`` sends the browser on to (its 303), without following it."""
+    req = urllib.request.Request(base + path, data=urllib.parse.urlencode(form).encode(), method="POST",
+                                 headers={"Authorization": f"Bearer {token}",
+                                          "Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with opener.open(req) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers.get("Location", "") if exc.code == 303 else exc.read().decode()
+
+
+def test_the_form_asks_only_the_project_and_the_title_filled_in_from_the_page_and_says_what_happens_next(plan, web):
+    lee = plan.member("lee")
+    project(plan, lee, "WEB")
+    src = page(plan, title="Plan: faster plugin loading")
+    code, form = call(web, "GET", f"/start/wiki-epic-plan?record={src.replace('/', '%2F')}", tok(plan, "lee"))
+    assert code == 200
+    assert re.search(r'name="title"[^>]*value="Plan: faster plugin loading"', form), form  # the page's title
+    assert 'name="project"' in form and 'name="goal"' not in form and 'name="stories"' not in form
+    assert ("The project assistant will draft stories from this page; you approve them before any story is made."
+            in html.unescape(form))
+    # started with no title said (a call, a form left as it came), the page's title is the value, tidied
+    run = plan.engine.start(lee, "wiki-epic-plan", record=src, inputs={"project": f"Project/{epics_project(plan)}",
+                                                                      "stories": False})
+    assert plan.engine.run(run["id"])["ctx"]["named"]["title"] == "Faster plugin loading"  # no "Plan:", a capital
+
+
+def epics_project(h):
+    return h.search_records(h.member("lee"), "Project", limit=None)[0]["id"]
+
+
+def test_a_start_input_read_from_the_record_reads_it_as_the_starter_and_is_empty_with_no_record(plan):
+    lee = plan.member("lee")
+    wf = plan.workflow("wiki-epic-plan")[0]
+    src = page(plan, title="Checkout plan")
+    title = next(f for f in plan.engine.start_inputs(wf, plan.read_record(lee, src)) if f["name"] == "title")
+    assert title["default"] == "Checkout plan"
+    assert next(f for f in plan.engine.start_inputs(wf, None) if f["name"] == "title")["default"] is None  # never "{{"
+    assert next(f for f in wf.inputs if f["name"] == "title")["default"] == "{{record.title}}"  # the workflow's own
+
+
+def test_planning_from_the_page_lands_on_the_epic_which_shows_the_page_beside_its_title(plan, web):
+    lee = plan.member("lee")
+    web_proj = project(plan, lee, "WEB")
+    src = page(plan, title="Checkout plan")
+    code, to = where(web, "/start", tok(plan, "lee"), {"_workflow": "wiki-epic-plan", "_record": src, "_fixed": "1",
+                                                       "project": web_proj, "title": "New checkout"})
+    (epic,) = epics(plan)
+    assert code == 303 and to == f"/records/Epic/{epic['id']}", to  # the new epic, not back on the page
+    code, shown = call(web, "GET", to, tok(plan, "lee"))
+    top = shown.split('class="rs-item rs-back"', 1)[1][:600]
+    assert "Planned from" in top and f'href="/records/{src}"' in top and "Checkout plan" in top
+    flow = plan.workflow("wiki-epic-plan")[0]
+    assert flow.shape["start"]["open"] == "make"
+
+
+def test_a_start_s_open_names_an_automation_that_makes_a_record():
+    from nova.states import compile_states
+    found: list = []
+    compile_states({"start": {"open": "tell", "do": [{"id": "tell", "action": "context.set"}]}}, found)
+    assert found == ['start: open names one of its automations that makes a record ([[start.do]] with action = '
+                     '"record.create"), e.g. open = "make"'], found
+    found = []
+    _, shape = compile_states({"start": {"open": "make", "do": [{"id": "make", "action": "record.create"}]}}, found)
+    assert not found and shape["start"]["open"] == "make"
+
+
+def test_a_field_s_back_is_a_few_words_on_a_reference_field():
+    from nova.schema import DefinitionError, parse
+    base = 'id = "Note"\nkey = "NOTE"\ndata_class = "general"\n[[field]]\nname = "title"\n[[field]]\nname = "from"\n'
+    assert parse(base + 'type = "reference"\ntarget = ["*"]\nback = "Planned from here"\n', base_ok=True) \
+        .field("from")["back"] == "Planned from here"
+    for bad in ('back = "Planned from here"\n', 'type = "reference"\ntarget = ["*"]\nback = ""\n',
+                'type = "reference"\ntarget = ["*"]\nback = 3\n'):
+        with pytest.raises(DefinitionError) as exc:
+            parse(base + bad, base_ok=True)
+        assert any("back is for a reference field" in p for p in exc.value.problems), exc.value.problems
+
+
+def test_page_to_plan_to_approval_the_epic_shows_its_stories_and_the_page_its_epics_to_who_may_read_them(plan, web):
+    """The whole walk on the web: a lead plans an epic from the page, lands on it, approves the drafted stories and
+    lands on it again with them under it; each story names the page; the page lists the epic with its progress, and
+    an epic in a project a reader cannot reach is not listed to them."""
+    lee, ana = plan.member("lee"), plan.member("ana")
+    plan.authz.write([("role:wiki-editor", "assignee", member_ref("ana"))])
+    assistant(plan)
+    web_proj = project(plan, lee, "WEB")
+    walled = project(plan, lee, "SEC", members=["lee"], private=True)  # Ana is no member of it
+    src = page(plan, title="Checkout plan")
+    lees = tok(plan, "lee")
+    code, to = where(web, "/start", lees, {"_workflow": "wiki-epic-plan", "_record": src, "_fixed": "1",
+                                           "project": web_proj, "title": "New checkout"})
+    (epic,) = epics(plan)
+    ref = f"Epic/{epic['id']}"
+    assert code == 303 and to == f"/records/{ref}"
+    run_all_local(plan, log=quiet)  # the assistant drafts the stories
+    (bd,) = [r for r in plan.engine.runs(record=ref) if r["workflow_id"] == "projects-breakdown"]
+    iid = item_for(plan, plan.engine.run(bd["id"]), "approve")
+    code, to = where(web, f"/items/{iid}/complete", lees, {"outcome": "approved"})
+    assert code == 303 and to.split("#")[0] == f"/records/{ref}", to  # back on the epic
+    stories = plan.search_records(lee, "Story", limit=None)
+    assert len(stories) == 2
+    code, shown = call(web, "GET", f"/records/{ref}", lees)
+    assert all(f'/records/Story/{s["id"]}' in shown for s in stories)  # under it, where the lead landed
+    code, story = call(web, "GET", f"/records/Story/{stories[0]['id']}", lees)
+    assert "Checkout plan" in story.split('class="rs-item rs-back"', 1)[1][:600]  # each story names the page
+    do(plan, lee, f"Story/{stories[0]['id']}", "begin", "started", assignee="lee")
+    do(plan, lee, f"Story/{stories[0]['id']}", "work", "finished", note="Done")
+    plan_it(plan, lee, src, walled, title="Hidden work", stories=False)  # planned in a project Ana cannot reach
+    code, at = call(web, "GET", f"/records/{src}", lees)
+    back = at.split('class="children back-links"', 1)[1].split("</section>", 1)[0]
+    assert "Planned from here" in back and f'/records/{ref}"' in back and "New checkout" in back
+    assert "1 of 2 done" in back and "Hidden work" in back
+    assert not any(s["id"] in back for s in stories)  # the stories are under their epic, not listed again
+    assert at.index("back-links") < at.index('class="page-body')  # near the top, above the page's text
+    code, at = call(web, "GET", f"/records/{src}", tok(plan, "ana"))
+    back = at.split('class="children back-links"', 1)[1].split("</section>", 1)[0]
+    assert "New checkout" in back and "Hidden work" not in back  # only what the reader may read
