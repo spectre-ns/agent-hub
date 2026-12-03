@@ -4310,6 +4310,15 @@ def test_formatted_text_never_passes_html_or_a_script_link_through():
     assert [h[1] for h in markup.headings("# One\n```\n# not\n```\n## Two")] == ["One", "Two"]
 
 
+def test_lists_nest_in_formatted_text_and_a_list_item_holds_what_is_indented_under_it():
+    from nova import markup
+    out = markup.render("1. **Part.** text\n   - sub\n     - deeper\n2. Two\n\n   more of two\n\n   ```\n   code\n   ```")
+    assert out == ("<ol><li><strong>Part.</strong> text<ul><li>sub<ul><li>deeper</li></ul></li></ul></li>"
+                   "<li>Two<p>more of two</p><pre><code>code</code></pre></li></ol>")
+    assert markup.render("- a\n\t- b") == markup.render("- a\n    - b") == "<ul><li>a<ul><li>b</li></ul></li></ul>"
+    assert markup.render("\n".join("  " * k + "- x" for k in range(500))).count("x") == 500  # deep text is cut, not lost
+
+
 def test_wiki_pages_form_a_tree_and_link_each_other_by_title_even_before_the_page_exists(wiki):
     hub, amara = wiki, M(wiki, "dr-amara")
     tree = [(d, r["title"]) for d, r in hub.tree(amara, "WikiPage")]

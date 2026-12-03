@@ -5,6 +5,8 @@ What it knows:
     # Heading  ## Heading  ### Heading
     **bold**  *italic*  `code`  ~~struck~~
     - a list item          1. a numbered item
+      - a nested item      (indented under its item by any spaces or a tab, in either kind, to a depth of 12; an item
+                           may hold more paragraphs, a quotation, a table or code, indented the same)
     > a quotation
     ```                    a block of code, shown as written
     | a | table |          (a row of dashes under the first row makes it the header)
@@ -150,18 +152,100 @@ _CALLOUT = re.compile(r"\[!(note|tip|warning|important)\]", re.I)
 _TASK = re.compile(r"\[( |x|X)\]\s+(.*)")
 
 
-def _item(x: str, resolve) -> str:
-    """A list item; ``[ ] words`` and ``[x] words`` are the items of a checklist, ticked or not."""
+def _item(x: str, resolve, more: str = "") -> str:
+    """A list item; ``[ ] words`` and ``[x] words`` are the items of a checklist, ticked or not. ``more``: the item's
+    own blocks after its first words (a nested list, a further paragraph, a block of code), as HTML."""
     t = _TASK.fullmatch(x)
     if not t:
-        return f"<li>{_inline(x, resolve)}</li>"
+        return f"<li>{_inline(x, resolve)}{more}</li>"
     done = t.group(1) != " "
     box = (f'<span class="box{" done" if done else ""}" aria-hidden="true">{"✓" if done else ""}</span>'
            f'<span class="visually-hidden">{"done: " if done else "to do: "}</span>')
-    return f'<li class="task{" done" if done else ""}">{box}{_inline(t.group(2), resolve)}</li>'
+    return f'<li class="task{" done" if done else ""}">{box}{_inline(t.group(2), resolve)}{more}</li>'
 
 
-def render(text: str, resolve=None, _depth: int = 0) -> str:
+# A list: items are told by their marker; a line indented more than its item's marker belongs to that item, so an item
+# holds what a page holds (words that wrap, a nested list of either kind, more paragraphs, a block of code) to
+# MAX_LIST_DEPTH levels. Indentation is any number of spaces (a tab is four); a blank line between items is
+# allowed, between an item and a line that is not indented is the end of the list.
+_ITEM = re.compile(r"[ \t]*([-*+]|\d{1,3}\.)[ \t]+(.*)")
+MAX_LIST_DEPTH = 12
+
+
+def _indent(line: str) -> int:
+    n = 0
+    for ch in line:
+        if ch == " ":
+            n += 1
+        elif ch == "\t":
+            n += 4
+        else:
+            break
+    return n
+
+
+def _expand(line: str) -> str:
+    """The line with the tabs of its indentation as four spaces each."""
+    body = line.lstrip(" \t")
+    return " " * _indent(line) + body
+
+
+def _cut(line: str, n: int) -> str:
+    """The line without the first ``n`` columns of its indentation."""
+    return line[min(n, len(line) - len(line.lstrip(" "))):] if line.strip() else ""
+
+
+def _list(lines: list[str], i: int, resolve, depth: int, nest: int) -> tuple[str, int]:
+    """The list that starts at ``lines[i]`` as HTML, and the index of the first line after it."""
+    base = _indent(lines[i])
+    ordered = _ITEM.match(lines[i]).group(1)[0].isdigit()
+    items: list[list] = []  # [first words, the item's other lines]
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if not line.strip():
+            j = i
+            while j < n and not lines[j].strip():
+                j += 1
+            nxt = _ITEM.match(lines[j]) if j < n else None
+            if j < n and items and (_indent(lines[j]) > base
+                                    or (nxt and _indent(lines[j]) <= base and nxt.group(1)[0].isdigit() == ordered)):
+                items[-1][1].extend([""] * (j - i))  # more of the item, or the next item of a loose list
+                i = j
+                continue
+            break
+        m = _ITEM.match(line)
+        if _indent(line) <= base:
+            if m and m.group(1)[0].isdigit() == ordered:
+                items.append([m.group(2), []])
+                i += 1
+                continue
+            break
+        items[-1][1].append(_expand(line))
+        i += 1
+    tag = "ol" if ordered else "ul"
+    return f"<{tag}>" + "".join(_list_item(w, rest, resolve, depth, nest) for w, rest in items) + f"</{tag}>", i
+
+
+def _list_item(words: str, rest: list[str], resolve, depth: int, nest: int) -> str:
+    first = [words]
+    k = 0
+    while k < len(rest) and rest[k].strip() and not _ITEM.match(rest[k]) and not rest[k].lstrip().startswith("```"):
+        first.append(rest[k].strip())  # a wrapped line continues the item's words
+        k += 1
+    head = " ".join(first)
+    rest = rest[k:]
+    while rest and not rest[-1].strip():
+        rest.pop()
+    if not rest:
+        return _item(head, resolve)
+    if nest >= MAX_LIST_DEPTH:  # no deeper: the rest is words of this item
+        return _item(" ".join([head] + [r.strip() for r in rest if r.strip()]), resolve)
+    d = min(_indent(r) for r in rest if r.strip())
+    return _item(head, resolve, render("\n".join(_cut(r, d) for r in rest), resolve, depth + 1, nest + 1))
+
+
+def render(text: str, resolve=None, _depth: int = 0, _nest: int = 0) -> str:
     """Formatted text as HTML. ``resolve(target)``: (href, words, exists) for a ``[[target]]``, or None."""
     lines = (text or "").replace("\r\n", "\n").split("\n")
     seen: dict = {}
@@ -213,7 +297,7 @@ def render(text: str, resolve=None, _depth: int = 0) -> str:
             call = _CALLOUT.fullmatch(quote[0].strip()) if quote else None
             if call:  # > [!note] ...: a callout, headed by its kind
                 quote = quote[1:]
-            inner = (render(chr(10).join(quote), resolve, _depth + 1) if _depth < MAX_QUOTE_DEPTH
+            inner = (render(chr(10).join(quote), resolve, _depth + 1, _nest) if _depth < MAX_QUOTE_DEPTH
                      else "<p>" + "<br>".join(_inline(q, resolve) for q in quote if q) + "</p>")
             if call:
                 kind = call.group(1).lower()
@@ -236,22 +320,10 @@ def render(text: str, resolve=None, _depth: int = 0) -> str:
                 "<tr>" + "".join(f"<td>{_inline(c, resolve)}</td>" for c in r) + "</tr>" for r in rows)
                 + "</tbody></table></div>")
             continue
-        lm = re.match(r"([-*+]|\d{1,3}\.)\s+", s)
-        if lm:
+        if _ITEM.fullmatch(s):
             flush()
-            ordered = lm.group(1)[0].isdigit()
-            items = []
-            while i < len(lines):
-                m2 = re.match(r"\s*([-*+]|\d{1,3}\.)\s+(.*)", lines[i])
-                if m2 and m2.group(1)[0].isdigit() == ordered:
-                    items.append(m2.group(2))
-                elif lines[i].startswith(("  ", "\t")) and lines[i].strip() and items:
-                    items[-1] += " " + lines[i].strip()  # a wrapped line continues its item
-                else:
-                    break
-                i += 1
-            tag = "ol" if ordered else "ul"
-            out.append(f"<{tag}>" + "".join(_item(x, resolve) for x in items) + f"</{tag}>")
+            html_, i = _list(lines, i, resolve, _depth, _nest)
+            out.append(html_)
             continue
         para.append(s)
         i += 1
