@@ -376,7 +376,8 @@ def act_record_advance(engine, run, step, params, actor):
     that workflow's person would, with the edge's automations and checks, by this workflow (a record's status is its
     own workflow's to write, so another workflow cannot ``record.update`` it). Params: ``ref`` (``Type/id``), ``to``
     (a state of the record's workflow), ``answer`` (a table of field = value for the open work), ``assign`` (who does
-    the work this move sets going, ``{"<workflow>/<step>": "<member>"}`` as a person's pick).
+    the work this move sets going, ``{"<workflow>/<step>": "<member>"}`` as a person's pick), ``say`` (why it moved,
+    in words a person reads: the record's History says them on the move, as a person's comment on a move by hand).
 
     Which record: ``ref`` is the record this run is about, a record that one of that record's reference fields
     names, or one above it by its type's own tree field (at any level). Anything else is refused with ``Invalid`` in
@@ -410,6 +411,7 @@ def act_record_advance(engine, run, step, params, actor):
     to = str(params.get("to") or "").strip()
     answer = params.get("answer") or {}
     assign = params.get("assign")
+    say = str(params.get("say") or "").strip() or None
     if "/" not in ref or not to:
         raise ValueError(f"record.advance: say the record (ref = \"Type/id\") and the state to move it to (to); "
                          f"ref is {ref!r}, to is {to!r}")
@@ -514,8 +516,13 @@ def act_record_advance(engine, run, step, params, actor):
     cause = (run["steps"].get(step.id) or {}).get("cause") or run.get("root_event")  # from the calling run to the move
     hub.track.append(actor, "item.claimed", f"item:{item['id']}", run_id=wrun["id"], cause=cause or item["cause"],
                      data={"step": item["step_id"], "how": f"taken by {actor['id']}", **({"from": held} if held else {})})
-    with picking:
-        engine._finish(actor, item, wrun, wstep, values, action="item.completed", cause=cause)
+    if say:
+        engine._saying[wrun["id"]] = say
+    try:
+        with picking:
+            engine._finish(actor, item, wrun, wstep, values, action="item.completed", cause=cause)
+    finally:
+        engine._saying.pop(wrun["id"], None)
     now = schema.first(hub.records.read(rtype, rid) or {}, rt.lifecycle["path"]) if rt.lifecycle else None
     words = f"finished '{wstep.title}' by {edge['label'].lower()}"
     if now == to:
@@ -840,6 +847,9 @@ class Engine:
         # the people chosen, in the transition that is being made, for the work it sets going: "<workflow>/<step>" ->
         # member id (``assignments_needed``); read by ``_route`` for work that names no one itself
         self._picks: dict = {}
+        # the words ``record.advance`` gives the move it makes, by the run whose work it finishes: the move's History
+        # line says them (taken by the first move that run makes, while the advance is under way)
+        self._saying: dict = {}
         self._local = threading.local()  # per thread: whether blocks run here and now (``jobs_inline``)
         self.job_delay = 0.0  # seconds a worker waits before each job (``serve --dev --job-delay``: to watch one run)
 
@@ -1554,7 +1564,8 @@ class Engine:
                 by = next((run["steps"][s]["by"] for s in reversed(step.needs or [])
                            if (run["steps"].get(s) or {}).get("by")), by)
             mover = hub.db.members.get(by) if isinstance(by, str) and t and t.get("stamp") else None
-            hub.update_record(actor, ref, moved, cause=cause, run_id=run["id"], _mover=mover)
+            hub.update_record(actor, ref, moved, cause=cause, run_id=run["id"], _mover=mover,
+                              comment=self._saying.pop(run["id"], None))
 
     def _outside_work_behind(self, run: dict, step) -> bool:
         """Whether the move this step makes follows work an agent did from outside words (``_outside_marked``): the step

@@ -743,6 +743,7 @@ ref = "{{each.ref}}"                 # the record, as Type/id
 to = "done"                          # the state its own workflow's edge leads to
 answer = { note = "Closed by Nova" } # the fields the open work asks, as its person's answer would carry
 assign = { "projects-review/review" = "kim" }   # who the work the move sets going is given to, as a person's pick
+say = "Moved to Done: the release shipped"     # optional: why, in words a person reads; the record's History says them on the move
 ```
 
 It finishes the open task of the record's own run, as a person finishing it would, taking the edge from that state that

@@ -179,7 +179,7 @@ def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str):
     """What the story's open work is answered with when GitHub moves it, and who is given the work the move sets going:
     ``(answer, assign)``; ``assign`` is the engine's picks (``{"projects-review/review": "<member>"}``), empty when none
     is needed. ``(None, {})`` when it cannot be answered (a move to In progress with nobody assigned). Each answer names
-    the pull request in plain words (the Pull requests tab has the link), so the story's history says why it moved."""
+    the pull request in plain words (the Pull requests tab has the link); the move's History line is ``_said``."""
     hub = engine.hub
     what = f"pull request {_pull_words(pr)}"
     if (frm, to) == ("todo", "in-progress"):
@@ -220,6 +220,25 @@ def _because(pr: dict, frm: str, to: str) -> str:
     if to == "done":
         return f"Done because {what} was merged"
     return f"Moved because {what} changed"
+
+
+def _said(pr: dict, frm: str, to: str) -> str:
+    """What the story's History says on a move GitHub made: where it went and what happened on GitHub, in plain words
+    ("Moved to In review: pull request owner/name#12 was opened for review on GitHub"). The pull request is named as
+    ``owner/name#number`` only: never its title or branch, which are words from outside."""
+    what = f"pull request {_pull_words(pr)}"
+    if pr.get("state") == "merged":
+        happened = f"{what} was merged"
+    elif (frm, to) == ("in-review", "in-progress"):
+        happened = f"changes were requested on {what}"
+    elif to == "in-review":
+        happened = {"approved": f"{what} was approved",
+                    "requested": f"{what} was opened for review"}.get(pr.get("review"), f"{what} is ready for review")
+    elif pr.get("state") == "draft":
+        happened = f"{what} was opened as a draft"
+    else:
+        happened = f"{what} was opened"
+    return f"Moved to {WORDS.get(to, to)}: {happened} on GitHub"
 
 
 def _stuck(engine, run, step, pr: dict, sref: str, story: dict, frm: str, to: str, words: str) -> None:
@@ -266,7 +285,7 @@ def act_advance(engine, run, step, params, actor):
     advance = CORE_ACTIONS.get("record.advance")
     if advance is None:
         raise ValueError("this Nova's core has no record.advance: the github module needs a newer core")
-    given = {"ref": sref, "to": to, "answer": answer, **({"assign": assign} if assign else {})}
+    given = {"ref": sref, "to": to, "answer": answer, "say": _said(pr, frm, to), **({"assign": assign} if assign else {})}
     try:
         with hub.db:   # a savepoint: a move the story's workflow refuses leaves nothing of the attempt (a "taken by" event) behind
             out = advance(engine, run, step, given, actor) or {}

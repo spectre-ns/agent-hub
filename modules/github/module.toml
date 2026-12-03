@@ -16,11 +16,13 @@
 #  their review and checks; a story's GitHub state rolled up over all its pull requests; the github-follow workflow
 #  that moves a story with them, github-link to link or unlink one by hand, and github-comment to send a comment to a
 #  pull request; a Pull requests tab on an issue and a chart on an epic; and a stand-in for the demo.
+# 2: a Development panel on a story's page and an On GitHub panel on a pull request's (PANELS), help to name a branch and a
+#  commit so Nova links them, a History line that says in words why github-follow moved a story, and plainer labels.
 [module]
 requires_core = "1.6"
 id = "github"
 name = "GitHub"
-version = "1"
+version = "2"
 changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
 token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
@@ -39,7 +41,14 @@ A repository may opt in to the review agent (review = "comment" in [practice.git
 pull request within the caps, an agent holding github-reviewer and the github-review skill reads the change (framed as
 words from outside) and posts its findings as a comment signed as the agent's, with a token of its own (review_env) and no
 person reading them first; the findings are checked twice before they go and kept in no record.
-Needs projects 10 and the core's module clock work and outside client."""
+A story's page has a Development panel, as Jira's has: its pull requests counted by state, the review and checks of the
+open ones, a row for each with its state and a link that opens it on GitHub in a new tab, and buttons that copy a branch
+name (the key and the title, lower case, at most 50 characters) and a commit message (the key and the title) that Nova
+links to the story. A pull request's page has an On GitHub panel: its link, state, review and checks, and its stories as
+links. Both read only what the person may, write nothing, and say when GitHub is not connected here. When github-follow
+moves a story, its History says why in words ("Moved to In review: pull request owner/name#105 was opened for review on
+GitHub").
+Needs projects 10 and the core's module clock work, outside client and record page panels."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]
 shortcuts = ["PullRequest"]

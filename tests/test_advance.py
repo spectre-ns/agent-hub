@@ -253,6 +253,19 @@ def test_history_and_the_track_say_which_workflow_did_it(chores):
     assert ran["data"]["output"]["advanced"] is True
 
 
+def test_the_words_given_as_say_are_the_move_s_history_line_and_only_that_move_s(chores):
+    hub = chores
+    ref, other = _chore(hub), _chore(hub, title="Mop")
+    _go(hub, ref, "working", params='say = "Moved to working: the sweep was asked for"\n')
+    _go(hub, other, "working")
+    t, i = ref.split("/", 1)
+    said = [v.get("comment") for v in hub.db.record_versions.find({"type": t, "id": i}, sort="version")]
+    assert said[-1] == "Moved to working: the sweep was asked for" and said.count(said[-1]) == 1
+    t, i = other.split("/", 1)
+    assert not any(v.get("comment") for v in hub.db.record_versions.find({"type": t, "id": i}))   # none given, none said
+    assert hub.engine._saying == {}                                     # held only while the advance is under way
+
+
 # ---------------------------------------------------------------------------------------------- the answer's fields
 def test_the_work_s_fields_are_answered_by_the_answer_and_checked_as_a_person_s_is(chores):
     hub = chores

@@ -3,7 +3,8 @@ nothing here knows any one practice: which repositories, which project each belo
 member are the practice's own settings (``[practice.github]``).
 
 What it holds: ``summarize`` (one line for each pull request), ``ACTIONS`` (what its workflows do: settle, assign, move,
-tell, link, comment), ``TICKS`` (the poll, every 30 seconds, self-throttled to ``poll_seconds``) and ``demo``. What other
+tell, link, comment), ``TICKS`` (the poll, every 30 seconds, self-throttled to ``poll_seconds``), ``PANELS`` (a story's
+Development panel and a pull request's On GitHub panel) and ``demo``. What other
 code may call: ``read_pull`` (a pull request's change and discussion, read live), ``send_comment`` (a comment to GitHub),
 ``apply_pulls`` (GitHub's pull requests into records, the sync's own path) and ``demo_pulls`` (a demo's canned ones).
 
@@ -63,6 +64,21 @@ STANDINS = {"github-review": _standin}
 OUTSIDE = {"github-pr": "the title, description and changes of a pull request, written by whoever opened it"}
 UNREAD = {"github.post-review": {"params": ["text", "verdict"],
                                  "words": "posts the review agent's findings as a comment on the pull request the run is about"}}
+
+
+# ------------------------------------------------------------------------------------------------- record pages
+def _development(hub, member, ref, rec):
+    return lib.panel.development(hub, member, ref, rec)   # noqa: F821
+
+
+def _on_github(hub, member, ref, rec):
+    return lib.panel.pull_request(hub, member, ref, rec)   # noqa: F821
+
+
+# a story's Development panel (its pull requests, their review and checks, a branch name and commit message to copy) and
+# a pull request's On GitHub panel, in the side column of their pages; they read as the person may and write nothing
+PANELS = {"github.development": {"of": "Issue", "show": _development},
+          "github.on-github": {"of": "PullRequest", "show": _on_github}}
 
 
 # -------------------------------------------------------------------------------------------------------------- clock

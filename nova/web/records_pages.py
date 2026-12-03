@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import itertools
 import json
+import logging
 import re
 import urllib.parse
 
@@ -20,6 +21,7 @@ from ..hub import Conflict, HubError, Denied, Invalid, NotFound
 from .. import clock, decimals
 
 e = html.escape
+log = logging.getLogger(__name__)
 SIMPLE, NESTED, SCALAR = schema.FORM_SIMPLE, schema.FORM_NESTED, schema.SCALAR  # what a form can edit
 # shown in the browser; anything else is downloaded. Every file is served sandboxed, with no scripts.
 INLINE = {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "text/plain"}
@@ -2809,6 +2811,7 @@ class RecordPages:
                         + (f'<br><span class="muted small">Its workflow moves it to '
                            f'{e(", ".join(rt.state_label(t["to"]) for t in auto))}.</span>' if auto else "")
                         + "</p></section>")
+        side[1 if lc else 0:1 if lc else 0] = self._side_panels(me, ref, rt, rec)  # a module's, near the top
         side.append('<section class="side-block">' + self._followers_html(ref, rec) + "</section>")
         side.append(f'<section class="side-block"><h2>Signatures</h2><p>{len(cur)} on this version'
                     + (f", {len(sigs) - len(cur)} on earlier ones" if len(sigs) > len(cur) else "") + "</p></section>")
@@ -2828,6 +2831,73 @@ class RecordPages:
         return self.layout(req, title, body, crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural),
                                                                     *above, (None, title)], subnav=nav,
                            actions=edit_btn, above=banner, status=status if not editing else "")
+
+    @staticmethod
+    def _outward(link) -> str:
+        """A link to a page outside Nova a module's panel gives (``{"href", "text"}``), opened in a new tab; only an
+        http or https address with a host is drawn, as a link and never as a bare string."""
+        href = str((link or {}).get("href") or "") if isinstance(link, dict) else ""
+        parts = urllib.parse.urlsplit(href)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+            return ""
+        return (f'<a class="sp-out" href="{e(href)}" target="_blank" rel="noopener noreferrer">'
+                f'{e(str(link.get("text") or href))}<span aria-hidden="true"> ↗</span>'
+                f'<span class="visually-hidden"> (opens in a new tab)</span></a>')
+
+    def _tags(self, tags) -> str:
+        return "".join(f'<span class="loz {self.TONE_CLASS.get(str(t.get("tone") or ""), "default")}">'
+                       f'{e(str(t.get("text") or ""))}</span> ' for t in tags or [] if isinstance(t, dict) and t.get("text"))
+
+    def _side_panels(self, me, ref: str, rt, rec) -> list[str]:
+        """The side panels the practice's modules give a record's page (``PANELS``, nova/pack.py), each a side-block
+        section, for a record whose type is the panel's ``of`` or under it. ``show(hub, member, ref, record)`` reads as
+        the member may and returns None (no panel) or what it says, all of it plain text that is escaped here::
+
+            {"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"},
+             "rows": [{"ref", "text", "tags", "detail", "link"}], "copy": [{"label", "text"}], "note": text | [text]}
+
+        ``tags`` are lozenges (``tone`` as a state's: waiting, active, attention, done, ended); a row's ``ref`` makes
+        its text a link to that record's page; ``link`` is a page outside Nova, opened in a new tab; ``copy`` is a
+        button that puts its text on the clipboard, with the text shown beside it. A panel whose code fails is left
+        out, and the page still opens."""
+        out = []
+        for pid, spec in sorted((getattr(self.hub.pack, "panels", None) or {}).items()):
+            if not rt.is_a(spec["of"]):
+                continue
+            try:
+                got = spec["show"](self.hub, me, ref, rec)
+            except Exception:  # noqa: BLE001 - a module's panel never stops the page opening
+                log.exception("the side panel %s failed on %s", pid, ref)
+                continue
+            if not isinstance(got, dict) or not got.get("title"):
+                continue
+            html_ = [f'<h2>{e(str(got["title"]))}</h2>']
+            if got.get("tags"):
+                html_.append(f'<p class="sp-tags">{self._tags(got["tags"])}</p>')
+            if got.get("link"):
+                html_.append(f'<p>{self._outward(got["link"])}</p>')
+            html_ += [f'<p class="sp-line">{e(str(t))}</p>' for t in got.get("lines") or [] if t]
+            rows = []
+            for r in got.get("rows") or []:
+                if not isinstance(r, dict):
+                    continue
+                text = e(str(r.get("text") or ""))
+                if r.get("ref") and "/" in str(r["ref"]):
+                    text = f'<a href="{e(self.record_href(str(r["ref"])))}">{text}</a>'
+                detail = f'<br><span class="muted small">{e(str(r["detail"]))}</span>' if r.get("detail") else ""
+                link = self._outward(r.get("link")) if r.get("link") else ""
+                rows.append(f'<li>{text} {self._tags(r.get("tags"))}{detail}'
+                            + (f'<br><span class="small">{link}</span>' if link else "") + "</li>")
+            if rows:
+                html_.append(f'<ul class="plain sp-rows">{"".join(rows)}</ul>')
+            for c in got.get("copy") or []:
+                if isinstance(c, dict) and c.get("text"):
+                    html_.append(f'<p class="sp-copy"><button type="button" class="btn" data-copy="{e(str(c["text"]))}">'
+                                 f'{e(str(c.get("label") or "Copy"))}</button> <code>{e(str(c["text"]))}</code></p>')
+            notes = got.get("note") if isinstance(got.get("note"), list) else [got.get("note")]
+            html_ += [f'<p class="muted small sp-note">{e(str(n))}</p>' for n in notes if n]
+            out.append(f'<section class="side-block side-panel">{"".join(html_)}</section>')
+        return out
 
     def _page_body(self, req, rt, rec, main, prose, st, tab, editing, url, ver, moves_html, edit_btn, auto, sigs, cur,
                    may_write, live=None, work: str = "") -> str:

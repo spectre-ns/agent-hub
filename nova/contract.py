@@ -32,7 +32,8 @@ CORE_CONTRACT = "1.8"  # 1.1: a decimal field (exact text) and a table field (an
 # scoped to a record's members (``[members]`` on a scope type, ``[access] scope`` on a type under one); 1.6: a type's
 # ``[keep]`` (``text``, ``title``, ``by``: a person may keep a chat answer as a record of it), a count or chart over a
 # record's whole subtree (``via`` its type's own tree field), clock work a module brings (``TICKS``), a credentialed
-# outside client for module code (``Hub.outside``), the workflow action ``record.advance``, and work for an agent that
+# outside client for module code (``Hub.outside``), the workflow action ``record.advance`` (with ``say``, the words its move's History gives), a record page's side panels a module
+# brings (``PANELS``), and work for an agent that
 # reads outside words (a step's ``internet``, an automation's ``unread``, a module's ``OUTSIDE`` and ``UNREAD``); a practice's ``[internet]`` is pinned, and a pack
 # written for an earlier core with an empty ``tools`` list on an ``[[internet.mcp]]`` must name its tools (until it does that server
 # gives none); 1.7: a workflow's ``trigger.start_guard`` (a guard that may refuse a start in its own words); 1.8: an
