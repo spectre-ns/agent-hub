@@ -1,0 +1,207 @@
+# A pull request, as GitHub has it: read from the repository by the sync (every field below is written by the sync or by
+# a workflow, never by hand; the type has no New and no edit), kept in the project the repository belongs to, and linked
+# to the stories its title, branch or description names. It keeps no description (what a stranger wrote stays on
+# GitHub); its title has control characters taken out and is cut at 200 characters, and the link to GitHub is built here
+# from the repository's name and the number, never from an address GitHub sent.
+#
+# A story follows its pull requests (github-follow); the comments sent from Nova (github-comment) are kept here, with
+# when, by whom, the text, and whether it really went to GitHub.
+id = "PullRequest"
+key = "GHPR"
+label = "Pull request"
+plural = "Pull requests"
+data_class = "github"
+object_references = true
+flag = "state"
+order = 45
+title = "{title}"
+summary = "A pull request read from GitHub: who opened it, its review and checks, and the stories it is for."
+
+[access]
+scope = "project"   # seen only by the members of its project, when the project is private
+
+# the project whose repository it is in; the sync gives it, and only keys of this project's code link it
+[[field]]
+name = "project"
+label = "Project"
+type = "reference"
+target = ["Project"]
+required = true
+rel = "project"
+
+[[field]]
+name = "repo"
+label = "Repository"
+by = "workflow"
+max_length = 100
+
+[[field]]
+name = "number"
+label = "Number"
+type = "number"
+min = 1
+by = "workflow"
+
+[[field]]
+name = "title"
+label = "Title"
+by = "workflow"
+max_length = 200
+help = "as GitHub has it, with control characters taken out and cut at 200 characters"
+
+# a link built from the repository's name and the number (https://github.com/openteams/web/pull/12), never from a field GitHub returned
+[[field]]
+name = "on_github"
+label = "On GitHub"
+type = "markdown"
+by = "workflow"
+
+[[field]]
+name = "author_login"
+label = "Opened by (GitHub)"
+by = "workflow"
+max_length = 100
+
+[[field]]
+name = "author"
+label = "Opened by"
+type = "member"
+by = "workflow"
+help = "the member the GitHub login is mapped to in [practice.github.logins]; empty when it is mapped to no one"
+
+[[field]]
+name = "reviewer"
+label = "Reviewer"
+type = "member"
+by = "workflow"
+help = "the first mapped person whose review is asked for, else who last reviewed it"
+
+[[field]]
+name = "branch"
+label = "Branch"
+by = "workflow"
+max_length = 200
+
+# the commit the checks were last read for (a 40-character hash), so the checks of an open pull request can be read again
+[[field]]
+name = "head_sha"
+label = "Commit"
+by = "workflow"
+max_length = 64
+show = false
+
+[[field]]
+name = "state"
+label = "State"
+type = "choice"
+choices = ["draft", "open", "merged", "closed"]
+labels = { draft = "Draft", open = "Open", merged = "Merged", closed = "Closed" }
+tones = { draft = "waiting", open = "active", merged = "done", closed = "ended" }
+by = "workflow"
+
+# a review asked for (a request, a re-request too) comes before changes requested, which comes before approved
+[[field]]
+name = "review"
+label = "Review"
+type = "choice"
+choices = ["none", "requested", "changes-requested", "approved"]
+labels = { none = "No review", requested = "Review requested", changes-requested = "Changes requested", approved = "Approved" }
+tones = { requested = "active", changes-requested = "attention", approved = "done" }
+by = "workflow"
+
+[[field]]
+name = "checks"
+label = "Checks"
+type = "choice"
+choices = ["none", "pending", "passing", "failing"]
+labels = { none = "No checks", pending = "Running", passing = "Passing", failing = "Failing" }
+tones = { pending = "active", failing = "attention", passing = "done" }
+by = "workflow"
+
+[[field]]
+name = "merged_on"
+label = "Merged on"
+type = "date"
+by = "workflow"
+
+# the stories it is for: those its title, branch or description names (keyed) and those a person linked by hand. A
+# story of its own project only; the sync and github-link keep that, since a list of references cannot say "same".
+[[field]]
+name = "stories"
+label = "Stories"
+type = "reference"
+target = ["Issue"]
+list = true
+rel = "pull-request-for"
+by = "workflow"
+
+# the part of the stories that came from the text (as the sync last read it), kept so a hand link can be taken off again
+[[field]]
+name = "keyed"
+label = "Named by its key"
+list = true
+by = "workflow"
+show = false
+
+[[field]]
+name = "hand_linked"
+label = "Linked by hand"
+type = "reference"
+target = ["Issue"]
+list = true
+rel = "linked-by-hand"
+by = "workflow"
+show = "record.hand_linked != null and record.hand_linked != []"
+
+# what github-follow has already told the project lead about (so the same news is not told at every poll): one entry for
+# each story and kind of news that holds now
+[[field]]
+name = "told"
+label = "Already told"
+list = true
+by = "workflow"
+show = false
+
+[[field]]
+name = "comments_sent"
+label = "Comments sent from Nova"
+type = "table"
+by = "workflow"
+show = "record.comments_sent != null and record.comments_sent != []"
+help = "what a person sent to this pull request from Nova: when, who, the text, and whether it really reached GitHub"
+
+[[field.column]]
+name = "at"
+label = "When"
+type = "datetime"
+
+[[field.column]]
+name = "by"
+label = "Sent by"
+type = "member"
+
+[[field.column]]
+name = "text"
+label = "Comment"
+type = "text"
+
+[[field.column]]
+name = "sent"
+label = "Reached GitHub"
+type = "boolean"
+
+[[field.column]]
+name = "note"
+label = "What happened"
+type = "string"
+
+[[field]]
+name = "seen_at"
+label = "Last changed on GitHub, as read"
+type = "datetime"
+by = "workflow"
+
+# only the sync and its workflows make one: this rule asks for what a person never gives, so nothing offers New
+[[check]]
+must = "record.repo != null and record.number != null"
+message = "a pull request is read from GitHub by the sync, never made by hand"

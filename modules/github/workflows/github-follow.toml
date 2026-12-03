@@ -1,0 +1,56 @@
+id = "github-follow"
+title = "Follow a pull request on its stories"
+summary = """A pull request that changed on GitHub moves the stories it is for, through their own project's workflow: opened
+for a story nobody has started, the story is started (its author is its assignee when it has none); sent for review,
+the story goes to In review; changes requested, back to In progress; merged, to Done. What moves a story is what all of
+its pull requests say together (the story's GitHub state), not this one alone, and a project whose workflow has no such move
+is left as it is. What a person has to see to (nobody to work a story, a pull request opened for a finished story, a story
+whose pull requests were all closed) is told to the project lead, once."""
+record = "PullRequest"
+
+# Started by the poll (github.sync) on each pull request that changed, and by github-link after a person links one by
+# hand. It only acts: it moves no pull request, and each story moves only by its own workflow (record.advance), so a move
+# that workflow would refuse is refused here too, and told rather than forced. The steps run one after another: the
+# stories' GitHub states first, then their assignees, then the moves they ask for, then the news.
+#
+#   a story's GitHub state     To do                       In progress           In review
+#   draft, open                In progress                 -                     -
+#   review requested, approved In progress, In review      In review             -
+#   changes requested          In progress                 -                     In progress
+#   merged                     -                           Done (else In review) Done
+#   closed, none               -                           -                     - (closed: told)
+
+[trigger]
+starters = ["project-lead", "project-admin"]
+
+[start]
+label = "The pull request changed"
+
+[[start.do]]
+id = "settle"
+title = "Work out each story's GitHub state"
+action = "github.settle"
+[start.do.params]
+ref = "{{run.record}}"
+
+[[start.do]]
+id = "assign"
+title = "Give an unassigned story the pull request's author"
+action = "github.assign"
+after = ["settle"]
+
+[[start.do]]
+id = "move"
+title = "Move the stories as their pull requests ask"
+action = "github.move"
+after = ["assign"]
+[start.do.params]
+ref = "{{run.record}}"
+
+[[start.do]]
+id = "tell"
+title = "Tell the project lead what needs a person"
+action = "github.tell"
+after = ["move"]
+[start.do.params]
+ref = "{{run.record}}"

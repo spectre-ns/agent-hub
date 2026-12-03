@@ -1,0 +1,39 @@
+id = "github-link"
+title = "Link a pull request to a story"
+summary = """A member links a pull request to a story of the same project by hand (or takes a link they made off), for a pull
+request that does not name its story by key. The story then follows the pull request as any other: its GitHub state is
+worked out again and it moves as the pull request asks. A link made by the story's key in the pull request's title, branch
+or description is not taken off here: the key comes out of the text on GitHub."""
+record = "PullRequest"
+
+[trigger]
+starters = ["project-member", "project-lead", "project-admin"]
+
+[[input]]
+name = "story"
+label = "The story, bug or task"
+type = "reference"
+target = ["Issue"]
+required = true
+help = "an issue of the pull request's own project"
+
+[[input]]
+name = "change"
+label = "What to do"
+type = "choice"
+choices = ["link", "unlink"]
+labels = { link = "Link it to this pull request", unlink = "Take the link I made off" }
+required = true
+
+# Only acts: the pull request is not changed but for its link, which is the workflow's to write (nobody else may).
+[start]
+label = "A story was linked or unlinked"
+
+[[start.do]]
+id = "link"
+title = "Link or unlink the story"
+action = "github.link"
+[start.do.params]
+ref = "{{run.record}}"
+story = "{{input.story}}"
+change = "{{input.change}}"
