@@ -60,16 +60,33 @@ def test_a_person_sets_how_hard_the_agent_thinks_in_their_chat_and_it_is_kept(hu
     cid = _api(app, "POST", "/api/chats", amara, {"agent": AGENT})[1]["chat"]["id"]
     st, got = _api(app, "GET", f"/api/chats/{cid}", amara)
     assert st == 200 and got["chat"]["thinking_level"] is None
-    assert got["chat"]["thinking_choices"] == {"levels": ["low", "medium", "high"], "cap": None, "default": None,
-                                               "labels": {"low": "Low", "medium": "Medium", "high": "High"}}
-    for level in ("low", "medium", "high", None, "high", "default"):
+    assert got["chat"]["thinking_choices"] == {"levels": ["low", "medium", "high", "max"], "cap": None,
+                                               "default": None, "labels": {"low": "Low", "medium": "Medium",
+                                                                           "high": "High", "max": "Max"}}
+    for level in ("low", "medium", "high", "max", None, "high", "default"):
         st, got = _api(app, "POST", f"/api/chats/{cid}/thinking", amara, {"level": level})
         want = None if level == "default" else level
         assert st == 200 and got["chat"]["thinking_level"] == want
         assert _api(app, "GET", f"/api/chats/{cid}", amara)[1]["chat"]["thinking_level"] == want  # kept
         assert hub.db.chats.get(cid)["thinking_level"] == want
-    st, got = _api(app, "POST", f"/api/chats/{cid}/thinking", amara, {"level": "max"})
-    assert st == 422 and "choose low, medium or high" in got["error"]
+    st, got = _api(app, "POST", f"/api/chats/{cid}/thinking", amara, {"level": "maximum"})
+    assert st == 422 and "choose low, medium, high or max" in got["error"]
+
+
+def test_max_is_a_level_a_person_may_choose_when_the_profile_allows_it_and_claude_is_sent_it_as_its_effort(hub):
+    app, amara = App(hub), token(hub, "dr-amara")
+    _profile(hub, max_thinking="max", thinking="high")
+    cid = _api(app, "POST", "/api/chats", amara, {"agent": AGENT})[1]["chat"]["id"]
+    choices = _api(app, "GET", f"/api/chats/{cid}", amara)[1]["chat"]["thinking_choices"]
+    assert choices["levels"] == ["low", "medium", "high", "max"] and choices["cap"] == "max" and choices["default"] == "high"
+    assert _api(app, "POST", f"/api/chats/{cid}/thinking", amara, {"level": "max"})[1]["chat"]["thinking_level"] == "max"
+    _profile(hub, max_thinking="high")  # lowered below what the chat chose: the chat falls back to the profile's own
+    assert hub.profile_reduction({"max_risk": "low", "skills": [], "max_thinking": "high"},
+                                 {"max_risk": "low", "skills": [], "max_thinking": "max"})
+    assert not hub.profile_reduction({"max_risk": "low", "skills": []}, {"max_risk": "low", "skills": [], "max_thinking": "max"})
+    assert ModelGateway.level({"profile": {"thinking": "max"}}) == "max" and ModelGateway.level(None, "max") == "max"
+    assert ModelGateway(hub).thinking_levels("anthropic/claude-opus-5-5") == ("low", "medium", "high", "max")
+    assert ModelGateway(hub).thinking_levels("ollama/qwen3.5:4b") == ("low", "medium")  # on or off: max is on
 
 
 def test_a_level_above_the_agent_s_limit_is_not_offered_and_is_refused_in_words(hub):
@@ -168,7 +185,8 @@ def test_claude_is_sent_the_profile_s_level_as_its_effort_and_unsaid_its_own(mon
     monkeypatch.setattr(gw.backends["anthropic"], "effort", "high")  # NOVA_MODEL_EFFORT, as the server read it
     gw.chat(_hosted(gw, {"model": OPUS}), "sys", [{"role": "person", "body": "hi"}], [])
     gw.answer(_hosted(gw, {"model": OPUS, "thinking": "low"}), CTX)
-    assert [b["output_config"]["effort"] for b in bodies] == ["low", "low", "high", "medium", "high", "low"]
+    gw.chat(_hosted(gw, {"model": OPUS, "thinking": "high"}), "sys", [{"role": "person", "body": "hi"}], [], level="max")
+    assert [b["output_config"]["effort"] for b in bodies] == ["low", "low", "high", "medium", "high", "low", "max"]
     assert told[0]["thinking"] == "low" and told[0]["spec"] == OPUS  # the track is told the level it was sent at
 
 
@@ -258,10 +276,10 @@ def test_a_step_sent_off_the_premises_says_on_the_track_the_level_it_was_sent_at
 
 
 # ------------------------------------------------------------------------------------------------- the profile
-def test_a_profile_s_levels_are_low_medium_or_high_and_its_own_is_within_its_limit(hub):
+def test_a_profile_s_levels_are_low_medium_high_or_max_and_its_own_is_within_its_limit(hub):
     rana = M(hub, "rana")
-    for bad, says in (({"thinking": "max"}, "thinking is low, medium or high, or left out"),
-                      ({"max_thinking": 3}, "max_thinking is low, medium or high, or left out"),
+    for bad, says in (({"thinking": "most"}, "thinking is low, medium, high or max, or left out"),
+                      ({"max_thinking": 3}, "max_thinking is low, medium, high or max, or left out"),
                       ({"thinking": "high", "max_thinking": "medium"}, r"thinking is high, above max_thinking \(medium\)")):
         with pytest.raises(Invalid, match=says):
             hub.propose_agent_profile(rana, AGENT, bad)
@@ -282,7 +300,7 @@ def test_a_pack_s_agent_levels_are_checked_when_it_loads():
         return SimpleNamespace(dir=SimpleNamespace(name="acct"), all_parts=lambda: [SimpleNamespace(members=[member])])
     _check_thinking(pack({"thinking": "medium", "max_thinking": "high"}))
     _check_thinking(pack({}))
-    with pytest.raises(ValueError, match="tax-agent: max_thinking is 'most'; it is low, medium or high"):
+    with pytest.raises(ValueError, match="tax-agent: max_thinking is 'most'; it is low, medium, high or max"):
         _check_thinking(pack({"max_thinking": "most"}))
     with pytest.raises(ValueError, match=r"tax-agent: thinking is high, above its max_thinking \(low\)"):
         _check_thinking(pack({"thinking": "high", "max_thinking": "low"}))

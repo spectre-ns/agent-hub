@@ -973,8 +973,8 @@ def _check_hosted_agents(pack: Pack) -> None:
 
 def _check_thinking(pack: Pack) -> None:
     """An agent's ``thinking`` (how hard its model thinks on its work) and ``max_thinking`` (the most a person may choose
-    in a chat with it) are low, medium or high when said, and its own level is within its limit."""
-    order = ("low", "medium", "high")
+    in a chat with it) are low, medium, high or max when said, and its own level is within its limit."""
+    from .models import THINKING_LEVELS as order
     for part in pack.all_parts():
         for m in part.members:
             profile = m.get("profile") or {}
@@ -983,7 +983,7 @@ def _check_thinking(pack: Pack) -> None:
             where = f"the practice {pack.dir.name}: the agent {m.get('id')}"
             for key in ("thinking", "max_thinking"):
                 if key in profile and profile[key] not in order:
-                    raise ValueError(f"{where}: {key} is {profile[key]!r}; it is low, medium or high, or left out")
+                    raise ValueError(f"{where}: {key} is {profile[key]!r}; it is low, medium, high or max, or left out")
             if "thinking" in profile and "max_thinking" in profile \
                     and order.index(profile["thinking"]) > order.index(profile["max_thinking"]):
                 raise ValueError(f"{where}: thinking is {profile['thinking']}, above its max_thinking "

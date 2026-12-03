@@ -180,7 +180,8 @@ place to customize:
 | **Skills** | its profile | which tasks it knows how to do; a task names the skill it needs |
 | **Risk limit** (`max_risk`) | its profile | the riskiest step it may take: `low`, `medium` or `high` |
 | **Model** | its profile | what answers: `ollama/<model>` (a new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`), `litellm/<model>`, `anthropic/<model>`, or `standin` for the pack's fixed answers |
-| **Thinking** (`thinking`, `max_thinking`) | its profile | how hard its model thinks on every step it works, and where a chat with it starts (`low`, `medium` or `high`; left out, the model's own default); and the most a person may choose in a chat with it. Claude is sent it as its effort; Ollama thinks at medium and high and not at low; a model behind LiteLLM is sent none. A `thinking` above `max_thinking` is refused when the pack loads and when proposed |
+| **Thinking** (`thinking`, `max_thinking`) | its profile | how hard its model thinks on every step it works, and where a chat with it starts (`low`, `medium`, `high` or `max`; left out, the model's own default); and the most a person may choose in a chat with it. Claude is sent it as its effort (`max` is Claude's own top level, core contract 1.13); Ollama thinks at medium, high and max and not at low; a model behind LiteLLM is sent none. A `thinking` above `max_thinking` is refused when the pack loads and when proposed |
+| **Settle** (`settle = true`) | its profile | in a chat the agent keeps a research list in its own words (a markdown task list: `- [ ] question`, `- [x]` settled, `- [-]` not settled, with the reason) and does not end a turn on an answer while a question on it is open: it is asked to carry on, at most three extra times in a turn and only while it may still call tools (`MAX_CALLS`), after which its answer stands with the question still shown open. Each message that holds a list carries it as progress, which the chat page shows (the latest list of a turn open, earlier ones folded; never the model's hidden thinking). It gives the agent no tool and no write, so an agent with internet access may have it. Turning it on is a change a second policy owner approves (core contract 1.13) |
 | **Sponsor** | the Team page | the person accountable for it, who issues its tokens and can switch it off |
 
 Add an agent and give it a profile:
@@ -266,7 +267,7 @@ tool signs or approves, and an agent that does write directly writes a record on
 it only while it is in the state its lifecycle starts in, is offered no move at all, and is refused, in words, a change
 to a record a person has taken on from there (a published page, say). A person takes a record on.
 
-**How hard it thinks.** Beside the message box, **Thinking** sets how hard the agent's model thinks in this conversation, from its next answer: the agent's default (its profile's `thinking`, named in the list) or Low, Medium or High (Off and On for a model on Ollama), never above the profile's `max_thinking`; a level above it is refused, saying the practice limits it. The choice is kept with the conversation, and each answer's event on the track says the level it was asked at. A model with no thinking setting (one behind LiteLLM) shows no control.
+**How hard it thinks.** Beside the message box, **Thinking** sets how hard the agent's model thinks in this conversation, from its next answer: the agent's default (its profile's `thinking`, named in the list) or Low, Medium, High or Max (Off and On for a model on Ollama), never above the profile's `max_thinking`; a level above it is refused, saying the practice limits it. The choice is kept with the conversation, and each answer's event on the track says the level it was asked at. A model with no thinking setting (one behind LiteLLM) shows no control.
 
 **Skills in a chat.** A skill that says `chat = true` is how its agent talks with a person (a researcher that answers a question briefly, or plans a piece of work one
 question at a time and gives the whole plan at the end, say): its instructions are said to the agent in every chat, with
@@ -297,13 +298,17 @@ your questions from the web and Nova, and plans a piece of work with you in a ch
 is named in the pack's `[internet] agents`, with no `[internet.only]` limit). An agent that reads outside words writes
 nothing, so its role (`projects-researcher`) only reads projects, their work, the wiki and the client directory, its profile
 has no `direct_writes`, and it makes, changes or moves no record and starts no workflow. Its skill says `chat = true`, so it
-is told how to answer and how to plan in every chat: a question gets a short answer with its sources, and a plan is the
-longer page below. You plan in short turns: the goal
-and who it is for, how it will work, the stages in order, what is out of scope, the risks, what is still open and how the
+is told how to answer and how to plan in every chat. It is curious by design: it first lists the questions it has to settle
+(its research list, shown in the chat as progress: Settle in the profile list above), looks each up from primary sources (the
+documentation and specification itself, and the company's code through its read-only GitHub tools, `[[internet.mcp]]`
+`github-code`: the same read token as the reviewer's, tools that only read files, code, commits, issues and pull requests,
+none that writes), follows the leads they give, and answers only when none is open, with each claim next to its source; its
+profile thinks at `high` and a person may raise it to `max`. A plan is the longer page below. You plan in short turns: the goal
+and who it is for, its scope, how it will work, the stages in order, what is out of scope, the risks, what is still open and how the
 whole is checked, reading the wiki page, project or issue you name first and saying which it used, and reading the web where
 the plan needs facts, citing each page by its full address. When you say the planning is complete (and not before), it
 tells you to keep the plan with "Keep as a wiki page" and gives the whole plan as one answer that is the page: a `# Title`,
-then Goal, Design (with its decisions), Stages (each a `### Stage N: title` heading, grouped under a phase line when there
+then Goal, Scope, Design (with its decisions), Stages (each a `### Stage N: title` heading, grouped under a phase line when there
 are more than five), Out of scope, Risks, Open questions, Verification and Sources (each source once). It never says it
 saved a page. "Keep…" under the answer, then "Keep as a wiki page", opens a new page with the plan in it: you make it, a draft in your own
 name, with a note that it was kept from the researcher after it read the web and should be checked, and the page is marked so,

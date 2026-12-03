@@ -282,8 +282,9 @@ to an agent only where the wiki holds nothing it should not read.
 (`projects-researcher`) has internet access (web search and page fetch), so it writes nothing: its role only reads projects,
 their work, the wiki and the client directory. A person plans a piece of work with it when they ask, and it reads the web
 where the plan needs facts and cites each page. When they say the planning is complete, it gives the whole plan as one answer that is the page: a `# Title`, then
-Goal, Design (with its decisions), Stages (`### Stage N: title`), Out of scope, Risks, Open questions, Verification and
-Sources. The person keeps it with "Keep…" under the answer, then "Keep as a wiki page": a draft in their own name, with a note that it was
+Goal, Scope, Design (with its decisions), Stages (`### Stage N: title`), Out of scope, Risks, Open questions, Verification and
+Sources. Before it answers or plans, it lists the questions it has to settle, researches each from primary sources (the web, and the
+company's code through read-only GitHub tools) and does not answer while one is open (docs/customizing.md, Settle). The person keeps it with "Keep…" under the answer, then "Keep as a wiki page": a draft in their own name, with a note that it was
 kept from the researcher after it read the web and should be checked, and the page is marked so (docs/packs.md, `[keep]`). The page stays
 a draft until its owner (the person who kept it) publishes it, or a holder of the **Wiki owner** role when the owner has left: no
 other wiki editor does, so whoever keeps an agent's answer is the one who checks its outside words first. "Plan an epic from

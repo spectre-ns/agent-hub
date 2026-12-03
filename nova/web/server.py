@@ -4825,7 +4825,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 "How hard its model thinks on every step it works, and where a chat with it starts. A model with no "
                 "thinking setting ignores it.", "A person chatting with it may choose less, never more.")):
             opts = "".join(f'<option value="{v}"{" selected" if (prof.get(k) or "") == v else ""}>{e(w)}</option>'
-                           for v, w in (("", unsaid.capitalize()), ("low", "Low"), ("medium", "Medium"), ("high", "High")))
+                           for v, w in (("", unsaid.capitalize()), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("max", "Max")))
             out += (f'<div class="field"><label>{label}<select name="{k}" aria-describedby="{k}-{e(mid)}">{opts}'
                     f'</select></label><small id="{k}-{e(mid)}" class="help">{help_}</small></div>')
         return out
@@ -4856,6 +4856,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 words = lambda on: "Yes: by hand, outside its work" if on else "No: only through its work"
                 rows.append(("Changes records directly", words(prof.get("direct_writes")),
                              words(new.get("direct_writes"))))
+            if bool(new.get("settle")) != bool(prof.get("settle")):
+                words = lambda on: ("Yes: in a chat it keeps a research list and settles it before it answers"
+                                    if on else "No")
+                rows.append(("Settles its questions before answering", words(prof.get("settle")),
+                             words(new.get("settle"))))
             if bool(new.get("drafts_config")) != bool(prof.get("drafts_config")):
                 words = lambda on: ("Yes: in a chat it drafts changes to the practice's set-up; a person files them"
                                     if on else "No")
@@ -4914,6 +4919,11 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                        f'skills, its highest risk and its sponsor\'s hold. Turned on, it may also create, change '
                        f'and move the records its roles may write, by the API or a tool, where none of those apply.'
                        f'</p></fieldset>'
+                       f'<fieldset class="choices options"><legend>Research</legend><label class="radio multi">'
+                       f'<input type="checkbox" class="opt-input" name="settle" value="1"'
+                       f'{" checked" if prof.get("settle") else ""}> It settles its questions before it answers'
+                       f'</label><p class="muted">In a chat it keeps a list of the questions it has to settle, shown as '
+                       f'its progress, and is asked to carry on, a few times at most, while one is open.</p></fieldset>'
                        f'<label>Why (for the reviewer)<input name="note" placeholder="what the change is for"></label>'
                        f'<button>Propose the change</button></form>')
         versions = hub.agent_profile_versions(mid)
@@ -4928,7 +4938,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'{"thinking at most " + e(v["profile"]["max_thinking"]) + " · " if v["profile"].get("max_thinking") else ""}'
                 f'{e(", ".join(self.human(x) for x in v["profile"].get("skills", [])))}'
                 f'{" · changes records directly" if v["profile"].get("direct_writes") else ""}'
-                f'{" · drafts configuration changes" if v["profile"].get("drafts_config") else ""}</td>'
+                f'{" · drafts configuration changes" if v["profile"].get("drafts_config") else ""}'
+                f'{" · settles its questions before answering" if v["profile"].get("settle") else ""}</td>'
                 f'<td>{self.who(v["author"]) if hub.db.members.get(v["author"]) else e(v["note"])}</td>'
                 f'<td>{self.who(v["approved_by"]) if v["approved_by"] else ""}</td></tr>' for v in versions)
             out.append(f'<details><summary>Profile versions ({len(versions)})</summary><div class="tablewrap"><table>'
@@ -5060,7 +5071,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                                                     "thinking": str(f.get("thinking", "")),
                                                     "max_thinking": str(f.get("max_thinking", "")),
                                                     "skills": many("skills"),
-                                                    "direct_writes": bool(f.get("direct_writes"))},
+                                                    "direct_writes": bool(f.get("direct_writes")),
+                                                    "settle": bool(f.get("settle"))},
                                           str(f.get("note", "")))
             elif verb == "approve-profile":
                 hub.approve_agent_profile(me, mid, int(f.get("version") or 0))

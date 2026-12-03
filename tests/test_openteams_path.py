@@ -252,8 +252,9 @@ def test_the_researcher_is_told_one_skill_that_answers_and_plans_and_the_rules_o
     assert words.startswith("You do two things in this chat") and "you plan a piece of work with" in words
     assert '"Keep as a wiki page"' in words
     assert "Never say you saved, made, published or changed a page" in words
-    # a question is answered shortly, with its sources; a plan is the page, and the two write-ups do not collide
-    assert "Keep it short: what you found, where, and how sure you are." in words
+    # a question is answered whole, with its sources (nothing says to keep it short); a plan is the page, and the two
+    # write-ups do not collide
+    assert "Keep it short" not in words and "Give the whole answer the question needs" in words
     assert "A plan is not this write-up" in words and "(not of a plan)" in words
     assert "`## Sources`" in words and "How deep to go" in words and "`### Stage N: title`" in words
     # the guidance for a plan came over whole
@@ -683,7 +684,15 @@ def test_the_reviewer_is_given_githubs_read_only_tools_and_the_researcher_the_we
                         lambda srv: [{"name": t, "description": t} for t in srv["tools"] + ["add_issue_comment"]])
     names = {t["name"] for t in web_access.chat_tools(team, team.member(REVIEWER))}
     assert {f"mcp_github_{t}" for t in server["tools"]} <= names and "mcp_github_add_issue_comment" not in names
-    assert {t["name"] for t in web_access.chat_tools(team, team.member(RESEARCHER))} == {"web_search", "web_fetch"}
+    # the researcher has the web and, through its own server on the same read token, GitHub's tools that read code and
+    # nothing of the reviewer's pull request tools
+    code = next(s for s in team.pack.internet["mcp"] if s["id"] == "github-code")
+    assert code["agents"] == [RESEARCHER] and code["auth_env"] == "GITHUB_READ_TOKEN"
+    monkeypatch.setattr(web_access, "_outside_tools",
+                        lambda srv: [{"name": t, "description": t} for t in srv["tools"] + ["create_or_update_file"]])
+    got = {t["name"] for t in web_access.chat_tools(team, team.member(RESEARCHER))}
+    assert got == {"web_search", "web_fetch"} | {f"mcp_github_code_{t}" for t in code["tools"]}
+    assert "mcp_github_code_create_or_update_file" not in got and not {n for n in got if n.startswith("mcp_github_get_")}
     # whichever it is given, the chat offers the reviewer nothing that writes in Nova
     offer = Offer(team, team.member(ETHAN), team.member(REVIEWER))
     assert offer.having("create") == [] and offer.having("update") == [] and offer.having("start") == []

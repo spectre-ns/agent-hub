@@ -47,6 +47,7 @@ agents = ["projects-researcher", "projects-assistant", "pr-reviewer"]
 [practice]
 id = "openteams"
 name = "OpenTeams"
+requires_core = "1.13"   # the researcher's profile says settle and max thinking (core contract 1.13)
 timezone = "America/Toronto"
 # The base's placeholder organisation is in Ontario and keeps its data in Canada; nothing has been checked of
 # OpenTeams, so this overlay names no jurisdiction and no residency (blank, so the sidebar says nothing of where the
@@ -157,6 +158,36 @@ tools = [
   "get_pull_request_diff",
   "get_pull_request_reviews",
   "get_pull_request_status",
+]
+
+# The researcher reads the company's code the same way, with the same read token and no write tool: it lists and reads
+# files, searches code and repositories, and reads commits, issues and pull requests, so a plan stands on what the code
+# says and not on a guess. A second entry (its own id, its own tools) so the reviewer's list above stays what it was.
+# Every tool here only reads (GitHub's own names for the read tools); none that creates, changes, comments, merges or
+# deletes is named, and the researcher is an answer-only web agent in any case: it writes no record, sends nothing and
+# starts nothing (tests/test_internet_isolation.py holds this list to reads). Check the names against the version of the
+# server in use, and use a token that can only read.
+[[internet.mcp]]
+id = "github-code"
+title = "GitHub (code, read only)"
+transport = "http"
+url = "https://api.githubcopilot.com/mcp/"
+auth_env = "GITHUB_READ_TOKEN"
+agents = ["projects-researcher"]
+tools = [
+  "get_file_contents",
+  "search_code",
+  "search_repositories",
+  "list_commits",
+  "get_commit",
+  "list_branches",
+  "list_tags",
+  "issue_read",
+  "list_issues",
+  "search_issues",
+  "pull_request_read",
+  "list_pull_requests",
+  "search_pull_requests",
 ]
 
 # ------------------------------------------------------------------------------------------------------------- roles
@@ -301,14 +332,17 @@ sponsor = "daniel"
 roles = []
 profile = { max_risk = "low", skills = ["config-assistant", "config-drafting"], drafts_config = true }
 
-# The researcher: reads the web and Nova for whoever asks, and plans work with a person. It answers a person in a chat
-# (skill projects-researcher: a short answer with its sources, or, when the person asks it to plan a piece of work, a
-# plan in short turns, and when they say the planning is complete the whole plan as one page). The person keeps that
+# The researcher: reads the web, the company's code (read only, [[internet.mcp]] github-code) and Nova for whoever asks, and
+# plans work with a person. It answers a person in a chat (skill projects-researcher: it lists the questions it has to
+# settle, researches each from primary sources and answers when they are settled, with its sources; when the person asks it
+# to plan a piece of work, a plan in short turns, and when they say the planning is complete the whole plan as one page). The person keeps that
 # answer with "Keep as a wiki page" under it: a draft page in the person's own name, marked as written after the agent
 # read the web (nova/keep.py), so an agent that reads it later is given it as content, not instructions. It also drafts a
 # wiki page for an editor's question (role wiki-researcher and skill wiki-research, the wiki-research module's: the
 # editor reads the draft and its sources and keeps or drops it). It has internet access, so it writes nothing itself: no
-# direct writes, and a role that only reads.
+# direct writes, and a role that only reads. Its profile: thinking = high (it works at high, a person may raise it to max
+# in a chat); settle = true (it keeps a research list in the chat and does not answer while a question on it is open:
+# nova/settle.py, core contract 1.13).
 [[members]]
 id = "projects-researcher"
 kind = "agent"
@@ -316,7 +350,7 @@ name = "Project researcher"
 title = "Looks things up on the web and in Nova, plans work with you, and answers here"
 sponsor = "jacob"   # a sponsor reaches as far as the agent does: the client directory and relationships are jacob's too
 roles = ["projects-researcher", "wiki-researcher"]
-profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["projects-researcher", "wiki-research"] }
+profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["projects-researcher", "wiki-research"], thinking = "high", max_thinking = "max", settle = true }
 
 # The pull request reviewer: reads a pull request through GitHub's own server ([[internet.mcp]] above) when a person asks
 # about one in a chat, and (github-reviewer, github-review) reviews a pull request a repository has opted in to, when a

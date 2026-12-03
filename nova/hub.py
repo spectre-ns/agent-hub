@@ -48,7 +48,7 @@ from . import sources
 from . import web_access
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
-THINKING_ORDER = {"low": 0, "medium": 1, "high": 2}  # an agent profile's thinking and max_thinking
+THINKING_ORDER = {"low": 0, "medium": 1, "high": 2, "max": 3}  # an agent profile's thinking and max_thinking
 APPROVAL_WORKFLOW = "approval-notice"  # the home of a notice that a change waits for a policy owner's approval
 APPROVAL_SOURCE = wfmod.acts_only_source(
     APPROVAL_WORKFLOW, "Waiting for a policy owner",
@@ -3309,7 +3309,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     # under the same change control as a definition: proposed, approved by a second person who is a policy owner,
     # then in force. Nothing changes an agent's behaviour at once, and every version is kept.
     PROFILE_KEYS = ("model", "vision_model", "reading_model", "max_risk", "skills", "direct_writes", "drafts_config",
-                    "thinking", "max_thinking")
+                    "thinking", "max_thinking", "settle")
 
     def hosted_models(self, mid: str) -> dict:
         """``{spec: {provider, region}}``: the models off the premises the practice's pack lets this agent use
@@ -3388,6 +3388,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             out.pop("drafts_config", None)
         else:
             raise Invalid("drafts_config is true, or left out")
+        # settle: in a chat the agent keeps a research list in its own words and does not answer while a question on it
+        # is open (nova/settle.py). It gives it no tool and no write, so any agent may have it
+        if out.get("settle") in (None, False):
+            out.pop("settle", None)
+        elif out.get("settle") is not True:
+            raise Invalid("settle is true, or left out")
         # vision_model: the model a step carrying a picture is answered by; reading_model: the model a picture is read
         # with first (its words, and the fields its skill's ``[reading]`` names), the step then answered from that
         for k in ("model", "vision_model", "reading_model"):
@@ -3401,7 +3407,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if k in out and out[k] in (None, ""):
                 out.pop(k)
             elif k in out and out[k] not in THINKING_ORDER:
-                raise Invalid(f"{k} is low, medium or high, or left out")
+                raise Invalid(f"{k} is low, medium, high or max, or left out")
         if "thinking" in out and "max_thinking" in out and \
                 THINKING_ORDER[out["thinking"]] > THINKING_ORDER[out["max_thinking"]]:
             raise Invalid(f"thinking is {out['thinking']}, above max_thinking ({out['max_thinking']}): an agent's own "
@@ -3455,8 +3461,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 and set(profile["skills"]) <= set(current["skills"])
                 and (current.get("direct_writes") or not profile.get("direct_writes"))
                 and (current.get("drafts_config") or not profile.get("drafts_config"))
+                and (current.get("settle") or not profile.get("settle"))
                 and profile.get("thinking") == current.get("thinking")
-                and THINKING_ORDER.get(profile.get("max_thinking"), 3) <= THINKING_ORDER.get(current.get("max_thinking"), 3))
+                and THINKING_ORDER.get(profile.get("max_thinking"), 4) <= THINKING_ORDER.get(current.get("max_thinking"), 4))
 
     @staticmethod
     def _profile_source(profile: dict) -> str:

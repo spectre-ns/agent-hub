@@ -6674,6 +6674,45 @@ CHAT_JS = r"""
     box.append(ul);
     return box;
   }
+  // ---- the agent's research list (nova/settle.py): the questions it wrote for itself, each settled, open or let go,
+  // drawn from what it wrote and never from its thinking. The latest list of a turn stays open; an earlier one is folded
+  // to its count (``foldResearch``), so the page shows one list filling in.
+  const TASK_LINE = /^[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+\[[ xX-]\][ \t]+\S/;
+  const MARKS = { settled: ["\u2713", "Settled"], dropped: ["\u2013", "Not settled"], open: ["\u25CB", "Open"] };
+  function researchList(part, ctx) {
+    const items = (Array.isArray(part.items) ? part.items : []).filter((i) => i && typeof i.text === "string" && i.text);
+    if (!items.length) return null;
+    const left = items.filter((i) => i.state === "open").length;
+    const box = node("details", "chat-research");
+    box.open = true;
+    box.append(node("summary", "chat-research-head", left ? `Research: ${items.length - left} of ${items.length} settled` : `Research: all ${items.length} settled`));
+    const ul = node("ul");
+    for (const i of items) {
+      const k = MARKS[i.state] ? i.state : "open";
+      const li = node("li", "chat-research-" + k);
+      const mark = node("span", "chat-research-mark", MARKS[k][0]);
+      mark.setAttribute("aria-hidden", "true");
+      li.append(mark, node("span", "visually-hidden", MARKS[k][1] + ": "), document.createTextNode(i.text));
+      ul.append(li);
+    }
+    box.append(ul);
+    return box;
+  }
+  // after messages are added: in each turn (up to the next message of the person's) only the last research list stays open
+  function foldResearch(log) {
+    let lists = [];
+    const fold = () => lists.forEach((r, k) => { r.open = k === lists.length - 1; });
+    for (const li of log.children) {
+      if (li.classList.contains("person")) { fold(); lists = []; continue; }
+      const r = li.querySelector(".chat-research");
+      if (r) lists.push(r);
+    }
+    fold();
+  }
+  // the words of a message that holds a research list, without the list's own lines (the part draws them)
+  function withoutList(body) {
+    return String(body || "").replace(/\r\n?/g, "\n").split("\n").filter((l) => !TASK_LINE.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
   // ---- keeping an answer (nova/keep.py): where it went, and the bar under an agent's answer that keeps it
   // "Kept as WIKI-12 · title", drawn through link(), so an address that is not a path here or http(s) stays plain words
   function keptList(part, ctx) {
@@ -6806,7 +6845,7 @@ CHAT_JS = r"""
     for (const p of Array.isArray(m.parts) ? m.parts : []) {
       if (!p || typeof p !== "object") continue;
       const x = p.kind === "draft" ? draftCard(p, ctx) : p.kind === "sources" ? sourcesList(p, ctx)
-        : p.kind === "kept" ? keptList(p, ctx) : null;
+        : p.kind === "kept" ? keptList(p, ctx) : p.kind === "research" ? researchList(p, ctx) : null;
       if (x) out.push(x);
     }
     return out;
@@ -6828,7 +6867,9 @@ CHAT_JS = r"""
     } else {
       li.append(node("span", "chat-who", m.role === "person" ? "You" : c.agent_name));
       if (m.thinking) li.append(thought(m.thinking, false));
-      li.append(m.role === "agent" && !m.error ? rich(m.body || "") : node("div", "chat-text", m.body));
+      const listed = m.role === "agent" && (Array.isArray(m.parts) ? m.parts : []).some((p) => p && p.kind === "research");
+      const said = listed ? withoutList(m.body) : m.body || "";
+      if (said || !listed) li.append(m.role === "agent" && !m.error ? rich(said) : node("div", "chat-text", said));
     }
     if (m.role === "tool" && m.thinking) li.prepend(thought(m.thinking, false));
     for (const p of parts(m, ctx)) li.append(p);  // a tool's line carries its drafted change; an answer, its sources
@@ -7005,6 +7046,7 @@ CHAT_JS = r"""
       const bottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 24;
       const n0 = n;
       for (const m of got.messages) { if (m.n > n) { ui.log.append(message(m, c, ctx)); n = m.n; } }
+      if (n > n0) foldResearch(ui.log);
       const was = busy, said = got.messages.filter((m) => m.n > n0 && m.role === "agent").pop();
       busy = c.busy;
       ui.working.textContent = busy ? `${c.agent_name} is working on it…` : "";
@@ -7632,6 +7674,14 @@ pre.chat-diff:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .chat-draft .chat-problem{margin:8px 0 0}
 .chat-draft.compact{padding:10px}
 .chat-draft.compact pre.chat-diff{font-size:11px;line-height:16px;max-height:220px}
+.chat-research{margin:8px 0 0;min-width:0;max-width:100%;font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--subtle)}
+.chat-research>summary{cursor:pointer;margin:0 0 2px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}
+.chat-research ul{margin:0;padding:0;list-style:none}
+.chat-research li{margin:2px 0;display:flex;gap:6px}
+.chat-research-mark{flex:none;width:1.2em;text-align:center}
+.chat-research-settled .chat-research-mark{color:var(--success-fg)}
+.chat-research-settled{color:var(--subtle)}
+.chat-research-dropped{color:var(--subtlest);font-style:italic}
 .chat-sources{margin:8px 0 0;min-width:0;max-width:100%;font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--subtle)}
 .chatpage .chat-sources{margin-top:12px}
 .chat-sources>p,.chat-sources>summary{margin:0 0 2px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}

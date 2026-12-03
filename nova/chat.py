@@ -29,10 +29,14 @@ for as long as its context window holds it (:meth:`Chat._fit`); only when it wou
 as one-line stand-ins, then the oldest messages left out (the person's first never), then this answer's own oldest
 results. The chat keeps how much of the window the last call used (``context``: numbers, never words) for its meter.
 
-How hard the agent's model thinks (``thinking_level``: low, medium or high) is the person's to choose for their chat,
+How hard the agent's model thinks (``thinking_level``: low, medium, high or max) is the person's to choose for their chat,
 between turns, among the levels its model takes and none above its profile's ``max_thinking``
 (:meth:`Chat.set_thinking`); unchosen, the profile's ``thinking`` applies, else the model's own default. Each answer's
 events say the level it was asked at.
+
+An agent whose profile says ``settle`` keeps a research list in its own words and does not end a turn on an answer while a
+question on it is open (:mod:`nova.settle`): it is asked to carry on, at most ``settle.ROUNDS`` times and only while it may
+still call tools. Each message that holds a list carries a ``research`` part, which the chat page draws as progress.
 
 A person may attach records and wiki pages to a message (``@`` or ``[[`` in the message box: ``nova/chat_attach.py``). The
 message keeps only their refs, never their words; each time the agent answers, the ones both members may read are read as
@@ -59,7 +63,7 @@ import socket
 import threading
 import time
 
-from . import chat_attach, mcp, sources, visibility, web_access
+from . import chat_attach, mcp, settle, sources, visibility, web_access
 from .db import utcnow
 from .hub import Denied, HubError, Invalid, NotFound
 
@@ -420,13 +424,13 @@ class Chat:
         top = THINKING_LEVELS.index(cap) if cap else len(THINKING_LEVELS)
         on_off = takes == ("low", "medium")  # thinking is on or off: high is on, as medium is
         return {"levels": [lv for lv in takes if THINKING_LEVELS.index(lv) <= top],
-                "labels": {"low": "Off", "medium": "On", "high": "On"} if on_off
+                "labels": {"low": "Off", "medium": "On", "high": "On", "max": "On"} if on_off
                 else {lv: lv.capitalize() for lv in THINKING_LEVELS},
                 "cap": cap, "default": profile.get("thinking") if profile.get("thinking") in THINKING_LEVELS else None}
 
     def set_thinking(self, person: dict, cid: str, level) -> dict:
-        """The person sets how hard the agent thinks in their own chat, from its next answer: ``low``, ``medium`` or
-        ``high``, or None (``""``, ``default``) for the agent's default. One above the profile's ``max_thinking`` is
+        """The person sets how hard the agent thinks in their own chat, from its next answer: ``low``, ``medium``,
+        ``high`` or ``max``, or None (``""``, ``default``) for the agent's default. One above the profile's ``max_thinking`` is
         refused, saying so, and so is one the agent's model does not take."""
         from .models import THINKING_LEVELS
         c = self.get(person, cid)
@@ -434,7 +438,7 @@ class Chat:
         level = None if level in (None, "", "default") else level
         if level is not None:
             if level not in THINKING_LEVELS:
-                raise Invalid("choose low, medium or high thinking, or the agent's default")
+                raise Invalid("choose low, medium, high or max thinking, or the agent's default")
             got = self.thinking_choices(agent)
             if got["cap"] and THINKING_LEVELS.index(level) > THINKING_LEVELS.index(got["cap"]):
                 raise Invalid(f"This agent's thinking is limited to {got['cap']} by the practice.")
@@ -483,6 +487,8 @@ class Chat:
         agent_id, made, spec, level = c["agent"], 0, None, None
         thought = None  # the last call's thinking, until a message carries it
         turn_parts: list[dict] = []  # what this turn's tools say the answer used (the ``sources`` parts)
+        listed: list[dict] = []  # the agent's own research list as its latest message left it (``nova/settle.py``)
+        asked, nudge = 0, None   # the rounds this turn was asked to carry on for questions still open, and what it says
         pages: dict = {}  # the pages fetched in this turn, so one read in parts is fetched once; kept nowhere else
         attached = chat_attach.Attachments(self, cid, cause)  # what the person attached, read once in this answer
         done = threading.Event()
@@ -490,6 +496,7 @@ class Chat:
         try:
             person, agent = self._pair(person_id, agent_id)
             level = self._level(agent, c)  # as the chat says when the turn starts: a change applies to the next one
+            settling = bool((agent.get("profile") or {}).get("settle"))  # it keeps a research list, and settles it
             of = getattr(self.gateway, "spec_of", None)
             spec = of(agent) if of else None  # the model it will ask: its window is known before the first call
             while True:
@@ -503,8 +510,10 @@ class Chat:
                 attached.bind(person, agent, offer, self.room(spec))
                 fixed = len(system) + len(json.dumps(offered, default=str))
                 history, fit = self._fit(cid, spec, fixed, attached)
-                if not tools:  # the last round: it is told, after the results it has, that it must answer with them
-                    history = history + [{"id": "last-round", "role": "person", "body": LAST_ROUND}]
+                notes = (([{"id": "settle", "role": "person", "body": nudge}] if nudge else [])
+                         + ([] if tools else [{"id": "last-round", "role": "person", "body": LAST_ROUND}]))
+                if notes:  # told after the results it has, and nobody's message: it must settle, or answer with them
+                    history = history + notes
                 if first:  # what is being sent, for the meter, until the model says what it read
                     self._context(cid, fit)
                     first = False
@@ -519,23 +528,34 @@ class Chat:
                     if not self._learn(cid, fit, exc):
                         raise
                     history, fit = self._fit(cid, spec, fixed, attached)
-                    if not tools:
-                        history = history + [{"id": "last-round", "role": "person", "body": LAST_ROUND}]
+                    history = history + notes
                     out = ask()
+                nudge = None
                 spec = out.get("model") or spec
                 self._context(cid, fit, out.get("usage"))
                 room = self.room(spec)
                 calls = out["calls"][:MAX_CALLS - made] if tools else []
                 text = (out.get("text") or "").strip()
+                found = settle.items(text) if settling else []  # the research list this message holds, if it holds one
+                listed = found or listed
+                mark = [settle.part(found)] if found else []
                 if not calls:
+                    left = settle.unsettled(listed)
+                    if left and tools and asked < settle.ROUNDS:  # an answer with a question still open: carry on
+                        asked += 1
+                        nudge = settle.nudge(left)
+                        if text:
+                            self._add(cid, "agent", text, thinking=thought.done("answered"), parts=mark)
+                        continue
                     msg = self._add(cid, "agent", text or self._unanswered(cid, made >= MAX_CALLS), notice=not text,
-                                    thinking=thought.done("answered"), parts=sources.merge(turn_parts, text))
+                                    thinking=thought.done("answered"), parts=sources.merge(turn_parts, text) + mark)
                     self.hub.track.append(agent, "chat.answered", f"chat:{cid}", cause=cause,
                                           data={"chat": cid, "message": msg["id"], "calls": made, "model": spec,
-                                                **({"thinking": level} if level else {})})
+                                                **({"thinking": level} if level else {}),
+                                                **({"settled_after": asked} if asked else {})})
                     return msg
                 if text:
-                    self._add(cid, "agent", text, thinking=thought.done("answered"))
+                    self._add(cid, "agent", text, thinking=thought.done("answered"), parts=mark)
                 for call in calls:
                     person, agent = self._pair(person_id, agent_id)
                     got = self.call(person, agent, offer, cid, call, cause, room)
@@ -592,6 +612,8 @@ class Chat:
             rules += web_access.system_rules(self.hub, agent)
         if agent is not None:
             rules += self.skill_rules(agent)
+            if (agent.get("profile") or {}).get("settle"):  # it keeps a research list and settles it (nova/settle.py)
+                rules.append(settle.RULE)
         if offer is not None:
             rules += [t for t in (ext.prompt(self, offer) for ext in CHAT_EXTENSIONS) if t]
         return rules

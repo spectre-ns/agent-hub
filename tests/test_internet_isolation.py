@@ -149,9 +149,12 @@ def test_the_pack_pins_its_internet_table_and_an_overlay_may_set_it():
     assert p.internet["agents"] == ["pr-reviewer", RESEARCHER] and p.internet["allow_domains"] == []
     assert p.internet["search"] == {"provider": "searxng", "url": "http://127.0.0.1:8260"}
     # the one outside server is GitHub's, for the pull request reviewer alone, and it names only tools that read
-    (gh,) = p.internet["mcp"]
+    gh, code = p.internet["mcp"]
     assert gh["id"] == "github" and gh["agents"] == ["pr-reviewer"] and gh["auth_env"] == "GITHUB_READ_TOKEN"
     assert gh["tools"] and all(t.startswith("get_pull_request") for t in gh["tools"])
+    # the researcher reads the company's code through the same server with the same read token, by tools of its own
+    assert code["id"] == "github-code" and code["agents"] == [RESEARCHER] and code["auth_env"] == "GITHUB_READ_TOKEN"
+    assert code["url"] == gh["url"] and not set(code["tools"]) & set(gh["tools"])
     base = packmod.load("project-management", run_code=False, run_modules=False)
     assert base.internet == {}  # the base says nothing: only an overlay (or a pack) names its web agents
     sch = [r for r in p.roles if r["id"] == RESEARCHER]
@@ -514,6 +517,50 @@ def tool_names(h, mid, person="ethan"):
     return {t["name"] for t in chat.tools(Offer(h, p, a))}
 
 
+# a GitHub tool that only reads is named for what it reads; one that changes anything says what it does
+READ_TOOL = re.compile(r"(get|list|search)_[a-z_]+|(issue|pull_request)_read")
+CHANGES = re.compile(r"create|write|update|delete|merge|push|fork|add|comment|assign|close|reopen|set|lock|dismiss|"
+                     r"request|submit|edit|remove|rename|transfer|star|run|rerun|cancel|dispatch|enable|disable")
+
+
+def test_the_researcher_reads_the_company_s_code_through_read_tools_and_never_a_write_one():
+    """The researcher's GitHub tools are an allow-list of tools that read (files, code and repository search, commits,
+    issues and pull requests), on the read token's variable, for the researcher alone; it stays an answer-only web agent
+    that writes no record, sends nothing and starts nothing, whatever the tools say."""
+    p = packmod.load("openteams", run_code=False, run_modules=False)
+    (code,) = [m for m in p.internet["mcp"] if m["id"] == "github-code"]
+    assert code["agents"] == [RESEARCHER] and code["auth_env"] == "GITHUB_READ_TOKEN"
+    assert {"get_file_contents", "search_code", "search_repositories", "list_commits", "issue_read",
+            "pull_request_read", "search_issues", "list_pull_requests"} <= set(code["tools"])
+    for tool in code["tools"]:
+        assert READ_TOOL.fullmatch(tool), tool
+        assert not CHANGES.search(tool.replace("pull_requests", "prs").replace("pull_request", "pr")), tool
+    assert "write_env" not in code and not any(k for k in code if "write" in k)
+    # the reviewer's server and the researcher's are two, and no tool of one is the other's
+    assert [m["id"] for m in p.internet["mcp"]] == ["github", "github-code"]
+    (agent,) = [m for m in p.members if m["id"] == RESEARCHER]
+    assert agent["kind"] == "agent" and not agent["profile"].get("direct_writes")
+    assert not agent["profile"].get("drafts_config")
+    # the profile values: it works at high, a person may raise it to max, and it settles its research list
+    assert agent["profile"]["thinking"] == "high" and agent["profile"]["max_thinking"] == "max"
+    assert agent["profile"]["settle"] is True
+    # it holds only a role that reads: no grant of the researcher's writes, and web_access refuses a pack that gave one
+    assert "write" not in (p.grants[RESEARCHER] or {}) or not p.grants[RESEARCHER]["write"]
+    assert not p.grants[RESEARCHER].get("policy_owner") and not p.grants[RESEARCHER].get("member_admin")
+
+
+def test_the_researcher_is_given_the_code_tools_with_the_server_s_key_and_the_reviewer_is_not(
+        team, fakes, internet_on, monkeypatch):
+    h = team
+    code = {"id": "github-code", "title": "GitHub (code, read only)", "transport": "http", "url": "https://example.org/mcp",
+            "agents": [RESEARCHER], "tools": ["lookup"]}
+    monkeypatch.setattr(h.pack, "internet", {**h.pack.internet, "mcp": [code]})
+    web_access.forget_tools()
+    assert "mcp_github_code_lookup" in tool_names(h, RESEARCHER)
+    assert not {n for n in tool_names(h, "pr-reviewer") if n.startswith("mcp_github_code")}
+    assert not tool_names(h, RESEARCHER) & {"create", "update", "move", "start"}
+
+
 def test_without_the_server_s_key_no_agent_is_given_an_internet_tool_whatever_the_pack_says(team, fakes, monkeypatch):
     h = team
     web_mcp(h, monkeypatch)
@@ -800,19 +847,19 @@ def test_internet_is_pinned_so_an_edit_of_the_files_changes_nothing_in_force_unt
     in_force = json.loads(json.dumps(hub.pack.internet))
     assert hub.pack_problem is None and in_force["only"] == {"pr-reviewer": ["mcp:github"]}
     assert hub.db.get_setting("pack_config")["internet"] == in_force and "internet" in Hub.PACK_CONFIG
-    assert json.dumps(in_force).count("GITHUB_READ_TOKEN") == 1 and "ghp_" not in json.dumps(in_force)  # a NAME only
+    assert json.dumps(in_force).count("GITHUB_READ_TOKEN") == 2 and "ghp_" not in json.dumps(in_force)  # a NAME only (the reviewer's server and the researcher's)
 
     toml.write_text(_loosened(toml))
     again = Hub(state)
     assert again.pack.internet == in_force  # nothing of it is in force
     assert web_access.only_of(again.pack, "pr-reviewer") == ["mcp:github"]
-    assert [m["id"] for m in again.pack.internet["mcp"]] == ["github"]
+    assert [m["id"] for m in again.pack.internet["mcp"]] == ["github", "github-code"]
     assert not again.is_web_agent(M(again, "config-assistant")) and again.web_roles() == hub.web_roles()
     assert "changed on disk" in again.pack_problem and "(internet)" in again.pack_problem
     (refused,) = [e for e in again.db.events.find({"action": "practice.refused"}) if "(internet)" in e["data"]["problem"]]
     assert "is not used until a policy owner reviews it" in refused["data"]["problem"]
     disk = packmod.load(str(toml.parent), run_code=False, run_modules=False).internet
-    assert disk["mcp"][1]["id"] == "docs" and "only" not in disk and disk != in_force  # what the files now say
+    assert disk["mcp"][2]["id"] == "docs" and "only" not in disk and disk != in_force  # what the files now say
     assert Hub(state).pack.internet == in_force  # and the same on the next start
 
     owners = [m["id"] for m in again.members("person") if again.is_policy_owner(m)]
@@ -824,7 +871,7 @@ def test_internet_is_pinned_so_an_edit_of_the_files_changes_nothing_in_force_unt
     after = Hub(state)
     assert after.pack_problem is None and after.pack.internet == disk == after.db.get_setting("pack_config")["internet"]
     assert after.is_web_agent(M(after, "config-assistant")) and web_access.only_of(after.pack, "pr-reviewer") is None
-    assert [m["id"] for m in after.pack.internet["mcp"]] == ["github", "docs"]
+    assert [m["id"] for m in after.pack.internet["mcp"]] == ["github", "github-code", "docs"]
 
 
 def test_a_hub_made_before_the_pin_keeps_what_the_files_it_runs_say_and_never_takes_an_unreviewed_change(tmp_path,

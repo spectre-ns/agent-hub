@@ -89,8 +89,8 @@ DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
 ANTHROPIC_EFFORT = {"claude-opus-5-5": "medium", "claude-sonnet-5-5": "high", "claude-haiku-5-5": "medium",
                     "claude-fable-5-2": "high", "claude-opus-5": "high", "claude-sonnet-5": "high"}
 # How hard a model thinks, when the agent's profile (``thinking``, capped by ``max_thinking``) or a chat says: Claude's
-# ``effort``; Ollama's ``think`` (low is off, medium and high on). Unsaid, each model thinks as it does by default.
-THINKING_LEVELS = ("low", "medium", "high")
+# ``effort``; Ollama's ``think`` (low is off, medium, high and max on). Unsaid, each model thinks as it does by default.
+THINKING_LEVELS = ("low", "medium", "high", "max")
 # Claude models that show their thinking when asked (``thinking.display: "summarized"``); others are not asked
 ANTHROPIC_SUMMARIZED = ("claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-opus-4-7", "claude-opus-4-8",
                         "claude-sonnet-5", "claude-haiku-5")
@@ -873,7 +873,7 @@ class Ollama:
 
     @staticmethod
     def think(level=None) -> bool:
-        """Whether the model thinks first: low is off, medium and high on; unsaid, as ``OLLAMA_THINK`` says."""
+        """Whether the model thinks first: low is off, medium, high and max on; unsaid, as ``OLLAMA_THINK`` says."""
         return level != "low" if level else os.environ.get("OLLAMA_THINK") == "1"
 
     def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None, level=None):
@@ -1422,7 +1422,7 @@ class ModelGateway:
 
     def thinking_levels(self, spec: str) -> tuple:
         """The thinking levels a model may be asked for (:data:`THINKING_LEVELS`): Claude's and a stand-in's all
-        three, Ollama's low (off) and medium (on), and none for a model behind LiteLLM, which does not say which of its
+        four, Ollama's low (off) and medium (on), and none for a model behind LiteLLM, which does not say which of its
         models take one."""
         name = ("standin" if self.scripted else spec or "standin").partition("/")[0]
         return {"standin": THINKING_LEVELS, "anthropic": THINKING_LEVELS, "ollama": ("low", "medium")}.get(name, ())
