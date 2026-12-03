@@ -19,7 +19,10 @@ lifecycle ``by``, required fields, eligibility), each call is on the track (``mc
 and the tool, and the cause of what it changed), and a refusal comes back as a tool result with ``isError`` and the
 hub's reason. Nothing here signs: there is no tool for signatures, an agent's decision is only a proposal its sponsor
 signs, and a move that puts a record into force (its lifecycle's ``in_use`` state, a state a signature moves to, a
-move worded as approving, releasing or signing) is not offered to agents and refused if asked for.
+move worded as approving, releasing or signing) is not offered to agents and refused if asked for. An agent that
+writes directly (``direct_writes``) writes a record only at its start: it makes one and changes it while it is still in
+the state its lifecycle starts in, and moves none on (a person does): no move tool is offered to it, and a change to a
+record that has left its start is refused (:func:`left_its_start`).
 
 Arguments are data: checked against the tool's schema and handed to the hub. Nothing from a call is evaluated.
 """
@@ -355,8 +358,26 @@ def puts_in_force(rt: schema.RecordType, t: dict) -> bool:
     return bool(INTO_FORCE.search(f"{t.get('label', '')} {t['to']}"))
 
 
+def left_its_start(rt: schema.RecordType, member: dict, rec: dict) -> str | None:
+    """Why an agent may not change this record by hand, in words, or None: it writes a record only at its start (the
+    state its lifecycle starts in), and a person takes it on from there. A type with no lifecycle has no start, and a
+    person or a service is not limited."""
+    lc = rt.lifecycle
+    if member.get("kind") != "agent" or not lc:
+        return None
+    st = schema.first(rec, lc["path"])
+    if st == lc.get("initial"):
+        return None
+    return (f"a {rt.label.lower()} that is {rt.state_label(st).lower()} is a person's to change: an agent changes a "
+            f"{rt.label.lower()} only while it is at its first state ({rt.state_label(lc.get('initial')).lower()}). "
+            f"Ask a person to make the change")
+
+
 def moves_for(rt: schema.RecordType, member: dict) -> list[dict]:
-    """The lifecycle moves this member may make by hand: none reserved to workflows, none into force for agents."""
+    """The lifecycle moves this member may make by hand: none reserved to workflows, none into force for agents, and
+    none at all for an agent (a person takes a record on from its start: :func:`left_its_start`)."""
+    if member.get("kind") == "agent":
+        return []
     out = []
     for t in (rt.lifecycle or {}).get("transition", []):
         if t["by"] == "workflow":
@@ -870,6 +891,9 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
         if not before:
             raise NotFound(f"there is no {ref}")
         if what == "update":
+            why = left_its_start(hub.type_for(rt, before), member, before)
+            if why:
+                raise Refused(why)
             data = _values(rt, a, {k: v for k, v in before.items() if k != "meta"})
             rec = hub.update_record(member, ref, data, cause=seq, expected_version=a["version"],
                                     comment=a.get("comment"))
@@ -881,6 +905,9 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
         if t is None:
             raise Invalid(f"a {rt.label.lower()} does not move from {st!r} to {a['to']!r}")
         if t not in allowed:
+            if member.get("kind") == "agent":
+                raise Refused(f"a person moves a {rt.label.lower()} on, never an agent: an agent makes one and "
+                              f"changes it only at its first state ({rt.state_label(rt.lifecycle.get('initial')).lower()})")
             if t["by"] == "workflow":
                 raise Refused(f"only a workflow moves a {rt.label.lower()} to {a['to']!r}")
             raise Refused(f"moving a {rt.label.lower()} to {a['to']!r} puts it into force: a person does that, "

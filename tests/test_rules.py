@@ -9490,6 +9490,44 @@ def test_a_step_s_moves_are_a_person_s_by_hand_never_an_agent_s(hub):
     assert hub.records.read(*ref.split("/"))["status"] == "doing"
 
 
+def test_an_agent_that_writes_directly_writes_a_record_only_at_its_start_and_moves_none_on(hub):
+    """Rule: an agent whose approved profile lets it write directly makes a record and changes it only while it is in the
+    state its lifecycle starts in (over MCP and in a chat): it is offered no move tool, a move it names is refused, and a
+    change to a record that has left its start is refused in words, whatever fields it names. A person (and a type with
+    no lifecycle) is not limited by it."""
+    from nova import mcp
+    _jobs(hub, walked=False)
+    amara = M(hub, "dr-amara")
+    hub._create_member(amara, {"id": "job-agent", "kind": "agent", "name": "Job agent", "sponsor": "dr-amara",
+                               "roles": ["physician"], "profile": {"model": "standin", "direct_writes": True}})
+    agent = M(hub, "job-agent")
+    tools = {t["name"] for t in mcp.tools(hub, "practice", agent)}
+    assert {"create_job", "update_job"} <= tools and "move_job" not in tools
+    assert "move_job" in {t["name"] for t in mcp.tools(hub, "practice", amara)}
+    made = mcp.call_tool(hub, "practice", agent, "create_job", {"title": "Replace the filter"})
+    assert not made["isError"], made
+    ref = made["structuredContent"]["ref"]
+    rid = ref.split("/")[1]
+
+    def version():
+        return hub.records.read("Job", rid)["meta"]["versionId"]
+    out = mcp.call_tool(hub, "practice", agent, "update_job", {"id": rid, "version": version(), "title": "Replace both"})
+    assert not out["isError"] and hub.records.read("Job", rid)["title"] == "Replace both"
+    hub.move_record(amara, ref, "doing")   # a person takes it on
+    for fields in ({"title": "Rewritten"}, {"outcome": "Done by the agent"}, {"hours": 3}):
+        out = mcp.call_tool(hub, "practice", agent, "update_job", {"id": rid, "version": version(), **fields})
+        assert out["isError"] and "a job that is doing is a person's to change" in out["content"][0]["text"]
+        assert "only while it is at its first state (open)" in out["content"][0]["text"]
+    for to in ("done", "cancelled", "open"):
+        out = mcp.call_tool(hub, "practice", agent, "move_job", {"id": rid, "version": version(), "to": to})
+        assert out["isError"] and "not one of the tools" in out["content"][0]["text"]
+    with pytest.raises(mcp.Refused, match="a person moves a job on, never an agent"):
+        mcp._run(hub, "practice", agent, "move", "Job", {"id": rid, "version": version(), "to": "done"}, 0, "test")
+    assert hub.records.read("Job", rid)["title"] == "Replace both" and hub.records.read("Job", rid)["status"] == "doing"
+    out = mcp.call_tool(hub, "practice", amara, "update_job", {"id": rid, "version": version(), "title": "A person's"})
+    assert not out["isError"] and hub.records.read("Job", rid)["title"] == "A person's"
+
+
 def test_a_signed_move_a_step_lets_through_is_its_signers_whoever_holds_the_step(hub):
     """Rule: a move an open step lets through (``moves``) that is signed, by a signature naming the roles that sign
     it, is made by a person holding one of those roles even while someone else holds the step (quality rejecting a lot

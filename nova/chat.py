@@ -4,9 +4,9 @@ A person opens a chat with an agent (any active agent whose sponsor is active) a
 The agent answers with its profile's model, and may use a small fixed set of tools: find a record by its key, search
 a type, read a record, describe a type, make, change or move a record, and start a workflow. Each one is the agent's
 own MCP tool for that type or workflow (:func:`nova.mcp.run_tool`), run as the agent: its grants, its approved
-profile (``direct_writes``), the lifecycle's ``by`` and the moves that put something into force (never an agent's)
-apply as they do over MCP, and a workflow it starts gives its steps to whoever they name, under the usual risk tiers
-and reviews. Nothing here signs or approves.
+profile (``direct_writes``: a record only at its start, and no move), the lifecycle's ``by`` and the moves that put
+something into force (never an agent's) apply as they do over MCP, and a workflow it starts gives its steps to
+whoever they name, under the usual risk tiers and reviews. Nothing here signs or approves.
 
 Both members: in a chat the agent reaches a record only when the person may too (:meth:`Chat.may_reach`). A type, a
 workflow or a move is offered only when both members' tool lists have it; a call on a record a subject's directive
