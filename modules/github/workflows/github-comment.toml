@@ -1,9 +1,10 @@
 id = "github-comment"
-title = "Comment on a pull request"
+title = "Comment on this pull request"
 summary = """A member sends a comment to a pull request on GitHub, in words they write and confirm first. It is a comment on
 the pull request's conversation and nothing else: never a review, an approval or a merge. It is kept on the pull request
 page with whether it reached GitHub; when it did not (no token that may comment, a refusal, a limit, GitHub down), the
-member is told why, in words, and the text is kept. Under the demo's stand-in nothing leaves Nova and the page says so."""
+run ends as “Not sent”, the member is told why, in words, and the text is kept. In a demo nothing leaves Nova and the page
+says so."""
 record = "PullRequest"
 
 [trigger]
@@ -19,7 +20,7 @@ help = "a draft: you read and change it before it is sent"
 # only a person sends them. The edge's automation sends as that person and signs the comment with their name.
 [start]
 to = "writing"
-label = "A comment was begun"
+label = "Comment begun"
 
 [[state]]
 id = "writing"
@@ -32,7 +33,7 @@ title = "Read the comment and send it"
 kind = "task"
 assign_to = "{{run.started_by}}"
 instructions = """Read the comment once more, change it if you like, and choose Send to GitHub. Nothing is sent before
-you do. It is posted as a comment on the pull request's page by Nova's token, with a line saying you sent it."""
+you do. It appears on GitHub under Nova's account, with a line saying you sent it."""
 [[state.work.fields]]
 name = "body"
 label = "The comment"
@@ -62,6 +63,14 @@ ref = "{{run.record}}"
 text = "{{compose.body}}"
 signed = "{{compose.signed}}"
 
+# a comment that did not reach GitHub ends as "Not sent", not as "Sent": the words are kept on the pull request's page
+[[edge.do]]
+id = "kept"
+title = "It did not reach GitHub"
+when = "not post.sent"
+after = ["post"]
+to = "kept-here"
+
 [[edge]]
 id = "drop"
 label = "Don't send it"
@@ -70,10 +79,15 @@ to = "dropped"
 
 [[state]]
 id = "handled"
-label = "Sent, or kept with the reason it was not"
+label = "Sent to GitHub"
 tone = "done"
 
 [[state]]
+id = "kept-here"
+label = "Not sent: kept on the page"
+tone = "attention"
+
+[[state]]
 id = "dropped"
-label = "Not sent"
+label = "Not sent: you chose not to"
 tone = "done"

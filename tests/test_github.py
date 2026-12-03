@@ -3,6 +3,7 @@ the project WEB whose issues walk a review; openteams/ops, on OPS whose issues w
 GitHub's API, linked to stories by their keys, and followed: a story moves only by its own project's workflow. The fake
 (tests/fake_github.py) takes the place of the hub's outside client; the module's own code runs as it does at a practice."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -87,6 +88,23 @@ def sync(h, at=T0):
     return h._lib.sync.sync(h, at)
 
 
+def notes(h, who="lee"):
+    """The open notices a member has, newest last, as their words."""
+    return [i["title"] for i in h.db.items.find({"kind": "notice", "assignee": who, "status": "open"}, sort="created_at")]
+
+
+def assignee_of(rec):
+    """A story's assignee as a member id (a plain id or a reference to the member)."""
+    got = rec.get("assignee")
+    return str(schema.ref_of(got) or got or "").removeprefix("Member/").removeprefix("member:") or None
+
+
+def result_of(h, run, step):
+    """What an action step of a run answered (the track's ``action.ran``)."""
+    return next(e["data"]["output"] for e in h.db.events.find({"run_id": run["id"], "action": "action.ran"})
+                if e["data"]["step"] == step)
+
+
 def settings_with(h, **changes):
     s = dict(SETTINGS["github"], **changes)
     h.db.set_setting("practice_local", {"github": s})
@@ -106,6 +124,28 @@ def test_the_settings_are_checked_and_a_token_is_never_one_of_them(gh):
         settings_with(gh, **bad)
         with pytest.raises(ValueError):
             gh._lib.config.settings(gh)
+    opted = [{"name": WEB, "project": "WEB", "review": "comment"}]   # the review agent's token is its own (finding 19)
+    for same in ("GITHUB_READ_TOKEN", "GITHUB_WRITE_TOKEN"):
+        settings_with(gh, review_env=same, repo=opted)
+        with pytest.raises(ValueError, match="review_env"):
+            gh._lib.config.settings(gh)
+    for key in ("review_max_lines", "review_max_files", "review_per_hour", "poll_seconds"):
+        settings_with(gh, **{key: 0})   # zero is no number from 1 (or 30), not "left out"
+        with pytest.raises(ValueError, match=key):
+            gh._lib.config.settings(gh)
+
+
+def test_a_mistake_in_the_table_is_said_by_the_first_poll_naming_the_table_and_the_key(gh):
+    settings_with(gh, poll_seconds=10)
+    with pytest.raises(ValueError) as why:
+        sync(gh)
+    assert "[practice.github]" in str(why.value) and "poll_seconds" in str(why.value)
+    settings_with(gh, repo=[{"name": WEB, "project": "NOPE"}])
+    gh._fake.put(WEB, pull(WEB, 1, "x"))
+    with pytest.raises(RuntimeError) as why:
+        sync(gh)
+    assert WEB in str(why.value) and "NOPE" in str(why.value) and "[[practice.github.repo]]" in str(why.value) \
+        and "project" in str(why.value)
 
 
 # ------------------------------------------------------------------------------------------- linking by key
@@ -137,6 +177,31 @@ def test_applying_the_same_pull_requests_again_writes_nothing(gh):
     first = gh._lib.sync.apply_pulls(gh, row, [p], actor, now=T0)
     assert len(first) == 1
     assert gh._lib.sync.apply_pulls(gh, row, [p], actor, now=T0 + timedelta(minutes=5)) == []
+
+
+def test_a_value_of_false_or_zero_is_kept_when_a_pull_request_is_made_and_the_same_read_again_writes_nothing(gh):
+    s = story(gh, "WEB")
+    p = pull(WEB, 2, f"{gh.key_of(s)} x", size=(0, 0, 1))      # nothing added or removed; the repository is public
+    row, actor = {"name": WEB, "project": "WEB"}, gh._lib.sync.ACTOR
+    (ref,) = gh._lib.sync.apply_pulls(gh, row, [p], actor, now=T0)
+    made = read(gh, ref)
+    assert made["additions"] == 0 and made["deletions"] == 0 and made["repo_private"] is False
+    before = made["seen_at"]
+    assert gh._lib.sync.apply_pulls(gh, row, [p], actor, now=T0 + timedelta(minutes=5)) == []
+    assert read(gh, ref)["seen_at"] == before
+
+
+def test_words_from_outside_lose_every_format_character_as_well_as_the_controls(gh):
+    config = gh._lib.config
+    hidden = "a\u200bb\u00adc\U000E0041d\u061ce\u202ef\ufeffg\x07h\u180ei"   # zero-width, soft hyphen, tag, bidi, BOM, bell
+    assert config.plain(hidden, 50) == "abcdefghi" and config.block(hidden, 50) == "abcdefghi"
+    assert config.plain("one\ttwo\nthree", 50) == "one two three" and config.block("a\nb\tc", 50) == "a\nb\tc"
+    assert len(config.plain("x" * 500, 200)) == 200
+    s = story(gh, "WEB")
+    gh._fake.put(WEB, pull(WEB, 3, f"{gh.key_of(s)} fix\U000E0041\u200b it", branch="topic\u202e-x"))
+    sync(gh)
+    got = prs(gh)[3]
+    assert got["title"].endswith("fix it") and got["branch"] == "topic-x"
 
 
 # ------------------------------------------------------------------------------------------------- the poll
@@ -218,9 +283,16 @@ def test_review_requested_moves_a_story_in_progress_to_in_review_when_its_workfl
 def test_a_story_in_a_project_whose_flow_has_no_such_move_is_left_alone_and_the_next_poll_does_not_repeat_it(gh):
     ops = story(gh, "OPS")
     started(gh, ops)
-    gh._fake.put(OPS, pull(OPS, 4, f"{gh.key_of(ops)} x", asked=["dana-r"]))
-    sync(gh)
+    p = gh._fake.put(OPS, pull(OPS, 4, f"{gh.key_of(ops)} x", asked=["dana-r"]))
+    sync(gh, T0)
     assert read(gh, ops)["status"] == "in-progress" and read(gh, ops)["github_state"] == "review-requested"
+    before = (notes(gh), len(gh.engine.runs(record=f"PullRequest/{prs(gh)[4]['id']}")), prs(gh)[4].get("told"))
+    p.update(updated_at="2026-12-01T15:00:00Z", title=f"{gh.key_of(ops)} x again")   # changed again: the next poll
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert prs(gh)[4]["title"].endswith("x again")
+    assert (notes(gh), len(gh.engine.runs(record=f"PullRequest/{prs(gh)[4]['id']}")) - 1, prs(gh)[4].get("told")) == before
+    assert read(gh, ops)["status"] == "in-progress"
 
 
 def test_a_story_nobody_is_assigned_to_is_given_the_pull_requests_author_when_mapped(gh):
@@ -228,7 +300,7 @@ def test_a_story_nobody_is_assigned_to_is_given_the_pull_requests_author_when_ma
     gh._fake.put(OPS, pull(OPS, 6, f"{gh.key_of(s)} x", login="ethan-b"))
     sync(gh)
     got = read(gh, s)
-    assert schema.ref_of(got.get("assignee")) in ("kim", "Member/kim") and got["status"] == "in-progress"
+    assert assignee_of(got) == "kim" and got["status"] == "in-progress"
 
 
 def test_an_author_who_is_no_member_is_told_once_to_the_lead_and_nothing_is_guessed(gh):
@@ -238,10 +310,13 @@ def test_an_author_who_is_no_member_is_told_once_to_the_lead_and_nothing_is_gues
     assert not read(gh, s).get("assignee") and read(gh, s)["status"] == "todo"
     told = prs(gh)[6]["told"]
     assert any(t.startswith("unassigned:") for t in told)
+    (said,) = notes(gh)                    # the lead is told, in words that name the story, the pull request and the way out
+    assert gh.key_of(s) in said and f"{OPS}#6" in said and "stranger" in said and "Assign someone" in said
+    assert "mapped" not in said and "settings" not in said
     p.update(updated_at="2026-12-01T15:00:00Z")
     gh._fake.version += 1
     sync(gh, T0 + timedelta(minutes=3))
-    assert prs(gh)[6]["told"] == told      # said once
+    assert prs(gh)[6]["told"] == told and notes(gh) == [said]      # said once
 
 
 def test_a_pull_request_opened_for_a_finished_story_reopens_nothing_and_says_so(gh):
@@ -253,6 +328,9 @@ def test_a_pull_request_opened_for_a_finished_story_reopens_nothing_and_says_so(
     sync(gh)
     assert read(gh, s)["status"] == "done"
     assert any(t.startswith("finished:") for t in prs(gh)[8]["told"])
+    (said,) = notes(gh)
+    assert gh.key_of(s) in said and f"{OPS}#8" in said and "Nothing was reopened" in said
+    assert f"{gh.key_of(s)} more" not in said                      # the pull request's own title is not repeated
 
 
 def test_a_story_is_finished_when_none_of_its_pull_requests_is_open_and_one_is_merged(gh):
@@ -278,6 +356,9 @@ def test_a_story_whose_pull_requests_were_all_closed_unmerged_is_not_finished_an
     sync(gh)
     assert read(gh, s)["github_state"] == "closed" and read(gh, s)["status"] == "in-progress"
     assert any(t.startswith("closed:") for t in prs(gh)[1]["told"])
+    (said,) = notes(gh)
+    assert gh.key_of(s) in said and f"{OPS}#1" in said and "closed without merging" in said
+    assert assignee_of(read(gh, s)) == "kim"                       # nothing was taken from the story, or given to it
 
 
 def test_a_story_still_to_do_with_a_merged_pull_request_walks_to_done_in_the_one_run_with_an_assignee_from_the_author(gh):
@@ -285,7 +366,7 @@ def test_a_story_still_to_do_with_a_merged_pull_request_walks_to_done_in_the_one
     gh._fake.put(OPS, pull(OPS, 1, f"{gh.key_of(ops)} fix", merged=True, login="ethan-b"))
     sync(gh)
     got = read(gh, ops)
-    assert got["status"] == "done" and schema.ref_of(got.get("assignee")) in ("kim", "Member/kim")
+    assert got["status"] == "done" and assignee_of(got) == "kim"
 
 
 def test_in_a_project_that_reviews_a_to_do_story_with_a_merged_pull_request_goes_through_review_to_done(gh):
@@ -301,6 +382,8 @@ def test_a_to_do_story_with_a_merged_pull_request_and_nobody_to_work_it_stays_an
     sync(gh)
     assert read(gh, ops)["status"] == "todo"
     assert any(t.startswith("unassigned:") for t in prs(gh)[1]["told"])
+    (said,) = notes(gh)
+    assert gh.key_of(ops) in said and f"{OPS}#1" in said and "nobody is assigned" in said
 
 
 def test_a_story_sent_for_review_has_its_review_work_open_for_someone_other_than_who_works_it(gh):
@@ -333,12 +416,19 @@ def test_a_link_by_key_cannot_be_taken_off_by_hand_and_another_projects_story_ca
     sync(gh)
     ref = f"PullRequest/{prs(gh)[12]['id']}"
     lee = gh.member("lee")
+    said = {}
     for story_ref, change in ((mine, "unlink"), (theirs, "link")):
-        try:
-            gh.engine.start(lee, "github-link", record=ref, inputs={"story": story_ref, "change": change})
-        except Exception:  # noqa: BLE001 - refused in words, or the run ends failed: either way the record is as it was
-            pass
+        run = gh.engine.start(lee, "github-link", record=ref, inputs={"story": story_ref, "change": change})
+        assert gh.engine.run(run["id"])["status"] == "completed"       # a wrong pick ends the run: never a stuck one
+        said[change] = result_of(gh, run, "link")["summary"]
     assert [schema.ref_of(r) for r in read(gh, ref)["stories"]] == [mine]
+    assert said["unlink"].startswith("Not linked: ") and "by its key" in said["unlink"] and "GitHub" in said["unlink"]
+    assert said["link"].startswith("Not linked: ") and "another project" in said["link"] and gh.key_of(theirs) in said["link"]
+    assert not [i for i in gh.db.items.find({"kind": "notice"}) if "link" in i["title"].lower()]   # no escalation for a slip
+    # an unlink of what was never linked, and a pick that is no issue, are said the same way
+    other = story(gh, "OPS", "Other")
+    run = gh.engine.start(lee, "github-link", record=ref, inputs={"story": other, "change": "unlink"})
+    assert "is not linked to" in result_of(gh, run, "link")["summary"]
 
 
 # ----------------------------------------------------------------------------------------------- comments
@@ -355,7 +445,7 @@ def test_a_comment_goes_to_the_comments_path_only_is_signed_and_is_kept_on_the_p
     assert row["sent"] is True and row["text"].startswith("Please add a test.")
 
 
-@pytest.mark.parametrize("which,words", [("unset", "GITHUB_WRITE_TOKEN is not set"), ("refused", "403"), ("limited", "limiting"),
+@pytest.mark.parametrize("which,words", [("unset", "set GITHUB_WRITE_TOKEN"), ("refused", "403"), ("limited", "limiting"),
                                          ("none", "write_env")])
 def test_a_comment_that_cannot_go_says_why_in_words_and_is_kept(gh, which, words):
     from nova import outside
@@ -370,8 +460,40 @@ def test_a_comment_that_cannot_go_says_why_in_words_and_is_kept(gh, which, words
                                     "limited": outside.RateLimited(T0 + timedelta(minutes=5))}[which]
     out = gh._lib.send.send_comment(gh, ref, "Hello", actor=gh.member("kim"))
     assert out["sent"] is False and words in out["why"] and "ghp_" not in out["why"]
+    assert out["why"].endswith(".") and out["why"][0].isupper()           # a sentence a person reads, ending where it should
     row, = read(gh, ref)["comments_sent"]
     assert row["sent"] is False and row["text"].startswith("Hello") and words in row["note"]
+
+
+def test_a_comment_that_did_not_go_is_told_in_two_sentences_and_the_run_ends_as_not_sent(gh):
+    from nova import outside
+    s = story(gh, "OPS")
+    gh._fake.put(OPS, pull(OPS, 23, f"{gh.key_of(s)} x"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[23]['id']}"
+    kim = gh.member("kim")
+    gh._fake.fail["/repos/"] = outside.Refused(403, "no")
+    run = gh.engine.start(kim, "github-comment", record=ref, inputs={"body": "A draft"})
+    gh.engine.complete(kim, item_for(gh, run, "compose"), {"outcome": "send", "body": "Please look", "signed": False})
+    done = gh.engine.run(run["id"])
+    assert done["status"] == "completed" and done["at"] == "kept-here"          # not the state a sent one ends in
+    (said,) = [n for n in notes(gh, "kim") if n.startswith("Your comment")]
+    assert said.startswith("Your comment was not sent to GitHub. ") and "(403)" in said
+    assert said.endswith("Your words are kept on the pull request's page, under Comments from Nova.")
+    assert ". Your words" in said and "The words" not in said                    # two sentences, not one run on
+    run = gh.engine.start(kim, "github-comment", record=ref, inputs={"body": "Again"})
+    gh._fake.fail.clear()
+    gh.engine.complete(kim, item_for(gh, run, "compose"), {"outcome": "send", "body": "Please look", "signed": False})
+    assert gh.engine.run(run["id"])["at"] == "handled"                           # sent
+
+
+def test_in_a_demo_a_comment_says_so_in_plain_words_and_never_the_word_stand_in(gh):
+    settings_with(gh, stand_in=True, repo=[{"name": OPS, "project": "OPS"}])
+    s = story(gh, "OPS")
+    (ref,) = gh._lib.sync.demo_pulls(gh, OPS, [gh.key_of(s)])
+    out = gh._lib.send.send_comment(gh, ref, "Hi", actor=gh.member("kim"))
+    assert out["why"] == "Demo: GitHub is not connected. The comment was kept here and not sent." and out["real"] is False
+    assert "stand-in" not in read(gh, ref)["comments_sent"][0]["note"].lower()
 
 
 def test_the_comment_workflow_sends_only_what_its_starter_confirms(gh):
@@ -402,18 +524,304 @@ def test_read_pull_reads_only_configured_repositories_and_cuts_what_it_returns(g
 # ------------------------------------------------------------------------------------------------- the demo
 def test_the_demos_stand_in_makes_every_kind_of_pull_request_with_no_call_and_moves_the_stories(gh):
     settings_with(gh, stand_in=True, repo=[{"name": OPS, "project": "OPS"}])
-    stories = [story(gh, "OPS", f"Story {i}") for i in range(8)]
+    stories = [story(gh, "OPS", f"Story {i}") for i in range(9)]    # the ninth is for a pull request from a stranger
     for s in stories[:6]:
         started(gh, s)
     keys = [gh.key_of(s) for s in stories]
     refs = gh._lib.sync.demo_pulls(gh, OPS, keys)
-    assert len(refs) == 8 and not gh._fake.calls
+    assert len(refs) == 9 and not gh._fake.calls
     assert sorted(p["state"] for p in prs(gh).values()) == sorted(["draft", "open", "open", "open", "open", "merged",
-                                                                    "closed", "open"])
+                                                                    "closed", "open", "open"])
     assert read(gh, stories[4])["github_state"] == "merged"          # the fifth scenario is the merged one
+    assert prs(gh)[101]["title"] == f"{keys[0]}: Story 0"           # a pull request reads like its story
+    stranger = prs(gh)[109]                                           # opened by someone Nova does not know: nothing moves
+    assert stranger["author_login"] == "visiting-dev" and not stranger.get("stories") and held(gh, 109) == [stories[8]]
+    assert read(gh, stories[8])["status"] == "todo" and read(gh, stories[8]).get("github_state") in (None, "none")
+    assert len([n for n in notes(gh) if f"{OPS}#109" in n]) == 1
     before = {p["id"]: p["seen_at"] for p in prs(gh).values()}
+    follows = lambda: len([r for r in gh.engine.runs() if r["workflow_id"] == "github-follow"])   # noqa: E731
+    runs = follows()
     sync(gh)                                                          # the stand-in is read again: nothing changes
     assert not gh._fake.calls and {p["id"]: p["seen_at"] for p in prs(gh).values()} == before
+    assert follows() == runs                                          # not even a follow started again
     out = gh._lib.send.send_comment(gh, refs[0], "Hi", actor=gh.member("kim"))
     assert out["real"] is False and out["sent"] is False and not gh._fake.posted
     assert gh._lib.client.read_pull(gh, OPS, 101)["number"] == 101
+
+
+# ----------------------------------------------------------------------- whose pull requests and reviews count
+def held(h, number, repo=OPS):
+    return [schema.ref_of(r) for r in prs(h, repo)[number].get("held_back") or []]
+
+
+def test_a_pull_request_from_someone_nova_does_not_know_is_recorded_and_moves_no_story_and_the_lead_is_told_once(gh):
+    s = story(gh, "OPS", "Mine")
+    started(gh, s)
+    stranger = gh._fake.put(OPS, pull(OPS, 31, f"{gh.key_of(s)} a fix", login="drive-by", association="NONE",
+                                      body=f"Fixes {gh.key_of(s)}"))
+    sync(gh, T0)
+    got = prs(gh)[31]                                   # still a pull request Nova holds ...
+    assert got["state"] == "open" and got["author_login"] == "drive-by" and not got.get("stories")
+    assert held(gh, 31) == [s] and "does not know" in got["held_why"]
+    assert read(gh, s)["status"] == "in-progress" and read(gh, s).get("github_state") in (None, "none")   # ... its story untouched
+    (said,) = notes(gh)
+    assert said == (f"Pull request {OPS}#31 names {gh.key_of(s)} but was opened by someone Nova does not know (drive-by). "
+                    f"To follow it, open it and choose “Link this pull request to an issue”.")
+    assert "a fix" not in said
+    stranger.update(updated_at="2026-12-01T15:00:00Z", state="closed", merged_at="2026-12-01T15:00:00Z")   # merged: still nothing
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert prs(gh)[31]["state"] == "merged" and read(gh, s)["status"] == "in-progress" and notes(gh) == [said]
+
+
+@pytest.mark.parametrize("login,association,counts", [("ethan-b", "NONE", True), ("someone", "MEMBER", True),
+                                                      ("someone", "OWNER", True), ("someone", "COLLABORATOR", True),
+                                                      ("someone", "CONTRIBUTOR", False), ("someone", "FIRST_TIME_CONTRIBUTOR", False),
+                                                      ("someone", "NONE", False), ("someone", None, False)])
+def test_only_a_mapped_login_or_one_the_repository_knows_is_matched_to_stories(gh, login, association, counts):
+    s = story(gh, "OPS", "Mine")
+    gh._fake.put(OPS, pull(OPS, 32, f"{gh.key_of(s)} x", login=login, association=association))
+    sync(gh)
+    assert bool(prs(gh)[32].get("stories")) is counts and (read(gh, s).get("github_state") == "open") is counts
+
+
+def test_a_pull_request_that_names_more_than_five_stories_is_matched_to_none_and_five_are_all_matched(gh):
+    five = [story(gh, "OPS", f"Part {i}") for i in range(5)]
+    sixth = story(gh, "OPS", "Part 5")
+    gh._fake.put(OPS, pull(OPS, 33, "A big sweep", body="\n".join(f"Closes {gh.key_of(x)}" for x in five)))
+    gh._fake.put(OPS, pull(OPS, 34, "An even bigger sweep", body="\n".join(f"Closes {gh.key_of(x)}" for x in [*five, sixth])))
+    sync(gh)
+    assert sorted(schema.ref_of(r) for r in prs(gh)[33]["stories"]) == sorted(five)
+    assert not prs(gh)[34].get("stories") and sorted(held(gh, 34)) == sorted([*five, sixth])
+    assert all(read(gh, x)["github_state"] == "open" for x in five) and read(gh, sixth).get("github_state") in (None, "none")
+    (said,) = [n for n in notes(gh) if f"{OPS}#34" in n]
+    assert "6 issues" in said and "more than the 5" in said and "none are linked" in said and "Link this pull request" in said
+    assert not [n for n in notes(gh) if f"{OPS}#33" in n]
+
+
+def test_a_person_may_link_what_a_stranger_opened_and_it_then_counts_but_a_strangers_review_never_does(gh):
+    s = story(gh, "OPS", "Mine")
+    started(gh, s)
+    gh._fake.put(OPS, pull(OPS, 35, "No key", login="drive-by", association="NONE", body=f"Closes {gh.key_of(s)}",
+                           reviews=[review("rando", "CHANGES_REQUESTED", association="NONE")]))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[35]['id']}"
+    assert not prs(gh)[35].get("stories") and prs(gh)[35]["review"] == "none"     # nothing counted, review included
+    gh.engine.start(gh.member("kim"), "github-link", record=ref, inputs={"story": s, "change": "link"})
+    got = prs(gh)[35]
+    assert [schema.ref_of(r) for r in got["stories"]] == [s] and not got.get("held_back") and not got.get("held_why")
+    assert read(gh, s)["github_state"] == "open" and read(gh, s)["status"] == "in-progress"   # the stranger's "changes requested" is not heard
+    assert prs(gh)[35]["review"] == "none"
+
+
+def test_a_review_counts_only_from_a_mapped_or_known_reviewer(gh):
+    s = story(gh, "OPS", "Mine")
+    started(gh, s)
+    p = gh._fake.put(OPS, pull(OPS, 36, f"{gh.key_of(s)} x", reviews=[review("rando", "CHANGES_REQUESTED", association="NONE")]))
+    sync(gh, T0)
+    assert prs(gh)[36]["review"] == "none" and read(gh, s)["github_state"] == "open"
+    p.update(updated_at="2026-12-01T15:00:00Z", reviews=[review("rando", "CHANGES_REQUESTED", association="NONE"),
+                                                         review("dana-r", "CHANGES_REQUESTED", association="NONE")])   # mapped: counts
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert prs(gh)[36]["review"] == "changes-requested" and read(gh, s)["github_state"] == "changes-requested"
+    p.update(updated_at="2026-12-01T16:00:00Z", reviews=[review("dana-r", "CHANGES_REQUESTED", association="NONE"),
+                                                         review("outsider", "DISMISSED", "2026-12-01T15:30:00Z", association="NONE"),
+                                                         review("rando", "APPROVED", "2026-12-01T15:40:00Z", association="NONE")])
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=6))
+    assert prs(gh)[36]["review"] == "changes-requested"        # a stranger's approval does not outweigh a colleague's request
+    p.update(updated_at="2026-12-01T17:00:00Z", reviews=[review("maintainer", "APPROVED", "2026-12-01T16:30:00Z", association="OWNER")])
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=9))
+    assert prs(gh)[36]["review"] == "approved"                 # a known reviewer (the repository's owner) counts
+
+
+def test_nothing_a_pull_request_wrote_is_in_what_the_stories_notices_and_runs_carry(gh):
+    s = story(gh, "OPS", "Old")
+    started(gh, s)
+    do(gh, gh.member("kim"), s, "work", "finished", note="done")
+    marker = "TITLEMARK"
+    gh._fake.put(OPS, pull(OPS, 37, f"{gh.key_of(s)} {marker}", branch=f"{gh.key_of(s).lower()}-BRANCHMARK"))
+    new = story(gh, "OPS", "New")
+    started(gh, new)
+    gh._fake.put(OPS, pull(OPS, 38, f"{gh.key_of(new)} {marker}", branch="BRANCHMARK", merged=True))
+    sync(gh)
+    assert read(gh, new)["status"] == "done" and notes(gh)
+    everything = json.dumps({"story": [read(gh, new), read(gh, s)], "notices": [i for i in gh.db.items.find({"kind": "notice"})],
+                             "runs": [r for r in gh.db.runs.find({"workflow_id": "github-follow"})],
+                             "ran": [e["data"] for e in gh.db.events.find({"action": "action.ran"})]}, default=str)
+    assert marker not in everything and "BRANCHMARK" not in everything
+    assert "](" not in json.dumps(read(gh, new), default=str)          # no link markup in a plain-text field
+    assert f"Merged on GitHub: pull request {OPS}#38." in read(gh, new)["deliverable"]
+
+
+def test_the_pull_request_class_is_read_by_people_and_not_by_the_role_agents_hold(gh):
+    import tomllib
+    from nova.hub import member_ref
+    can = lambda name: gh.can(gh.member(name), "reader", "data_class:github")   # noqa: E731
+    assert can("lee") and not can("kim") and not can("ana")      # a project-member does not read it; the lead does
+    gh.authz.write([("role:github-reader", "assignee", member_ref("kim"))])
+    assert can("kim") and not can("ana")                         # whoever the pack gives github-reader (a person)
+    doc = tomllib.loads((ROOT / "modules" / "github" / "module.toml").read_text())
+    readers = sorted(r for r, g in doc["grants"].items() if "github" in g.get("read", []) + g.get("write", []))
+    assert readers == ["github-reader", "project-admin", "project-lead"]    # no role an agent holds (not project-member, not the reviewer)
+    assert "github-reader" in {r["id"] for r in doc["roles"]}
+    overlay = tomllib.loads((ROOT / "overlays" / "openteams" / "pack.toml").read_text())
+    for m in overlay["members"]:
+        roles = set(m.get("roles") or [])
+        if m.get("kind") == "agent":
+            assert not roles & {"github-reader", "project-lead", "project-admin"}, m["id"]
+        elif roles & {"project-member", "project-lead"}:
+            assert "github-reader" in roles, m["id"]
+    assert not any("github" in (g.get("read") or []) for g in overlay["grants"].values())
+
+
+# ------------------------------------------------------------------------------------------ the stand-in says so
+def test_a_hub_that_is_not_a_demo_is_told_once_that_nothing_is_read_from_github_and_a_demo_is_not(gh, monkeypatch):
+    settings_with(gh, stand_in=True)
+    said = ("GitHub is a stand-in here: nothing is read from GitHub and no comment is sent until `stand_in` is taken "
+            "out of [practice.github] by a pack upgrade.")
+    sync(gh, T0)
+    assert [n["title"] for n in gh.db.items.find({"kind": "notice"}) if n["title"] == said] == [said]
+    sync(gh, T0 + timedelta(minutes=5))
+    assert len([n for n in gh.db.items.find({"kind": "notice", "title": said})]) == 1       # told once
+    gh.db.set_setting("github_sync", {})
+    monkeypatch.setattr(gh, "is_demo", lambda: True)
+    before = gh.db.items.count({"kind": "notice"})
+    sync(gh, T0 + timedelta(minutes=10))
+    assert gh.db.items.count({"kind": "notice"}) == before                                   # a demo says nothing
+
+
+# -------------------------------------------------------------------------------------- a follow that fails to start
+def test_a_follow_that_could_not_start_is_started_again_by_a_later_poll(gh, monkeypatch):
+    ops = story(gh, "OPS", "Report")
+    started(gh, ops)
+    gh._fake.put(OPS, pull(OPS, 40, f"{gh.key_of(ops)} report", asked=["dana-r"]))
+    real = gh._lib.sync.start_follow
+    monkeypatch.setattr(gh._lib.sync, "start_follow", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("could not start")))
+    with pytest.raises(RuntimeError, match="did not start"):
+        sync(gh, T0)
+    assert prs(gh)[40]["review"] == "requested"
+    assert read(gh, ops).get("github_state") in (None, "none")                 # the story did not move
+    (row,) = [r for r in gh.db.get_setting("github_sync")["repos"] if r["repo"] == OPS]
+    assert [x["ref"] for x in row["pending_follow"]] == [f"PullRequest/{prs(gh)[40]['id']}"]
+    monkeypatch.setattr(gh._lib.sync, "start_follow", real)                      # the cause is gone; GitHub has nothing new
+    sync(gh, T0 + timedelta(minutes=3))
+    assert read(gh, ops)["github_state"] == "review-requested"                   # the follow ran at last
+    (row,) = [r for r in gh.db.get_setting("github_sync")["repos"] if r["repo"] == OPS]
+    assert not row["pending_follow"]
+    n = len(gh.engine.runs(record=f"PullRequest/{prs(gh)[40]['id']}"))
+    sync(gh, T0 + timedelta(minutes=6))
+    assert len(gh.engine.runs(record=f"PullRequest/{prs(gh)[40]['id']}")) == n   # and is not started over and over
+
+
+def test_under_the_stand_in_one_follow_that_cannot_start_does_not_stop_the_rest(gh, monkeypatch):
+    settings_with(gh, stand_in=True, repo=[{"name": OPS, "project": "OPS"}])
+    stories = [story(gh, "OPS", f"Story {i}") for i in range(8)]
+    gh._lib.sync.demo_pulls(gh, OPS, [gh.key_of(x) for x in stories])
+    state = gh.db.get_setting("github_sync")
+    for held_one in state["stand_in"]:
+        for p in held_one["pulls"][:3]:
+            p["title"] += " (edited)"                                             # three of the held pull requests changed
+    gh.db.set_setting("github_sync", state)
+    tried = []
+
+    def start(hub, ref, actor=None):
+        tried.append(ref)
+        if len(tried) == 1:
+            raise RuntimeError("could not start")
+
+    monkeypatch.setattr(gh._lib.sync, "start_follow", start)
+    with pytest.raises(RuntimeError, match="did not start"):
+        sync(gh, T0 + timedelta(hours=1))
+    assert len(set(tried)) == 3                                                    # the others were still followed
+
+
+# --------------------------------------------------------------------------------------------- how a move is refused
+def claims_by_the_follow(h):
+    """The times the follow took a story's open work (the track's ``item.claimed``, by the workflow)."""
+    return [e for e in h.db.events.find({"action": "item.claimed"}) if "github-follow" in str(e["data"].get("how"))]
+
+
+def test_a_move_the_story_s_workflow_refuses_says_why_in_words_leaves_no_trace_and_is_told_once(gh, monkeypatch):
+    web = story(gh, "WEB", "Form")
+    started(gh, web)
+    gh._create_member(gh.member("lee"), {"id": "visitor", "kind": "person", "name": "Visitor Vee", "roles": []})
+    monkeypatch.setattr(gh._lib.follow, "_reviewer", lambda *a, **k: "visitor")   # someone who may not review
+    before = len(claims_by_the_follow(gh))
+    gh._fake.put(WEB, pull(WEB, 41, f"{gh.key_of(web)} form", asked=["dana-r"]))
+    sync(gh)
+    assert read(gh, web)["status"] == "in-progress"
+    assert len(claims_by_the_follow(gh)) == before             # the "taken by" event of the refused move was undone
+    said = [n for n in notes(gh) if "could not be moved" in n]
+    assert len(said) == 1 and "the answer has problems" not in said[0]
+    assert "project-member" in said[0] and said[0].rstrip().endswith("Move it yourself on its page.")
+    assert f"{WEB}#41" in said[0] and "](" not in said[0]
+
+
+def test_the_reviewer_is_picked_from_who_the_review_may_be_given_to_not_from_the_roles_holders(gh, monkeypatch):
+    web = story(gh, "WEB", "Form")
+    started(gh, web)
+    original = gh.engine.assignable
+
+    def bar_ana(*a, **k):                     # the review's own rules keep Ana off it (not_by, or the project's reach)
+        got = original(*a, **k)
+        if got:
+            got = {**got, "people": [m for m in got["people"] if m["id"] != "ana"]}
+        return got
+
+    monkeypatch.setattr(gh.engine, "assignable", bar_ana)
+    gh._fake.put(WEB, pull(WEB, 42, f"{gh.key_of(web)} form", asked=["dana-r"]))   # dana-r is Ana: asked first
+    sync(gh)
+    assert read(gh, web)["status"] == "in-review"
+    run = next(r for r in gh.engine.runs(record=web) if r["status"] == "running")
+    item = gh.db.items.find_one({"run_id": run["id"], "step_id": "review", "status": {"$in": ["open", "claimed"]}})
+    assert item["assignee"] == "lee"                           # not Ana, not Kim who works it
+    assert not [n for n in notes(gh) if "could not be moved" in n]
+
+
+def test_a_story_goes_to_review_on_approval_and_back_to_in_progress_on_changes_with_the_pull_request_named(gh):
+    web = story(gh, "WEB", "Form")
+    started(gh, web)
+    p = gh._fake.put(WEB, pull(WEB, 43, f"{gh.key_of(web)} form", reviews=[review("dana-r", "APPROVED")]))
+    sync(gh, T0)
+    assert read(gh, web)["github_state"] == "approved" and read(gh, web)["status"] == "in-review"
+    p.update(updated_at="2026-12-01T15:00:00Z", reviews=[review("dana-r", "CHANGES_REQUESTED", "2026-12-01T14:30:00Z")])
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=3))
+    assert read(gh, web)["github_state"] == "changes-requested" and read(gh, web)["status"] == "in-progress"
+    said = " ".join(str(e["data"]["output"].get("summary")) for e in gh.db.events.find({"action": "action.ran"})
+                    if e["data"].get("action") == "github.move")
+    assert f"is In review: sent for review because pull request {WEB}#43 is ready for it." in said
+    assert f"is In progress: sent back to in progress because changes were requested on pull request {WEB}#43." in said
+    said_on_story = json.dumps([r.get("ctx") for r in gh.db.runs.find({"record": web})], default=str)   # what the walked work was answered
+    assert f"Sent for review because pull request {WEB}#43 is approved on GitHub." in said_on_story   # in plain words
+    assert f"Changes were requested on pull request {WEB}#43 on GitHub." in said_on_story and "](" not in said_on_story
+
+
+def test_a_story_started_by_a_pull_request_says_which_one_and_a_closed_one_gives_it_no_assignee(gh):
+    open_one, dropped = story(gh, "OPS", "Real work"), story(gh, "OPS", "Dropped")
+    gh._fake.put(OPS, pull(OPS, 44, f"{gh.key_of(open_one)} go", login="ethan-b"))
+    gh._fake.put(OPS, pull(OPS, 45, f"{gh.key_of(dropped)} no", login="ethan-b", state="closed"))   # closed, never merged
+    sync(gh)
+    assert assignee_of(read(gh, open_one)) == "kim" and read(gh, open_one)["status"] == "in-progress"
+    assert assignee_of(read(gh, dropped)) is None and read(gh, dropped)["status"] == "todo"      # nobody is given it
+    said = " ".join(str(e["data"]["output"].get("summary")) for e in gh.db.events.find({"action": "action.ran"})
+                    if e["data"].get("action") == "github.move")
+    assert f"is In progress: started because pull request {OPS}#44 was opened." in said
+    assert "#45" not in said
+
+
+def test_the_walk_asks_for_a_review_when_the_workflow_says_there_is_no_edge_to_done_by_its_code_or_by_the_old_words():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("follow_under_test", ROOT / "modules" / "github" / "lib" / "follow.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    no_edge = mod._no_edge
+    assert no_edge({"code": "no-edge", "why": "anything"}) is True
+    assert no_edge({"code": "no-work", "why": "no edge there"}) is False         # the code is what counts, once there is one
+    assert no_edge({"code": "draft-decision", "why": "no move"}) is False
+    assert no_edge({"why": "no edge there: nothing leads to done"}) is True       # until the core's code is in: the words
+    assert no_edge({"why": "its project's workflow has no move from A to B"}) is True
+    assert no_edge({"why": "no open work"}) is False

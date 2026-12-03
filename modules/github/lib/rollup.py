@@ -29,12 +29,15 @@ def pull_state(p: dict) -> str:
     return "draft" if p.get("draft") else "open"
 
 
-def decided(reviews) -> dict:
+def decided(reviews, ok=None) -> dict:
     """Each reviewer's standing review: {login: 'APPROVED' | 'CHANGES_REQUESTED'}, in the order they gave it (oldest
     first), from the reviews as GitHub lists them. A comment, a pending review and one that was dismissed count for
-    nothing; a later decision replaces an earlier one by the same person."""
+    nothing; a later decision replaces an earlier one by the same person. ``ok(login, author_association)``: whose reviews
+    count at all (the practice's own people: ``config.trusted``); a review by anyone else is left out, whatever it says.
+    None: everyone's counts."""
     out: dict = {}
-    rows = [r for r in reviews or [] if isinstance(r, dict)]
+    rows = [r for r in reviews or [] if isinstance(r, dict)
+            and (ok is None or ok(str(((r.get("user") or {}).get("login")) or ""), r.get("author_association")))]
     rows.sort(key=lambda r: (str(r.get("submitted_at") or ""), r.get("id") if isinstance(r.get("id"), int) else 0))
     for r in rows:
         who = str(((r.get("user") or {}).get("login")) or "").lower()
@@ -47,11 +50,12 @@ def decided(reviews) -> dict:
     return out
 
 
-def review_of(reviews, requested) -> str:
-    """none, requested, changes-requested or approved. ``requested``: the people and teams whose review is asked for now."""
+def review_of(reviews, requested, ok=None) -> str:
+    """none, requested, changes-requested or approved. ``requested``: the people and teams whose review is asked for now.
+    ``ok``: whose reviews count (see ``decided``)."""
     if requested:
         return "requested"
-    states = set(decided(reviews).values())
+    states = set(decided(reviews, ok).values())
     if "CHANGES_REQUESTED" in states:
         return "changes-requested"
     return "approved" if "APPROVED" in states else "none"

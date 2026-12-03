@@ -14,7 +14,7 @@ from nova import schema
 OPEN = ("todo", "in-progress", "in-review")
 FINISHED = ("done", "wont-do")
 WORDS = {"todo": "To do", "in-progress": "In progress", "in-review": "In review", "done": "Done", "wont-do": "Won't do"}
-KINDS = ("unassigned", "finished", "closed", "assign-failed")   # the news whose flags go once it no longer holds
+KINDS = ("unassigned", "finished", "closed", "assign-failed", "held")   # the news whose flags go once it no longer holds
 
 
 def _lb():
@@ -75,7 +75,7 @@ def act_settle(engine, run, step, params, actor):
             settled[sref] = lb.rollup.settle_issue(hub, sref, actor, run["id"])
         except Exception as exc:  # noqa: BLE001 - one story's refusal does not stop the others
             failed.append(sref)
-            _tell(engine, run, step, f"{_name(hub, sref, story)}: its pull request state could not be written ({exc})",
+            _tell(engine, run, step, f"{_name(hub, sref, story)}: its pull request state could not be written ({_why_not(exc)})",
                   sref, story)
     return {"settled": settled, "failed": failed,
             "summary": f"Worked out the pull request state of {len(settled)} stor{'y' if len(settled) == 1 else 'ies'}"
@@ -84,13 +84,13 @@ def act_settle(engine, run, step, params, actor):
 
 def act_assign(engine, run, step, params, actor):
     """``github.assign``: each story of the pull request that has nobody assigned gets the pull request's author (a
-    member the GitHub login is mapped to). The assignee is no status, so any run may write it; a refusal (the person holds
+    member the GitHub login is mapped to), unless the pull request was closed without merging. The assignee is no status, so any run may write it; a refusal (the person holds
     no project role, or is not in a private project) is told once to the project lead, with the reason. ``ref``: only that
     story."""
     hub = engine.hub
     pr_ref = str(run["record"])
     pr = _read(hub, pr_ref) or {}
-    mid = pr.get("author")
+    mid = pr.get("author") if pr.get("state") != "closed" else None   # one closed unmerged is no one's start of the work
     done, failed = [], []
     for sref in ([str(params["ref"])] if params.get("ref") else _refs(pr.get("stories"))):
         story = _read(hub, sref)
@@ -104,8 +104,9 @@ def act_assign(engine, run, step, params, actor):
             flag, told = f"assign-failed:{sref}", list((_read(hub, pr_ref) or {}).get("told") or [])
             if flag not in told:
                 who = (hub.db.members.get(mid) or {}).get("name") or mid
-                _tell(engine, run, step, f"{_name(hub, sref, story)}: the pull request {_pull_words(pr)} is by {who}, but "
-                      f"{who} could not be made its assignee ({exc}). Assign someone to it yourself.", sref, story)
+                _tell(engine, run, step, f"{_name(hub, sref, story)}: pull request {_pull_words(pr)} is by {who}, but "
+                      f"{who} could not be made its assignee ({_why_not(exc)}). Assign someone on the story's page.",
+                      sref, story)
                 _write_told(hub, actor, run, pr_ref, told + [flag])
     return {"assigned": done, "failed": failed,
             "summary": f"Assigned {len(done)} stor{'y' if len(done) == 1 else 'ies'} to the author."
@@ -125,51 +126,86 @@ def _workflow_of(hub, story: dict) -> str | None:
     return (proj or {}).get("workflow")
 
 
-def _reviewer(hub, story: dict, pr: dict) -> str | None:
-    """Whom a story sent for review goes to: a person who holds project-member (the project's members only, when it
-    lists any) and is not the one who works it. The pull request's own reviewer first, then the project's lead, then the
-    others. None when there is nobody."""
+def _may_review(engine, hub, sref: str, story: dict, mine: str) -> set | None:
+    """The people the story's review step may be given to now, as its workflow says (its role's people whom its ``not_by``,
+    the project's reach and the people the work is for do not keep off it: ``Engine.assignable``), or None when it cannot be
+    worked out (no open work, no review step)."""
+    rt = hub.record_type(sref.split("/", 1)[0])
+    opened = hub.open_step(hub.type_for(rt, story) if rt else rt, sref) if rt else None
+    if not opened:
+        return None
+    wrun, wf, wstep, _ = opened
+    review = next((s for s in wf.steps if s.id == REVIEW_STEP), None)
+    if review is None:
+        return None
+    n = engine.assignable(wf.id, wf.title, review, run=wrun, mover={"id": mine} if mine else None, doing=wstep.id,
+                          rec=story, about=sref)
+    return {m["id"] for m in n["people"]} if n else set()
+
+
+def _reviewer(engine, sref: str, story: dict, pr: dict) -> str | None:
+    """Whom a story sent for review goes to: one of the people its review step may be given to (so never someone its own
+    ``not_by`` or the project's reach keeps off it), who is not the one who works the story and, when the project lists
+    its members, one of them. The pull request's own reviewer first, then the project's lead, then the others. None when
+    there is nobody."""
+    hub = engine.hub
     proj = _read(hub, schema.ref_of(story.get("project"))) or {}
     members = [str(m).removeprefix("member:") for m in proj.get("members") or []]
     lead = str(proj.get("lead") or "").removeprefix("member:")
-    mine = str(story.get("assignee") or "").removeprefix("member:")
-    holders = {m["id"] for m in hub.active_holders("project-member", persons_only=True)}
+    mine = str(schema.ref_of(story.get("assignee")) or story.get("assignee") or "").removeprefix("member:")
+    may = _may_review(engine, hub, sref, story, mine)
+    if not may:
+        return None
     first = str(schema.ref_of(pr.get("reviewer")) or pr.get("reviewer") or "").removeprefix("member:")
-    return next((m for m in dict.fromkeys([first, lead, *members, *sorted(holders)])
-                 if m and m != mine and m in holders and (not members or m in members)), None)
+    return next((m for m in dict.fromkeys([first, lead, *members, *sorted(may)])
+                 if m and m != mine and m in may and (not members or m in members)), None)
 
 
-def _answer(hub, story: dict, pr: dict, frm: str, to: str):
+def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str):
     """What the story's open work is answered with when GitHub moves it, and who is given the work the move sets going:
     ``(answer, assign)``; ``assign`` is the engine's picks (``{"projects-review/review": "<member>"}``), empty when none
     is needed. ``(None, {})`` when it cannot be answered (a move to In progress with nobody assigned). Each answer names
-    the pull request, so the story's history says why it moved."""
-    link = pr.get("on_github") or _pull_words(pr)
-    what = f"pull request {link}"
+    the pull request in plain words (the Pull requests tab has the link), so the story's history says why it moved."""
+    hub = engine.hub
+    what = f"pull request {_pull_words(pr)}"
     if (frm, to) == ("todo", "in-progress"):
         assignee = str(schema.ref_of(story.get("assignee")) or story.get("assignee") or "").removeprefix("member:")
         return ({"assignee": assignee}, {}) if assignee else (None, {})
     if (frm, to) == ("in-review", "in-progress"):
-        return {"comment": f"Changes were requested on the {what} on GitHub."}, {}
+        return {"comment": f"Changes were requested on {what} on GitHub."}, {}
     if to == "in-review":
         asked = {"requested": "review requested", "approved": "approved"}.get(pr.get("review"), "ready for review")
         if pr.get("state") == "merged":
             asked = "merged"
-        answer = {"note": f"Sent for review because the {what} is {asked} on GitHub."}
+        answer = {"note": f"Sent for review because {what} is {asked} on GitHub."}
         if not story.get("deliverable"):
-            answer["deliverable"] = f"The {what} on GitHub."
+            answer["deliverable"] = f"Pull request {_pull_words(pr)} on GitHub."
         if _workflow_of(hub, story) == REVIEW_FLOW:
-            who = _reviewer(hub, story, pr)
+            who = _reviewer(engine, sref, story, pr)
             return (answer, {f"{REVIEW_FLOW}/{REVIEW_STEP}": who}) if who else (None, {})
         return answer, {}
     if to == "done":
         if frm == "in-review":
-            return {"comment": f"Merged on GitHub: the {what}."}, {}
-        answer = {"note": f"Merged on GitHub: the {what}."}
+            return {"comment": f"Merged on GitHub: {what}."}, {}
+        answer = {"note": f"Merged on GitHub: {what}."}
         if not story.get("deliverable"):
-            answer["deliverable"] = f"The {what}, merged on GitHub."
+            answer["deliverable"] = f"Merged on GitHub: {what}."
         return answer, {}
     return {}, {}
+
+
+def _because(pr: dict, frm: str, to: str) -> str:
+    """Why a story was moved, in a few words: said in the follow run's step, so the story's History names the pull request."""
+    what = f"pull request {_pull_words(pr)}"
+    if (frm, to) == ("todo", "in-progress"):
+        return f"Started because {what} was opened"
+    if (frm, to) == ("in-review", "in-progress"):
+        return f"Sent back to In progress because changes were requested on {what}"
+    if to == "in-review":
+        return f"Sent for review because {what} is ready for it"
+    if to == "done":
+        return f"Done because {what} was merged"
+    return f"Moved because {what} changed"
 
 
 def _stuck(engine, run, step, pr: dict, sref: str, story: dict, frm: str, to: str, words: str) -> None:
@@ -177,16 +213,23 @@ def _stuck(engine, run, step, pr: dict, sref: str, story: dict, frm: str, to: st
     flag, told = f"stuck:{sref}:{frm}:{to}", list(pr.get("told") or [])
     if flag not in told:
         _tell(engine, run, step, f"{_name(engine.hub, sref, story)} could not be moved from {WORDS.get(frm, frm)} to "
-              f"{WORDS.get(to, to)} to follow the pull request {_pull_words(pr)}: {words}", sref, story)
+              f"{WORDS.get(to, to)} to follow pull request {_pull_words(pr)}: {words}. Move it yourself on its page.",
+              sref, story)
         _write_told(engine.hub, engine.automation_actor(run), run, str(run["record"]), told + [flag])
+
+
+def _why_not(exc: Exception) -> str:
+    """What refused a move, in words: the reasons an ``Invalid`` carries (its ``str`` is only the heading), else its text."""
+    problems = [str(x) for x in getattr(exc, "problems", None) or [] if x]
+    return ("; ".join(problems) or str(exc)).removeprefix("record.advance: ").rstrip(". ")
 
 
 def act_advance(engine, run, step, params, actor):
     """``github.advance``: move the story ``ref`` to the state ``to`` through ``record.advance`` (the story's own
-    workflow takes its open work, answered with what GitHub says). Returns ``{advanced, why, summary}``. A project whose
-    workflow has no such move is passed over quietly; a story nobody is assigned to, or that has nobody to review it, is not
-    moved and the lead is told once; a refusal of the story's workflow is told to the project lead once and returned,
-    never raised."""
+    workflow takes its open work, answered with what GitHub says). Returns ``{advanced, why, code, summary}``. A project
+    whose workflow has no such move is passed over quietly; a story nobody is assigned to, or that has nobody to review it, is
+    not moved and the lead is told once; a refusal of the story's workflow is told to the project lead once and returned,
+    never raised, and leaves nothing of the attempt behind."""
     from nova.engine import CORE_ACTIONS
     hub = engine.hub
     sref, to = str(params.get("ref") or ""), str(params.get("to") or "")
@@ -198,8 +241,8 @@ def act_advance(engine, run, step, params, actor):
     rt = hub.type_for(rt, story) if rt else rt
     if rt is None or not rt.transition(frm, to):
         why = f"its project's workflow has no move from {WORDS.get(frm, frm)} to {WORDS.get(to, to)}"
-        return {"advanced": False, "why": why, "summary": f"{_name(hub, sref, story)}: {why}."}
-    answer, assign = _answer(hub, story, pr, frm, to)
+        return {"advanced": False, "why": why, "code": "no-edge", "summary": f"{_name(hub, sref, story)}: {why}."}
+    answer, assign = _answer(engine, sref, story, pr, frm, to)
     if answer is None:
         why = ("nobody is assigned to it" if to == "in-progress" else
                "nobody who works in the project can be sent it to review")
@@ -211,14 +254,27 @@ def act_advance(engine, run, step, params, actor):
         raise ValueError("this Nova's core has no record.advance: the github module needs a newer core")
     given = {"ref": sref, "to": to, "answer": answer, **({"assign": assign} if assign else {})}
     try:
-        out = advance(engine, run, step, given, actor) or {}
+        with hub.db:   # a savepoint: a move the story's workflow refuses leaves nothing of the attempt (a "taken by" event) behind
+            out = advance(engine, run, step, given, actor) or {}
     except Exception as exc:  # noqa: BLE001 - the story's own workflow refused: told, not raised
-        _stuck(engine, run, step, pr, sref, story, frm, to, str(exc))
-        return {"advanced": False, "why": str(exc), "summary": f"{_name(hub, sref, story)} was not moved: {exc}"}
+        words = _why_not(exc)
+        _stuck(engine, run, step, pr, sref, story, frm, to, words)
+        return {"advanced": False, "why": words, "summary": f"{_name(hub, sref, story)} was not moved: {words}."}
     moved = bool(out.get("advanced"))
-    return {"advanced": moved, "why": str(out.get("why") or ""),
-            "summary": f"{_name(hub, sref, story)} moved to {WORDS.get(to, to)}." if moved
+    return {"advanced": moved, "why": str(out.get("why") or ""), "code": out.get("code"),
+            "because": _because(pr, frm, to) if moved else None,
+            "summary": f"{_name(hub, sref, story)} moved to {WORDS.get(to, to)}. {_because(pr, frm, to)}." if moved
             else f"{_name(hub, sref, story)} stays {WORDS.get(frm, frm)}" + (f": {out['why']}." if out.get("why") else ".")}
+
+
+def _no_edge(res: dict) -> bool:
+    """Whether a refused move is "the story's workflow has no such move" (so the walk tries the next). The core's
+    ``record.advance`` says so with ``code == "no-edge"``; the wording test is the fallback only until that code is in
+    every core this module meets."""
+    if res.get("code") is not None:
+        return res["code"] == "no-edge"
+    why = str(res.get("why") or "")
+    return "no edge" in why or "no move" in why
 
 
 # What the story's own roll-up (``github_state``, worked out from ALL of its pull requests) asks of its status, as the next
@@ -244,7 +300,7 @@ def act_move(engine, run, step, params, actor):
     hub = engine.hub
     pr_ref = str(params.get("ref") or run["record"])
     pr = _read(hub, pr_ref) or {}
-    out = {}
+    out, why = {}, []
     for sref in _refs(pr.get("stories")):
         moved, tried = [], set()
         for _ in range(MAX_WALK):
@@ -256,19 +312,19 @@ def act_move(engine, run, step, params, actor):
                 break
             tried.add((story.get("status"), to))
             res = act_advance(engine, run, step, {"ref": sref, "to": to}, actor)
-            if not res.get("advanced") and to == "done" and story.get("status") == "in-progress" \
-                    and ("no edge" in str(res.get("why")) or "no move" in str(res.get("why"))):
+            if not res.get("advanced") and to == "done" and story.get("status") == "in-progress" and _no_edge(res):
                 to = "in-review"   # a project that reviews: the finished work goes to its review first
                 tried.add((story.get("status"), to))
                 res = act_advance(engine, run, step, {"ref": sref, "to": to}, actor)
             if not res.get("advanced"):
                 break
             moved.append(to)
+            why.append(f"{_name(hub, sref, _read(hub, sref) or {})} is {WORDS.get(to, to)}: {res['because'].lower()}.")
         if moved:
             out[sref] = moved
     n = len(out)
-    return {"moved": out, "summary": f"Moved {n} stor{'y' if n == 1 else 'ies'} to follow the pull request." if n
-            else "No story needed moving."}
+    return {"moved": out, "summary": (f"Moved {n} stor{'y' if n == 1 else 'ies'} to follow the pull request. "
+                                      + " ".join(why)) if n else "No story needed moving."}
 
 
 # ----------------------------------------------------------------------------------------------------------- telling
@@ -294,9 +350,9 @@ def act_tell(engine, run, step, params, actor):
             flag = f"unassigned:{sref}"
             now.add(flag)
             if flag not in told:
-                _tell(engine, run, step, f"{name}: pull request {_pull_words(pr)} is open for it, but nobody is assigned "
-                      f"and {login} on GitHub is not mapped to a member (the GitHub logins in the practice's settings). "
-                      f"Assign someone, or map the login.", sref, story)
+                _tell(engine, run, step, f"{name}: pull request {_pull_words(pr)} is open for it, but nobody is assigned, "
+                      f"and Nova does not know who {login} is. Assign someone on the story's page. To have Nova do it "
+                      f"next time, ask a policy owner to add {login} to the GitHub logins.", sref, story)
                 told.append(flag)
                 said += 1
         if status in FINISHED and pr.get("state") in ("draft", "open"):
@@ -304,8 +360,8 @@ def act_tell(engine, run, step, params, actor):
             now.add(flag)
             if flag not in told:
                 text = (f"{name} is {'done' if status == 'done' else 'closed as Won' + chr(39) + 't do'}, but pull "
-                        f"request {_pull_words(pr)} ({pr.get('title') or ''}) is {pr.get('state')} for it. Nothing was "
-                        f"reopened: raise a follow-up issue if there is more to do.")
+                        f"request {_pull_words(pr)} is {'a draft' if pr.get('state') == 'draft' else 'still open'} for "
+                        f"it. Nothing was reopened: raise a follow-up issue if there is more to do.")
                 lead, mine = _lead(hub, story), story.get("assignee")
                 engine.alert(run, step, text, assignee=lead, role="project-lead", about=pr_ref)
                 if mine and mine != lead and _person(hub, mine):
@@ -321,18 +377,35 @@ def act_tell(engine, run, step, params, actor):
                       f"yourself.", sref, story)
                 told.append(flag)
                 said += 1
+    held = [r for r in _refs(pr.get("held_back")) if r not in _refs(pr.get("stories"))]
+    if held and pr.get("held_why"):   # named by a pull request Nova does not follow (a stranger's, or naming too many)
+        flag = f"held:{pr_ref}"
+        now.add(flag)
+        if flag not in told:
+            proj = _read(hub, schema.ref_of(pr.get("project"))) or {}
+            engine.alert(run, step, str(pr["held_why"]), assignee=proj.get("lead") or None, role="project-lead",
+                         about=pr_ref)
+            told.append(flag)
+            said += 1
     told = [f for f in told if f.split(":", 1)[0] not in KINDS or f in now]   # what no longer holds is forgotten
     _write_told(hub, actor, run, pr_ref, told)
     return {"told": said, "summary": f"Told {said} piece{'' if said == 1 else 's'} of news." if said else "Nothing to tell."}
 
 
 # ------------------------------------------------------------------------------------------------------ linking by hand
+def _not_linked(why: str) -> dict:
+    """A link or unlink that cannot be made: the run ends with this plain result, not a failure (the person chose
+    wrongly; it is not for a policy owner to put right)."""
+    return {"linked": False, "stories": [], "follow": None, "summary": f"Not linked: {why}"}
+
+
 def act_link(engine, run, step, params, actor):
     """``github.link``: a person links a story to the pull request, or takes a link they made off. The story must be an
     issue of the pull request's own project. A story linked by its key in the title, branch or description is not
     unlinked here (the next read of the pull request would link it again): the key comes out of the text. The story's
     GitHub state is worked out again, and ``github-follow`` is started on the pull request, so the story moves as the poll
-    would have moved it."""
+    would have moved it. A pick that cannot be made (another project's issue, nothing to unlink, a link made by the key)
+    ends the run with "Not linked: <why>", never a failed step. A link by hand counts for a pull request by anyone."""
     hub, lb = engine.hub, _lb()
     pr_ref, sref = str(params.get("ref") or run["record"]), schema.ref_of(params.get("story")) or str(params.get("story") or "").strip()
     change = str(params.get("change") or "link")
@@ -340,24 +413,27 @@ def act_link(engine, run, step, params, actor):
     if pr is None:
         raise ValueError(f"there is no {pr_ref}")
     if story is None or not hub.is_a(sref.split("/", 1)[0], "Issue"):
-        raise ValueError(f"{sref or 'that'} is not a story, bug or task: name the issue to link")
+        return _not_linked("that is not a story, bug or task. Pick an issue.")
     name = _name(hub, sref, story)
     if schema.ref_of(story.get("project")) != schema.ref_of(pr.get("project")):
-        raise ValueError(f"{name} is in another project than {pr.get('repo')}: a pull request is linked only to issues of "
-                         f"its own project")
+        proj = _read(hub, schema.ref_of(pr.get("project"))) or {}
+        return _not_linked(f"{name} is in another project. Pick an issue of {proj.get('title') or proj.get('code') or 'the same project'}"
+                           f", the project of {pr.get('repo')}.")
     hand, keyed = _refs(pr.get("hand_linked")), _refs(pr.get("keyed"))
     if change == "unlink":
         if sref not in hand:
             if sref in keyed:
-                raise ValueError(f"{name} is linked by its key in the title, branch or description of the pull request, "
-                                 f"not by hand: take the key out of the text on GitHub, and it is unlinked when Nova "
-                                 f"next reads it")
-            raise ValueError(f"{name} is not linked to {_pull_words(pr)}")
+                return _not_linked(f"{name} is linked by its key in the title, branch or description of the pull request, "
+                                   f"not by hand. Take the key out of the text on GitHub, and it is unlinked when Nova "
+                                   f"next reads it.")
+            return _not_linked(f"{name} is not linked to {_pull_words(pr)}.")
         hand.remove(sref)
     elif sref not in hand:
         hand.append(sref)
     stories = sorted({*keyed, *hand})
-    hub.update_record(actor, pr_ref, {**pr, "hand_linked": hand, "stories": stories}, run_id=run["id"])
+    held = [r for r in _refs(pr.get("held_back")) if r not in stories]   # linked now: no longer left out
+    hub.update_record(actor, pr_ref, {**pr, "hand_linked": hand, "stories": stories, "held_back": held,
+                                      "held_why": pr.get("held_why") if held else None}, run_id=run["id"])
     lb.rollup.settle_issue(hub, sref, actor, run["id"])
     follow = None
     try:   # the story follows its pull requests from here on, as if the poll had just found this one changed
@@ -367,4 +443,4 @@ def act_link(engine, run, step, params, actor):
         engine.alert(run, step, f"{name} is linked, but following the pull request did not start: {str(exc)[:200]}",
                      assignee=_lead(hub, story), role="project-lead", about=pr_ref)
     words = "unlinked from" if change == "unlink" else "linked to"
-    return {"stories": stories, "follow": follow, "summary": f"{name} is {words} {_pull_words(pr)}."}
+    return {"linked": True, "stories": stories, "follow": follow, "summary": f"{name} is {words} {_pull_words(pr)}."}

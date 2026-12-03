@@ -1,6 +1,6 @@
 id = "github-pull-requests"
 title = "Pull requests"
-summary = "The pull requests on GitHub that an issue is for: their state, review and checks, who opened them and when they were merged."
+summary = """The pull requests on GitHub that an issue is for: their state, review and checks, who opened them and when they were merged. A pull request is linked when its title or branch names the issue's key, or by “Link this pull request to an issue” on its page."""
 of = "Issue"
 
 # A tab on an issue's page (a view of one record). The pull requests are the records whose Stories field names the issue,
@@ -10,6 +10,6 @@ kind = "table"
 title = "Pull requests"
 type = "PullRequest"
 via = "stories"
-columns = ["title", "state", "review", "checks", "author", "merged_on"]
+columns = ["title", "on_github", "state", "review", "checks", "author", "merged_on"]
 sort = "state"
 grid = { x = 0, y = 0, w = 12, h = 1 }

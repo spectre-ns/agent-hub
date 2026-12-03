@@ -5,7 +5,9 @@ person who started it does, in the words they confirm.
 
 Either way it ends up on the pull request record's ``comments_sent`` (when, who, the words, whether it reached GitHub, what
 happened), so a comment that did not go is not lost, and the person is told when it did not. Under the demo's stand-in it
-is kept there as not sent to GitHub (``real`` is false) and nothing leaves Nova."""
+is kept there as not sent to GitHub (``real`` is false) and nothing leaves Nova. Every ``why`` is a sentence that ends with
+a full stop and leads with what the person can do, in words a person reads (no setting name in a sentence that is for
+them, but the variable's name for whoever runs the server)."""
 
 from nova import schema
 
@@ -50,17 +52,18 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
         body += SIGNATURE.format(who=lb.config.plain(_who(hub, actor), 80))
     where = f"{pr.get('repo')}#{int(pr.get('number') or 0)}"
     if cfg["stand_in"]:
-        why = "this is the demo's stand-in for GitHub: the comment is kept here and was not sent anywhere"
+        why = "Demo: GitHub is not connected. The comment was kept here and not sent."
         _keep(hub, actor, pull_ref, body, False, why, run)
         return {"sent": False, "why": why, "real": False}
     row = lb.config.repo_of(cfg, pr.get("repo") or "")
     if row is None:
-        why = f"{pr.get('repo')} is no longer a repository named in [practice.github]: the comment was not sent"
+        why = (f"Nova no longer follows {pr.get('repo')}. Ask a policy owner to add it back to the GitHub settings "
+               f"(repositories).")
         _keep(hub, actor, pull_ref, body, False, why, run)
         return {"sent": False, "why": why, "real": True}
     if not cfg["write_env"]:
-        why = ("Nova is not set to comment on GitHub: write_env in [practice.github] names no environment variable for a "
-               "token that may write comments")
+        why = ("Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set it up (write_env "
+               "in [practice.github] names the variable that holds the token).")
         _keep(hub, actor, pull_ref, body, False, why, run)
         return {"sent": False, "why": why, "real": True}
     o = lb.client._outside()
@@ -68,19 +71,22 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
         client = lb.client.connect(hub, cfg, actor)
         lb.client.post_comment(client, row["name"], int(pr["number"]), body)
     except o.Unset:
-        why = f"{cfg['write_env']} is not set: the server needs that environment variable (a token that may comment) first"
+        why = (f"Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set {cfg['write_env']} "
+               f"(the token that may comment).")
     except o.RateLimited:
-        why = f"GitHub is limiting how often Nova may write ({where}): try sending it again in a few minutes"
+        why = f"GitHub is limiting how often Nova may write ({where}). Start “Comment on this pull request” again in a few minutes."
     except o.Refused as exc:
         status = getattr(exc, "status", None)
-        why = {401: f"GitHub did not accept the token {cfg['write_env']} holds (401): it may have expired or been revoked",
-               403: f"the token {cfg['write_env']} holds may not comment on {where} (403): it needs the permission to "
-                    f"write pull requests or issues",
-               404: f"GitHub has no {where}, or the token {cfg['write_env']} holds cannot see it (404)",
-               422: f"GitHub would not take this comment on {where} (422): the pull request may be locked"}.get(
-            status, f"GitHub refused the comment on {where} ({status})")
+        why = {401: f"GitHub did not accept Nova's permission (401). Ask whoever runs the server to check {cfg['write_env']}: "
+                    f"the token may have expired or been revoked.",
+               403: f"GitHub refused Nova's permission to comment on {where} (403). Ask whoever runs the server to check "
+                    f"{cfg['write_env']}: it needs the permission to write pull requests or issues.",
+               404: f"GitHub has no {where}, or Nova's token cannot see it (404). Ask whoever runs the server to check "
+                    f"{cfg['write_env']}.",
+               422: f"GitHub would not take this comment on {where} (422). The pull request may be locked."}.get(
+            status, f"GitHub refused the comment on {where} ({status}). Try again later.")
     except (o.Blocked, o.Failed) as exc:
-        why = lb.client.explain(exc, cfg, where)
+        why = lb.client.explain(exc, cfg, where).rstrip(". ") + ". Try again later."
     else:
         _keep(hub, actor, pull_ref, body, True, "sent to GitHub", run)
         return {"sent": True, "why": "", "real": True}
@@ -100,7 +106,8 @@ def act_comment(engine, run, step, params, actor):
     res = send_comment(hub, str(params.get("ref") or run["record"]), str(params.get("text") or ""),
                        signed=params.get("signed") not in (False, "false", "no", "0", 0), actor=person, run=run)
     if not res["sent"] and res["real"]:
-        engine.alert(run, step, f"Your comment was not sent to GitHub: {res['why']} The words are kept on the pull "
-                     f"request page.", assignee=person["id"], about=str(params.get("ref") or run["record"]))
+        engine.alert(run, step, f"Your comment was not sent to GitHub. {res['why']} Your words are kept on the pull "
+                     f"request's page, under Comments from Nova.", assignee=person["id"],
+                     about=str(params.get("ref") or run["record"]))
     return {**res, "summary": "Sent to GitHub." if res["sent"] else
-            ("Kept here; not sent (the demo's stand-in)." if not res["real"] else f"Not sent: {res['why']}")}
+            (res["why"] if not res["real"] else f"Not sent. {res['why']}")}

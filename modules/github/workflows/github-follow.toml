@@ -1,5 +1,5 @@
 id = "github-follow"
-title = "Follow a pull request on its stories"
+title = "Update its stories now"
 summary = """A pull request that changed on GitHub moves the stories it is for, through their own project's workflow: opened
 for a story nobody has started, the story is started (its author is its assignee when it has none); sent for review,
 the story goes to In review; changes requested, back to In progress; merged, to Done. What moves a story is what all of
@@ -11,8 +11,9 @@ to work a story, nobody to review it, a pull request opened for a finished story
 closed) is told to the project lead, once."""
 record = "PullRequest"
 
-# Started by the poll (github.sync) on each pull request that changed, and by github-link after a person links one by
-# hand. It only acts: it moves no pull request, and each story moves only by its own workflow (record.advance), so a move
+# Started by the poll (github.sync) on each pull request that changed, by github-link after a person links one by
+# hand, and by a person with "Update its stories now" on the pull request's page. A pull request whose author Nova does
+# not know (or that names too many issues) links none of them: it only tells the lead, once, how to link them. It only acts: it moves no pull request, and each story moves only by its own workflow (record.advance), so a move
 # that workflow would refuse is refused here too, and told rather than forced. The steps run one after another: the
 # stories' GitHub states first, then their assignees, then the moves they ask for, then the news.
 #
@@ -34,7 +35,7 @@ record = "PullRequest"
 starters = ["project-lead", "project-admin"]
 
 [start]
-label = "The pull request changed"
+label = "Stories updated"
 
 [[start.do]]
 id = "settle"

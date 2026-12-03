@@ -14,10 +14,10 @@ own workflow. It assumes no kind of practice.
 | What | Is |
 |---|---|
 | Pull request (`PullRequest`, key `GHPR`) | One pull request of a configured repository, in the project the repository belongs to. Every field is written by the poll or a workflow, never by hand: it has no New button and no edit. A person who may read the project reads it |
-| Issue, one more field | **Pull requests** (`github_state`): where the issue's pull requests stand, over all of them. Written by the module's workflows alone |
-| `github-follow` | Moves the stories a changed pull request is for, and tells the project lead what needs a person |
-| `github-link` | A member links a pull request to a story by hand, or takes a link they made off |
-| `github-comment` | A member sends a comment to a pull request, in words they confirm first |
+| Issue, one more field | **Pull request state** (`github_state`): where the issue's pull requests stand, over all of them. Written by the module's workflows alone |
+| `github-follow` ("Update its stories now") | Moves the stories a changed pull request is for, and tells the project lead what needs a person |
+| `github-link` ("Link this pull request to an issue") | A member links a pull request to an issue by hand, or removes a link they made |
+| `github-comment` ("Comment on this pull request") | A member sends a comment to a pull request, in words they confirm first |
 | `github-review` | The review agent's review of a pull request, for a repository that opted in: its findings posted as one comment (see "Review by an agent") |
 | `github-reviewer`, `github-review` | The role and the skill of the review agent. The role reads pull requests and writes nothing in Nova |
 | A Pull requests tab on an issue, a chart and a tree on an epic | The pull requests an issue is for; the epic's issues at every level by where their pull requests stand |
@@ -31,7 +31,15 @@ title has control characters and hidden marks taken out and is cut at 200 charac
 the repository's name and the number, never from an address GitHub sent.
 
 A pull request is seen by the members of its project when the project is private (it falls under the project as an issue
-does). The data class `github` is read by `project-member`, `project-lead` and `project-admin`, and by no assistant agent.
+does). The data class `github` is read by **people only**: its title and branch name are written by whoever opened the
+pull request, and an agent that read them could be steered by them. The core cannot limit a grant to people, so the class
+is given to a role of its own, **`github-reader`** (and to `project-lead` and `project-admin`), and not to `project-member`,
+which agents hold. A pack gives `github-reader` to its people and **never to an agent**; no role the module defines for an
+agent (the review agent's included) reads the class. A limit in the core (a grant an agent cannot hold) would be stronger
+than this. Nothing the module writes into a notice, a story's note, deliverable or History names a pull request by its title
+or branch: it says `owner/name#number`, and the Pull requests tab carries the link. The words from outside it does keep (the
+title, the branch, a login) have every control character and every Unicode format character taken out (bidi marks, zero-width
+spaces, soft hyphens, tag characters) and are cut short.
 
 ## Settings: `[practice.github]`
 
@@ -70,7 +78,11 @@ ethan-b = "ethan"
   another, and once a repository opts in, `review_env` must name a variable that is neither `read_env` nor `write_env`. A variable that is not set is said in words and nothing
   is sent: Nova never makes an unauthenticated call in its place.
 - **Logins** map a GitHub login to a member. A pull request by a login mapped to no one has no author in Nova; a story
-  waiting for one is told to the project lead.
+  waiting for one is told to the project lead. A mapped login is also one Nova knows (see "Whose pull requests count").
+- **A mistake in the table is reported by the first poll**, not by a pack review or upgrade: a poll that cannot read the
+  table fails with words that name the table and the key (`[practice.github] poll_seconds is at least 30`), and the core
+  logs it as `tick.failed`. Taking the table out does not turn the module off on a hub already running it: set `repo` to
+  none, or uninstall the module.
 
 The tokens are what limits GitHub's side. Give the read token read access to pull requests, checks and the repository's
 metadata and nothing more, and the write and review tokens only what comments need. The three `review_` limits are whole
@@ -78,8 +90,9 @@ numbers, from 1.
 
 ## Polling
 
-The module brings clock work (`TICKS["github.sync"]`, see docs/packs.md): the clock calls it every 30 seconds, outside any
-database transaction, and it asks GitHub no more often than `poll_seconds`. For each repository it reads first, and writes
+The module brings clock work (`TICKS["github.sync"]`, see docs/packs.md): the clock offers it at most every 30 seconds, as
+often as the server ticks (`--tick-interval`, 60 seconds by default; 0 turns polling off), outside any database
+transaction, and it asks GitHub no more often than `poll_seconds`. For each repository it reads first, and writes
 after:
 
 1. the pull requests changed since the last poll (the newest first page only on the first poll: the history from before
@@ -88,10 +101,13 @@ after:
    finishing does not change a pull request's own time;
 3. the records: each pull request created or updated through one path, `apply_pulls`, which the stand-in and the tests use
    as well;
-4. `github-follow`, started on each pull request that changed.
+4. `github-follow`, started on each pull request that changed. A pull request is written first and kept in the setting as
+   waiting to be followed; one whose follow cannot start (it is said at the end of the poll, as any failure is) stays
+   waiting and is started again at the next poll, up to ten times, so a story is not left behind because a start failed once.
+   The demo's stand-in follows through the same list.
 
-What is kept between polls (the cursor, the ETag, a back-off when GitHub limits the token) is in the setting
-`github_sync`. A slow or refusing repository does not stop the others. A rate limit sets a back-off and says nothing while
+What is kept between polls (the cursor, the ETag, a back-off when GitHub limits the token, the follows still to start) is in
+the setting `github_sync`. A slow or refusing repository does not stop the others. A rate limit sets a back-off and says nothing while
 it lasts. Anything else is raised once at the end, so the core logs it as `tick.failed` on the track and, on the third
 failure in a row, gives the practice's escalation role one notice that the next success clears. Calls are on the track
 as `outside.called` (a poll that finds nothing changed leaves none): the service, the method, the path without its query and the
@@ -101,6 +117,15 @@ status, never a header, a token or a body.
 
 Matching is narrow on purpose: a wrong match costs a story moved on.
 
+- **Only a pull request from someone Nova knows is matched.** Its author's GitHub login must be one the practice mapped
+  (`[practice.github.logins]`), or GitHub must say the repository's own people know them (`author_association` `OWNER`,
+  `MEMBER` or `COLLABORATOR`). A pull request that names issues but was opened by anyone else is still recorded as a pull
+  request, its issues are left alone, and the project lead is told once: "Pull request owner/name#12 names WEB-3 but was
+  opened by someone Nova does not know (login). To follow it, open it and choose “Link this pull request to an issue”."
+  (The page shows the same under "Why its issues are not linked".)
+- **At most five issues for one pull request.** One that names more is matched to none, and the lead is told the same way.
+- **A link a person makes by hand counts for a pull request by anyone**, and clears that note for the issue.
+
 - A key of the repository's own project in the pull request's **title** or **branch name** links it (`WEB-12`,
   `web-12-guest-checkout`). The code is a word of its own: `WEBSITE-3` and `XWEB-3` are not `WEB-3`.
 - In the **description**, a key counts only on a line that starts with `Closes`, `Fixes`, `Resolves`, `For` or `Story`
@@ -108,12 +133,24 @@ Matching is narrow on purpose: a wrong match costs a story moved on.
 - A key of another project, or one that names something that is not an issue of this repository's project, is ignored.
   Nova resolves a key as everywhere else (`Hub.find_key`), so a key a story had before it moved to another project still
   finds it, and is then refused as another project's.
-- A person links one by hand with `github-link` (a story of the pull request's own project), for a pull request that does
-  not name its story. A link made by a key in the text is not taken off here: take the key out of the text on GitHub.
+- A person links one by hand with “Link this pull request to an issue” (`github-link`: an issue of the pull request's own
+  project), for a pull request that does not name its issue, or that Nova did not link because of who opened it. A pick that
+  cannot be made (another project's issue, an issue that was never linked by hand, one linked by its key in the text) ends
+  the run with a plain “Not linked: …” and why; it is never a failed step. A link made by a key in the text is not taken
+  off here: take the key out of the text on GitHub.
+
+### Whose pull requests and reviews count
+
+A pull request or a review written by a stranger must not move a story. So a pull request is matched to stories only when
+its author is known (above), and a **review counts toward a story's state only when its reviewer is known the same way**
+(a mapped login, or `OWNER`, `MEMBER` or `COLLABORATOR`): an approval or a request for changes by anyone else changes
+nothing, whether it comes first or later, and a stranger's "dismissed" does not clear a colleague's request. A review that
+does not count is still on GitHub; Nova does not show it. A link made by hand counts for any author, but its reviews still
+count only from known reviewers.
 
 ## What it does to its stories
 
-A story's **Pull requests** field is worked out over all of its pull requests, not from the one that changed:
+A story's **Pull request state** field is worked out over all of its pull requests, not from the one that changed:
 
 - A pull request open or draft for it says the most urgent thing any of them says: changes requested, then review
   requested, then approved, then open, then draft.
@@ -134,15 +171,18 @@ not made:
 | finished (the rule above) | goes to In progress, then on to Done (through In review where the project reviews) | goes to Done, or, where its workflow has no such move, to In review and then to Done | goes to Done |
 
 - **A To do story whose pull requests meet the finished rule walks to Done in one run** when it has an assignee: its own,
-  otherwise the pull request's author, when that GitHub login is mapped to a member (who is made its assignee). In a project
+  otherwise the pull request's author, when that GitHub login is mapped to a member (who is made its assignee). A pull
+  request closed without merging gives nobody the story. In a project
   that reviews it goes through In review. If it has no assignee and the author is mapped to no one, it stays To do and the
-  project lead is told once ("nobody is assigned", with the login that is not mapped).
+  project lead is told once ("nobody is assigned, and Nova does not know who <login> is", with the way to put it right).
 - **The move to In progress needs an assignee.** The move to In review in a project that reviews is sent to a person who holds
   `project-member` and is not the one who works the story: the pull request's own reviewer first (the first mapped person
   whose review was asked for, or who last reviewed), then the project's lead, then its other members (only those, when the
-  project lists any), then anyone who holds the role. When there is nobody, the story stays, and the lead is told once that
+  project lists any), then anyone who holds the role: but only from among those the story's review step may be given to now
+  (its own rules, such as who did the work, and the project's reach), so a pick the workflow would refuse is never made. When there is nobody, the story stays, and the lead is told once that
   nobody who works in the project can be sent it to review.
-- **A move the story's workflow would refuse is refused here too**, and told to the lead once, with the reason, never forced.
+- **A move the story's workflow would refuse is refused here too**, and told to the lead once, with the reason in words and
+  “Move it yourself on its page”, never forced. The attempt leaves nothing behind (no “taken by” line in the story's History).
   A project whose workflow has no such move (a simple one has no In review) is passed over quietly: the story goes as far as
   its workflow lets it. A signed move is a person's: the walk stops there.
 - **A pull request that appears for a story that is already done or won't do** tells the project lead and the story's assignee,
@@ -153,15 +193,18 @@ not made:
   once. If the author is mapped to a member the project will not take (no project role, or not on a private project), the lead
   is told once, with the reason.
 - Each piece of news is told once. A poll that changes the pull request again does not repeat it, and the flag is forgotten
-  when what it said no longer holds.
+  when what it said no longer holds. What a story's note, deliverable, History line and each notice says names the pull
+  request as `owner/name#number` (“Sent for review because pull request owner/name#12 is approved on GitHub”): never its
+  title or branch, and never link markup.
 
 The projects module does not know any of this: `projects-simple` and `projects-review` are not changed, and a story's own
 workflow decides what it accepts. The agent's review (below) moves nothing: only GitHub's own review and merge do.
 
 ## Sending a comment
 
-A member with `project-member`, `project-lead` or `project-admin` starts **Comment on a pull request** (`github-comment`)
-on a pull request page, writes the comment, reads it once more and chooses Send to GitHub. Nothing is sent before they do.
+A member with `project-member`, `project-lead` or `project-admin` starts **Comment on this pull request**
+(`github-comment`) on a pull request page, writes the comment, reads it once more and chooses Send to GitHub. Nothing is
+sent before they do. The run ends “Sent to GitHub”, or “Not sent: kept on the page” when it did not reach GitHub.
 
 - It is a comment on the pull request's conversation, to the issue-comments address of that repository and no other
   (`POST /repos/<owner>/<name>/issues/<number>/comments`). It is never a review, an approval or a merge, whatever the token
@@ -171,29 +214,40 @@ on a pull request page, writes the comment, reads it once more and chooses Send 
 - It is sent as the person who started the run, with the write token. Nova writes the comment on the pull request's record
   as well: when, who, the words and whether it reached GitHub, so one that did not go is not lost.
 
-When it does not go, the person is told, in words, and the text is kept on the pull request:
+When it does not go, the person is told, in two sentences, and the text is kept on the pull request: “Your comment was not
+sent to GitHub. <why>. Your words are kept on the pull request's page, under Comments from Nova.” Each reason leads with what
+can be done:
 
 | What happened | What the person is told |
 |---|---|
-| No write variable named in `[practice.github]` | Nova is not set to comment on GitHub: `write_env` names no environment variable |
-| The variable is not set | the server needs that environment variable (a token that may comment) first |
-| 401 | GitHub did not accept the token: it may have expired or been revoked |
-| 403 | the token may not comment on that pull request: it needs permission to write pull requests or issues |
-| 404 | GitHub has no such pull request, or the token cannot see it |
-| 422 | GitHub would not take it: the pull request may be locked |
-| GitHub is limiting the token | try again in a few minutes |
-| The address is blocked, GitHub is down, or the answer was not usable | said in words, with the repository and number |
-| The repository is no longer in the settings | the comment was not sent |
+| No write variable named in `[practice.github]` | Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set it up (`write_env`) |
+| The variable is not set | Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set that variable |
+| 401 | GitHub did not accept Nova's permission. Ask whoever runs the server to check the token: it may have expired |
+| 403 | GitHub refused Nova's permission to comment. Ask whoever runs the server to check the token: it needs permission to write pull requests or issues |
+| 404 | GitHub has no such pull request, or Nova's token cannot see it |
+| 422 | GitHub would not take it. The pull request may be locked |
+| GitHub is limiting the token | Start “Comment on this pull request” again in a few minutes |
+| The address is blocked, GitHub is down, or the answer was not usable | said in words, with the repository and number, and to try again later |
+| The repository is no longer in the settings | Ask a policy owner to add it back |
 
 ## The stand-in for a demo
 
-For a demo, `stand_in = true` in `[practice.github]` makes the module a stand-in for GitHub, as a model has a stand-in. The
+For a demo, `stand_in = true` in `[practice.github]` makes the module a stand-in for GitHub, as a model has a stand-in; a
+person reads it as “Demo: GitHub is not connected. The comment was kept here and not sent.” The
 poll makes no call at all. The module's `demo_pulls` makes canned pull requests, in GitHub's own shapes, against the demo's
 real story keys, one for each way a pull request can stand (draft, review requested, changes requested, approved, merged,
 failing checks, closed, and one for a story already finished), and they go through the same `apply_pulls` and
-`github-follow` as a real one. A comment "sent" is kept on the pull request and marked as not really sent, and the page says
-so. Nothing leaves Nova and no token is needed. Pointing a practice at real GitHub is a configuration step: take
-`stand_in` out, and set the tokens in the server's environment.
+`github-follow` as a real one, each named for its story and carrying GitHub's word for its author (`author_association`).
+A caller may also name a story for a ninth, `stranger`: a pull request from a login the practice has not mapped and the
+repository does not know, which names that story and moves nothing (the lead is told how to link it). A comment "sent" is
+kept on the pull request and marked as not really sent, and the page says so. Nothing leaves Nova and no token is needed.
+Pointing a practice at real GitHub is a configuration step: take `stand_in` out, and set the tokens in the server's
+environment.
+
+**A stand-in says it is one.** An overlay copied from `openteams` keeps `stand_in = true` until a reviewed pack upgrade
+removes it; while it is set the poll reads nothing. On a hub that is not a demo (`Hub.is_demo`: it was not set up with
+`init --demo`) the first poll tells the practice's escalation role, once: “GitHub is a stand-in here: nothing is read from
+GitHub and no comment is sent until `stand_in` is taken out of [practice.github] by a pack upgrade.” A demo says nothing.
 
 ## Review by an agent
 
