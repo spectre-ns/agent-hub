@@ -738,6 +738,10 @@ by the question it answers) and `chat.answered` or `chat.failed`; chat events ca
 Nothing carries over from one conversation to another, and nothing said in one changes the agent. The model's tool
 calls are data: an unknown tool or arguments that are not its own go back to the model as an error, and one answer
 makes at most 100 calls (a backstop against a model calling in a loop).
+The model is given the whole conversation, every message and every tool result in full, for as long as its context
+window holds it (Claude's own, 1M tokens for Opus; a local model's `OLLAMA_NUM_CTX`); only when it would not fit are
+earlier tool results shortened to a one-line note, then the oldest messages left out (the person's first message
+always stays), and the chat shows how much of the window the last call used as a meter beside the message box.
 The person who started a chat may archive it (`Chat.archive`, `POST /api/chats/<id>/archive`, Archive in the chat list
 and in the open chat's header, after a confirm): it leaves their list and search, and nothing of it is deleted. Its
 messages, the changes drafted in it and the records its agent read are kept for the practice; **Show archived** under
