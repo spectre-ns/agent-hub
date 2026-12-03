@@ -1029,3 +1029,31 @@ def test_the_copy_button_puts_its_text_on_the_clipboard_and_says_so_or_selects_i
     """)
     assert got["copied"] == ["web-3-pay-by-card"] and got["said"] == "Copied"
     assert got["fallback"] == "Selected: press Ctrl+C" and got["selected"] == "web-3-pay-by-card"
+
+
+def test_the_sync_s_work_is_named_in_words_on_the_banner_and_in_history_and_the_record_block_names_its_class(gh, ghweb):
+    s = story(gh, "OPS", "Report")
+    started(gh, s)
+    gh._fake.put(OPS, pull(OPS, 7, f"{gh.key_of(s)} report"))
+    sync(gh)
+    pr = f"PullRequest/{prs(gh)[7]['id']}"
+    seen = 0
+    for ref in (pr, s):
+        page = page_of(gh, ghweb, ref, "lee")
+        assert "tick:" not in page, "no raw actor id on the page"
+        seen += page.count("GitHub sync")
+    assert seen, "the sync is named where it acted (banner, History)"
+    assert "GitHub sync" in gh.actor_words("tick:github.sync")
+    assert gh.actor_words("tick:projects.nothing") == "Scheduled work (projects)"   # no name given: its module
+    assert gh.actor_words("clock") == "Nova" and gh.actor_words("lee") is None
+    page = page_of(gh, ghweb, pr, "lee")
+    assert "Pull request, kept with GitHub<br>" in page                             # the class's own name, not lowercased
+    from nova.web.server import App
+    app = App(gh, dev=False)
+    assert app._class_in_a_sentence("github") == "GitHub"                         # a capital inside a word stays
+    for named, said in (("Project work", "project work"), ("Clients", "clients"), ("CRM and Clients", "CRM and clients"),
+                        ("GitHub", "GitHub"), ("QMS records", "QMS records")):
+        app._class_title = lambda cid, named=named: named
+        assert app._class_in_a_sentence("x") == said
+    del app._class_title
+    assert app.who("tick:github.sync").count("GitHub sync") == 1 and app.member_name("tick:github.sync") == "GitHub sync"

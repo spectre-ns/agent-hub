@@ -2859,7 +2859,7 @@ class RecordPages:
         side.append('<section class="side-block">' + self._followers_html(ref, rec) + "</section>")
         side.append(f'<section class="side-block"><h2>Signatures</h2><p>{len(cur)} on this version'
                     + (f", {len(sigs) - len(cur)} on earlier ones" if len(sigs) > len(cur) else "") + "</p></section>")
-        side.append(f'<section class="side-block"><h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_name(rt.data_class))}<br>version '
+        side.append(f'<section class="side-block"><h2>Record</h2><p class="muted">{e(rt.label)}, kept with {e(self._class_in_a_sentence(rt.data_class))}<br>version '
                     f'{e(str(rec.get("meta", {}).get("versionId", "")))} · {self._at(rec.get("meta", {}).get("lastUpdated", ""))}</p></section>')
         from .. import markup
         heads = [h for f in prose for v in schema.get(rec, f["path"]) if isinstance(v, str)
