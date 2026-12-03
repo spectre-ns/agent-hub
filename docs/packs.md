@@ -487,7 +487,11 @@ restricted = "private"  # optional boolean field: only a record with it true is 
   client."), adds to a scope they are in ("...may not add an audit to a client they are not a member of."), and moves a
   record to another scope only with reach to both ("...may not move this audit to another client: not a member of
   it."). The hub's own automation (a workflow step, an import, a pack upgrade) is not limited. A member field on a
-  record in a limited scope (a reviewer) names a member of the scope or an override holder. Taking the last member
+  record whose scope lists its members, limited or open (a reviewer, an issue's assignee), offers and names only those
+  members and holders of the override role: a form's picker leaves the others out, and a save that adds anyone else, by
+  hand or over the API, is refused ("Reviewer: Dr. Liam Fraser is not a member of this client, so cannot be picked");
+  whoever the field already names stays and is shown, so saving the other fields is never blocked. A member field
+  that starts as the person making the record (`default = "me"`, who raised it) is not limited. Taking the last member
   off a limited scope is refused ("a client needs at least one member") unless the writer holds an override role.
 - **Kept in the database.** Each record of a scoped type has `scope` (its scope record; a part: its owner's, which
   follows the owner when it moves, in the same write; a scope record: itself) and a scope record has `scope_members` and

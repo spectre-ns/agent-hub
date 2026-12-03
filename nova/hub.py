@@ -5100,7 +5100,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         out.append(x.removeprefix("member:"))
             return out
         problems, kinds = [], {"agent": "an agent", "service": "a service", "automation": "Nova's own automation"}
-        scope = self._scope_to_name_in(rt, rec)  # the scope a record under one names, when it limits who is named
+        scope = self.scope_to_name_in(rt, rec)  # the scope a record under one names, when it limits who is named
         for f in rt.fields:
             if f.get("by") == "workflow" or (rt.members and f["name"] == rt.members.field):
                 continue
@@ -5108,7 +5108,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if f["type"] == "table" else [(None, f["label"])] if f["type"] == "member" else [])
             for col, label in cols:
                 agents = (col or f).get("agents")
-                if agents and not scope:
+                stamp = (col or f).get("form_default") == "me"  # who raised it: no work goes to them, so no team limits it
+                if agents and (not scope or stamp):
                     continue
                 had = set(named(before, f, col))
                 for mid in dict.fromkeys(named(rec, f, col)):
@@ -5116,23 +5117,33 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if m and m.get("kind", "person") != "person" and not agents:
                         problems.append(f"{label} is for a person: {m.get('name') or mid} is "
                                         f"{kinds.get(m['kind'], m['kind'])}")
-                    elif m and scope and not self.reach(m).reaches(scope):
+                    elif m and scope and not stamp and not self.may_be_named_in(m, scope) and not (
+                            col is None and f.get("roles") and not set(f["roles"]) & set(self.roles_of(mid))):
+                        # (someone outside the field's roles is refused for that, by ``_role_problems``)
                         problems.append(f"{label}: {m.get('name') or mid} is not a member of this "
-                                        f"{self._scope_label(rt.id)}, so cannot be named in it")
+                                        f"{self._scope_label(rt.id)}, so cannot be picked")
         if problems:
             raise Invalid(f"the {rt.label.lower()} has problems", problems)
 
-    def _scope_to_name_in(self, rt: schema.RecordType, rec: dict) -> str | None:
-        """The scope record a record of a scoped type names, when it is a limited one: the people a member field of the
-        record names are then members of it (or hold an override role). None: the type is no scoped record's, the
-        record names no scope, or its scope is open to every reader."""
+    def scope_to_name_in(self, rt: schema.RecordType, rec: dict) -> str | None:
+        """The scope record a record of a scoped type names, when it limits who a member field of the record may name:
+        one that is limited for reading, or one that lists its members (a project's), open or not. The people named are
+        then members of it (or hold an override role). None: the type is no scoped record's, the record names no
+        scope, or its scope is open to every reader and lists no one."""
         if rt.members or rt.id not in reachmod.plan_of(self).scoped:
             return None
         scope = reachmod.scope_ref(self, {"resourceType": rt.id, **rec})
         row = self.db.records.get(scope) if scope else None
         if row is None:
             return None
-        return scope if reachmod.columns(self, row["data"]).get("scope_closed") else None
+        cols = reachmod.columns(self, row["data"])
+        return scope if cols.get("scope_closed") or cols.get("scope_members") else None
+
+    def may_be_named_in(self, member: dict, scope: str) -> bool:
+        """Whether a member field of a record under the scope record ``scope`` may name ``member``: they reach the scope
+        and, where it lists its members, are one of them or hold its override role (``Reach.off_scope_team``)."""
+        reach = self.reach(member)
+        return reach.reaches(scope) and not reach.off_scope_team(scope)
 
     def _check_change_by(self, member: dict, rt: schema.RecordType, rec: dict, before: dict, run_id: str | None) -> None:
         """A field with ``change_by`` is changed, once its record exists, only by a member named in one of the fields

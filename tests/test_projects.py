@@ -2458,6 +2458,46 @@ def test_who_does_an_issue_of_an_open_project_is_picked_from_its_members_only(fi
     assert all(who["name"] in everyone for who in (lee, kim, ana))
 
 
+def test_a_member_field_of_an_issue_in_an_open_project_names_only_its_members(firm, walled, web):
+    """The record's own Assignee is picked as "Who does it" is: its New and Edit pages offer only the members of a project
+    that lists them (not every reader holding project-member), a save naming anyone else is refused in words, whoever
+    it was set to before still shows and does not block saving the other fields, and the same refusal reaches a write
+    over the API. Reporter (who raised it, "me") is not who work goes to: it is kept."""
+    lee, kim, ana = firm.member("lee"), firm.member("kim"), firm.member("ana")
+    todo = walled["opn_issue"]  # OPN is open and lists only lee
+    tok = token(firm, "lee")
+
+    def offered(page, field="assignee"):
+        return page.split(f'name="{field}"', 1)[1].split("</select>", 1)[0]
+    edit = call(web, "GET", f"/records/{todo}?edit=1", tok)[1]
+    assert lee["name"] in offered(edit) and kim["name"] not in offered(edit) and ana["name"] not in offered(edit)
+    new = call(web, "GET", f"/records/Story/new?project={urllib.parse.quote(walled['opn'])}", tok)[1]
+    assert lee["name"] in offered(new) and kim["name"] not in offered(new) and ana["name"] not in offered(new)
+    assert kim["name"] in offered(new, "reporter")  # who raised it is not work given to someone
+    ver = lambda: str(firm.records.read(*todo.split("/"))["meta"]["versionId"])
+    code, page = call(web, "POST", f"/records/{todo}/edit", tok, form={"_version": ver(), "assignee": "ana"})
+    assert code == 422 and f"Assignee: {ana['name']} is not a member of this project, so cannot be picked" in html.unescape(page)
+    assert refused(lambda: firm.update_record(lee, todo, {"assignee": "kim"})) == [
+        f"Assignee: {kim['name']} is not a member of this project, so cannot be picked"]
+    assert refused(lambda: firm.create_record(lee, "Story", {"title": "X", "project": {"reference": walled["opn"]},
+                                                              "assignee": "ana"})) == [
+        f"Assignee: {ana['name']} is not a member of this project, so cannot be picked"]
+    firm.update_record(lee, todo, {"assignee": "lee"})  # a member
+    # one set before they left the team still shows, and does not block the other fields; only a new pick is refused
+    firm.records.update("Story", todo.split("/")[1], {**firm.records.read(*todo.split("/")), "assignee": "ana"})
+    edit = call(web, "GET", f"/records/{todo}?edit=1", tok)[1]
+    assert ana["name"] in offered(edit) and kim["name"] not in offered(edit)
+    firm.update_record(lee, todo, {"title": "Renamed"})
+    assert firm.read_record(lee, todo)["assignee"] in ("ana", "member:ana")
+    # a project that lists no one has no team: every project member is offered and named
+    old = firm.create_record(lee, "Project", {"name": "Old", "code": "OLD", "workflow": "projects-simple", "lead": "lee",
+                                              "private": False})
+    firm.records.update("Project", old["id"], {k: v for k, v in firm.records.read("Project", old["id"]).items()
+                                                  if k != "members"})
+    other = issue(firm, lee, f"Project/{old['id']}", "Old work")
+    firm.update_record(lee, other, {"assignee": "ana"})
+
+
 def test_a_project_admin_sees_every_project_and_the_agent_that_holds_the_role_does_too(firm, walled):
     pat = firm.member("pat")
     assert _seen(firm, pat, "Project") == ["Project OPN", "Project SEC"]

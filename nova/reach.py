@@ -287,8 +287,18 @@ class Reach:
         if row is None or t not in self.plan.scoped or self._all_of(t):  # an override role is named, as it is read
             return False
         scope = row["scope"] if "scope" in row else scope_ref(self.hub, row["data"], self.plan)
-        scope_row = self._scope_row(scope) if scope else None
-        team = (scope_row or {}).get("scope_members") or []
+        return self.off_scope_team(scope)
+
+    def off_scope_team(self, scope: str | None) -> bool:
+        """True when the scope record ``scope`` lists people and the member is neither one of them nor holds an override
+        role of its type: the same rule as ``off_team``, for a record not yet written (a new one that names its scope),
+        and for who a member field of a record in the scope may name."""
+        if self.sees_all or not scope or self.member is None:
+            return False
+        root = self.plan.roots.get(scope.partition("/")[0])
+        if root is None or self.overrides(root):
+            return False
+        team = (self._scope_row(scope) or {}).get("scope_members") or []
         return bool(team) and self._id not in team
 
     def apply(self, rec: dict | None) -> dict | None:

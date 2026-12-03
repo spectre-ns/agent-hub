@@ -385,7 +385,7 @@ def test_a_member_field_of_a_record_in_a_limited_scope_names_only_its_members(hu
     amara = M(hub, "dr-amara")
     with pytest.raises(Invalid) as e:
         hub.update_record(amara, refs["audit_acme"], {"reviewer": "dr-liam"})
-    assert e.value.problems == ["Reviewer: Dr. Liam Fraser is not a member of this client, so cannot be named in it"]
+    assert e.value.problems == ["Reviewer: Dr. Liam Fraser is not a member of this client, so cannot be picked"]
     hub.update_record(amara, refs["audit_acme"], {"reviewer": "rana"})  # a member
     hub.update_record(amara, refs["audit_acme"], {"reviewer": "noor"})  # an override holder
     hub.update_record(amara, refs["audit_acme"], {"reviewer": "scribe-agent"})  # an agent in the list
