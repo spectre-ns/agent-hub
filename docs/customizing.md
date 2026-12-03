@@ -69,7 +69,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
 | `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
-| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher with internet access, a planner and a pull request reviewer) |
+| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher and a planner with internet access, and a pull request reviewer) |
 | `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
 
 This is a complete overlay:
@@ -254,29 +254,32 @@ it only while it is in the state its lifecycle starts in, is offered no move at 
 to a record a person has taken on from there (a published page, say). A person takes a record on.
 
 **Skills in a chat.** A skill that says `chat = true` is how its agent talks with a person (a planner that asks one
-question at a time and writes the plan up at the end, say): its instructions are said to the agent in every chat, with
+question at a time and gives the whole plan at the end, say): its instructions are said to the agent in every chat, with
 or without internet access. An agent's other skills are for the steps that name them. An agent with internet access
 that has no skill saying `chat = true` is told all of its skills, as before; one that has some is told only those. The
 agent is also told the person's member id, so a field that names a member (a page's owner) can be set to them.
 
 Each call it makes shows in the conversation as one line ("Searched clients for Kevin", "Read CLI-3"), with what came
-back under it, and the panel lists every record the conversation used. The track has each call, caused by your
+back under it, and the panel lists every record the conversation used. The model is given up to 4,000 characters of what
+one call brought back when it runs on the premises, and up to 24,000 when it is hosted elsewhere (a page from the web: up
+to 8,000, or the hosted model's 24,000); a longer result is cut, and says so. The track has each call, caused by your
 message, but never what either of you said. A conversation is yours: nobody else lists or reads it, and nothing in it
 changes the agent. To change how an agent behaves, change its profile or skills, which are reviewed and approved.
 
-**A planning agent, as the `openteams` overlay has one.** An agent may have `direct_writes` in its reviewed profile and so
-make a record itself in a chat, with the chat's own `create` tool, within what both it and you may write. The overlay's
-planner (`projects-planner`) is the one agent there that has it, and it has no internet access: a write by an agent that
-reads outside words is refused. Its role (`projects-planner`) reads projects and their work and reads and writes the wiki,
-and makes or moves no issue and starts no workflow. Its skill says `chat = true`, so it is told how to plan in every chat. You
-plan a piece of work with it in short turns: the goal and who it is for, how it will work, the stages in order, what is out of scope, the
-risks, what is still open and how the whole is checked, reading the wiki page, project or issue you name first and saying which it used. When you say
-the planning is complete (and not before), it writes the plan as one page (Goal, Design, Stages, Out of scope,
-Risks, Open questions, Verification, Sources; each stage a `### Stage N: title` heading, grouped under a phase line when there are more than five), asks which page it goes under if you have not said, and makes the wiki page itself, as a
-draft, with you as its owner (it is told your member id at the start of the chat). It tells you the page's key. The page stays
-a draft until a person publishes it, and that is the code's rule, not only its instructions: it changes the page only while
-it is a draft, and cannot publish, flag, archive or restore one, or change a page that is not a draft. "Plan an epic from this page" (docs/projects.md) then starts from that page. Web
-research stays with the researcher, whose kept pages are in the wiki for the planner to read.
+**A planning agent, as the `openteams` overlay has one.** The overlay's planner (`projects-planner`) plans a piece of work
+with you in a chat and reads the web as it does (web search and page fetch: it is named in the pack's `[internet] agents`,
+with no `[internet.only]` limit). An agent that reads outside words writes nothing, so its role (`projects-planner`) only
+reads projects, their work and the wiki, its profile has no `direct_writes`, and it makes, changes or moves no record and
+starts no workflow. Its skill says `chat = true`, so it is told how to plan in every chat. You plan in short turns: the goal
+and who it is for, how it will work, the stages in order, what is out of scope, the risks, what is still open and how the
+whole is checked, reading the wiki page, project or issue you name first and saying which it used, and reading the web where
+the plan needs facts, citing each page by its full address. When you say the planning is complete (and not before), it
+tells you to keep the plan with "Keep as a wiki page" and gives the whole plan as one answer that is the page: a `# Title`,
+then Goal, Design (with its decisions), Stages (each a `### Stage N: title` heading, grouped under a phase line when there
+are more than five), Out of scope, Risks, Open questions, Verification and Sources (each source once). It never says it
+saved a page. "Keep…" under the answer, then "Keep as a wiki page", opens a new page with the plan in it: you make it, a draft in your own
+name, with a note that it was kept from the planner after it read the web and should be checked, and the page is marked so,
+which Nova alone sets. "Plan an epic from this page" (docs/projects.md) then starts from that page.
 
 **A pull request reviewer, as the same overlay has one.** `pr-reviewer` reads a pull request for a person who asks about one,
 in a chat, through GitHub's own MCP server (its five read tools only), and has no web search or page fetch
@@ -1014,7 +1017,8 @@ To bring a running hub up to an overlay that has gained modules and agents (the 
    nova member approve-profile pr-reviewer <version> --as <another owner>   # the version the last command printed
    ```
 
-   The planner is the same with `projects-planner` for the role and the skill, and `--direct-writes yes` on its profile. An
+   The planner is the same with `projects-planner` for the role and the skill; it reads the web, so its profile has no
+   direct writes (a hub that added it with `--direct-writes yes` takes them off with `--direct-writes no`). An
    agent the hub has that gained a role and a skill (the researcher: `wiki-researcher` and `wiki-research`) is given them with
    `nova member roles projects-researcher --role projects-researcher --role wiki-researcher` (every role it holds) and
    `nova member profile projects-researcher --skill projects-researcher --skill wiki-research` (every skill it takes), each

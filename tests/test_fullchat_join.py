@@ -113,7 +113,7 @@ def test_the_picker_and_the_panel_know_each_kind_from_nova_not_from_a_guess(team
     got = {x["id"]: [k["id"] for k in x["kinds"]] for x in _api(app, "GET", "/api/chats", tok)[1]["agents"]}
     assert got["config-assistant"] == ["configuration"] and got[aid] == ["documents"]
     assert got["projects-researcher"] == ["internet"] and got["projects-assistant"] == []
-    assert got["pr-reviewer"] == ["internet"] and got["projects-planner"] == []   # the planner has none: it may write
+    assert got["pr-reviewer"] == ["internet"] and got["projects-planner"] == ["internet"]   # the planner reads the web
     # a profile that names sources makes nothing of an agent; the mark does
     team.db.members.set("projects-assistant", {"profile": {**team.member("projects-assistant")["profile"], "sources": ["x"]}})
     got = {x["id"]: [k["id"] for k in x["kinds"]] for x in _api(app, "GET", "/api/chats", tok)[1]["agents"]}

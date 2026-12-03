@@ -433,7 +433,7 @@ def test_a_web_agent_of_a_pack_does_not_reach_the_outside(reach, monkeypatch):
     with pytest.raises(Denied, match="only answers"):
         _client(team, reach, actor=researcher)
     assert reach.hits == [] and _calls(team) == []
-    assert _client(team, reach, actor=team.member("projects-planner"))  # an agent that works is not refused
+    assert _client(team, reach, actor=team.member("projects-agent"))  # an agent that works is not refused
 
 
 def test_a_document_agent_does_not_reach_the_outside(reach, monkeypatch):

@@ -47,7 +47,8 @@ from .hub import Denied, HubError, Invalid, NotFound
 
 MAX_CALLS = 8          # tool calls in one answer
 HISTORY = 20           # messages of the conversation the model is given
-RESULT_CHARS = 4000    # of one tool's result
+RESULT_CHARS = 4000    # of one tool's result, for a model on the premises (a small local model's room)
+HOSTED_RESULT_CHARS = 24000   # of one tool's result, for a model off the premises (a hosted model has room for more)
 MAX_BODY = 4000        # of one message from the person
 SEARCH_LIMIT = 25
 BEAT_SECONDS = 60      # how often a turn being answered says so (a model has no time limit, so a turn may be long)
@@ -126,6 +127,12 @@ class Chat:
     @property
     def db(self):
         return self.hub.db
+
+    def room(self, spec) -> int:
+        """How much of one tool's result the model ``spec`` is given: ``HOSTED_RESULT_CHARS`` for a model off the
+        premises (``ModelGateway.external``), ``RESULT_CHARS`` for one here (and for one the gateway cannot place)."""
+        external = getattr(self.gateway, "external", None)
+        return HOSTED_RESULT_CHARS if spec and external is not None and external(spec) else RESULT_CHARS
 
     # ------------------------------------------------------------------------------------------------ who
     def _pair(self, person_id: str, agent_id: str) -> tuple[dict, dict]:
@@ -335,6 +342,7 @@ class Chat:
                 out = self.gateway.chat(agent, system, self._history(cid), tools, {"chat": cid},
                                         thinking=thought.thinking, audit=self._sent(agent, cid, cause))
                 spec = out.get("model")
+                room = self.room(spec)
                 calls = out["calls"][:MAX_CALLS - made] if tools else []
                 text = (out.get("text") or "").strip()
                 if not calls:
@@ -348,11 +356,12 @@ class Chat:
                     self._add(cid, "agent", text, thinking=thought.done("answered"))
                 for call in calls:
                     person, agent = self._pair(person_id, agent_id)
-                    got = self.call(person, agent, offer, cid, call, cause)
+                    got = self.call(person, agent, offer, cid, call, cause, room)
                     turn_parts += got.get("parts") or []
                     # a tool's own parts (a drafted change's card) stay on its line; the sources an answer used are on
                     # the answer, once (``sources.merge``)
-                    self._add(cid, "tool", got["body"][:got.get("limit", RESULT_CHARS)], tool=str(call.get("name") or "")[:64],
+                    self._add(cid, "tool", _cut(got["body"], max(got.get("limit", RESULT_CHARS), room)),
+                              tool=str(call.get("name") or "")[:64],
                               args=call.get("args") if isinstance(call.get("args"), dict) else None,
                               refs=got.get("refs"), error=got.get("error"),
                               parts=[p for p in got.get("parts") or [] if p.get("kind") != "sources"],
@@ -487,9 +496,11 @@ class Chat:
             out = [t for t in out if t["name"] in sources.NAMES]
         return out
 
-    def call(self, person: dict, agent: dict, offer: Offer, cid: str, call: dict, cause: int) -> dict:
+    def call(self, person: dict, agent: dict, offer: Offer, cid: str, call: dict, cause: int,
+             room: int = RESULT_CHARS) -> dict:
         """One of the model's calls, as data: ``{"body", "refs", "error"}``. A call that is not one of its tools,
-        or whose arguments are not that tool's, is told so and not run; a refusal is told why."""
+        or whose arguments are not that tool's, is told so and not run; a refusal is told why. ``room``: how much of
+        a result the model is given (:meth:`room`); a page from the web is read up to it."""
         name, args = call.get("name"), call.get("args")
         spec = next((t for t in self.tools(offer) if t["name"] == name), None)
         ext = next((e for e in CHAT_EXTENSIONS if e.handles(name)), None)
@@ -508,7 +519,7 @@ class Chat:
         if problems:
             return {"body": "the arguments have problems: " + "; ".join(problems), "error": True}
         if name in offer.web:  # the web, or an outside tool: what comes back is untrusted, and it is on the track
-            return web_access.run(self.hub, agent, person, cid, offer.web[name], args, cause)
+            return web_access.run(self.hub, agent, person, cid, offer.web[name], args, cause, room=room)
         try:
             return getattr(self, f"_{name}")(person, agent, offer, cid, args, cause)
         except (HubError, mcp.Refused) as exc:
@@ -759,8 +770,12 @@ def _bare(rec: dict) -> dict:
 
 def _json(v) -> str:
     from . import decimals
-    text = json.dumps(v, default=decimals.jsonable, ensure_ascii=False)
-    return text if len(text) <= RESULT_CHARS else text[:RESULT_CHARS - 40] + " ... (cut: ask for less)"
+    return json.dumps(v, default=decimals.jsonable, ensure_ascii=False)
+
+
+def _cut(text: str, limit: int) -> str:
+    """A tool's result as the model is given it: at most ``limit`` characters, saying so when it was cut."""
+    return text if len(text) <= limit else text[:limit - 40] + " ... (cut: ask for less)"
 
 
 def chat_of(hub, gateway=None) -> Chat:

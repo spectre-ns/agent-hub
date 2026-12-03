@@ -103,24 +103,24 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
     assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
     assert p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
-    # the base's roles and grants, written again in the overlay with three more: the web agent's read-only role, the
-    # planner's (reads the work, writes the wiki) and the pull request reviewer's (reads the work and the pull requests)
+    # the base's roles and grants, written again in the overlay with three more, each read-only: the researcher's, the
+    # planner's (the work and the wiki) and the pull request reviewer's (the work and the pull requests)
     assert p.practice["escalation_role"] == "director"
     added = ["projects-researcher", "projects-planner", "pr-reviewer"]
     assert p.roles[:len(base.roles)] == base.roles and [r["id"] for r in p.roles[len(base.roles):]] == added
     assert {k: v for k, v in p.grants.items() if k not in added} == base.grants
     assert not p.grants["projects-researcher"].get("write") and not p.grants["pr-reviewer"].get("write")
-    assert p.internet["agents"] == ["pr-reviewer", "projects-researcher"]
-    # the planner writes the wiki and nothing else: it reads the work and has no write on it
-    assert p.grants["projects-planner"] == {"read": ["projects", "project-work", "wiki"], "write": ["wiki"]}
+    assert p.internet["agents"] == ["pr-reviewer", "projects-planner", "projects-researcher"]
+    # the planner reads the work and the wiki and writes nothing: it has internet access
+    assert p.grants["projects-planner"] == {"read": ["projects", "project-work", "wiki"]}
     # its people replace the base's whole: two directors who are policy owners, one owner, every agent sponsored
     people = [m for m in p.members if m.get("kind", "person") == "person"]
     assert sum(1 for m in people if "director" in m["roles"]) == 2 and sum(1 for m in p.members if m.get("owner")) == 1
     agents = [m for m in p.members if m.get("kind") == "agent"]
     assert sorted(a["id"] for a in agents) == ["config-assistant", "pr-reviewer", "projects-agent", "projects-assistant",
                                                 "projects-planner", "projects-researcher"]
-    # the projects module's two are on the default model; the researcher and the reviewer, the two with internet access,
-    # name a local one
+    # the projects module's two are on the default model; the researcher and the reviewer name a local one (the planner,
+    # the third with internet access, is on the default)
     works = [a for a in agents if a["id"] not in ("projects-researcher", "pr-reviewer", "projects-planner",
                                                    "config-assistant")]
     (cfg,) = [a for a in agents if a["id"] == "config-assistant"]
@@ -129,11 +129,10 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     assert all("model" not in a["profile"] for a in works) and only_project_roles(works)
     (web,) = [a for a in agents if a["id"] == "projects-researcher"]
     assert web["profile"]["model"] == "ollama/qwen3.5:4b" and web["roles"] == ["projects-researcher", "wiki-researcher"]
-    # the planner has no internet access and the one reviewed profile that allows direct writes; the reviewer reads
+    # the planner has internet access and so no direct writes (no agent here has them); the reviewer reads
     (planner,) = [a for a in agents if a["id"] == "projects-planner"]
-    assert planner["roles"] == ["projects-planner"] and planner["profile"]["direct_writes"] is True
-    assert "projects-planner" not in p.internet["agents"] and not [a for a in agents if a["profile"].get(
-        "direct_writes") and a["id"] != "projects-planner"]
+    assert planner["roles"] == ["projects-planner"] and "direct_writes" not in planner["profile"]
+    assert not [a for a in agents if a["profile"].get("direct_writes")]
     (reviewer,) = [a for a in agents if a["id"] == "pr-reviewer"]
     assert reviewer["roles"] == ["pr-reviewer", "github-reviewer"] and "direct_writes" not in reviewer["profile"]
     assert reviewer["profile"]["skills"] == ["github-review", "pr-reviewer"]

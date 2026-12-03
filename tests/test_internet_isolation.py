@@ -146,7 +146,7 @@ def scripted(hub, *script):
 # ------------------------------------------------------------------------------------------------ the pack's table
 def test_the_pack_pins_its_internet_table_and_an_overlay_may_set_it():
     p = packmod.load("openteams", run_code=False, run_modules=False)
-    assert p.internet["agents"] == ["pr-reviewer", RESEARCHER] and p.internet["allow_domains"] == []
+    assert p.internet["agents"] == ["pr-reviewer", "projects-planner", RESEARCHER] and p.internet["allow_domains"] == []
     assert p.internet["search"] == {"provider": "searxng", "url": "http://127.0.0.1:8260"}
     # the one outside server is GitHub's, for the pull request reviewer alone, and it names only tools that read
     (gh,) = p.internet["mcp"]
@@ -774,7 +774,8 @@ def _loosened(toml):
     added for the researcher, and another agent made a web agent."""
     text = toml.read_text()
     out = text.replace('pr-reviewer = ["mcp:github"]\n', "").replace(
-        'agents = ["projects-researcher", "pr-reviewer"]', 'agents = ["projects-researcher", "pr-reviewer", "config-assistant"]')
+        'agents = ["projects-researcher", "projects-planner", "pr-reviewer"]',
+        'agents = ["projects-researcher", "projects-planner", "pr-reviewer", "config-assistant"]')
     assert out.count("config-assistant") == text.count("config-assistant") + 1 and "mcp:github" not in out.split(
         "[internet.only]")[1].split("[[internet.mcp]]")[0]
     return out + DOCS
@@ -841,7 +842,7 @@ def test_a_hub_made_before_the_pin_keeps_what_the_files_it_runs_say_and_never_ta
     assert "(internet)" in held.pack_problem and "another upgrades to it" in held.pack_problem
     cfg = held.db.get_setting("pack_config")["internet"]
     assert cfg == held.pack.internet and cfg["mcp"] == [] and cfg["allow_domains"] == [] and cfg["search"] == {"provider": "none"}
-    assert cfg["agents"] == ["config-assistant", "pr-reviewer", "projects-researcher"]  # still isolated: web agents
+    assert cfg["agents"] == ["config-assistant", "pr-reviewer", "projects-planner", "projects-researcher"]  # still isolated: web agents
     assert all(held.is_web_agent(M(held, a)) for a in cfg["agents"])
     monkeypatch.setenv(web_access.ENV, "1")
     assert all(web_access.chat_tools(held, M(held, a)) == [] for a in cfg["agents"])  # and given nothing to read with
