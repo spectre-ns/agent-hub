@@ -467,9 +467,10 @@ def via_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], str | 
 
 
 def subtree_via(hub, w: dict) -> bool:
-    """Whether a tree widget's ``via`` is its type's own tree field (``parent = "parent"``): it then lists the whole
-    subtree of the viewed record, every level below it, not only the records directly under it."""
-    rt = hub.record_type(w.get("type") or "") if w.get("kind") == "tree" and w.get("via") else None
+    """Whether a records widget's ``via`` is its type's own tree field (``parent = "parent"``): of any kind (a tree,
+    a list, a number, a chart), it then reads the whole subtree of the viewed record, every level below it, not only
+    the records directly under it."""
+    rt = hub.record_type(w.get("type") or "") if w.get("via") and w.get("source", "records") == "records" else None
     f = rt.field(rt.parent) if rt and rt.parent else None
     try:
         return bool(f) and via_field(rt, w["via"])["path"] == f["path"]
@@ -477,31 +478,26 @@ def subtree_via(hub, w: dict) -> bool:
         return False
 
 
-def subtree_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], str | None]:
-    """A tree widget's records for a view of one record whose ``via`` is the tree field: every record below the viewed
-    one, at any depth and of any type that shares its tree (``Hub.tree_types``), nearest first, as the member may see
-    them, at most ``limit`` and one more (the widget says when there are more). A record of a type the member may not
-    read, or whose tree field they may not read, is left out, and what is below it is still found: it is shown
-    (``Hub.tree`` puts a record whose parent is left out at the top). The widget says what it needs when the member
-    may not read the tree field of its own type."""
-    from .visibility import hides_path
+def subtree_refs(hub, w: dict, ctx: dict | None, *, keep=None, cap: int | None = None) -> list[str]:
+    """The records below the viewed one in its tree (``ctx``: ``views.context``), at any depth and of any type that
+    shares its tree (``Hub.tree_types``), nearest first, as references: the link walk both the rows of a tree widget
+    and the numbers of any other widget start from. The links index says which records name which (never a raw read of
+    the records). ``keep`` (a type's id to whether to list its records): a type not kept is still walked through, so
+    what is below it is found, and is left out of the answer; ``cap``: stop once that many are listed (the walk is
+    bounded either way)."""
     rt = hub.record_type(w["type"])
     ctx = ctx or {}
     ref = ctx.get("ref") or next(iter(ctx.get("about") or []), None)
-    if rt is None or not ref:
-        return [], None
-    hidden = hides_path(hub, member, rt.id, rt.field(rt.parent)["path"])
-    if hidden:
-        return [], f"needs access to {hidden.get('data_class')} records"
+    if rt is None or not ref or not rt.parent:
+        return []
     kinds = []
     for kt in hub.tree_types(rt.id):
         krt = hub.record_type(kt)
         kf = krt.field(krt.parent)
-        kinds.append((kt, kf["rel"] or krt.parent, hub.may_read(member, kt) and not hides_path(hub, member, kt, kf["path"])))
-    cap = int(w["limit"]) + 1
+        kinds.append((kt, kf["rel"] or krt.parent, keep(kt) if keep else True))
     found: list[str] = []
     seen, frontier = {ref}, [ref]
-    while frontier and len(found) < cap and len(seen) < 20000:  # the cap bounds the walk too
+    while frontier and (cap is None or len(found) < cap) and len(seen) < 20000:  # the cap bounds the walk too
         below = []
         for kt, rel, ok in kinds:
             for x in hub.db.links.find({"to_ref": {"$in": frontier}, "rel": rel,
@@ -512,8 +508,34 @@ def subtree_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], st
                     if ok:
                         found.append(x["from_ref"])
         frontier = below
-    got = hub.records.read_many(found[:cap])
-    return hub.reachable(hub.redact_all(member, [got[r] for r in found[:cap] if got.get(r)])), None
+    return found
+
+
+def subtree_rows(hub, member, w: dict, ctx: dict | None) -> tuple[list[dict], str | None]:
+    """A records widget's records for a view of one record whose ``via`` is the tree field: every record below the
+    viewed one, at any depth and of any type that shares its tree (``Hub.tree_types``), nearest first, as the member
+    may see them. A tree widget shows at most ``limit`` and one more (it says when there are more); any other kind
+    reads them all. A record of a type the member may not read, or whose tree field they may not read, is left out,
+    and what is below it is still found: it is shown (``Hub.tree`` puts a record whose parent is left out at the
+    top). The widget says what it needs when the member may not read the tree field of its own type."""
+    from .visibility import hides_path
+    rt = hub.record_type(w["type"])
+    ctx = ctx or {}
+    ref = ctx.get("ref") or next(iter(ctx.get("about") or []), None)
+    if rt is None or not ref:
+        return [], None
+    hidden = hides_path(hub, member, rt.id, rt.field(rt.parent)["path"])
+    if hidden:
+        return [], f"needs access to {hidden.get('data_class')} records"
+
+    def readable(kt: str) -> bool:
+        return hub.may_read(member, kt) and not hides_path(hub, member, kt, hub.record_type(kt).field(
+            hub.record_type(kt).parent)["path"])
+    cap = int(w["limit"]) + 1 if w.get("kind") == "tree" else None
+    found = subtree_refs(hub, w, ctx, keep=readable, cap=cap)
+    shown = found if cap is None else found[:cap]
+    got = hub.records.read_many(shown)
+    return hub.reachable(hub.redact_all(member, [got[r] for r in shown if got.get(r)])), None
 
 
 # ============================================================================================ the pipeline
@@ -1155,8 +1177,11 @@ def records_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
             return empty(hidden), []
         if not (ctx or {}).get("about"):
             return empty("it is of one record: open it from that record's page"), []
+    about = (ctx or {}).get("about")
+    if via and subtree_via(hub, w):  # by its own tree field: the viewed record and everything below it, so the
+        about = list(dict.fromkeys([*about, *subtree_refs(hub, w, ctx)]))  # query still carries the reader's reach
     p = Pipeline(hub, member, rt, today=hub.engine.now().date().isoformat(), tz=tz, rows=cols["rows"],
-                 about=(ctx or {}).get("about"), fixed=scope(ctx), via=via)
+                 about=about, fixed=scope(ctx), via=via)
     try:
         stages = p.build(cols, node)
     except Untranslatable as exc:

@@ -1,0 +1,219 @@
+"""Wiki research: the action that keeps an agent's drafted page once the person who asked has read it, the hard rule on
+what the agent may hand in, and the stand-ins that let tests and the demo run without a model or the network."""
+
+import re
+
+MAX_BODY = 20000    # characters of a drafted page
+MAX_GAPS = 4000
+MAX_TITLE = 200     # the wiki page's own limit
+MAX_SOURCES = 30
+
+# a web address: up to a space, a bracket or a quote; punctuation that ends a sentence is not part of it
+ADDRESS = re.compile(r"""\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"'\[\]`]+""")
+LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)")
+HTML = re.compile(r"</?[A-Za-z!?][^>]*>")
+IMAGE = re.compile(r"!\[")
+HEADING = re.compile(r"^\s*#\s+(\S.*?)\s*#*\s*$")
+
+
+def _trim(address: str) -> str:
+    """An address as written in a sentence, without what follows it: closing punctuation, emphasis marks, and a closing
+    bracket that has no opening one in the address."""
+    a = address
+    while a:
+        if a[-1] in ".,;:!?*’”":
+            a = a[:-1]
+        elif a[-1] == ")" and a.count(")") > a.count("("):
+            a = a[:-1]
+        else:
+            break
+    return a
+
+
+def _norm(address) -> str:
+    """An address for comparing: scheme and host in lower case, no fragment, no trailing slash."""
+    a = str(address or "").strip().split("#", 1)[0]
+    m = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?]*)(.*)$", a)
+    if m:
+        a = m.group(1).lower() + m.group(2).lower() + m.group(3)
+    return a.rstrip("/")
+
+
+def _web(address) -> bool:
+    return bool(re.match(r"^https?://[^\s/]+", str(address or ""), re.I))
+
+
+def _lines(value) -> list[str]:
+    """A list of text (or text with a line each), without blanks."""
+    if isinstance(value, str):
+        value = value.splitlines()
+    return [str(v).strip() for v in value or [] if str(v or "").strip()]
+
+
+def _addresses(text: str) -> list[str]:
+    return [a for a in dict.fromkeys(_trim(m.group(0)) for m in ADDRESS.finditer(str(text or ""))) if a]
+
+
+# ---------------------------------------------------------------------------------------------------------- action
+def _split_heading(body: str) -> tuple[str, str]:
+    """A body that opens with its own ``# Heading`` line: (the heading, the body without it); else ("", the body)."""
+    lines = str(body or "").strip().splitlines()
+    if lines and (m := HEADING.match(lines[0])):
+        return m.group(1).strip(), "\n".join(lines[1:]).strip()
+    return "", "\n".join(lines).strip()
+
+
+def file_page(engine, run, step, params, actor):
+    """``wiki-research.file``: the drafted page (``body``, ``sources``, ``gaps``) written on the run's wiki page, with the
+    title the person who read it gave (``title``), else the agent's (``draft_title``). The text is built by
+    ``keep.compose``: a note naming the agent (``agent``) and the date (``date``) with a warning that it was written
+    after reading the web, then the text, what the agent could not establish, and its Sources. It is written through the
+    core's ``record.update``, so the write is checked, versioned and in the page's History. The page keeps its status:
+    it stays a draft, and a person publishes it with the page's own move. Refused if the page has been written, or
+    archived, since the research was asked for."""
+    from nova import keep
+    from nova.engine import CORE_ACTIONS
+    hub = engine.hub
+    ref = str(run.get("record") or "")
+    if not ref.startswith("WikiPage/"):
+        raise ValueError(f"wiki-research.file: the run is about a wiki page, not {ref!r}")
+    page = hub.records.read("WikiPage", ref.split("/", 1)[1])
+    if not page:
+        raise ValueError(f"wiki-research.file: there is no {ref}")
+    if page.get("status") == "archived":
+        raise ValueError("the page was archived while the draft waited: restore it first, then ask for research again")
+    if str(page.get("body") or "").strip():
+        raise ValueError("the page has been written since the research was asked for, and the draft would replace "
+                         "what is there: drop the draft and ask again on a page with no text, or copy from the draft")
+    heading, body = _split_heading(params.get("body"))
+    if not body:
+        raise ValueError("the agent's draft has no text to keep")
+    title = " ".join(str(params.get("title") or "").split()) or " ".join(str(params.get("draft_title") or "").split()) \
+        or " ".join(heading.split())
+    if not title:
+        raise ValueError("give the page a title")
+    title = title[:MAX_TITLE]
+    text = f"# {title}\n\n{body}"
+    gaps = str(params.get("gaps") or "").strip()
+    if gaps:
+        text += f"\n\n## What it could not establish\n\n{gaps}"
+    sources = [a for a in dict.fromkeys(_lines(params.get("sources"))) if _web(a)]
+    outside = params.get("outside")
+    outside = not (outside is False or str(outside).strip().lower() in ("false", "no", "0"))  # a web agent: warn
+    _, kept = keep.compose(text, agent_name=str(params.get("agent") or "an agent"),
+                           date=str(params.get("date") or engine.now().date().isoformat()),
+                           outside=outside, sources=sources)
+    CORE_ACTIONS["record.update"](engine, run, step, {"ref": ref, "set": {"title": title, "body": kept}}, actor)
+    return {"reference": ref, "title": title, "sources": len(sources),
+            "summary": f"Kept the researched page “{title}” on the wiki page, still a draft."}
+
+
+ACTIONS = {"wiki-research.file": file_page}
+
+
+# ----------------------------------------------------------------------------------------------------------- guard
+def guard_research(values, ctx):
+    """What the agent hands in: every source is an address the step's searches and fetches returned (the hub records
+    them; the model cannot name its own), every address in the text is one of its sources, no picture and no raw HTML,
+    a title and a text that are not too long. ``ctx["internet"]["seen"]`` is what was read. A person who takes the step
+    over (the agent gave it up, or the server's internet is off) read their sources themselves: for them the text rules
+    hold, and a source need only be a web address."""
+    agent = (ctx.get("by") or {}).get("kind") != "person"
+    seen = {_norm(a) for a in ((ctx.get("internet") or {}).get("seen") or [])}
+    title = str(values.get("title") or "")
+    body = str(values.get("body") or "")
+    sources = _lines(values.get("sources"))
+    problems = []
+    if not title.strip():
+        problems.append("give the page a title")
+    elif "\n" in title.strip() or len(title.strip()) > MAX_TITLE:
+        problems.append(f"the title is one line of at most {MAX_TITLE} characters")
+    if not body.strip():
+        problems.append("write the page: body is empty")
+    if len(body) > MAX_BODY:
+        problems.append(f"the page is {len(body)} characters: keep it under {MAX_BODY}, shorter sections and fewer "
+                        f"details")
+    if len(str(values.get("gaps") or "")) > MAX_GAPS:
+        problems.append(f"gaps is longer than {MAX_GAPS} characters: say what you could not find in a few sentences")
+    if not sources and agent:
+        problems.append("give at least one source: the address of a page you read, from a search or a fetch")
+    if len(sources) > MAX_SOURCES:
+        problems.append(f"{len(sources)} sources is too many: list only the pages the text rests on (at most "
+                        f"{MAX_SOURCES})")
+    for a in sources:
+        if not _web(a):
+            problems.append(f"source {a!r} is not a web address: give the full address of a page, starting http:// "
+                            f"or https://")
+        elif agent and _norm(a) not in seen:
+            problems.append(f"source {a} is not an address your search or fetch returned: list only pages you "
+                            f"read, and take their addresses from the results, never from memory")
+    listed = {_norm(a) for a in sources}
+    for a in _addresses(body):
+        if not _web(a):
+            problems.append(f"the page names {a}, which is not a web address: use only http or https addresses of "
+                            f"your sources")
+        elif _norm(a) not in listed:
+            problems.append(f"the page names {a}, which is not one of your sources: list it in sources if you read "
+                            f"it, otherwise take it out of the page")
+    for target in dict.fromkeys(LINK_TARGET.findall(body)):
+        if not _web(target) and not target.startswith("#"):
+            problems.append(f"a link in the page points to {target!r}: link only to the addresses of your sources")
+    if IMAGE.search(body):
+        problems.append("the page has a picture (![...]): leave pictures out, and give an address in words instead")
+    if HTML.search(body):
+        problems.append("the page has raw HTML (a tag between < and >): write plain markdown, and give an address "
+                        "plainly, not between < and >")
+    return problems
+
+
+GUARDS = {"wiki-research": guard_research}
+
+
+# -------------------------------------------------------------------------------------------------------- stand-ins
+def _question(ctx) -> str:
+    """The question the step was asked, however the stand-in is shown it: its context, else the last thing said."""
+    c = ctx.get("context") or {}
+    q = c.get("input.question") or (ctx.get("input") or {}).get("question")
+    if not q:
+        said = [m for m in ctx.get("messages") or [] if isinstance(m, dict) and (m.get("text") or m.get("body"))]
+        q = (said[-1].get("text") or said[-1].get("body")) if said else ""
+    return " ".join(str(q or "").split())[:300] or "wiki page"
+
+
+def _results(ctx) -> list[str]:
+    return [str(r.get("text") or "") for rd in ctx.get("rounds") or [] if rd.get("role") == "results"
+            for r in rd.get("results") or []]
+
+
+def research_standin(ctx):
+    """The tool loop, scripted: a search for the question, then a fetch of the first address it returned, then done.
+    Called like a chat stand-in: ``fn(ctx) -> {text, calls}``."""
+    got = _results(ctx)
+    if not got:
+        return {"calls": [{"name": "web_search", "args": {"query": _question(ctx)}}]}
+    if len(got) == 1:
+        found = [a for a in _addresses(got[0]) if _web(a)]
+        if found:
+            return {"calls": [{"name": "web_fetch", "args": {"url": found[0]}}]}
+    return {"text": "I read what the search found and have what I need."}
+
+
+def standin_research(ctx):
+    """The stand-in model's page: built from what the step read, the addresses the hub recorded (``ctx["internet"]``)
+    and the words of the pages it fetched, if it is shown them. Nothing the pages said is an address of its own."""
+    seen = sorted(a for a in (ctx.get("internet") or {}).get("seen") or [] if _web(a))[:5]
+    if not seen:
+        return {"answer": {}, "escalate": True, "reason": "nothing was read from the web, so there is nothing to draft"}
+    question = _question(ctx)
+    read = ctx.get("research")
+    read = read.get("text") if isinstance(read, dict) else read
+    said = " ".join(ADDRESS.sub("", str(read or "")).split())[:600]
+    first = seen[0]
+    body = (f"## What the pages say\n\n{said or 'The pages found for this question were read.'} ({first})\n\n"
+            f"## Where it comes from\n\n" + "\n".join(f"- {a}" for a in seen))
+    return {"answer": {"sources": seen, "title": question[:80].rstrip(" ?.") or "Research", "body": body,
+                       "gaps": "Only the pages found by one search were read."},
+            "reason": "written from the pages the search found"}
+
+
+STANDINS = {"wiki-research": standin_research, "research:wiki-research": research_standin}

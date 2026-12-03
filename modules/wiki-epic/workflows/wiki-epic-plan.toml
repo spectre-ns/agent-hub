@@ -1,0 +1,67 @@
+id = "wiki-epic-plan"
+title = "Plan an epic from this page"
+summary = """A project lead makes an epic from a wiki page: in a project they reach, with the title they give and the page as
+the epic's source ("Planned from"). Unless they untick it, the epic's stories are then drafted from the page for them
+to review (nothing is made until they approve). The page is not changed, and may seed other epics."""
+record = "WikiPage"
+
+# Started by hand on a wiki page that is not archived (its page offers it to a project lead). The run ends at once, so
+# a page may be planned from again for another epic. It acts only: it makes the epic, then, when asked, starts the
+# breakdown on it (projects-breakdown, a workflow of its own the lead still has to approve).
+[trigger]
+starters = ["project-lead"]
+where = "record.status != 'archived'"
+
+[[input]]
+name = "project"
+label = "Project"
+type = "reference"
+target = ["Project"]
+of_record = false     # a project is no one the page is about
+required = true
+help = "the project the epic is made in: one you can reach"
+
+[[input]]
+name = "title"
+label = "Epic title"
+type = "string"
+required = true
+help = "what the epic is called"
+
+[[input]]
+name = "goal"
+label = "Goal"
+type = "text"
+help = "what it is for, in a few sentences (the stories are drafted from this and from the page)"
+
+[[input]]
+name = "stories"
+label = "Draft the stories now"
+type = "boolean"
+default = true
+help = "ask for the epic to be broken into stories straight away, for you to review"
+
+[start]
+label = "Planned"
+
+[[start.do]]
+id = "make"
+title = "Make the epic from the page"
+action = "record.create"
+[start.do.params]
+type = "Epic"
+[start.do.params.data]
+title = "{{input.title}}"
+description = "{{input.goal}}"
+project = { reference = "{{input.project}}" }
+reporter = "{{run.started_by}}"
+source = { reference = "{{run.record}}" }
+
+[[start.do]]
+id = "breakdown"
+title = "Ask for its stories to be drafted"
+when = "input.stories"
+action = "workflow.start"
+[start.do.params]
+workflow = "projects-breakdown"
+record = "{{make.reference}}"

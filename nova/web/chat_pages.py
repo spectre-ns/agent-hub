@@ -9,7 +9,9 @@ the records the conversation used are listed with links, the person seeing each 
 The same conversations have a whole page, ``/chat`` and ``/chat/<id>``: the person's conversations on the left, the
 open one in the middle, the agent and the records used on the right. The page and the panel are drawn by one script
 (``NovaChat`` in ``assets.py``), which also draws a message's ``parts``: a drafted configuration change (a card with
-its diff and the person's own Propose and Discard) and the sources an answer used.
+its diff and the person's own Propose and Discard) and the sources an answer used. A person keeps one agent answer as a
+record of a type that says so (``[keep]``, through the person's own create form), or as a comment on a record they name
+(``POST /api/chats/<id>/messages/<id>/keep-on``): ``nova/keep.py``, always in the person's name.
 """
 
 from __future__ import annotations
@@ -18,10 +20,11 @@ import html
 import threading
 
 from ..hub import Denied, Invalid
-from .. import visibility
+from .. import schema, visibility
 
 e = html.escape
 C = r"(?P<cid>ch-[0-9a-f]{12})"
+M = r"(?P<mid>cm-[0-9a-f]{16})"
 
 
 class ChatPages:
@@ -30,6 +33,7 @@ class ChatPages:
         R("POST", r"/api/chats", self.api_chat_start)
         R("GET", rf"/api/chats/{C}", self.api_chat)
         R("POST", rf"/api/chats/{C}/messages", self.api_chat_say)
+        R("POST", rf"/api/chats/{C}/messages/{M}/keep-on", self.api_chat_keep_on)
         R("GET", r"/chat", self.page_chat)
         R("GET", rf"/chat/{C}", self.page_chat)
 
@@ -83,6 +87,15 @@ class ChatPages:
         threading.Thread(target=self.chat.answer, args=(me["id"], cid, seq), name=f"chat-{cid}",
                          daemon=True).start()
         return {"message": self._chat_msg(me, msg)}
+
+    def api_chat_keep_on(self, req, cid, mid):
+        """The person keeps one answer of their own chat as a comment on a record they name (by key or as Type/id),
+        in their own name (``nova/keep.py``). A person's session only. A record they cannot reach is "not there"; an
+        answer too long for a comment is refused, in words, never cut. The part that now says where it went comes back."""
+        from .. import keep
+        me = self._chatter(req)
+        part = keep.keep_on(self.hub, self.chat, me, cid, mid, self.body_json(req).get("to"))
+        return {"part": self._kept_part(me, part)}
 
     def page_chat(self, req, cid=None):
         """The whole page: ``/chat`` (the conversations, and the agents to start one with) and ``/chat/<id>`` (one of
@@ -208,7 +221,20 @@ class ChatPages:
             if ref not in seen:
                 seen[ref] = self._chat_ref(me, ref)
             used.append({**r, **seen[ref]})
-        return {**c, **who, "resources": used}
+        return {**c, **who, "resources": used, "keep": self._keep_types(me)}
+
+    def _keep_types(self, me: dict) -> list[dict]:
+        """What this person may keep an answer as (``keep.types``): the type, its label, the words "a ..." for it and
+        where its new-record form is. A person who may make none is offered none."""
+        from .. import keep
+        from .records_pages import a_an
+        return [{"type": k["type"], "label": k["label"], "phrase": a_an(schema.mid_sentence(k["label"])),
+                 "href": f"/records/{k['type']}/new"} for k in keep.types(self.hub, me)]
+
+    def _kept_part(self, me: dict, part: dict) -> dict:
+        """A ``kept`` part for its viewer: where it went, named as they may see it (a record they may no longer
+        reach is only its reference), so the page draws a link or plain words."""
+        return {**part, **self._chat_ref(me, part.get("ref") or "")}
 
     def _chat_ref(self, me: dict, ref: str) -> dict:
         rtype, _, rid = ref.partition("/")
@@ -226,6 +252,8 @@ class ChatPages:
 
     def _chat_msg(self, me: dict, m: dict) -> dict:
         out = {k: v for k, v in m.items() if v not in (None, [], False)}
+        if any(p.get("kind") == "kept" for p in out.get("parts") or ()):
+            out["parts"] = [self._kept_part(me, p) if p.get("kind") == "kept" else p for p in out["parts"]]
         if m["role"] == "tool":
             out["line"] = self._chat_line(me, m)
             out["links"] = [{"ref": r, "href": self.record_href(r)} for r in m.get("refs") or []]
