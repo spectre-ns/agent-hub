@@ -761,7 +761,10 @@ group_by = "status"
 columns = ["name", "host"]
 ```
 
-Widget kinds are `count`, `table`, `list`, `board`, `chart`, `line`, `tree`, `timeline` and `links`.
+Widget kinds are `count`, `table`, `list`, `board`, `chart`, `line`, `tree`, `timeline` and `links`. A chart with
+`stack = true` is one bar split into its groups (a progress bar); a widget's `empty` is what it says with nothing to
+show, its `add` offers a create of that type naming the viewed record, and a timeline's `progress` says how much under
+each bar is done (see [Views](packs.md#views)).
 
 ### Filtering and sorting a list
 

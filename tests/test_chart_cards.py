@@ -38,9 +38,10 @@ def test_the_epic_s_chart_sits_in_the_row_of_the_numbers_beside_it_and_the_issue
     cells = re.findall(r'<div class="dash-cell k-(\w+)" style="grid-column:(\d+)/span (\d+);grid-row:(\d+)/span (\d+)"',
                        page)
     assert [(k, row, high) for k, _, _, row, high in cells] == [
-        ("count", "1", "1"), ("count", "1", "1"), ("chart", "1", "1"),   # the issues under it, by status
-        ("count", "2", "1"), ("count", "2", "1"), ("chart", "2", "1"),   # and their points
-        ("tree", "3", "1")], cells
+        ("chart", "1", "1"), ("chart", "1", "1"),                        # how far it is: by issue and by points
+        ("count", "2", "1"), ("count", "2", "1"), ("chart", "2", "1"),   # the issues under it, by status
+        ("count", "3", "1"), ("count", "3", "1"), ("chart", "3", "1"),   # and their points
+        ("tree", "4", "1")], cells
     by_status = page.split("Points by status", 1)[0]
     assert by_status.count("<tr><th scope='row'>") == 1  # the two stories are both to do: one bar
 
@@ -49,7 +50,9 @@ def test_the_views_that_chart_beside_numbers_ask_the_chart_for_one_row_like_the_
     """A widget's rows place it; no view asks a chart for a row of its own that nothing else is in."""
     for vid in ("projects-epic", "projects-release"):
         grids = {w["title"]: w["grid"] for w in firm.view(vid).widgets}
-        assert grids["By status"]["h"] == 1 and grids["By status"]["y"] == 0, (vid, grids)
+        numbers = [g for t, g in grids.items() if t != "By status" and g["x"] < grids["By status"]["x"]
+                   and g["y"] == grids["By status"]["y"]]
+        assert grids["By status"]["h"] == 1 and numbers and all(g["h"] == 1 for g in numbers), (vid, grids)
 
 
 def test_each_bar_has_its_label_and_its_value_on_its_own_row(firm, web):
@@ -73,7 +76,9 @@ def test_a_bar_chart_is_as_tall_as_its_bars_and_the_numbers_beside_it_keep_their
     grid = grid[:grid.index(end) + len(end)] + "</div>"
     assert code == 200 and "k-chart" in grid and "k-count" in grid
     got = _in_chrome(f'<div style="width:1000px">{grid}</div>', """
-    const chart = document.querySelector(".dash-cell.k-chart"), count = document.querySelector(".dash-cell.k-count");
+    // the chart of bars beside the numbers ("By status"), not the stacked progress bar above them
+    const chart = [...document.querySelectorAll(".dash-cell.k-chart")].find((c) => c.querySelector(".chart"));
+    const count = document.querySelector(".dash-cell.k-count");
     const size = (n) => Math.round(rect(n).height);
     const under = () => Math.round(rect(chart).bottom - rect(chart.querySelector(".chart")).bottom);
     out.one = { chart: size(chart), count: size(count), under: under() };
