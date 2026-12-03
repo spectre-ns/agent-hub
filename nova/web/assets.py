@@ -1592,27 +1592,32 @@ const MD = (() => {
 // ---- the link box ([[...]]): as words are typed, its own kind's pages by title (the datalist the page gives) and
 // any record the member may read, by its key, number or words (/api/links/suggest). Picking one puts what goes
 // between the brackets in the box, notes the words the link shows (words[target]) and adds it (done).
+// ``opts`` (the chat's message box uses it to attach a record or page, where the box is a textarea and the words
+// asked about are those after an @): ``query()`` the words to look for (null: none, close), ``params()`` more for the
+// address (&chat=...), ``take(row)`` what to do with the row picked (instead of the box and done), ``first`` the first
+// row is chosen as it opens, ``up`` the list opens above the box and ``plain`` the box is not made a combobox.
 let linkN = 0;
 const LINK_ASK = "Page title, or a record's key or number";
-function linkPicker(input, type, listId, words, done) {
+function linkPicker(input, type, listId, words, done, opts) {
+  opts = opts || {};
   const id = "link-menu-" + (++linkN);
   const menu = el("ul", { class: "live-menu at-menu link-menu", role: "listbox", id, "aria-label": "Pages and records", hidden: true });
   const say = el("p", { class: "visually-hidden", "aria-live": "polite" });
   input.after(menu, say);
   if (getComputedStyle(input.parentNode).position === "static") input.parentNode.style.position = "relative";
   let on = false, idx = -1, rows = [], asked = 0;
-  function close() { menu.hidden = true; idx = -1; rows = []; input.removeAttribute("aria-activedescendant"); input.setAttribute("aria-expanded", "false"); }
+  function close() { menu.hidden = true; idx = -1; rows = []; input.removeAttribute("aria-activedescendant"); if (!opts.plain) input.setAttribute("aria-expanded", "false"); }
   const pages = (q) => {
     const list = listId ? document.getElementById(listId) : null, low = q.toLowerCase();
     return list ? [...list.options].map((o) => o.value).filter((t) => t.toLowerCase().includes(low)).slice(0, 6)
       .map((t) => ({ target: t, words: t, about: "" })) : [];
   };
   async function look() {
-    const q = input.value.trim(), n = ++asked;
-    if (!on || q.length < 2) { close(); return; }
+    const q = opts.query ? opts.query() : input.value.trim(), n = ++asked;
+    if (!on || q == null || q.length < 2) { close(); return; }
     let got = { records: [] };
     try {
-      const r = await fetch("/api/links/suggest?type=" + encodeURIComponent(type || "") + "&q=" + encodeURIComponent(q),
+      const r = await fetch("/api/links/suggest?type=" + encodeURIComponent(type || "") + "&q=" + encodeURIComponent(q) + (opts.params ? opts.params() : ""),
         { credentials: "same-origin" });
       if (r.ok) got = await r.json();
     } catch (_) { /* the pages are still offered */ }
@@ -1620,15 +1625,17 @@ function linkPicker(input, type, listId, words, done) {
     const own = pages(q), seen = new Set(own.map((r) => r.target));
     rows = own.concat((got.records || []).filter((r) => !seen.has(r.target)));
     if (!rows.length) { close(); return; }
-    idx = -1; draw();
+    idx = opts.first ? 0 : -1; draw();
   }
   function draw() {
     menu.replaceChildren(...rows.map((r, i) => el("li", { role: "option", id: id + "-" + i,
       "aria-selected": i === idx ? "true" : "false", onmousedown: (ev) => { ev.preventDefault(); idx = i; pick(); } },
       el("b", {}, r.words), r.about ? el("small", { class: "muted at-why" }, r.about) : "")));
     menu.hidden = false;
-    menu.style.top = (input.offsetTop + input.offsetHeight + 2) + "px"; menu.style.left = input.offsetLeft + "px";
-    input.setAttribute("aria-expanded", "true");
+    if (opts.up) { menu.style.top = "auto"; menu.style.bottom = (input.parentNode.clientHeight - input.offsetTop + 2) + "px"; }
+    else { menu.style.top = (input.offsetTop + input.offsetHeight + 2) + "px"; menu.style.bottom = ""; }
+    menu.style.left = input.offsetLeft + "px";
+    if (!opts.plain) input.setAttribute("aria-expanded", "true");
     if (idx >= 0) input.setAttribute("aria-activedescendant", id + "-" + idx); else input.removeAttribute("aria-activedescendant");
     say.textContent = idx >= 0 ? rows[idx].words + (rows[idx].about ? ", " + rows[idx].about : "")
       : rows.length + (rows.length === 1 ? " page or record" : " pages and records") + ": the arrow keys go through them.";
@@ -1637,12 +1644,14 @@ function linkPicker(input, type, listId, words, done) {
     const r = rows[idx];
     if (!r) return;
     close();
+    if (opts.take) { opts.take(r); return; }
     input.value = r.target;
     words[r.target] = r.words;
     done();
   }
-  input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list");
-  input.setAttribute("aria-controls", id); input.setAttribute("aria-expanded", "false");
+  if (opts.plain) { input.setAttribute("aria-haspopup", "listbox"); }
+  else { input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false"); }
+  input.setAttribute("aria-controls", id);
   input.addEventListener("input", () => { clearTimeout(look.t); look.t = setTimeout(look, 150); });
   input.addEventListener("blur", () => setTimeout(close, 150));
   input.addEventListener("keydown", (ev) => {
@@ -6570,8 +6579,22 @@ CHAT_JS = r"""
     });
     return bar;
   }
+  // what the person attached to a message with @: a chip each, linking to the record (or saying why it was not added)
+  function attachedList(ps) {
+    const ul = node("ul", "chat-attached sent");
+    ul.setAttribute("aria-label", "Attached to this message");
+    for (const p of ps) {
+      const li = node("li", "chat-chip" + (p.why ? " refused" : ""));
+      li.append(link(p.label || p.ref, p.href));
+      if (p.type) li.title = p.type;
+      if (p.why) li.append(node("span", "chat-quiet chat-chip-why", "Not added: " + p.why));
+      ul.append(li);
+    }
+    return ul;
+  }
   function parts(m, ctx) {
-    const out = [];
+    const out = [], mine = (Array.isArray(m.parts) ? m.parts : []).filter((p) => p && p.kind === "attached" && typeof p.ref === "string");
+    if (mine.length) out.push(attachedList(mine));
     for (const p of Array.isArray(m.parts) ? m.parts : []) {
       if (!p || typeof p !== "object") continue;
       const x = p.kind === "draft" ? draftCard(p, ctx) : p.kind === "sources" ? sourcesList(p, ctx)
@@ -6696,7 +6719,8 @@ CHAT_JS = r"""
       if (x >= 1000000) { const m = Math.round(x / 100000) / 10; return `${m}M`; }
       return x >= 1000 ? `${Math.round(x / 1000)}k` : String(x);
     }
-    const LEFT = { results: "older tool results left out", messages: "earlier messages left out", current: "some of this answer's tool results left out" };
+    const LEFT = { results: "older tool results left out", attached: "earlier attachments not repeated", messages: "earlier messages left out",
+                   current: "some of this answer's tool results left out", cut: "attached text cut to fit" };
     function contextNow(x) {
       if (!x || !x.window) { ctxMeter.hidden = true; return; }
       const pct = Math.min(100, Math.round(100 * x.used / x.window));
@@ -6707,6 +6731,53 @@ CHAT_JS = r"""
       ctxMeter.dataset.trimmed = out.length ? "1" : "";
       ctxMeter.title = `${x.model || "The model"} reads up to ${x.window.toLocaleString()} tokens at a time; the last call used ${x.used.toLocaleString()}` + (x.source === "estimate" ? " (an estimate)." : ".");
       ctxMeter.hidden = false;
+    }
+    // @ (or [[) in the message box picks a record or wiki page to attach: the same picker as the editor's [[ (linkPicker),
+    // asked only for what the person and this agent may both read. A chip for each goes above the box; what is sent is
+    // their refs. They are read when the agent answers, never copied into the message.
+    const MAX_ATTACH = 8, chips = new Map(), tray = node("ul", "chat-attached");
+    tray.setAttribute("aria-label", "Attached to your message");
+    tray.hidden = true;
+    ui.text.before(tray);
+    let canAttach = true;
+    function drawTray() {
+      tray.replaceChildren(...[...chips.values()].map((c) => {
+        const li = node("li", "chat-chip"), a = link(c.label, c.href, true), x = node("button", "chat-chip-x", "\u00d7");
+        x.type = "button";
+        x.setAttribute("aria-label", "Remove " + c.label);
+        x.addEventListener("click", () => {
+          chips.delete(c.ref); drawTray(); ui.text.focus();
+          if (ui.announce) ui.announce("Removed " + c.label + ".");
+        });
+        li.append(a, x);
+        return li;
+      }));
+      tray.hidden = !chips.size;
+    }
+    const pending = () => {  // the @ or [[ being typed just before the cursor, and the words after it
+      const t = ui.text, before = t.value.slice(0, t.selectionStart), m = /(?:^|\s)(@|\[\[)([^\n@\[\]]{0,60})$/.exec(before);
+      return m ? { at: m.index + m[0].length - m[1].length - m[2].length, words: m[2] } : null;
+    };
+    function attach(row) {
+      if (!row.ref) return;
+      const t = pending(), box = ui.text;
+      if (t) {  // what was typed to find it is not part of the message
+        const to = box.selectionStart;
+        box.value = box.value.slice(0, t.at) + box.value.slice(to);
+        box.setSelectionRange(t.at, t.at);
+      }
+      box.focus();
+      const label = [row.key, row.words].filter(Boolean).join(" \u00b7 ") || row.ref;
+      if (chips.has(row.ref)) { if (ui.announce) ui.announce(label + " is already attached."); return; }
+      if (chips.size >= MAX_ATTACH) { ui.problem(new Error("At most " + MAX_ATTACH + " records or pages in one message.")); return; }
+      chips.set(row.ref, { ref: row.ref, label, href: row.href });
+      drawTray();
+      if (ui.announce) ui.announce("Attached " + label + ".");
+    }
+    if (window.PH && window.PH.linkPicker) {
+      window.PH.linkPicker(ui.text, "", "", {}, () => {}, {
+        query: () => { const t = canAttach ? pending() : null; return t ? t.words.trim() : null; },
+        params: () => "&chat=" + encodeURIComponent(cur || ""), take: attach, first: true, up: true, plain: true }).open(true);
     }
     function thinkingNow(t) {
       const live = ui.live, was = live.querySelector("details"), pre = live.querySelector("pre");
@@ -6734,6 +6805,8 @@ CHAT_JS = r"""
       ui.form.classList.toggle("busy", busy);
       thinkingChoices(c);
       contextNow(c.context);
+      canAttach = c.can_attach !== false;
+      if (!canAttach && chips.size) { chips.clear(); drawTray(); }
       ui.onChat(c);
       if (bottom || got.messages.length) sc.scrollTop = sc.scrollHeight;
       // a screen reader hears the answer once, when the turn ends: not each tool line, nor the thinking as it grows
@@ -6751,6 +6824,7 @@ CHAT_JS = r"""
       }
     }
     async function open(cid) {
+      if (cid !== cur && chips.size) { chips.clear(); drawTray(); }
       cur = cid; n = 0; busy = false; tick = 0;
       const mine = ++watch;
       ui.send.disabled = false;
@@ -6761,13 +6835,15 @@ CHAT_JS = r"""
       if (busy) follow(mine);
       return true;
     }
-    function close() { cur = null; watch++; busy = false; }
+    function close() { cur = null; watch++; busy = false; chips.clear(); drawTray(); }
     async function submit() {
       const words = ui.text.value.trim();
+      if (!words && chips.size && !busy && cur) { ui.problem(new Error("Say what you want the agent to do with what you attached.")); return; }
       if (!words || busy || !cur) return;
       ui.send.disabled = true;
       try {
-        await ask("POST", `/api/chats/${cur}/messages`, { body: words });
+        await ask("POST", `/api/chats/${cur}/messages`, { body: words, ...(chips.size ? { attach: [...chips.keys()] } : {}) });
+        chips.clear(); drawTray();
         ui.text.value = "";
         if (ui.sent) ui.sent();
         busy = true;
@@ -7285,6 +7361,14 @@ background:var(--sunken);border-radius:6px;font-size:11px;line-height:16px}
 .chat-used ul{margin:8px 0 0;padding-left:18px}
 .chat-used li{margin:2px 0;overflow-wrap:anywhere}
 .chat-problem{color:var(--danger-fg);background:var(--danger-bg);padding:8px 12px;border-radius:6px;margin:8px 0 0;overflow-wrap:anywhere}
+.chat-attached{flex:1 0 100%;grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none;min-width:0}
+.chat-attached[hidden]{display:none}
+.chat-attached.sent{margin:6px 0 0}
+.chat-chip{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;padding:2px 10px;border:1px solid var(--border);border-radius:999px;background:var(--neutral);color:var(--fg);font-size:13px;line-height:20px}
+.chat-chip a,.chat-chip>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-chip.refused{border-style:dashed}.chat-chip .chat-chip-why{font-size:12px}
+.chat-chip-x{border:0;background:none;color:inherit;cursor:pointer;font-size:16px;line-height:1;padding:0 2px;margin-right:-4px;border-radius:50%}
+.chat-chip-x:hover,.chat-chip-x:focus-visible{background:var(--selected-bg);color:var(--selected-fg)}
 .chat-say{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;min-width:0;padding:12px;border-top:1px solid var(--border)}
 .chat-say[hidden]{display:none}
 .chat-say textarea{flex:1 1 0;min-width:0;width:auto;margin:0;resize:none;min-height:40px;max-height:120px;padding:9px 12px;
