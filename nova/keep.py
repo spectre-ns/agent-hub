@@ -176,7 +176,7 @@ def compose(text: str, *, agent_name: str, date: str, outside: bool, sources, ho
         for ln in rest.split("\n"):
             if _FENCE.match(ln):
                 fenced = not fenced
-            elif not fenced and (title := markup.plain(ln, TITLE_WORDS)):
+            elif not fenced and (title := _short(markup.plain(ln, 100_000))):
                 break
         title = title or "Kept answer"
     note = " ".join(str(how).split()) if how and str(how).strip() \
@@ -187,8 +187,45 @@ def compose(text: str, *, agent_name: str, date: str, outside: bool, sources, ho
     held = str(text or "").casefold()
     missing = [s for s in dict.fromkeys(str(s) for s in sources or ()) if s and s.casefold() not in held]
     if missing:
-        body += "\n\n## Sources\n\n" + "\n".join(f"- {s}" for s in missing)
+        body += "\n\n## Sources\n\n" + "\n".join(f"- {_source(s)}" for s in missing)
     return title, body
+
+
+_STOP = " \t.,;:!?-\u2013\u2014\u2026(\"'\u201c\u2018"
+
+
+def _short(line: str) -> str:
+    """A title from a line of words (marks already taken out): its first sentence when that fits ``TITLE_WORDS``, else the
+    line cut at a word; never ending mid-word or on a stop or a dash."""
+    line = " ".join(line.split())
+    sentence = re.match(r"(.+?[.!?])(?:\s|$)", line)
+    if sentence and len(sentence.group(1)) <= TITLE_WORDS:
+        line = sentence.group(1)
+    elif len(line) > TITLE_WORDS:
+        cut = line[:TITLE_WORDS + 1]
+        line = cut[:TITLE_WORDS] if cut.endswith(" ") else cut.rpartition(" ")[0] or cut[:TITLE_WORDS]
+    return line.rstrip(_STOP)
+
+
+def _source(s: str) -> str:
+    """One source as a list item: an http or https address as a link (its host, and its path when it has one, as the
+    words), anything else as it is. The address is percent-encoded where the link syntax would break; marks are left out of the
+    words."""
+    from urllib.parse import urlsplit
+    if not re.fullmatch(r"https?://[^\s]+", s, re.I):
+        return s
+    try:
+        parts = urlsplit(s)
+        host = parts.hostname
+    except ValueError:
+        return s
+    if not host:
+        return s
+    where = host + (parts.path if parts.path not in ("", "/") else "")
+    where = where if len(where) <= 60 else where[:59] + "\u2026"
+    words = re.sub(r"[\[\]*`~<>|\\]", "", where)  # the renderer has no backslash escape: marks are left out
+    url = re.sub(r"[()\"'<>\\\s]", lambda m: "%{:02X}".format(ord(m.group())), s)
+    return f"[{words}]({url})"
 
 
 def _comment_text(got: dict, person: dict) -> str:
