@@ -539,6 +539,14 @@ Some work is not asked about:
 Over the API, `assign` (`{"<workflow>/<work>": "<member>"}`) on `complete`, `decide` and `move_record` is checked
 the same way, but is optional.
 
+A role only limits who can be picked; the record's scope limits it further. Work about a record that falls under a scope
+record (`[access] scope`, such as a project) is given only to people who reach the record and, where the scope record
+lists its members, to those members (and holders of its override role), whether or not the scope is limited for reading.
+A project that is open to every reader but lists its team still offers only its team under "Who does it", and a pick of
+anyone else, by hand or over the API, is refused: "Ana Roy is not a member of this project, so cannot be picked". A scope
+that lists no one has no team, and every reader who holds the role is offered. This is the same for the people a move
+sets going (`assignable`), for a step's own `member` field ("Who does it") and for `assign`.
+
 ### Moving the record on its page
 
 People do the work on the record's own page, as in an issue tracker: the open work's edges are its buttons, and
@@ -720,6 +728,11 @@ A `record.update` whose `set` only clears values the record does not hold (a rea
 never sent back) changes nothing: it makes no new version, the move that ran it does not list it, and the decision's
 dialog does not list it under "What follows". One whose value is a placeholder (`"{{approve.comment}}"`) is listed:
 it may fill.
+
+"What follows" lists the move into a state only for the record's own workflow, where the state is the record's. Work about
+a record that is not its own (a draft of stories, a triage) has stops of its own: "Move to Done" there would read as the
+record being done, so that move is left out, and what the move makes (the stories, the cleared draft) is listed.
+A record's status line names the step being done as "Now: <step>".
 
 An automation with `for_each = "{{record.documents}}"` runs its action once per item of the list, in order, all or
 nothing; `{{each}}` is the item and `each_record` the record it points at. `where = "each_record.status ==
@@ -1119,7 +1132,13 @@ written.
 The types are `string`, `text`, `number`, `boolean`, `date`, `datetime`, `choice` (with `choices = [...]` or
 `choices_from = "<context entry>"`), `list` and `member`. The options are `required`, `default`, `help`, `min`, `max`
 and `max_length`; a choice may give `labels` (each value in words), and a `member` field `roles` (only holders of one
-may be picked: an answer naming anyone else is refused), and `agents = true`: an agent may be picked too. Its dialog then offers the active agents who hold the field's `roles` beside the people; where a later step's `assign_to` reads the field (`assign_to = "{{pick.biller}}"`), only the agents that could take that step's work (its role, risk, skill, an active sponsor), and none when that step is for `persons_only` or a decision a person signs. A `list` with `choices` or `choices_from` is a choice of
+may be picked: an answer naming anyone else is refused), and `agents = true`: an agent may be picked too. Its dialog then offers the active agents who hold the field's `roles` beside the people; where a later step's `assign_to` reads the field (`assign_to = "{{pick.biller}}"`), only the agents that could take that step's work (its role, risk, skill, an active sponsor), and none when that step is for `persons_only` or a decision a person signs. A `reference` input takes `target` (the record types it names), `of_record = false` (it need not be about the same
+subject as the record the work is about) and `same = "<field>"`: the name of a field that the workflow's record and
+each type the input takes both have, with one value (a reference such as `project`, or a plain value). Only a record
+with the same value of it as the record the work is about is offered in the picker, and a start naming any other is refused
+before anything runs ("Pick a story, bug or task of its own project"); a pull request's "Link this pull request to an issue" says
+`same = "project"`. The load check refuses a `same` that names a field either side lacks, or on any other input.
+A `list` with `choices` or `choices_from` is a choice of
 several: its form ticks or picks any number, and sends each one. A `default` may be one placeholder read from the run
 as it is now: `default = "{{record.documents}}"` starts the answer with what the record holds (ticked in the form),
 and is the answer where none is given for the field (an agent's that leaves it out), so a CAPA's investigation names

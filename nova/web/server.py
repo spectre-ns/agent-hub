@@ -1868,14 +1868,19 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 pick = self._input(self._record_field(wf), {"_record": {"reference": want}} if want else None, me)
         kept = kept or {}
         inputs = hub.engine.start_inputs(wf, self._seen(me, about) if about else None)  # read from the record
+        here = hub.records.read(*about.split("/", 1)) if about else None  # an input with ``same`` is of its scope
+
+        def given(f):  # what was typed, on the record whose scope a ``same`` input shares (it is the record's own)
+            if f.get("same") and here:
+                return {**here, **({f["name"]: kept[f["name"]]} if kept.get(f["name"]) else {})}
+            return {f["name"]: kept[f["name"]]} if kept.get(f["name"]) else None
         fields = "".join(self._active_ref_input(me, f, about, kept.get(f["name"]))
                          if f["type"] == "reference" and f.get("active") and about else
-                         self._input(self._ref_input(f), {f["name"]: kept[f["name"]]} if kept.get(f["name"]) else None,
-                                     me) if f["type"] == "reference" else
+                         self._input(self._ref_input(f), given(f), me) if f["type"] == "reference" else
                          self._field(f, [{"value": c, "label": c} for c in f["choices"]] if f.get("choices") else None,
                                      kept.get(f["name"])) for f in inputs if not f.get("hidden"))
         err = self.duplicate_notice(me, error) if isinstance(error, Duplicate) else \
-            f'<div class="flash error" role="alert"><p>{e(str(error))}</p></div>' if error else ""
+            f'<div class="flash error" role="alert">{self.refusal_html(error)}</div>' if error else ""
         anyway = ('<button class="secondary" name="_anyway" value="1">Start another anyway</button>'
                   if isinstance(error, Duplicate) and error.allowed else "")
         body = (f'<div data-modal-body>{err}<p class="muted">{e(self._brief(wf.summary))}</p>'
@@ -2356,7 +2361,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         label = self.outcome_word(step, outcome)
         meaning = eng.meaning_for(me, run, step, outcome)
         about = self.hub.run_title(me, run)
-        follows = eng.outcome_follows(run, step, outcome)  # steps of the workflow they are deciding in: theirs to see
+        follows = eng.follows_said(run, step, outcome)  # steps of the workflow they are deciding in: theirs to see
         then = ("".join(f"<li>{e(s.title)}</li>" for s in follows) if follows else "")
         hidden = f'<input type="hidden" name="_back" value="{e(back)}">' if back else ""
         cancel = back or f"/items/{iid}"
@@ -2408,7 +2413,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                          and fieldmod.asked(f, outcome))  # only what this way of ending it asks
         label = self.outcome_word(step, outcome) if outcome else (step.edge_label or "Done")  # the edge's own name
         about = self.hub.run_title(me, run)
-        follows = eng.outcome_follows(run, step, outcome)  # one of its outcomes, or its one way on
+        follows = eng.follows_said(run, step, outcome)  # one of its outcomes, or its one way on
         then = (f'<div class="card"><p class="muted">What follows</p><ul class="plain then">'
                 + "".join(f"<li>{e(s.title)}</li>" for s in follows) + "</ul></div>" if follows else "")
         hidden = (f'<input type="hidden" name="_back" value="{e(back)}">' if back else "") + \

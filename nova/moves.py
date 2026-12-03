@@ -229,7 +229,8 @@ class MovesMixin:
             walking = (running or {"id": "", "workflow_id": wid, "version": row["version"], "record": ref,
                                    "started_by": actor["id"], "steps": {}, "ctx": {}}) if actor else None
             how = {"run": walking, "mover": actor, "rec": after,
-                   "doing": doing if opened and opened[0]["id"] == walking["id"] else None} if walking else {}
+                   "doing": doing if opened and opened[0]["id"] == walking["id"] else None} if walking else \
+                {"about": ref}
             for s in here:
                 if s.when and not self.engine._holds_quietly(s.when, ctx):
                     continue

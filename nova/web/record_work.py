@@ -114,7 +114,7 @@ class RecordWork:
                 wait = self._open_wait(run, wf)
                 # the engine's words: "waiting: <a wait step>", "waiting until <when>", "waiting on 2 of 3"
                 what = item.get("waiting") or "waiting for the workflow to go on"
-                said = (f'<span class="muted">at</span> {e(what.split(": ", 1)[1])}' if what.startswith("waiting: ")
+                said = (f'<span class="muted">Now:</span> {e(what.split(": ", 1)[1])}' if what.startswith("waiting: ")
                         else e(what[:1].upper() + what[1:]))
                 status.append(f'<span class="rs-item">{said}</span>'
                               if visible or not step else
@@ -124,7 +124,7 @@ class RecordWork:
             elif live:
                 where = (f"<b>{e(step.title)}</b>" if visible else
                          '<span class="muted">a step you may not see</span>')
-                status.append(f'<span class="rs-item"><span class="muted">at</span> {where}</span>'
+                status.append(f'<span class="rs-item"><span class="muted">Now:</span> {where}</span>'
                               f'<span class="rs-item">{self.holder_html(item)}{self._urgency(item)}</span>')
                 stuck.append(self._blocked_html(item))
                 if visible:

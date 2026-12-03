@@ -11730,6 +11730,31 @@ def test_a_type_declares_the_links_people_make_by_hand_and_the_hub_refuses_any_o
     assert acts.count("record.linked") == 2 and acts.count("record.unlinked") == 1
 
 
+def test_a_reference_input_with_same_is_checked_at_load_and_takes_only_a_record_of_the_runs_own_scope(hub):
+    """Rule (``same`` on a workflow input): a reference input names a field its workflow's record and each type the input
+    takes both have, and only a record sharing its value with the record the run is about is offered and taken, as
+    a type's field with ``same`` is. The load check refuses a field either side lacks and ``same`` on any other input."""
+    from nova.workflows import DefinitionError
+    src = hub.workflow("referral")[1]["source"]
+    base = src.replace("\n[start]", '\n[[input]]\nname = "other"\ntype = "reference"\ntarget = ["Observation"]\n[start]', 1)
+    assert base != src
+    hub.check_workflow(base)
+
+    def problems(extra):
+        bad = base.replace('target = ["Observation"]', f'target = ["Observation"]\n{extra}', 1)
+        with pytest.raises(DefinitionError) as exc:
+            hub.check_workflow(bad)
+        return " | ".join(exc.value.problems)
+    assert "Referral has no field 'nothere' of one value to share" in problems('same = "nothere"')
+    assert "Lab result has no" in problems('same = "priority"')                 # the record has it; the target has not
+    assert "same is for a reference input" in problems('same = 3')
+    wrong = base.replace('name = "other"\ntype = "reference"', 'name = "other"\ntype = "string"', 1).replace(
+        'target = ["Observation"]', 'same = "subject"', 1)
+    with pytest.raises(DefinitionError) as exc:
+        hub.check_workflow(wrong)
+    assert "same is for a reference input" in " | ".join(exc.value.problems)
+
+
 def test_a_workflow_step_may_require_links_and_its_check_knows_the_record_types_links(hub):
     """``requires_links`` on a person's step names links its record's type has: one it allows, or one another type
     allows to it (``from``); ``outcomes`` is for a gate's own outcomes. The check refuses anything else."""

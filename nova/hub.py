@@ -7569,12 +7569,35 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         problems += [p for p in self._block_problems(wf, approving=approving) if p not in problems]
         problems += [p for p in self._state_problems(wf) if p not in problems]
         problems += [p for p in self._link_problems(wf) if p not in problems]
+        problems += [p for p in self._same_input_problems(wf) if p not in problems]
         problems += [p for p in self._linked_each_problems(wf) if p not in problems]
         # an agent that reads outside words writes a draft, and the workflow leads it to a person first
         problems += [p for p in web_access.problems_in(self, wf, self.web_roles()) if p not in problems]
         if problems:
             raise wfmod.DefinitionError(problems)
         return wf
+
+    def _same_input_problems(self, wf: wfmod.Workflow) -> list[str]:
+        """An input with ``same`` (a reference limited to the record's own scope) names a field that the workflow's
+        record has, and that each type the input takes has too, of the same kind and holding one value."""
+        problems, rt = [], self.record_type(wf.record) if wf.record else None
+        for f in wf.inputs:
+            if not f.get("same"):
+                continue
+            mine = rt.field(f["same"]) if rt else None
+            where = f"input {f['name']}: same {f['same']!r}"
+            if rt is None:
+                problems.append(f"{where}: the workflow is about no record for it to share a {f['same']} with")
+            elif mine is None or mine.get("list") or "*" in mine["path"] or mine["type"] == "table":
+                problems.append(f"{where}: {rt.label} has no field {f['same']!r} of one value to share")
+            else:
+                for t in self.concrete([f["target"]] if isinstance(f.get("target"), str) else f.get("target") or []):
+                    tt = self.record_type(t)
+                    theirs = tt.field(f["same"]) if tt else None
+                    if tt is not None and (theirs is None or theirs["type"] != mine["type"] or theirs.get("list")
+                                           or "*" in theirs["path"]):
+                        problems.append(f"{where}: {tt.label} has no {mine['type']} field {f['same']!r} to share it by")
+        return problems
 
     def _linked_each_problems(self, wf: wfmod.Workflow) -> list[str]:
         """A step's ``for_each = "{{linked.<Type>.<field>}}"`` names a record type of this practice and a reference

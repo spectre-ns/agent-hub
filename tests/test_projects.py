@@ -58,7 +58,11 @@ def today(h):
 
 def project(h, who, code, flow="projects-simple", **more):
     data = {"name": f"Project {code}", "code": code, "workflow": flow, "lead": who["id"],
-            "private": False, **more}  # open, as projects were before 9: the older tests are not about who sees what
+            "private": False,  # open, as projects were before 9: the older tests are not about who sees what
+            # its team: the people who work its issues, and the agents there are (an issue goes to its team)
+            "members": list(dict.fromkeys([who["id"], "kim", "ana", *(a for a in ("worker", "projects-agent")
+                                                                      if h.db.members.exists({"_id": a}))])),
+            **more}
     return f"Project/{h.create_record(who, 'Project', data)['id']}"
 
 
@@ -719,6 +723,26 @@ def test_an_epic_is_broken_into_stories_the_lead_keeps_changes_or_drops(firm):
     run_all_local(firm, log=quiet)
     firm.engine.complete(lee, item_for(firm, firm.engine.run(run2["id"]), "approve"), {"outcome": "dropped"})
     assert len(firm.search_records(lee, "Story", limit=None)) == 2 and not firm.read_record(lee, again).get("breakdown")
+
+
+def test_the_breakdown_dialog_does_not_say_the_epic_moves_to_done_and_the_status_line_has_no_stray_at(firm):
+    """The work about an epic (its breakdown) has a last stop of its own, "Done": the lead's dialog lists what making the
+    stories does, not a move to that stop as if the epic were done; and the status line names the step as "Now: <step>",
+    not "at <step>"."""
+    from nova.web.server import App
+    lee = firm.member("lee")
+    assistant(firm)
+    epic = issue(firm, lee, project(firm, lee, "WEB"), "New checkout", kind="Epic", description="A guest can pay.")
+    run = start(firm, lee, "projects-breakdown", epic)
+    run_all_local(firm, log=quiet)
+    app, auth = App(firm, dev=False), {"authorization": f"Bearer {firm.issue_token(lee, lee['id'], 'test')}"}
+    iid = item_for(firm, firm.engine.run(run["id"]), "approve")
+    page = app.handle("GET", f"/items/{iid}/answer?outcome=approved", auth, b"")[2].decode()
+    then = page.split('<ul class="plain then">', 1)[1].split("</ul>", 1)[0]
+    assert "Make a story for each row" in then and "Clear the draft" in then and "Move to" not in then, then
+    page = app.handle("GET", f"/records/{epic}", auth, b"")[2].decode()
+    assert '<span class="muted">Now:</span> <b>Keep, change or drop the drafted stories</b>' in page
+    assert '<span class="muted">at</span>' not in page
 
 
 def test_a_releases_notes_are_drafted_from_its_issues_and_kept_by_the_lead(firm):
@@ -2402,6 +2426,36 @@ def test_an_open_project_is_seen_by_every_reader_and_so_is_one_made_before_membe
     firm.update_record(lee, ref, {"members": ["lee"], "private": True})
     assert "Old work" not in _seen(firm, ana) and "Old work" in _seen(firm, lee)
     assert old_issue.startswith("Story/")
+
+
+def test_who_does_an_issue_of_an_open_project_is_picked_from_its_members_only(firm, walled):
+    """An open project that lists its members is read by every reader, but the dialog that starts an issue offers only its
+    members under "Who does it" (not another reader who holds project-member), and a pick of anyone else is refused in
+    words. A project that lists no one offers every project member."""
+    from nova.web.server import App
+    lee, kim, ana = firm.member("lee"), firm.member("kim"), firm.member("ana")
+    todo = walled["opn_issue"]
+    assert firm.reach(kim).keeps_from(todo) is False and firm.reach(ana).keeps_from(todo) is False  # both read it
+    app = App(firm, dev=False)
+
+    def picker(ref):
+        iid = item_for(firm, run_of(firm, ref), "begin")
+        page = app.handle("GET", f"/items/{iid}/answer?outcome=started",
+                          {"authorization": f"Bearer {firm.issue_token(lee, lee['id'], 'test')}"}, b"")[2].decode()
+        return page.split('name="assignee"', 1)[1].split("</select>", 1)[0]
+    offered = picker(todo)
+    assert lee["name"] in offered and kim["name"] not in offered and ana["name"] not in offered
+    assert refused(lambda: do(firm, lee, todo, "begin", "started", assignee="ana")) == [
+        "Who does it: Ana Roy is not a member of this project, so cannot be picked"]
+    do(firm, lee, todo, "begin", "started", assignee="lee")
+    assert open_work(firm, todo) == ("work", "lee", "project-member")
+    # no one listed: no team, so every project member is offered
+    old = firm.create_record(lee, "Project", {"name": "Old", "code": "OLD", "workflow": "projects-simple", "lead": "lee",
+                                              "private": False})
+    firm.records.update("Project", old["id"], {k: v for k, v in firm.records.read("Project", old["id"]).items()
+                                                  if k not in ("members",)})
+    everyone = picker(issue(firm, lee, f"Project/{old['id']}", "Old work"))
+    assert all(who["name"] in everyone for who in (lee, kim, ana))
 
 
 def test_a_project_admin_sees_every_project_and_the_agent_that_holds_the_role_does_too(firm, walled):

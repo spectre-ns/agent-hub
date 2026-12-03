@@ -134,7 +134,8 @@ class RecordPages:
         when it has them; with whoever it names now kept, so a form saved again keeps them. A save that adds anyone
         else is refused (``Hub._check_people_named``, ``Hub._role_problems``; a step's, ``Engine._pick_problems``).
         A step's answer field may carry ``_agents``, the ids of the agents that could take the work it names
-        (``Engine.answer_agents``): no other agent is offered."""
+        (``Engine.answer_agents``): no other agent is offered. ``_about``: the record the step's work is about, from
+        ``Engine.fields_for``: only those who may be given work about it (``Engine.may_be_given``) are offered."""
         kinds = ("person", "agent") if f.get("agents") else ("person",)
         out = [m for k in kinds for m in self.hub.members(k) if m["status"] == "active"]
         if "_agents" in f:
@@ -142,10 +143,13 @@ class RecordPages:
         if f.get("roles"):
             held = {m["id"] for r in f["roles"] for m in self.hub.active_holders(r)}
             out = [m for m in out if m["id"] in held]
+        if f.get("_about"):  # a step's answer about a record: only those it may be given to (its scope's members)
+            out = [m for m in out if self.hub.engine.may_be_given(m, f["_about"])]
         have = {m["id"] for m in out}
         for v in current if isinstance(current, list) else [current]:
             mid = v.removeprefix("member:") if isinstance(v, str) and v else None
-            if mid and mid not in have and self.hub.db.members.exists({"_id": mid}):
+            if mid and mid not in have and self.hub.db.members.exists({"_id": mid}) and (
+                    not f.get("_about") or self.hub.engine.may_be_given(self.hub.member(mid), f["_about"])):
                 out.append(self.hub.member(mid))
                 have.add(mid)
         return sorted(out, key=lambda m: m["name"].lower())

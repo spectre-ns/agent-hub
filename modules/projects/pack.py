@@ -1208,7 +1208,7 @@ def demo(hub) -> None:
     with at(22, "09:00"):
         web = make("Project", {"name": "Website refresh", "code": "WEB", "lead": boss, "workflow": "projects-simple",
                                "starts": earlier(40), "ends": later(60), "status": "active", "private": False,
-                               "members": list(dict.fromkeys([boss, who(0), who(1), who(2), who(3)])),
+                               "members": list(dict.fromkeys([boss, who(0), who(1), who(2), who(3), "projects-agent"])),
                                "description": "Rebuild the public website: a faster checkout and tidier content."})
         ops = make("Project", {"name": "Operations", "code": "OPS", "lead": other, "workflow": "projects-review",
                                "starts": earlier(20), "ends": later(90), "status": "active", "private": True,

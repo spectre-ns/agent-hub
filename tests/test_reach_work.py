@@ -246,6 +246,53 @@ def test_the_picker_offers_only_people_in_reach_and_a_typed_name_out_of_reach_is
     assert nxt["assignee"] == "kim"
 
 
+PICK = FLOW.replace('id = "job-flow"', 'id = "job-pick"').replace(
+    '[[state.work.fields]]\nname = "note"\ntype = "text"\n[[edge]]\nid = "planned"',
+    '[[state.work.fields]]\nname = "who"\nlabel = "Who does it"\ntype = "member"\nroles = ["physician"]\n'
+    '[[edge]]\nid = "planned"', 1)
+
+
+def test_where_a_scope_lists_its_people_the_picker_offers_only_them_though_anyone_may_read_it(hub):
+    """Rule 6 (the team): an open scope that lists members is read by everyone, but work about its records is given
+    to its members (and the holders of its override role), not to anyone else who holds the role: the picker of the
+    work a move sets going and a step's "Who does it" offer only them, and one named by hand is refused in words. A
+    scope that lists no one has no team, so every reader who holds the role is offered."""
+    from nova.web.server import App
+    w = _world(hub)
+    _flow(hub, PICK)
+    amara, kim, liam = M(hub, "dr-amara"), M(hub, "kim"), M(hub, "dr-liam")
+    gamma = hub.create_record(amara, "Team", {"name": "Gamma", "private": False, "members": ["kim"]})
+    anyone = hub.create_record(amara, "Team", {"name": "Anyone", "private": False, "members": []})
+    jg = hub.create_record(amara, "Job", {"title": "Mow the lawn", "team": {"reference": f"Team/{gamma['id']}"}})
+    ja = hub.create_record(amara, "Job", {"title": "Rake the leaves", "team": {"reference": f"Team/{anyone['id']}"}})
+    assert not hub.reach(liam).keeps_from(f"Job/{jg['id']}")          # liam reads it: the scope is open
+    step = hub.workflow("job-flow")[0].step("do")
+    for ref, who in ((f"Job/{jg['id']}", {"kim", "dr-amara"}), (f"Job/{ja['id']}", {"kim", "dr-amara", "dr-liam"})):
+        run = hub.engine.run(hub.engine.start(amara, "job-flow", record=ref)["id"])
+        n = hub.engine.assignable("job-flow", "Job", step, run=run)
+        assert {m["id"] for m in n["people"]} == who, (ref, n["people"])
+    run = hub.engine.run(hub.engine.start(amara, "job-flow", record=f"Job/{jg['id']}")["id"])
+    n = hub.engine.assignable("job-flow", "Job", step, run=run)
+    assert [u["id"] for u in n["unreached"]] == ["dr-liam"] and n["unreached"][0]["word"] == "team"
+    item = hub.engine.item(item_for(hub, run, "plan"))
+    with pytest.raises(Invalid, match="Dr. Liam Fraser is not a member of this team, so cannot be given this work"):
+        hub.engine.complete(amara, item["id"], {"note": "x"}, assign={"job-flow/do": "dr-liam"})
+    # a step's "Who does it": offered to its members only, and refused for anyone else
+    run = hub.engine.run(hub.engine.start(amara, "job-pick", record=f"Job/{jg['id']}")["id"])
+    item = hub.engine.item(item_for(hub, run, "plan"))
+    field = next(f for f in hub.engine.fields_for(hub.workflow("job-pick")[0].step("plan"), run) if f["name"] == "who")
+    offered = {m["id"] for m in App(hub, dev=False).member_choices(field)}
+    assert {"kim", "dr-amara"} <= offered and "dr-liam" not in offered, offered
+    with pytest.raises(Invalid) as refused:
+        hub.engine.complete(amara, item["id"], {"who": "dr-liam"})
+    assert "Who does it: Dr. Liam Fraser is not a member of this team, so cannot be picked" in refused.value.problems
+    hub.engine.complete(amara, item["id"], {"who": "kim"})
+    # a scope that lists no one: every reader who holds the role is offered
+    run = hub.engine.run(hub.engine.start(amara, "job-pick", record=f"Job/{ja['id']}")["id"])
+    field = next(f for f in hub.engine.fields_for(hub.workflow("job-pick")[0].step("plan"), run) if f["name"] == "who")
+    assert "dr-liam" in {m["id"] for m in App(hub, dev=False).member_choices(field)}
+
+
 def test_work_a_workflow_assigns_to_a_member_out_of_reach_waits_for_its_role_instead(hub):
     """A step that names its member (``assign_to``) and names one out of the scope is not given to them: it waits for
     the role, where only those in reach may take it."""
