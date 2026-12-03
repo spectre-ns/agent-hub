@@ -101,6 +101,8 @@ def build_hub(args, pack: str | None = None) -> Hub:
             [(f"the {m} module", w) for m, w in hub.module_problems.items()]:
         # its code is not run, so its actions, guards and data providers are not loaded: said where it is seen first
         print(f"warning: {what} is not running: {why}", file=sys.stderr)
+    for why in hub.pack_warnings:
+        print(f"warning: the practice pack: {why}", file=sys.stderr)
     return hub
 
 
@@ -797,6 +799,8 @@ def cmd_pack_status(args):
     print(f"practice pack {p.id} {p.version}: on disk {p.digest[:12]}, in force {(force.get('digest') or '?')[:12]}")
     if hub.pack_problem:
         print("  " + hub.pack_problem)
+    for why in hub.pack_warnings:
+        print("  " + why)
     reviewers = hub.pack_reviewers(p.digest)
     if p.digest != force.get("digest"):
         print("  reviewed by " + ", ".join(reviewers) if reviewers else "  not reviewed yet")

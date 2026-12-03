@@ -277,6 +277,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.pack = pack_name
         self.module_problems: dict[str, str] = {}
         self.pack_problem: str | None = None
+        self.pack_warnings: list[str] = []  # told to owners; never a problem: the pack is in force and runs
         # modules another process (the command line) installs, upgrades or removes are picked up by sync_modules
         self._modules_live = not isinstance(pack_name, packmod.Pack)
         self._modules_lock = threading.RLock()
@@ -438,11 +439,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return p
 
     def _no_tools_said(self, p: packmod.Pack) -> None:
-        """An outside server in force that names no tool (a pack written for an earlier core) gives none, and is said
-        where a pack's problems are said, for owners to name its tools and upgrade."""
-        said = web_access.no_tools(p.internet)
-        if said:
-            self.pack_problem = "; ".join(filter(None, [self.pack_problem, *said]))
+        """An outside server in force that names no tool (a pack written for an earlier core) gives none. That is a
+        warning for owners, not a problem: the pack is in force and runs, so the portal stays open and nothing reads
+        as the pack's code not running. It is on the track once (``practice.warned``)."""
+        self.pack_warnings = web_access.no_tools(p.internet)
+        if self.pack_warnings:
+            last = self.db.events.find_one({"action": "practice.warned"}, sort=[("seq", DESC)])
+            if not last or last["data"].get("warnings") != self.pack_warnings:
+                self.track.append({"id": "hub", "kind": "automation", "name": "Nova"}, "practice.warned",
+                                  f"practice:{p.practice.get('id', p.id)}", data={"warnings": self.pack_warnings})
 
     def pack_reviewers(self, digest: str) -> list[str]:
         rows = self.track.trusted({"action": "practice.code_approved", "data.digest": digest})

@@ -3893,6 +3893,8 @@ class RecordPages:
                         f'<td>{e(", ".join(adds))}</td><td>{e(", ".join(packmod.needs_words(m)) or "—")}</td><td>{act}</td></tr>')
         warn = (f'<div class="card error" role="alert"><b>The practice pack</b>: {e(hub.pack_problem)}</div>'
                 if hub.pack_problem and may else "")
+        warn += "".join(f'<div class="card" role="status"><b>The practice pack</b>: {e(w)}</div>'
+                        for w in getattr(hub, "pack_warnings", []) if may)
         body = (warn + "<p class='muted'>A module adds roles, record types, workflows and views, and may add fields to "
                 "types another module owns (shown with +). Modules build on each other: one module's records can point "
                 "at another's, and its workflow can send them there for review.</p>"
