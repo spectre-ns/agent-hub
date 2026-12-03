@@ -730,8 +730,11 @@ class Standin:
 
     def chat(self, model, system, rs, tools, ctx, thinking=None) -> dict:
         """The pack's ``chat`` stand-in: ``fn(ctx) -> {text, calls}``, ``ctx`` holding the chat's ``messages``,
-        the ``tools`` (by name) and the ``system`` prompt."""
-        fn = self.standins.get("chat")
+        the ``tools`` (by name) and the ``system`` prompt. For the reading a step does before it answers (its ``ctx``
+        holds the ``step``), ``research:<skill id>`` first, then ``chat``: a module scripts what an agent searches and
+        reads for its skill."""
+        skill = (ctx.get("step") or {}).get("skill") if isinstance(ctx.get("step"), dict) else None
+        fn = (self.standins.get(f"research:{skill}") if skill else None) or self.standins.get("chat")
         if fn is None:
             raise ModelError("there is no stand-in for a chat")
         from .pack import taken

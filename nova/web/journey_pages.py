@@ -264,8 +264,10 @@ class JourneyPages:
                       f' at {self._clock(p["at"], day)}{why}</span>')
         thoughts = "".join(self._thought_html(t, len(ln.get("thoughts") or []) > 1) for t in ln.get("thoughts") or [])
         refused = "".join(self._refusal_html(r, day) for r in ln.get("refusals") or [])
+        outside = (f'<span class="jr-outside muted small">{e(self.outside_words(ln["outside"], (ln.get("by") or {}).get("name")))}'
+                   f'</span>' if ln.get("outside") else "")
         return (f'<li class="jr-line jr-work jr-{cls} jr-{e(status)}{going}">{mark}{title} '
-                f'<span class="jr-said">{said}</span> <span class="jr-who">{who}</span>{at}{passed}{refused}'
+                f'<span class="jr-said">{said}</span> <span class="jr-who">{who}</span>{at}{passed}{outside}{refused}'
                 f'{thoughts}</li>')
 
     ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")

@@ -190,6 +190,27 @@ class RecordWork:
                 if parts else '<span id="work"></span>')
         return head, body
 
+    # ------------------------------------------------------------------------------- a draft from outside words
+    @staticmethod
+    def outside_words(mark: dict, by: str | None = None) -> str:
+        """What is said of a draft an agent wrote from words the practice did not write (``Engine._outside_marked``),
+        in the words of ``config_chat._outside_words``'s rule: where it came from, and that it is to be read, not
+        taken as a summary says."""
+        how = "after reading the web" if (mark or {}).get("kind") == "web" else "after reading text a stranger wrote"
+        return (f"Written by {by or 'an agent'} {how}. It was not written by a member, and what it read may have "
+                f"shaped it. Read the text, not a summary.")
+
+    def outside_callout(self, entries: dict) -> str:
+        """A callout above what a step reads when an entry of it is such a draft: one for each, plain text."""
+        out = []
+        for val in (entries or {}).values():
+            mark = val.get("outside") if isinstance(val, dict) else None
+            if isinstance(mark, dict):
+                by = str(val.get("by_name") or val.get("by") or "") or None
+                out.append(f'<div class="flash info outside-draft" role="note"><p>{e(self.outside_words(mark, by))}'
+                           f'</p></div>')
+        return "".join(out)
+
     # ------------------------------------------------------------------------------- what a move set going
     MESSAGE_WORDS = {"queued": "waiting to be sent", "sending": "being sent", "sent": "sent",
                      "delivered": "delivered", "failed": "not delivered", "refused": "refused, not delivered"}

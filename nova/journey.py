@@ -626,6 +626,10 @@ class _Journey:
                             signed=bool(done.get("signature")),
                             approved_by=self.hub._who(self.names, data["approved_by"]) if data.get("approved_by")
                             else None)
+                mark = (data.get("output") or {}).get("outside")
+                if isinstance(mark, dict) and not withheld:  # the hub's mark on a draft an agent wrote from outside words
+                    line["outside"] = {"web": int(mark.get("web") or 0) if isinstance(mark.get("web"), int) else 0,
+                                       "kind": "web" if mark.get("kind") == "web" else "words"}
                 if outcome and not withheld and (outcome in labels or step.kind == "gate"):
                     line["chose"] = labels.get(outcome) or schema.state_words(outcome)  # the way out it chose
                 # a task whose own move of the record was refused: its edge says so, once

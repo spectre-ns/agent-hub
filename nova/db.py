@@ -136,7 +136,7 @@ SHAPES = {
                    "waits_on resting jobs picks at deadline_at deadline_missed_at created_at updated_at"),
     "items": ("id", "id n run_id step_id kind title role assignee persons_only status claimed_by output note cause "
                     "created_at updated_at due_at escalated priority escalate_next escalates repeats "
-                    "step_title history parent_id children wave step_started_at waiting resting"),
+                    "step_title history parent_id children wave step_started_at waiting resting internet_seen"),
     "events": ("seq", "seq at actor actor_kind action subject run_id cause data prev hash signature mac"),
     # what an agent's model thought before it answered a step, one attempt each (Engine.think): beside the track
     "thoughts": ('"item:attempt"', "item run_id step_id member attempt model text cut started_at at end tick"),
