@@ -850,8 +850,9 @@ edges never read the draft. A failed send goes to `on_fail`, whose work lists th
 falls to is shown what the agent wrote and can send it by hand; that work, and the automations and `when`s on the edges out of
 that state, may read the draft. The check runs when a workflow is proposed or approved, when a pack is loaded, when a web
 agent is given a role and when the work is taken, and the owners who approve a workflow that sends unread are told so. The
-person who decides is shown a note above the draft that it was written after reading outside words. See docs/customizing.md,
-"Internet access".
+person who decides is shown a note above the draft that it was written after reading outside words. Among agents only one
+listed in `[internet] agents` does outside work of either kind: any other agent is not given, offered or let take such a
+step, and may not hold its role (a pack that gives it one is not loaded). See docs/customizing.md, "Internet access".
 
 ### wait
 

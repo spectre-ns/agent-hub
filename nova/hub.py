@@ -2428,6 +2428,20 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             raise Denied(str(exc)) from None
         if self.is_web_agent(target) and not self.is_document_agent(target):
             self._web_role_problems(target, roles)
+        elif target.get("kind") == "agent" and not self.is_document_agent(target):
+            self._plain_role_problems(target, roles)
+
+    def _plain_role_problems(self, target: dict, roles) -> None:
+        """An agent without internet access may not hold a role a workflow in force names on outside work (words written
+        outside the practice): among agents, only one with internet access does it (``web_access.plain_barred``). A pack
+        that arrives with its members and workflows in one install is refused whole, whatever the order they come in,
+        by ``web_access.check_pack``; this is the refusal for a role given later."""
+        flows = {w["workflow"].id: w["workflow"] for w in self.workflows()}
+        bad = web_access.plain_role_problems(self.pack, roles, flows, self.web_roles())
+        if bad:
+            raise Denied(f"{target.get('name') or target['id']} has no internet access, so it cannot hold a role whose "
+                         f"work reads words written outside the practice: {bad[0]}. Among agents only one with internet "
+                         f"access (which writes nothing) does that work")
 
     def _web_role_problems(self, target: dict, roles) -> None:
         """Giving an agent that reads outside words a role makes every step of that role in every workflow in force

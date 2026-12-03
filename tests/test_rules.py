@@ -28,6 +28,8 @@ from test_web import server  # noqa: F401 - fixture
 from test_wiki_epic import plan  # noqa: F401 - fixture
 from test_wiki_research import firm as research_firm, internet, pack_dir  # noqa: F401 - fixtures
 from test_github import gh  # noqa: F401 - fixture: the firm with projects and github, a fake GitHub in place of the outside client
+from test_github_review import gh as review_gh  # noqa: F401 - fixture: the same with the review agent, a web agent, and opted in
+from test_github_review import review_pack_dir  # noqa: F401 - fixture the review one stands on (its own pack, with that agent)
 
 
 # ------------------------------------------------------------------------------------------- agents are members
@@ -16699,7 +16701,10 @@ def test_an_agent_that_reads_outside_words_is_given_work_only_as_a_draft_a_perso
     """An agent that reads words from outside the practice (the web, or text a stranger wrote) writes no record, sends
     nothing and starts nothing. In a workflow its answer is only a step's output, a draft, and the workflow must lead it
     to a person's own decision before any edge saves, sends, posts or starts anything (``web_access.work_problems``,
-    run when a workflow is proposed, a pack is loaded, a role is given and the work is taken)."""
+    run when a workflow is proposed, a pack is loaded, a role is given and the work is taken). Among agents only one the
+    pack lists in ``[internet] agents`` does such work, of either kind: any other agent is refused the step when it is
+    routed, claimed or completed, refused the role that names it when the role is given and when the pack is loaded
+    (``web_access.plain_barred``, ``plain_role_problems``), whatever the server's internet switch says."""
     import test_web_work as t
     t.test_a_draft_led_to_a_person_who_is_shown_it_is_allowed_and_anything_else_is_refused_saying_why()
     t.test_internet_is_for_a_plain_skill_task_and_unread_for_an_automation_only()
@@ -16707,6 +16712,11 @@ def test_an_agent_that_reads_outside_words_is_given_work_only_as_a_draft_a_perso
     t.test_a_web_agent_writes_only_its_chat_and_the_steps_it_may_draft()
     t.test_a_web_agent_s_token_may_call_the_routes_of_a_step_it_holds_and_no_others()
     t.test_giving_a_web_agent_a_role_is_refused_while_a_workflow_of_that_role_does_not_lead_to_a_person()
+    t.test_among_agents_only_one_with_internet_access_may_take_work_that_reads_outside_words()
+    t.test_a_plain_agent_is_not_routed_or_offered_work_that_reads_outside_words()
+    t.test_giving_an_agent_without_internet_access_a_role_of_outside_work_is_refused_saying_why()
+    t.test_a_pack_whose_agent_without_internet_access_holds_a_role_of_outside_work_is_refused()
+    t.test_a_draft_is_decided_by_a_person_where_the_providers_are_only_read_not_run()
 
 
 from test_web_work import note_pack  # noqa: E402,F401 - the fixture of the rule below
@@ -17018,34 +17028,68 @@ def test_the_poll_reads_with_the_read_token_alone_and_a_comment_goes_to_the_comm
     t.test_the_comment_workflow_sends_only_what_its_starter_confirms(gh)
 
 
-def test_a_review_is_posted_by_the_one_unread_automation_once_for_each_request_and_a_stale_head_is_not_posted(gh):
+def test_a_review_is_posted_by_the_one_unread_automation_once_for_each_request_and_a_stale_head_is_not_posted(review_gh):
     """The review of a pull request: the comment address only, with the review token; the text checked twice; one review
     for each request and head, at most three for a pull request; a stale head not posted; the findings written into no
     record; the lead shown the findings to send by hand when the post fails; the workflow passes the core's check of
-    outside work (tests/test_github_review.py)."""
+    outside work (tests/test_github_review.py). Each test that starts from a pull request has a hub of its own."""
     import test_github_review as t
-    t.test_a_review_asked_for_on_an_opted_in_repository_starts_a_run_and_its_findings_are_posted_once(gh)
-    t.test_no_record_holds_what_the_agent_found(gh)
-    t.test_a_pull_request_that_moved_on_before_the_post_is_not_posted_and_is_asked_again_at_the_next_poll(gh)
-    t.test_the_review_workflow_passes_the_cores_check_of_outside_work(gh)
+    t.test_a_review_asked_for_on_an_opted_in_repository_starts_a_run_and_its_findings_are_posted_once(review_gh)
+    t.test_the_review_workflow_passes_the_cores_check_of_outside_work(review_gh)
 
 
-def test_the_review_is_not_started_past_the_caps_and_a_fourth_review_is_not_made(gh):
+def test_no_record_holds_what_the_review_agent_found(review_gh):
     import test_github_review as t
-    t.test_a_fourth_review_is_not_made(gh)
-    t.test_the_hours_cap_holds_the_next_review_back(gh)
+    t.test_no_record_holds_what_the_agent_found(review_gh)
 
 
-def test_a_failed_review_post_falls_to_the_lead_who_is_shown_the_findings(gh):
+def test_a_review_of_a_head_that_moved_on_is_not_posted(review_gh):
     import test_github_review as t
-    t.test_a_post_that_fails_lands_in_not_posted_with_the_lead_given_the_findings(gh, "unset", "GITHUB_REVIEW_TOKEN")
+    t.test_a_pull_request_that_moved_on_before_the_post_is_not_posted_and_is_asked_again_at_the_next_poll(review_gh)
 
 
-def test_the_review_agent_is_shown_only_the_pull_request_framed_and_its_findings_are_checked(gh):
+def test_the_review_is_not_started_past_the_caps_and_a_fourth_review_is_not_made(review_gh):
     import test_github_review as t
-    t.test_the_provider_frames_caps_and_returns_nothing_of_novas_records(gh)
-    t.test_a_planted_instruction_in_a_patch_reaches_the_agent_only_inside_the_frame(gh)
-    t.test_the_post_checks_the_words_again_whatever_reached_it(gh)
+    t.test_the_hours_cap_holds_the_next_review_back(review_gh)
+
+
+def test_a_fourth_review_of_a_pull_request_is_not_made(review_gh):
+    import test_github_review as t
+    t.test_a_fourth_review_is_not_made(review_gh)
+
+
+def test_a_failed_review_post_falls_to_the_lead_who_is_shown_the_findings(review_gh):
+    import test_github_review as t
+    t.test_a_post_that_fails_lands_in_not_posted_with_the_lead_given_the_findings(review_gh, "unset", "GITHUB_REVIEW_TOKEN")
+
+
+def test_the_review_agent_is_shown_only_the_pull_request_framed_and_its_findings_are_checked(review_gh):
+    import test_github_review as t
+    t.test_the_provider_frames_caps_and_returns_nothing_of_novas_records(review_gh)
+
+
+def test_a_planted_instruction_in_a_pull_request_reaches_the_review_agent_only_inside_the_frame(review_gh):
+    import test_github_review as t
+    t.test_a_planted_instruction_in_a_patch_reaches_the_agent_only_inside_the_frame(review_gh)
+
+
+def test_the_review_post_checks_the_words_again_whatever_reached_it(review_gh):
+    import test_github_review as t
+    t.test_the_post_checks_the_words_again_whatever_reached_it(review_gh)
+
+
+def test_the_review_agent_is_a_web_agent_the_module_reads_for_it_as_the_workflow_and_a_plain_agent_is_refused_the_step(review_gh):
+    """The pull request is read by the module's own code, as the workflow (never as the agent, which has no client, token or
+    tool, only the framed text), for a review agent that is listed in ``[internet] agents``; an agent that is not is refused
+    the step and the role (tests/test_github_review.py)."""
+    import test_github_review as t
+    t.test_the_review_agent_a_web_agent_takes_the_step_with_the_servers_switch_off_and_writes_only_what_it_may(review_gh)
+    t.test_the_provider_reads_as_the_workflow_never_as_the_agent(review_gh)
+
+
+def test_a_review_agent_that_is_not_a_web_agent_is_refused_the_step_and_the_role(review_gh, monkeypatch):
+    import test_github_review as t
+    t.test_a_plain_agent_that_holds_the_role_is_refused_the_step_and_is_not_routed_it(review_gh, monkeypatch)
 
 
 # ================================================================ which tools a web agent has, and the literal tables

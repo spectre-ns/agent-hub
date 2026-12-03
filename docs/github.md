@@ -229,11 +229,16 @@ pull request read now from GitHub with the read token: its title, branch and bas
 characters, and the changed files, each with its patch, all of it at most 24000 characters, framed as words from outside.
 It is shown **nothing of Nova's own**: no story, no title of a story, nobody's name, since what it writes may be public. It
 may be told it was shown only part of the change, and then must say so. The module's role reads pull requests and
-writes nothing in Nova.
+writes nothing in Nova. **The review agent must be a web agent**: an agent the pack lists in `[internet] agents` (the openteams
+overlay's `pr-reviewer` is one), because among agents only one with internet access does outside work: an agent that is not
+is refused the step and the role, and a pack that gives it the role is not loaded. It needs no internet switch for this
+(`NOVA_ALLOW_INTERNET`), as the step names no internet tool.
 
 **What it reads is a stranger's text**, so the review is outside work (docs/customizing.md, "Internet access"; the module
 lists the provider as `OUTSIDE`): the agent writes no record, sends nothing and starts nothing. Its answer is one step's
-output, a verdict and its findings.
+output, a verdict and its findings. **The read is the module's, under the workflow**: the provider `github-pr` is reviewed
+module code that calls GitHub as the workflow's own automation actor, so the track's `outside.called` names the workflow and
+never the agent; the agent has no client, no token and no tool, only the text the provider frames.
 
 **How its findings are posted.** The one thing that happens without a person reading the findings first is the module's one
 `unread` automation, `github.post-review` (listed by the module in `UNREAD`, and listed to the owners who approve the workflow, on the
