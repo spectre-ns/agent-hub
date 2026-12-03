@@ -106,7 +106,7 @@ def file_page(engine, run, step, params, actor):
     words), then the text, what the
     agent could not establish, and a Sources list for any source the text does not name. It is written through the
     core's ``record.update``, so the write is checked, versioned and in the page's History. The page keeps its status:
-    it stays a draft, and a person publishes it with the page's own move. A page made of what an agent
+    it stays a draft, and its owner (or a wiki owner) publishes it with the page's own move. A page made of what an agent
     read outside is marked as such (``keep.mark_kept``); a person's own draft is not. Refused if the page has been
     written, or archived, since the research was asked for."""
     from nova import keep

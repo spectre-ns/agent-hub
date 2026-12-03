@@ -271,7 +271,7 @@ roles = ["account-manager", "team-member", "relationship-manager", "enquiry-read
 id = "daniel"
 name = "Daniel MacDonald"
 title = "Director of delivery"
-roles = ["director", "team-member", "project-lead", "project-member", "wiki-editor", "document-author", "github-reader"]
+roles = ["director", "team-member", "project-lead", "project-member", "wiki-owner", "wiki-editor", "document-author", "github-reader"]
 
 [[members]]
 id = "olivia"

@@ -290,7 +290,10 @@ and may say its own. The wiki's `WikiPage` says it.
 
 Nothing is made for the agent. In the chat, under the agent's answer, each person who may make a record of the type is offered
 "Keep as a wiki page" (the type's label). It opens the type's own create form, started with the answer: the title is its first
-`# Heading` line (taken out of the text), else its first sentence or line, at most 80 characters, cut at a word with no trailing stop; the text starts with a note that it was
+`# Heading` line (taken out of the text, with a short lead-in before it that is the agent talking to the person, such as "Here is
+the plan:" or "I did not search Nova for this", which opens like a chat and is one or two short paragraphs; anything else before
+it stays), else what the person asked just before the answer (its first sentence, or the question cut at a word, at most 80
+characters, no trailing stop; never the answer's own first words, which are often chat filler); the text starts with a note that it was
 kept from a conversation with the agent on that day, with a warning to check it when the agent read the web, and ends with a
 Sources section for the addresses the text does not hold, each web address (http or https only) a link. `by` is the person. They change any word, and the record is made
 when they press Create, by the same write as any record is, under their grants. The track has `chat.answer_kept` (ids and
@@ -836,6 +839,14 @@ A signature that makes the move covers what it stamps. Nothing else writes a sta
 or a tool (only an import that brings a record in as it was), so it always names who made the move; it is off every
 form, it is not asked for, and it is one value (not a list, not the state). The move's checks read the record as
 stamped, so a check can keep two moves apart, as above.
+
+A move can say who makes it (`only_by`): `only_by = { fields = ["owner"], roles = ["wiki-owner"] }` on a transition lets
+only a member named in one of those fields **as the record stands before the move**, or one holding one of the roles,
+make it by hand; anyone else is refused in words that name who may ("only the owner or the wiki owner role may move it to
+published (Publish)"), and the record's page does not offer the move to them (it lists it under what they may not do, with
+why). `fields` are member fields of the record of one value; a role it names must exist. A workflow's own move, Nova's
+automation and a pack upgrade are not limited. The wiki uses it for Publish: a draft page is published by its owner or a
+wiki owner.
 
 A move can have code work out fields it writes (`writes`): `WRITES` in a pack's or module's pack.py, `fn(record, ...)`,
 given the record as it would be once moved (by its field names, as stored) and `hub`, `ref`, `today` and `record_type`

@@ -5166,6 +5166,21 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 (self.role(r)["name"] if self._role_known(r) else r).lower() for r in by["roles"]]
             raise Denied(f"{f['label']}: only the {' or a '.join(who)} may change it")
 
+    def only_by_refusal(self, member: dict, rt: schema.RecordType, t: dict, before: dict) -> str | None:
+        """Why ``member`` may not make the move ``t`` of a record as it stands (``before``), when the move says
+        ``only_by``: only a member named in one of its fields, or one holding one of its roles, makes it. The words name
+        who may. None when the move says nothing, or ``member`` is one of them."""
+        by = t.get("only_by")
+        if not by:
+            return None
+        named = {str(x).removeprefix("member:") for n in by["fields"] if rt.field(n)
+                 for v in schema.get(before, rt.field(n)["path"]) for x in (v if isinstance(v, list) else [v]) if x}
+        if member.get("id") in named or set(by["roles"]) & set(self.roles_of(member["id"])):
+            return None
+        who = [rt.field(n)["label"].lower() for n in by["fields"] if rt.field(n)] + [
+            schema.mid_sentence(self.role(r)["name"] if self._role_known(r) else r) + " role" for r in by["roles"]]
+        return f"only the {' or the '.join(who)} may move it to {rt.state_label(t['to']).lower()} ({t['label']})"
+
     def _check_record(self, rt: schema.RecordType, rec: dict, before: dict | None = None,
                       member: dict | None = None) -> None:
         """The record as it would be written is valid. ``member``: who writes it, so what a check says of other records
@@ -6341,6 +6356,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if t["by"] == "workflow" and not self._by_workflow(member, run_id) and _signature is None:
                         raise Denied(f"only a workflow moves a {rt.label.lower()} to {new!r}")
                     why = self.state_move_refusal(rt, ref, t, after, run_id) if _signature is None else None
+                    if why is None and member.get("kind") != "automation" and not getattr(self, "_upgrading", False) \
+                            and run_id is None:  # a workflow's own move and Nova's are not limited to some people
+                        why = self.only_by_refusal(member, rt, t, before)
                     if why is None and _signature is None and member.get("kind") == "agent" \
                             and not self._by_workflow(member, run_id) \
                             and self.state_move_waited_on(rt, ref, after, new) == "moves":

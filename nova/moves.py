@@ -77,6 +77,9 @@ class MovesMixin:
                 return f"signing {t['sign']!r}: {why}"
         elif not self.may_write(actor, rt.id):
             return f"moving {schema.with_article(label)} needs writing {rt.data_class} records"
+        why = self.only_by_refusal(actor, rt, t, rec) if actor.get("kind") != "automation" else None
+        if why:
+            return why
         hidden = visibility.hidden_keys(self, actor, rt.id, write=True)
         locked = [rt.field(n)["label"] for n in t["asks"] if rt.field(n)
                   and rt.field(n)["path"].split(".")[0] in hidden and n in t["requires"]]

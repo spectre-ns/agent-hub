@@ -576,6 +576,9 @@ settled here."""
                                             "https://notes.example.net/plugin-load-order"])
         with hub.as_of(3, "10:00"):
             research = page(keeper, title, body)
+        # marked as the agent's kept words that read the web, as the plan page is: agents that read it are given it framed
+        keep.mark_kept(hub, f"WikiPage/{research['id']}", by=(researcher or {}).get("id") or "projects-researcher",
+                       outside=True)
         # a question for "Research this page": an empty draft page, titled as the question
         page(me, "Which licences do plugin authors usually choose?", "")
 
@@ -664,6 +667,8 @@ and a plugin taken out of the list is not loaded.
                 title, _, rest = plan.strip().partition("\n")
                 plan_page = page(keeper, title[2:], "> Written with a person's help, as the project planner would.\n\n"
                                  + rest.strip())
+        # an epic is planned only from a published page: the person who kept the plan, its owner, publishes it first
+        hub.move_record(keeper, f"WikiPage/{plan_page['id']}", "published")
         # the lead makes an epic from it: the plan is the epic's source, and the assistant drafts the stories, which wait
         # for the lead to keep, change or drop them
         hub.engine.start(keeper, "wiki-epic-plan", record=f"WikiPage/{plan_page['id']}",

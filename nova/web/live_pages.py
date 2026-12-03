@@ -186,7 +186,7 @@ class LivePages:
             why = f"It is {st}: it is not edited."
         url = f"/records/{e(rt.id)}/{e(rec['id'])}"
         out["article"] = (f' data-live="{e(json.dumps({"ref": ref, "field": f["path"], "may": why is None, "active": bool(everyone), "me": me["id"], "url": f"/records/{rt.id}/{rec["id"]}",
-                                                         **self._editor_extras(rt, rec, st),
+                                                         **self._editor_extras(me, rt, rec, ref, st),
                                                          "colors": [self.AV_COLORS[i % len(self.AV_COLORS)] for i in range(8)]}, default=decimals.jsonable))}"')
         if why is None:
             out["edit"] = (f'<a class="btn primary" href="{url}?edit=1#edit" data-live-edit accesskey="e" '
@@ -198,11 +198,14 @@ class LivePages:
         out["after"] = bottom + out["after"]
         return out
 
-    def _editor_extras(self, rt, rec, st) -> dict:
+    def _editor_extras(self, me, rt, rec, ref, st) -> dict:
         out = {}
         if self._title_field(rt):
             out["title"] = str(rec.get("title") or "")
         mv = self._publish_move(rt, st)
+        if mv and self.hub.move_refusal(me, rt, ref, schema.put(dict(rec), rt.lifecycle["path"], mv["to"]),
+                                        rt.transition(st, mv["to"])):
+            mv = None  # a move this person may not make is not the button they are offered
         if mv:
             out["publish"] = mv
         return out

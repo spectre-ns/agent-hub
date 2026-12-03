@@ -50,7 +50,8 @@ help = "words to find the page by, one per line"
 [[field]]
 name = "owner"
 type = "member"
-help = "who keeps the page current"
+default = "me"          # whoever makes the page starts as its owner: the one who publishes it
+help = "who keeps the page current, and publishes it (a wiki owner may too)"
 
 [[field]]
 name = "status"
@@ -73,6 +74,9 @@ abandoned = { "needs-check" = "published" }   # a check cancelled leaves the pag
 from = ["draft"]
 to = "published"
 label = "Publish"
+# A page kept from an agent's answer may hold words from outside: whoever keeps it checks them before it is published, so
+# the page's owner publishes it, or a wiki owner when the owner has left. Nobody else who writes in the wiki does.
+only_by = { fields = ["owner"], roles = ["wiki-owner"] }
 
 [[lifecycle.transition]]
 from = ["published"]

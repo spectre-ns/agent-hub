@@ -3,7 +3,7 @@
 # draft pages a person approves: the agent searches the web and reads pages for the one question it is given, and its
 # answer is only a draft shown to the person who asked. Nothing it wrote is kept on the page until that person says so;
 # keeping writes the page through the wiki's own write (validated, versioned, in the History), and the page stays a
-# draft until someone publishes it with the page's own move.
+# draft until its owner (or a wiki owner) publishes it with the page's own move.
 # An overlay module that builds on the wiki; it knows nothing about any one practice. The wiki must hold nothing about
 # the people a practice serves, and so must the question: a search leaves the practice. The agent reads nothing in Nova
 # but the question, so its role holds no data class.
