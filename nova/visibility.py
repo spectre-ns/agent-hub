@@ -148,7 +148,7 @@ _REF_IN_WORDS = re.compile(r"\b([A-Z][A-Za-z0-9]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)"
 
 def refs_named(hub, value) -> list[str]:
     """Every record named anywhere in ``value`` (a string, or lists and objects of them, their keys too): a whole
-    reference (``Visit/e8e5``, or a FHIR ``{"reference": ...}``) or one inside a sentence ("Made the visit Visit/e8e5.").
+    reference (``Type/e8e5``, or a FHIR ``{"reference": ...}``) or one inside a sentence ("Made it Type/e8e5.").
     Only types the hub has; a member (``member:id``) is not a record. In the order first named."""
     out: dict[str, None] = {}
 
