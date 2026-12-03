@@ -300,11 +300,12 @@ may not (never their titles). Starting a new conversation lists the agents you m
 (**Configuration**, **Documents**, **Internet**: Nova reads this from the agent itself, not from a guess) with a line on
 what it does. Policy owners also see **New agent** and **Document agents** at the foot of the left column.
 
-**Deleting a conversation.** Each conversation in the list has **Delete**, and so has the open one's header (beside
-**Details**). Nova asks first; once you confirm, the conversation and all its messages are removed for good, along with
-any change an agent drafted in it that you had not proposed. Pages or comments you kept from it stay as they are, and so
-do records an agent made and workflows it started. Only you can delete your own conversations, and not while the agent is
-still answering: wait for the answer to finish, then delete it.
+**Archiving a conversation.** Each conversation in the list has **Archive**, and so has the open one's header (beside
+**Details**). Nova asks first; once you confirm, the conversation leaves your list and search. Nothing of it is deleted:
+Nova keeps it, and a record of what the agent read in it, for the practice. **Show archived**, under the list, shows your
+archived conversations, greyed, each with **Restore**. One opened by its address is read only until you restore it. Only
+you can archive your own conversations, and not while the agent is still answering: wait for the answer to finish, then
+archive it.
 
 An answer may carry more than words, and the panel and the page draw it with one script, so both show the same. A
 drafted change to the practice's set-up (see below) is a card on the line that drafted it, with its difference, any

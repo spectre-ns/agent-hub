@@ -36,8 +36,9 @@ class ChatPages:
         R("GET", rf"/api/chats/{C}", self.api_chat)
         R("POST", rf"/api/chats/{C}/messages", self.api_chat_say)
         R("POST", rf"/api/chats/{C}/messages/{M}/keep-on", self.api_chat_keep_on)
-        R("DELETE", rf"/api/chats/{C}", self.api_chat_delete)
         R("POST", rf"/api/chats/{C}/thinking", self.api_chat_thinking)
+        R("POST", rf"/api/chats/{C}/archive", self.api_chat_archive)
+        R("POST", rf"/api/chats/{C}/restore", self.api_chat_restore)
         R("GET", r"/chat", self.page_chat)
         R("GET", rf"/chat/{C}", self.page_chat)
 
@@ -59,7 +60,8 @@ class ChatPages:
         members = {a["id"]: a for a in self.hub.members("agent")}
         names = {i: a["name"] for i, a in members.items()}
         return {"agents": [{**a, **self._agent_card(members.get(a["id"]))} for a in self.chat.agents(me)],
-                "chats": [{**c, "agent_name": names.get(c["agent"], c["agent"])} for c in self.chat.list(me)]}
+                "chats": [{**c, "agent_name": names.get(c["agent"], c["agent"])}
+                          for c in self.chat.list(me, archived=req["query"].get("archived") == "1")]}
 
     def api_chat_start(self, req):
         me = self._chatter(req)
@@ -101,10 +103,16 @@ class ChatPages:
         part = keep.keep_on(self.hub, self.chat, me, cid, mid, self.body_json(req).get("to"))
         return {"part": self._kept_part(me, part)}
 
-    def api_chat_delete(self, req, cid):
-        """The person deletes their own conversation for good (``Chat.delete``): anyone else's is "no such
-        conversation", and one whose agent is answering is refused, in words."""
-        return {"deleted": cid, "messages": self.chat.delete(self._chatter(req), cid)}
+    def api_chat_archive(self, req, cid):
+        """The person archives their own conversation (``Chat.archive``): it leaves their list and is kept. Anyone
+        else's is "no such conversation", and one whose agent is answering is refused, in words."""
+        me = self._chatter(req)
+        return {"chat": self._chat_out(me, self.chat.archive(me, cid))}
+
+    def api_chat_restore(self, req, cid):
+        """The person brings an archived conversation of their own back to their list (``Chat.restore``)."""
+        me = self._chatter(req)
+        return {"chat": self._chat_out(me, self.chat.restore(me, cid))}
 
     def api_chat_thinking(self, req, cid):
         """How hard the agent thinks in the person's own chat, from its next answer (``{"level": "low" | "medium" |

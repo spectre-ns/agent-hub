@@ -6672,12 +6672,17 @@ CHAT_JS = r"""
     return { open, close, get cid() { return cur; } };
   }
   Object.assign(NC, { ask, node, when, titleOf, announce, safeHref, rich, message, recordRows, convo, problem, enterSends });
-  // the person deletes their own conversation, once they confirm: true when it is gone (a refusal is said in ``into``)
-  NC.forget = async function (id, trigger, into) {
-    const ok = await window.askConfirm(trigger, "Its messages are removed for good. Pages or comments kept from it stay.",
-                                       { title: "Delete this conversation?", label: "Delete", danger: true });
+  // the person archives their own conversation, once they confirm: it leaves their list and is kept (a refusal is
+  // said in ``into``); restoring one brings it back. Each is true when done.
+  NC.archive = async function (id, trigger, into) {
+    const ok = await window.askConfirm(trigger, "It leaves your list. Nova keeps it, and a record of what the agent read in it, for the practice.",
+                                       { title: "Archive this conversation?", label: "Archive" });
     if (!ok) return false;
-    try { await ask("DELETE", `/api/chats/${encodeURIComponent(id)}`); return true; }
+    try { await ask("POST", `/api/chats/${encodeURIComponent(id)}/archive`); return true; }
+    catch (err) { problem(into, err); return false; }
+  };
+  NC.restore = async function (id, into) {
+    try { await ask("POST", `/api/chats/${encodeURIComponent(id)}/restore`); return true; }
     catch (err) { problem(into, err); return false; }
   };
 })();
@@ -6697,7 +6702,7 @@ CHAT_JS = r"""
   const ui = { scroller: body, form, text, send, compact: true,
     get log() { return log; }, get working() { return working; }, get live() { return live; },
     problem: (err) => NC.problem(body, err), announce: (words) => NC.announce(panel, words),
-    onChat(c) { head.textContent = c.agent_name; records(c.resources || []); } };
+    onChat(c) { head.textContent = c.agent_name; records(c.resources || []); form.hidden = !!c.archived; } };
   const talk = NC.convo(ui);
 
   function open() {
@@ -6755,10 +6760,10 @@ CHAT_JS = r"""
   }
 
   function removeButton(c) {
-    const x = node("button", "btn subtle chat-delete", "Delete");
+    const x = node("button", "btn subtle chat-archive", "Archive");
     x.type = "button";
-    x.setAttribute("aria-label", "Delete " + (NC.titleOf(c) || "a new conversation"));
-    x.addEventListener("click", async () => { if (await NC.forget(c.id, x, body)) list(); });
+    x.setAttribute("aria-label", "Archive " + (NC.titleOf(c) || "a new conversation"));
+    x.addEventListener("click", async () => { if (await NC.archive(c.id, x, body)) list(); });
     return x;
   }
 
@@ -6796,7 +6801,7 @@ CHAT_JS = r"""
   const pref = {
     get() { try { return localStorage.getItem("nova.chat.details"); } catch (_) { return null; } },
     set(v) { try { localStorage.setItem("nova.chat.details", v); } catch (_) { /* private window */ } } };
-  let data = { agents: [], chats: [] }, log = null, working = null, live = null, cid = null, agentOf = null, usedBox = null;
+  let data = { agents: [], chats: [] }, shelf = null, log = null, working = null, live = null, cid = null, agentOf = null, usedBox = null;
   const suffix = document.title.includes("·") ? document.title.slice(document.title.indexOf("·")) : "";
 
   const ui = { scroller, form, text, send, compact: false,
@@ -6825,7 +6830,9 @@ CHAT_JS = r"""
 
   // ---- the person's conversations, grouped by agent
   async function refresh() {
-    try { data = await ask("GET", "/api/chats"); } catch (err) { rail.replaceChildren(); NC.problem(rail, err); return; }
+    try { data = await ask("GET", "/api/chats");
+          if (shelf) shelf = (await ask("GET", "/api/chats?archived=1")).chats; }
+    catch (err) { rail.replaceChildren(); NC.problem(rail, err); return; }
     drawRail();
     if (!cid) drawPicker();
   }
@@ -6837,11 +6844,11 @@ CHAT_JS = r"""
       box.append(node("p", "cp-empty-head", "No conversations yet"),
                  node("p", "chat-quiet", data.agents.length ? "Choose an agent to talk with and your conversations will be kept here."
                                                             : "There is no agent you may talk with yet."));
-      rail.append(box);
+      rail.append(box, shelfPart(q));
       return;
     }
     const chats = data.chats.filter((c) => !q || (c.title || "").toLowerCase().includes(q) || (c.agent_name || "").toLowerCase().includes(q));
-    if (!chats.length) { rail.append(node("p", "cp-empty chat-quiet", `No conversation matches “${search.value.trim()}”.`)); return; }
+    if (!chats.length) { rail.append(node("p", "cp-empty chat-quiet", `No conversation matches “${search.value.trim()}”.`), shelfPart(q)); return; }
     const groups = new Map();
     for (const c of chats) { if (!groups.has(c.agent)) groups.set(c.agent, { name: c.agent_name, items: [] }); groups.get(c.agent).items.push(c); }
     for (const g of groups.values()) {
@@ -6851,32 +6858,80 @@ CHAT_JS = r"""
         a.href = "/chat/" + c.id;
         if (c.id === cid) a.setAttribute("aria-current", "page");
         a.append(node("span", "cp-item-title", NC.titleOf(c) || "A new conversation"), node("span", "cp-item-when chat-quiet", NC.when(c.updated_at)));
-        li.append(a, deleteButton(c)); ul.append(li);
+        li.append(a, archiveButton(c)); ul.append(li);
       }
       rail.append(h, ul);
     }
+    rail.append(shelfPart(q));
   }
   search.addEventListener("input", drawRail);
 
-  // ---- deleting a conversation: from its row in the list, or from the open one's header (shown with Details)
-  function deleteButton(c) {
-    const b = node("button", "btn subtle cp-item-delete", "Delete");
+  // ---- archiving a conversation: from its row in the list, or from the open one's header (shown with Details). It
+  // leaves the list; "Show archived", under the list, shows those archived, greyed, each with Restore.
+  function archiveButton(c) {
+    const b = node("button", "btn subtle cp-item-archive", "Archive");
     b.type = "button";
-    b.setAttribute("aria-label", "Delete " + (NC.titleOf(c) || "a new conversation"));
-    b.addEventListener("click", () => forget(c.id, b));
+    b.setAttribute("aria-label", "Archive " + (NC.titleOf(c) || "a new conversation"));
+    b.addEventListener("click", () => archive(c.id, b));
     return b;
   }
-  async function forget(id, trigger) {
-    if (!(await NC.forget(id, trigger, cid === id ? col : rail))) return;
+  async function archive(id, trigger) {
+    if (!(await NC.archive(id, trigger, cid === id ? col : rail))) return;
     if (cid === id) { history.pushState({}, "", "/chat"); route(false); }
     await refresh();
-    NC.announce(page, "The conversation was deleted.");
+    NC.announce(page, "The conversation was archived.");
     page.querySelector(".cp-new").focus();
   }
-  const headDelete = node("button", "btn subtle cp-delete", "Delete");
-  headDelete.type = "button";
-  headDelete.addEventListener("click", () => { if (cid) forget(cid, headDelete); });
-  toggle.after(headDelete);
+  async function restore(id, into) {
+    if (!(await NC.restore(id, into))) return;
+    await refresh();
+    if (cid === id) { showChat(id, true); }
+    NC.announce(page, "The conversation was restored.");
+  }
+  function shelfPart(q) {
+    const box = node("div", "cp-shelf");
+    const b = node("button", "btn subtle cp-show-archived", shelf ? "Hide archived" : "Show archived");
+    b.type = "button";
+    b.setAttribute("aria-expanded", String(!!shelf));
+    b.addEventListener("click", async () => {
+      if (shelf) shelf = null;
+      else { try { shelf = (await ask("GET", "/api/chats?archived=1")).chats; } catch (err) { NC.problem(rail, err); return; } }
+      drawRail();
+      const again = rail.querySelector(".cp-show-archived"); if (again) again.focus();
+    });
+    box.append(b);
+    if (!shelf) return box;
+    const old = shelf.filter((c) => !q || (c.title || "").toLowerCase().includes(q) || (c.agent_name || "").toLowerCase().includes(q));
+    if (!old.length) { box.append(node("p", "chat-quiet", "No archived conversation.")); return box; }
+    const ul = node("ul", "cp-items cp-archived-items");
+    ul.setAttribute("aria-label", "Archived conversations");
+    for (const c of old) {
+      const li = node("li"), a = node("a", "cp-item");
+      a.href = "/chat/" + c.id;
+      if (c.id === cid) a.setAttribute("aria-current", "page");
+      a.append(node("span", "cp-item-title", NC.titleOf(c) || "A new conversation"),
+               node("span", "cp-item-when chat-quiet", c.agent_name + " · " + NC.when(c.updated_at)));
+      const r = node("button", "btn subtle cp-item-restore", "Restore");
+      r.type = "button";
+      r.setAttribute("aria-label", "Restore " + (NC.titleOf(c) || "a new conversation"));
+      r.addEventListener("click", () => restore(c.id, rail));
+      li.append(a, r); ul.append(li);
+    }
+    box.append(ul);
+    return box;
+  }
+  const headArchive = node("button", "btn subtle cp-archive", "Archive");
+  headArchive.type = "button";
+  headArchive.addEventListener("click", () => { if (cid) archive(cid, headArchive); });
+  toggle.after(headArchive);
+  // an archived conversation, opened by its address, is read only: this bar instead of the message box
+  const shut = node("div", "cp-archived-bar");
+  const shutRestore = node("button", "btn", "Restore");
+  shutRestore.type = "button";
+  shutRestore.addEventListener("click", () => { if (cid) restore(cid, col); });
+  shut.append(node("p", "", "This conversation is archived. Restore it to continue."), shutRestore);
+  shut.hidden = true;
+  form.before(shut);
   rail.addEventListener("click", (ev) => go(ev, ev.target.closest("a.cp-item")));
   page.querySelector(".cp-new").addEventListener("click", (ev) => go(ev, ev.currentTarget));
   page.querySelector(".cp-back").addEventListener("click", (ev) => go(ev, ev.currentTarget));
@@ -6934,6 +6989,7 @@ CHAT_JS = r"""
     sub.textContent = NC.titleOf(c) || "A new conversation";
     document.title = (NC.titleOf(c) || c.agent_name) + " · Chat " + suffix;
     toggle.hidden = false;
+    shut.hidden = !c.archived; form.hidden = !!c.archived; headArchive.hidden = !!c.archived;
     if (agentOf !== c.id) { agentOf = c.id; usedBox = drawSide(c); }
     const rs = c.resources || [];
     usedBox.replaceChildren();
@@ -7014,7 +7070,7 @@ CHAT_JS = r"""
     if (m) { if (m[1] !== cid) showChat(m[1], true); else { page.dataset.view = "chat"; text.focus(); } return; }
     talk.close(); cid = null; agentOf = null;
     page.dataset.view = new URLSearchParams(location.search).has("new") ? "pick" : "list";
-    form.hidden = true; toggle.hidden = true; details(false, false);
+    form.hidden = true; toggle.hidden = true; shut.hidden = true; details(false, false);
     name.textContent = "New conversation"; sub.textContent = ""; document.title = "Chat " + suffix;
     drawPicker();
     drawRail();
@@ -7238,11 +7294,14 @@ main.bleed{padding:0;height:calc(100vh - 56px);height:calc(100dvh - 56px);overfl
 .cp-sub{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cp-sub:empty{display:none}
 .cp-details-toggle{flex:none}.cp-details-toggle[hidden]{display:none}
-.cp-delete{flex:none}.cp-details-toggle[hidden]+.cp-delete{display:none}
-.cp-items li:has(.cp-item-delete){display:flex;align-items:flex-start;gap:2px}
+.cp-archive{flex:none}.cp-details-toggle[hidden]+.cp-archive,.cp-archive[hidden]{display:none}
+.cp-items li:has(.cp-item-archive,.cp-item-restore){display:flex;align-items:flex-start;gap:2px}
 .cp-items li>.cp-item{flex:1 1 auto;min-width:0}
-.cp-item-delete,.chat-delete{flex:none;font-size:12px;line-height:16px;height:28px;padding:0 8px}
-.chat-list>li:has(.chat-delete){display:flex;align-items:flex-start;gap:4px}
+.cp-item-archive,.cp-item-restore,.chat-archive{flex:none;font-size:12px;line-height:16px;height:28px;padding:0 8px}
+.chat-list>li:has(.chat-archive){display:flex;align-items:flex-start;gap:4px}
+.cp-shelf{padding:8px 0}.cp-archived-items .cp-item{opacity:.6}
+.cp-archived-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;max-width:calc(var(--cp-w) + 48px);margin:0 auto;padding:12px 24px;box-sizing:border-box}
+.cp-archived-bar[hidden]{display:none}.cp-archived-bar p{margin:0}
 .cp-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden}
 .cp-col{width:100%;max-width:calc(var(--cp-w) + 48px);margin:0 auto;padding:24px;box-sizing:border-box;min-width:0;font-size:15px;line-height:24px}
 .cp-say{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;width:100%;max-width:calc(var(--cp-w) + 48px);margin:0 auto;
