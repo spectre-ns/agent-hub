@@ -8,6 +8,8 @@ no credentials) and ``nova/mcp_client.py`` speaks only MCP. This module is pure 
     status, headers, data = svc.get("/things", {"since": "2026-01-01"}, etag=last_etag)   # data is None on a 304
     status, headers, data = svc.post("/things/7/notes", {"text": "..."})
 
+    stats = Service("https://stats.example.org/api", public=True)   # a public service: no key, GET only
+
 What it holds to, for every call:
 
 * https only, and only public addresses (``internet._check``: the name is looked up once and the connection goes to an
@@ -19,7 +21,9 @@ What it holds to, for every call:
 * The credential is the value of the environment variable the module NAMES (``read_env`` for a GET, ``write_env`` for a
   POST), sent as a bearer to that host only. A POST uses ``write_env`` alone and never falls back to the read token.
   A variable that is not named or not set is :class:`Unset`, said in words, and nothing is sent: never an
-  unauthenticated call.
+  unauthenticated call, unless the module says the service is ``public``, which is read only: a GET sends no
+  Authorization header at all (no variable is named or read), a POST is :class:`Blocked`, and naming a variable for
+  a public service is refused.
 * JSON only, at most 2 MB of it, and one deadline of 15 seconds for the whole call.
 * ``etag`` sends ``If-None-Match``; a 304 comes back as ``(304, headers, None)``.
 * Nothing secret is in an exception's words: not the token, not a header value (a message the service sent back is
@@ -104,9 +108,15 @@ def _token(env: str | None, what: str) -> str:
 
 
 class Service:
-    """One outside service: its ``base`` address and the NAMES of the environment variables holding its tokens."""
+    """One outside service: its ``base`` address and the NAMES of the environment variables holding its tokens.
+    ``public=True`` is a service with no key (a public JSON API): read only, a GET carries no Authorization header,
+    a POST is :class:`Blocked`, and it takes no variable names. Every other rule holds in both modes."""
 
-    def __init__(self, base: str, read_env: str, write_env: str | None = None):
+    def __init__(self, base: str, read_env: str | None = None, write_env: str | None = None, *, public: bool = False):
+        if public and (read_env or write_env):
+            raise Blocked("a public service has no key, so no environment variable is named for it: leave read_env "
+                          "and write_env out, or leave public out")
+        self._public = bool(public)
         if not isinstance(base, str) or not base.strip():
             raise Blocked("no address is given for the service")
         base = base.strip()
@@ -128,7 +138,7 @@ class Service:
 
     # ------------------------------------------------------------------------------------------ the two calls
     def get(self, path: str, params: dict | None = None, etag: str | None = None) -> tuple[int, dict, object]:
-        """GET ``path`` under the base, with the read token. ``(status, headers, parsed JSON)``; ``(304, headers,
+        """GET ``path`` under the base, with the read token (none for a public service). ``(status, headers, parsed JSON)``; ``(304, headers,
         None)`` when ``etag`` still holds."""
         return self._call("GET", path, params, None, self._read_env, "reading", etag)
 
@@ -136,6 +146,8 @@ class Service:
         """POST ``body`` as JSON to ``path`` under the base, with the write token alone: never the read one.
         ``only``: a regular expression the path (as under the base, with its leading slash, no query) must match in
         full, checked before anything is sent: a second guard that pins a post to one kind of address."""
+        if self._public:
+            raise Blocked("a public service is read only: nothing was sent")
         if not isinstance(body, dict):
             raise Failed("the body of a post is a table of values")
         if only is not None:
@@ -173,7 +185,7 @@ class Service:
         url = self._url(path, params)
         if etag is not None and (not isinstance(etag, str) or not _ETAG.match(etag)):
             raise Failed("the etag is not one a header can carry")
-        token = _token(env, f"{what} {self._host}")  # before anything is looked up or sent
+        token = "" if self._public else _token(env, f"{what} {self._host}")  # before anything is looked up or sent
         data = None
         if body is not None:
             try:
@@ -201,7 +213,8 @@ class Service:
                 conn.putheader("Accept", "application/json")
                 conn.putheader("Accept-Encoding", "identity")
                 conn.putheader("Connection", "close")
-                conn.putheader("Authorization", f"Bearer {token}")
+                if token:
+                    conn.putheader("Authorization", f"Bearer {token}")
                 if etag:
                     conn.putheader("If-None-Match", etag)
                 if data is not None:
