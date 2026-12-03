@@ -7,9 +7,9 @@
 # work and the policies that must be followed, approved) and relationships (the client organisations and contacts, and
 # the enquiries that become clients).
 #
-# Its agents: the projects module's two, on Nova's default model (a local Ollama one): an assistant that triages new
-# issues, breaks an epic into stories and drafts release notes and sprint summaries for a project lead to accept, and an
-# agent that does the issues assigned to it. Neither reviews or signs. Then three of the company's own, for the path
+# Its agents: the projects module's two, an assistant that triages new issues, breaks an epic into stories and drafts
+# release notes and sprint summaries for a project lead to accept, and an agent that does the issues assigned to it
+# (neither reviews or signs; the second stays on Nova's default model, a local one). Then three of the company's own, for the path
 # from an idea to finished work (plan or research in chat, a wiki page, an epic, stories, pull requests, review, closure):
 #
 #  - the project planner plans a piece of work with a person in chat, reading the projects, the wiki and the web, and
@@ -32,6 +32,24 @@ base = "project-management"
 
 # each listed after what it builds on: wiki-epic needs projects and the wiki, wiki-research the wiki, github projects
 modules = ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+
+# The practice decided to run the planner on Anthropic's Opus, and the assistant, the researcher and the pull request
+# reviewer on Anthropic's Haiku (Claude, hosted outside Canada). Each table names exactly the agents that use it. The
+# server must allow it too: NOVA_ALLOW_EXTERNAL_MODELS=1, with ANTHROPIC_API_KEY in its environment. Without either, the
+# overlay still loads and the demo still builds (it needs no model), but these agents do not answer: a chat says "my model
+# is not set up on this server" (or "is not one the practice allows me") and names what to set, and a workflow step the
+# assistant has is handed to a person with the same words. Nothing is sent, and no other model is used in its place.
+[[models.hosted]]
+provider = "Anthropic"
+region = "outside Canada"
+models = ["anthropic/claude-opus-5-5"]
+agents = ["projects-planner"]
+
+[[models.hosted]]
+provider = "Anthropic"
+region = "outside Canada"
+models = ["anthropic/claude-haiku-5-5"]
+agents = ["projects-assistant", "projects-researcher", "pr-reviewer"]
 
 [practice]
 id = "openteams"
@@ -274,7 +292,7 @@ name = "Project assistant"
 title = "Triages issues and drafts stories, release notes and sprint summaries"
 sponsor = "daniel"
 roles = ["project-assistant"]
-profile = { max_risk = "low", skills = ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"] }
+profile = { model = "anthropic/claude-haiku-5-5", max_risk = "low", skills = ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"] }
 
 [[members]]
 id = "projects-agent"
@@ -308,7 +326,7 @@ name = "Project researcher"
 title = "Looks things up on the web and in Nova, and answers here"
 sponsor = "jacob"   # a sponsor reaches as far as the agent does: the client directory and relationships are jacob's too
 roles = ["projects-researcher", "wiki-researcher"]
-profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-researcher", "wiki-research"] }
+profile = { model = "anthropic/claude-haiku-5-5", max_risk = "low", skills = ["projects-researcher", "wiki-research"] }
 
 # The planner: plans a piece of work with a person in a chat, reading the projects, the wiki and the web (search and fetch,
 # as the researcher does), and when the person says the plan is complete it answers with the whole plan as one page. The
@@ -322,7 +340,7 @@ name = "Project planner"
 title = "Plans work with you, reading the web, then gives you the plan to keep as a wiki page"
 sponsor = "daniel"
 roles = ["projects-planner"]
-profile = { max_risk = "low", skills = ["projects-planner"] }
+profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["projects-planner"] }
 
 # The pull request reviewer: reads a pull request through GitHub's own server ([[internet.mcp]] above) when a person asks
 # about one in a chat, and (github-reviewer, github-review) reviews a pull request a repository has opted in to, when a
@@ -335,4 +353,4 @@ name = "Pull request reviewer"
 title = "Reads a pull request you name and says what it found"
 sponsor = "daniel"
 roles = ["pr-reviewer", "github-reviewer"]
-profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["github-review", "pr-reviewer"] }
+profile = { model = "anthropic/claude-haiku-5-5", max_risk = "low", skills = ["github-review", "pr-reviewer"] }

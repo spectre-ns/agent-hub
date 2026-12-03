@@ -21,6 +21,7 @@ from nova import keep
 from nova import pack as packmod
 from nova import web_access
 from nova.agents.runner import run_all_local
+from nova.models import ModelGateway
 from nova.chat import Offer, chat_of
 from nova.web.server import App
 from test_fullchat_join import _talk
@@ -60,7 +61,7 @@ def status(h, ref):
 
 
 def standin(h, who):
-    """The member answers with the test's stand-in model: the researcher and the reviewer name a real local one."""
+    """The member answers with the test's stand-in model: the planner, the researcher and the reviewer name a hosted one."""
     h.db.members.set(who, {"profile": {**h.member(who)["profile"], "model": "standin"}})
 
 
@@ -215,6 +216,7 @@ def test_the_planner_reads_the_web_and_its_last_answer_is_the_page_a_person_keep
 def test_the_planner_is_told_its_skill_and_the_rules_of_an_agent_that_reads_the_web(team):
     """Its whole behaviour is its chat skill (``chat = true``), said with a web agent's rules: it changes nothing in
     Nova, and its answer is all it writes; the skill names the keep bar's button and never says it saved a page."""
+    standin(team, PLANNER)
     assert team.skill(PLANNER).chat is True and team.skill(RESEARCHER).chat is True and team.skill(REVIEWER).chat is True
     assert team.member(PLANNER)["title"] == ("Plans work with you, reading the web, then gives you the plan to keep as a "
                                              "wiki page")
@@ -252,6 +254,7 @@ def test_a_chat_with_the_planner_offers_nothing_to_make_or_move_and_the_work_and
 
 
 def test_the_planner_cannot_make_or_move_an_issue_nor_make_or_publish_a_page(team):
+    standin(team, PLANNER)
     stories, pages = len(team.records.search("Story", limit=None)), len(team.records.search("WikiPage", limit=None))
     created = team.db.events.count({"actor": PLANNER, "action": "record.created"})
     draft = ref_of(one(team, "WikiPage", title=RESEARCH))
@@ -383,6 +386,7 @@ def test_a_person_still_moves_and_edits_the_pages_an_agent_that_writes_directly_
 
 
 def test_the_planner_reaches_a_private_project_only_with_a_person_who_may_too(team):
+    standin(team, PLANNER)
     private = next(r for r in team.records.search("Story", limit=None)
                    if r["title"] == "Stand up the new pipeline in staging")   # in the Lakeshore engagement
     ref = ref_of(private)
@@ -479,7 +483,7 @@ def test_the_epic_planned_from_the_plan_names_it_and_its_breakdown_waits_for_the
     assert row["role"] == "project-assistant" and row["status"] == "open"
     # the assistant drafts it from the page; nothing is made until the lead approves
     stories = len(team.records.search("Story", limit=None))
-    run_all_local(team, log=quiet)
+    run_all_local(team, ModelGateway(team, scripted=True), log=quiet)  # the assistant is on hosted Claude
     assert len(team.records.search("Story", limit=None)) == stories
     (run,) = running(team, ref, "projects-breakdown")      # drafted, and the lead's approval is what is left
     assert team.db.items.get(item_for(team, run, "approve"))["role"] == "project-lead"

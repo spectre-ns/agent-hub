@@ -69,7 +69,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
 | `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
-| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher and a planner with internet access, and a pull request reviewer) |
+| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher and a planner with internet access, and a pull request reviewer; the assistant, researcher, reviewer and planner on hosted Claude) |
 | `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
 
 This is a complete overlay:
@@ -268,6 +268,17 @@ one call brought back when it runs on the premises, and up to 24,000 when it is 
 to 8,000, or the hosted model's 24,000); a longer result is cut, and says so. The track has each call, caused by your
 message, but never what either of you said. A conversation is yours: nobody else lists or reads it, and nothing in it
 changes the agent. To change how an agent behaves, change its profile or skills, which are reviewed and approved.
+
+**The `openteams` overlay's models.** The practice decided on hosted Claude for four agents, listed in the overlay's
+`[[models.hosted]]` tables: the planner (`projects-planner`) on `anthropic/claude-opus-5-5`, and the assistant, the researcher
+and the pull request reviewer on `anthropic/claude-haiku-5-5`. The project agent and the configuration assistant stay on Nova's
+default model. The server must allow it too. The demo builds with no key (it needs no model), but to talk with these agents,
+start the server with the key in its environment and the flag set, for example
+`set -a; . ~/.config/nova/anthropic.env; set +a; NOVA_ALLOW_EXTERNAL_MODELS=1 nova serve` (the file holds
+`ANTHROPIC_API_KEY`; never put its value in a pack or a repository). Without the flag, a chat with one of these agents says its
+model is not one the practice allows it and names `NOVA_ALLOW_EXTERNAL_MODELS=1`; without the key it says its model is not set
+up on this server and names `ANTHROPIC_API_KEY`. A workflow step the assistant has goes to a person with the same words. Nothing
+is sent and no other model answers in its place.
 
 **A planning agent, as the `openteams` overlay has one.** The overlay's planner (`projects-planner`) plans a piece of work
 with you in a chat and reads the web as it does (web search and page fetch: it is named in the pack's `[internet] agents`,

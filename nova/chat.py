@@ -396,7 +396,7 @@ class Chat:
         What the model thinks is shown as it comes (the chat's ``thinking``, saved about once a second), and kept
         with the first message that call made: its words, else its first tool call, else the failure. Thinking that
         goes round in a loop stops the call, and the turn fails, saying so."""
-        from .models import Looped, ModelError, NotAllowed, chat_system
+        from .models import Looped, ModelError, NotAllowed, NotReady, chat_system
         c = self.db.chats.get(cid)
         agent_id, made, spec, level = c["agent"], 0, None, None
         thought = None  # the last call's thinking, until a message carries it
@@ -447,6 +447,8 @@ class Chat:
                 why = "my model's thinking went round in a loop, so it was stopped"
             elif isinstance(exc, NotAllowed):  # nothing was sent; the rule is the practice's to change
                 why = f"my model is not one the practice allows me: {exc}"
+            elif isinstance(exc, NotReady):  # nothing was sent; the server's owner has a key to set
+                why = f"my model is not set up on this server: {exc}"
             elif isinstance(exc, ModelError):
                 why = "my model did not answer"
             elif isinstance(exc, HubError):

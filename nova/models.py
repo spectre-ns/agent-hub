@@ -118,6 +118,10 @@ class NotAllowed(ModelError):
     listed by the pack): nothing was sent. Its words name the model and the rule, never practice data."""
 
 
+class NotReady(ModelError):
+    """A model the practice allows, whose server has no key set: nothing was sent. Its words say what to set."""
+
+
 class Looped(ModelError):
     """The model's thinking went round in a loop, and its call was stopped."""
 
@@ -1211,6 +1215,9 @@ class ModelGateway:
             if spec not in self.hosted(agent):
                 raise NotAllowed(f"{spec} sends practice data off the premises, and the practice's pack does not "
                                  f"list it for {(agent or {}).get('id') or 'this agent'} ([[models.hosted]])")
+            if not getattr(b, "api_key", "x"):
+                raise NotReady(f"{spec} needs a key, and this server has none; set ANTHROPIC_API_KEY in the "
+                               "server's environment")
         return b, model
 
     def _sent(self, spec: str, agent: dict | None, level: str | None = None) -> dict | None:
