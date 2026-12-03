@@ -1,6 +1,6 @@
 """The project-management pack (a project-based organisation, lean, naming no module) and the OpenTeams overlay on it:
 the projects, wiki, document control and relationships modules and the three that carry work from a page to finished work
-(wiki-epic, wiki-research, github), its people and its agents (the projects module's two, a planner, a researcher and a
+(wiki-epic, wiki-research, github), its people and its agents (the projects module's two, a researcher that plans and a
 pull request reviewer), and a demo of a client engagement (private to the people on it), an internal platform and a
 community release. The path from a plan to closed work is tested in test_openteams_path.py.
 
@@ -103,35 +103,34 @@ def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_n
     assert [m.id for m in p.modules] == ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
     assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
     assert p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
-    # the base's roles and grants, written again in the overlay with three more, each read-only: the researcher's, the
-    # planner's (the work and the wiki) and the pull request reviewer's (the work and the pull requests)
+    # the base's roles and grants, written again in the overlay with two more, each read-only: the researcher's (the work,
+    # the wiki and the client directory; it plans too) and the pull request reviewer's (the work and the pull requests)
     assert p.practice["escalation_role"] == "director"
-    added = ["projects-researcher", "projects-planner", "pr-reviewer"]
+    added = ["projects-researcher", "pr-reviewer"]
     assert p.roles[:len(base.roles)] == base.roles and [r["id"] for r in p.roles[len(base.roles):]] == added
     assert {k: v for k, v in p.grants.items() if k not in added} == base.grants
     assert not p.grants["projects-researcher"].get("write") and not p.grants["pr-reviewer"].get("write")
-    assert p.internet["agents"] == ["pr-reviewer", "projects-planner", "projects-researcher"]
-    # the planner reads the work and the wiki and writes nothing: it has internet access
-    assert p.grants["projects-planner"] == {"read": ["projects", "project-work", "wiki"]}
+    assert p.internet["agents"] == ["pr-reviewer", "projects-researcher"]
+    # the researcher reads the work, the wiki and the client directory and writes nothing: it has internet access
+    assert p.grants["projects-researcher"] == {"read": ["projects", "project-work", "wiki", "directory", "relationships"]}
     # its people replace the base's whole: two directors who are policy owners, one owner, every agent sponsored
     people = [m for m in p.members if m.get("kind", "person") == "person"]
     assert sum(1 for m in people if "director" in m["roles"]) == 2 and sum(1 for m in p.members if m.get("owner")) == 1
     agents = [m for m in p.members if m.get("kind") == "agent"]
     assert sorted(a["id"] for a in agents) == ["config-assistant", "pr-reviewer", "projects-agent", "projects-assistant",
-                                                "projects-planner", "projects-researcher"]
-    # the projects agent is on the default model; the assistant, the researcher, the reviewer and the planner are on
-    # hosted Claude (the practice's decision, in [[models.hosted]])
-    works = [a for a in agents if a["id"] not in ("projects-researcher", "pr-reviewer", "projects-planner",
-                                                   "config-assistant", "projects-assistant")]
+                                                "projects-researcher"]
+    # the projects agent is on the default model; the assistant, the researcher and the reviewer are on hosted Claude
+    # (the practice's decision, in [[models.hosted]])
+    works = [a for a in agents if a["id"] not in ("projects-researcher", "pr-reviewer", "config-assistant",
+                                                   "projects-assistant")]
     (cfg,) = [a for a in agents if a["id"] == "config-assistant"]
     assert cfg["roles"] == [] and cfg["profile"]["drafts_config"] is True
     assert all(a["sponsor"] in {m["id"] for m in people} for a in agents)
     assert all("model" not in a["profile"] for a in works) and only_project_roles(works)
     (web,) = [a for a in agents if a["id"] == "projects-researcher"]
-    assert web["profile"]["model"] == "anthropic/claude-haiku-5-5" and web["roles"] == ["projects-researcher", "wiki-researcher"]
-    # the planner has internet access and so no direct writes (no agent here has them); the reviewer reads
-    (planner,) = [a for a in agents if a["id"] == "projects-planner"]
-    assert planner["roles"] == ["projects-planner"] and "direct_writes" not in planner["profile"]
+    assert web["profile"]["model"] == "anthropic/claude-opus-5-5" and web["roles"] == ["projects-researcher", "wiki-researcher"]
+    # the researcher has internet access and so no direct writes (no agent here has them); the reviewer reads
+    assert "direct_writes" not in web["profile"] and web["profile"]["skills"] == ["projects-researcher", "wiki-research"]
     assert not [a for a in agents if a["profile"].get("direct_writes")]
     (reviewer,) = [a for a in agents if a["id"] == "pr-reviewer"]
     assert reviewer["roles"] == ["pr-reviewer", "github-reviewer"] and "direct_writes" not in reviewer["profile"]
@@ -216,7 +215,7 @@ def test_its_demo_makes_three_projects_one_of_them_private_with_epics_stories_bu
 
 def test_a_private_project_is_shown_only_to_its_members_and_a_project_admin(team):
     lake, rec = _project(team, "LAKE")
-    assert sorted(rec["members"]) == ["ethan", "hannah", "priya", "projects-assistant", "projects-planner"]
+    assert sorted(rec["members"]) == ["ethan", "hannah", "priya", "projects-assistant", "projects-researcher"]
     sophie, ethan, noah, chloe = (team.member(m) for m in ("sophie", "ethan", "noah", "chloe"))
     everything = {r["title"] for r in team.search_records(sophie, "Issue", limit=None)}
     private = {r["title"] for r in team.search_records(sophie, "Issue", limit=None)

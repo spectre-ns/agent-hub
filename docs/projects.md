@@ -279,15 +279,15 @@ any project lead, as before). Nothing else is made until the lead has read the d
 access to the wiki, class-wide: an agent that holds the role reads every wiki page its other grants and scope allow, so give it
 to an agent only where the wiki holds nothing it should not read.
 
-**The planning agent, as the `openteams` overlay has one.** The page can come from a chat. The overlay's planner
-(`projects-planner`) has internet access (web search and page fetch), so it writes nothing: its role only reads projects,
-their work and the wiki. A person plans a piece of work with it, and it reads the web where the plan needs facts and cites
-each page. When they say the planning is complete, it gives the whole plan as one answer that is the page: a `# Title`, then
+**The researcher that plans, as the `openteams` overlay has one.** The page can come from a chat. The overlay's researcher
+(`projects-researcher`) has internet access (web search and page fetch), so it writes nothing: its role only reads projects,
+their work, the wiki and the client directory. A person plans a piece of work with it when they ask, and it reads the web
+where the plan needs facts and cites each page. When they say the planning is complete, it gives the whole plan as one answer that is the page: a `# Title`, then
 Goal, Design (with its decisions), Stages (`### Stage N: title`), Out of scope, Risks, Open questions, Verification and
 Sources. The person keeps it with "Keep…" under the answer, then "Keep as a wiki page": a draft in their own name, with a note that it was
-kept from the planner after it read the web and should be checked, and the page is marked so (docs/packs.md, `[keep]`). The page stays
+kept from the researcher after it read the web and should be checked, and the page is marked so (docs/packs.md, `[keep]`). The page stays
 a draft until a person publishes it, and "Plan an epic from this page" starts from it. So the path reads: research in a
-chat (kept as a page, or drafted by wiki-research), plan in a chat, the planner's answer kept as a page, the epic, its
+chat (kept as a page, or drafted by wiki-research), plan in a chat with the same researcher, its answer kept as a page, the epic, its
 stories, their pull requests (docs/github.md), and the epic closing by itself.
 
 A hub that was set up before the overlay had these agents does not gain them by a pack upgrade, which adds no member and
@@ -295,7 +295,7 @@ installs no module: docs/customizing.md, "Change what is already installed", giv
 projects 10 upgrade proposes (the `Issue` type and the epic view) before installing `wiki-epic` or `github`.
 
 The `openteams` demo walks that path with no model and no network: a research page and a plan page (drafts the lead kept
-from the researcher's and the planner's answers), an epic planned
+from the researcher's answers, one a research answer and one a plan), an epic planned
 from the plan whose stories wait for the lead to approve, pull requests in every state on the Community release project
 (COMM; the module's stand-in for GitHub), and an epic one story from closing.
 

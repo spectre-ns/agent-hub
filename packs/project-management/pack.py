@@ -3,7 +3,7 @@ the projects module's. What is here is the demo: the records of a services compa
 platform and a community release, made as projects with their issues and a sprint, and (for the modules a practice runs)
 a small handbook, a statement of work and a few client contacts. A practice that runs the wiki-epic, wiki-research and
 github modules also gets the whole path from an idea to finished work, with no model and no network: a researcher's kept
-answer and a planner's plan as draft wiki pages, an epic planned from the plan, an epic whose stories are followed by
+answer and a plan made with it as draft wiki pages, an epic planned from the plan, an epic whose stories are followed by
 pull requests in every state (the connection to GitHub is the module's stand-in), and an epic one story from closing.
 Nothing here knows any one organisation: the demo reaches its people by their roles, and makes only what the modules
 the practice runs can hold."""
@@ -120,9 +120,10 @@ def _projects(hub, make, people, owners, client) -> None:
                        ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"],
                        boss)
     agent = _agent(hub, "project-member", "projects-agent", "Project agent", ["projects-work"], boss)
-    # the practice's planner (an agent that plans in a chat and reads the projects it and the person may both reach), when
-    # it has one: on the private engagement as the assistant is, or it could read nothing of it
-    planner = [m["id"] for m in hub.members("agent") if m["id"] == "projects-planner" and m.get("status") == "active"]
+    # the practice's researcher (an agent that answers and plans in a chat and reads the projects it and the person may
+    # both reach), when it has one: on the private engagement as the assistant is, or it could read nothing of it
+    researcher = [m["id"] for m in hub.members("agent")
+                  if m["id"] == "projects-researcher" and m.get("status") == "active"]
     today = hub.engine.now().date().isoformat()
 
     def ref(r):
@@ -159,7 +160,7 @@ def _projects(hub, make, people, owners, client) -> None:
         lake = make("Project", {
             "name": "Lakeshore reporting migration", "code": "LAKE", "lead": p0, "workflow": "projects-review",
             "starts": earlier(20), "ends": later(80), "status": "active", "private": True,
-            "members": list(dict.fromkeys([p0, p1, who(2), assistant, *planner])),
+            "members": list(dict.fromkeys([p0, p1, who(2), assistant, *researcher])),
             "description": "Move Lakeshore Credit Union's nightly reports onto an open-source data stack, and teach "
                            "their analysts to run it. Private to the people on the engagement. Each piece of work is "
                            "reviewed by someone other than whoever did it."})
@@ -532,16 +533,16 @@ def _wiki_helper(hub, owners) -> None:
 
 # ---------------------------------------------------------------------------------- from an idea to finished work
 def _path(hub, owners, made) -> None:
-    """The start of the path the practice's modules walk: a researcher's kept answer, a planner's plan, an epic planned
-    from it, and a question waiting for research, each only where the module that makes it is run. All draft wiki pages,
-    made with no model and no network. The work that follows the epic (its stories, their pull requests, the epic one
+    """The start of the path the practice's modules walk: a researcher's kept answer, a plan made with the researcher, an
+    epic planned from it, and a question waiting for research, each only where the module that makes it is run. All
+    draft wiki pages, made with no model and no network. The work that follows the epic (its stories, their pull requests, the epic one
     story from closing) is the projects demo's, above."""
     from nova import keep
     me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
     pages = {p["title"]: p for p in hub.records.search("WikiPage", limit=None)}
     home = pages.get("Delivery handbook")
     lead = made.get("lead") or owners[0]["id"]
-    keeper = hub.member(lead)   # a person who leads a project keeps the researcher's answer and plans with the planner
+    keeper = hub.member(lead)   # a person who leads a project keeps the researcher's answer and plans with the researcher
     today = hub.engine.now().date().isoformat()
 
     def page(actor, title, body, **more):
@@ -580,12 +581,12 @@ settled here."""
         page(me, "Which licences do plugin authors usually choose?", "")
 
     if _runs(hub, "wiki-epic") and _runs(hub, "projects") and made.get("comm"):
-        # the plan a person made with the project planner: its last answer is the whole page, and the person kept it
+        # the plan a person made with the project researcher: its last answer is the whole page, and the person kept it
         # ("Keep as a wiki page"), built by the keep code as the chat's keep builds it, a draft in the person's name
-        # marked as written after the planner read the web (it reads the web, so it writes nothing itself). Where the
-        # practice has no planner, a person makes the page and says so
+        # marked as written after the researcher read the web (it reads the web, so it writes nothing itself). Where the
+        # practice has no researcher, a person makes the page and says so
         found = hub.key_of(f"WikiPage/{research['id']}") if research else None
-        entry_points = "https://docs.example.org/plugins/entry-points"   # a page the planner read on the web
+        entry_points = "https://docs.example.org/plugins/entry-points"   # a page the researcher read on the web
         sources = "\n".join([f"- [[{found}]]"] * bool(found) + [f"- {entry_points}"])
         plan = f"""# Plan: faster plugin loading
 
@@ -653,16 +654,16 @@ and a plugin taken out of the list is not loaded.
 
 {sources}
 """
-        planner = hub.db.members.get("projects-planner")
+        keeper_agent = hub.db.members.get("projects-researcher")
         with hub.as_of(2, "11:00"):
-            if planner and planner.get("status") == "active":
-                title, body = keep.compose(plan, agent_name=planner.get("name") or "Project planner",
+            if keeper_agent and keeper_agent.get("status") == "active":
+                title, body = keep.compose(plan, agent_name=keeper_agent.get("name") or "Project researcher",
                                            date=shift_date(today, "-", 2, "d"), outside=True, sources=[])
                 plan_page = page(keeper, title, body)
-                keep.mark_kept(hub, f"WikiPage/{plan_page['id']}", by=planner["id"], outside=True)
+                keep.mark_kept(hub, f"WikiPage/{plan_page['id']}", by=keeper_agent["id"], outside=True)
             else:
                 title, _, rest = plan.strip().partition("\n")
-                plan_page = page(keeper, title[2:], "> Written with a person's help, as the project planner would.\n\n"
+                plan_page = page(keeper, title[2:], "> Written with a person's help, as the project researcher would.\n\n"
                                  + rest.strip())
         # the lead makes an epic from it: the plan is the epic's source, and the assistant drafts the stories, which wait
         # for the lead to keep, change or drop them
