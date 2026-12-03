@@ -110,8 +110,8 @@ name = "sent_back_note"
 label = "Sent back because"
 type = "text"
 by = "workflow"
-show = true
-help = "management's note when it sent the proposal back to the SME"
+show = "record.sent_back_note != null and record.sent_back_note != ''"
+help = "management's note when it sent the proposal back to the SME: shown while the SME works on it, cleared when they send it to management again"
 
 [[field]]
 name = "submitted_on"

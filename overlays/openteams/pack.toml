@@ -144,8 +144,10 @@ url = "http://127.0.0.1:8260"
 
 # [internet.only] gives an agent only the tools it names, in a chat and in a step: the reviewer reads pull requests through
 # GitHub's own server and has no web search or page fetch, so what it reads of a private repository cannot leave in a query.
-# The SBIR analyst has no search: neither of its steps names internet, and in a chat it may only open an address it was already
-# shown, so nothing of the company's pages can leave in a search query.
+# The SBIR analyst has fetch and no search: neither of its steps names internet, and in a chat it can open a page by its address
+# but cannot search with words from the company's pages. Fetch alone is the smallest grant [internet.only] allows (an empty list is
+# refused). It is a web agent at all because an agent whose role does outside work (reads an OUTSIDE provider, here a topic's words)
+# must be one (web_access.plain_role_problems); being one, it only drafts and writes nothing.
 [internet.only]
 pr-reviewer = ["mcp:github"]
 sbir-analyst = ["fetch"]

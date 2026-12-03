@@ -10,7 +10,7 @@ evidence are the practice's own settings. It needs core 1.14, for the keyless pu
 
 | What | Is |
 |---|---|
-| SBIR batch review (`SbirBatch`, key `SBIRB`) | One month's new topics (a table, one row a topic), who leads the review, the review's wiki page and how the month ended. Pending, Under review, Closed |
+| SBIR batch review (`SbirBatch`, key `SBIRB`) | One month's new topics (a table, one row a topic), who leads the review, the review's wiki page and how the month ended. Collecting topics (Pending), Being reviewed, Picking topics (Under review), Closed |
 | SBIR proposal (`SbirProposal`, key `SBIR`) | The proposal for one topic: its SME, its application page, its manager, when it was submitted and the agency's answer. Open, SME review, Management review, Submitted, then Accepted, Rejected or Withdrawn |
 | `sbir-monthly` | The clock opens the month's batch on the first (a lead may "check now"; a second batch in a month is refused, in words) |
 | `sbir-batch` | Collecting, the analyst's review, the lead keeping it, the lead ticking topics and picking SMEs, then generating the proposals or rejecting the batch |
@@ -78,5 +78,5 @@ company_pages = ["Capability statement", "Past performance: Open-source data pla
 ```
 
 The overlay `overlays/openteams` runs it: the analyst `sbir-analyst` is on Anthropic's Opus (`NOVA_ALLOW_EXTERNAL_MODELS=1`, with the
-key in the server's environment) and is one of its `[internet] agents`; its demo makes the capability and past-performance pages
+key in the server's environment) and is one of its `[internet] agents`, because an agent whose role reads an outside provider's words must be a web agent (`web_access.plain_role_problems`). It is limited with `[internet.only]` to `fetch` (the smallest grant that table allows): it can open a page by its address but has no search, so it cannot search with words from the company's pages; its demo makes the capability and past-performance pages
 (sample text, invented clients) and a batch collected from the stand-in.

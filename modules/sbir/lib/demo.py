@@ -5,9 +5,10 @@ and only for what a practice has: it reaches its people by role and returns when
 
 from nova.hub import member_ref
 
+# the pages' sample text; {who} is the practice's own name (``pages_as``), so the module names no practice
 PAGES = {
     "Capability statement": """
-OpenTeams builds and maintains open-source software and the cloud infrastructure it runs on. This page is sample text for a
+{who} builds and maintains open-source software and the cloud infrastructure it runs on. This page is sample text for a
 demo: the clients and projects named here are invented.
 
 ## What we do
@@ -63,6 +64,11 @@ one it found. Models were tested on public data and released with their code, wi
 }
 
 
+def pages_as(who: str) -> dict:
+    """The sample pages as ``who`` (the practice's name; "We" when it has none) would write them."""
+    return {title: body.replace("{who}", who) for title, body in PAGES.items()}
+
+
 def _holders(hub, role: str) -> list[dict]:
     return [m for m in hub.members("person") if m.get("status") == "active" and role in (m.get("roles") or [])]
 
@@ -106,7 +112,8 @@ def make(hub) -> None:
     if cfg["parent_page"]:
         home = page(cfg["parent_page"], "The company's SBIR and STTR work: each month's review of new topics, and the proposals "
                                         "picked from it. The pages under it are made as the work goes on.\n\nSample text for a demo.")
-    for title, body in PAGES.items():
+    who = " ".join(str((hub.practice or {}).get("name") or "").split()) or "We"
+    for title, body in pages_as(who).items():
         if title in cfg["company_pages"]:
             page(title, body, home)
     if hub.records.search("SbirBatch", limit=1):   # a batch is made already

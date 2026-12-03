@@ -58,7 +58,7 @@ description = "Keeps the application the analyst drafted, reviews and improves i
 [[roles]]
 id = "sbir-analyst"
 name = "SBIR analyst"
-description = "For the agent that drafts a month's review and an application. It reads the company's wiki pages and, through the module's provider, a topic's words framed as untrusted; it reads no batch or proposal record and writes nothing: a person reads each draft and decides. Give it only to an agent that is listed in the practice's [internet] agents, never to a person's account."
+description = "For the agent that drafts a month's review and an application. It reads the company's wiki pages and, through the module's provider, a topic's words framed as untrusted; it reads no batch or proposal record and writes nothing: a person reads each draft and decides. Give it only to an agent that is listed in the practice's [internet] agents (a role whose steps read an OUTSIDE provider's words may be held only by a web agent: nova/web_access.py plain_role_problems), never to a person's account. A practice may limit such an agent's tools with [internet.only]; fetch alone is the smallest grant it allows, and it leaves the agent unable to search with words from the company's pages."
 
 [[data_classes]]
 id = "sbir"

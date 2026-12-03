@@ -32,7 +32,7 @@ help = "who keeps the review and picks the topics: taken from the practice's set
 [[field]]
 name = "status"
 type = "choice"
-choices = ["pending", "under-review", "closed"]
+choices = ["pending", "drafting", "under-review", "closed"]
 
 [[field]]
 name = "topics"
@@ -189,12 +189,13 @@ field = "status"
 initial = "pending"
 final = ["closed"]
 # a batch's moves are its workflow's edges; a run stopped leaves the batch where it is
-abandoned = { pending = "pending", "under-review" = "under-review" }
+abandoned = { pending = "pending", drafting = "drafting", "under-review" = "under-review" }
 
-# The review's states (to-keep and the rest) are stops only the run knows: the batch stays Pending while the analyst drafts and
-# the lead reads. The edges out of them are made by the workflow, from where the batch is: Pending.
+# The review's later states (to-keep, redrafting, to-keep-again) are stops only the run knows: the batch stays in Being reviewed
+# (drafting) while the analyst drafts again and the lead reads. The edges out of them are made by the workflow, from where the
+# batch is: Being reviewed. (Collecting topics, the pending state, is only while the topics are read or an export is waited for.)
 [[lifecycle.transition]]
-from = ["pending"]
+from = ["drafting"]
 to = "under-review"
 by = "workflow"
 label = "Review kept or dropped"

@@ -23,8 +23,7 @@ def _lb():
 
 # ------------------------------------------------------------------------------------------------------ the API
 def connect(hub, cfg: dict, actor: dict | None = None):
-    """The hub's outside client for SBIR.gov: public (no key, no Authorization header, never a post). It needs a core
-    that has ``Hub.outside(public=True)`` (contract 1.14); on an earlier one the call raises, and the collection says why."""
+    """The hub's outside client for SBIR.gov: public (no key, no Authorization header, never a post)."""
     return hub.outside("sbir-gov", base=cfg["api"], public=True, actor=actor)
 
 

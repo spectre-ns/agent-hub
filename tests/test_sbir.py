@@ -93,7 +93,7 @@ def firm(monkeypatch, pack_dir):
         lb = _lib(h)
         me = {"id": "pack:sbir", "kind": "automation", "name": "Demo", "status": "active"}   # a page made published, as a demo does
         home = h.create_record(me, "WikiPage", {"title": "SBIR opportunities", "owner": "lee", "status": "published"})
-        for title, body in lb.demo.PAGES.items():
+        for title, body in lb.demo.pages_as("Lighthouse Accounting").items():
             h.create_record(me, "WikiPage", {"title": title, "body": body.strip(), "owner": "lee", "status": "published",
                                               "parent": {"reference": f"WikiPage/{home['id']}"}})
     h = snapshot_hub("sbir:firm", pack_dir, build, modules=["wiki", "sbir"])
@@ -260,7 +260,7 @@ def test_the_module_loads_and_its_workflows_lead_the_agent_s_drafts_to_a_person(
                            internet={"agents": ["x"], "mcp": []})
     for wid in ("sbir-batch", "sbir-proposal"):
         wf = workflows.parse((MODULE / "workflows" / f"{wid}.toml").read_text())
-        life = {"sbir-batch": {"pending", "under-review", "closed"},
+        life = {"sbir-batch": {"pending", "drafting", "under-review", "closed"},
                 "sbir-proposal": {"open", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"}}[wid]
         assert web_access.work_problems(wf, frozenset({"sbir-analyst"}), pack, frozenset(life)) == [], wid
         # a step that reads a stranger's words is outside work whoever holds the role: an agent that is not a web agent is barred
@@ -323,7 +323,7 @@ def test_the_clock_opens_one_batch_a_month_and_a_start_by_hand_in_the_same_month
     firm.engine._now = NOON
     firm.engine.tick(NOON)
     (b,) = batches(firm)
-    assert b["period"] == "2026-12" and b["owner"] == "lee" and b["status"] == "pending"
+    assert b["period"] == "2026-12" and b["owner"] == "lee" and b["status"] in ("pending", "drafting")
     firm.engine.tick(NOON + timedelta(hours=3))                 # the same slot: nothing more
     assert len(batches(firm)) == 1
     why = refused(lambda: firm.engine.start(firm.member("lee"), "sbir-monthly"))
@@ -478,13 +478,12 @@ def test_a_failure_that_is_not_the_service_s_is_counted_too_and_a_good_read_ends
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "sbir-monthly")
     (b,) = batches(firm)
-    fake.fail = TypeError("hub.outside() got an unexpected keyword argument 'public'")   # a core that cannot make a public call yet
+    fake.fail = RuntimeError("SBIR.gov's answer was not what was asked")   # not the service's own refusal
     firm._lib.collect.collect(firm, NOON)
     assert read(firm, ref_of("SbirBatch", b))["fetch_failures"] == 1
     fake.fail = None
     firm._lib.collect.collect(firm, NOON)
     assert read(firm, ref_of("SbirBatch", b))["fetch_failures"] == 0 and read(firm, ref_of("SbirBatch", b))["topic_count"] == 3
-    assert "cannot yet make a public call" in firm._lib.collect.why(TypeError("x"))
 
 
 def test_nothing_read_in_three_days_goes_to_the_export_too(firm, monkeypatch):
@@ -608,6 +607,25 @@ def good_review(h, ref):
             "assessments": [f"{r['topic_number']} | possible | no | A reason." for r in rows], "gaps": ""}
 
 
+def test_the_batch_s_status_is_true_while_it_is_collected_drafted_and_read(firm, monkeypatch):
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    assert read(firm, ref)["status"] == "pending"                           # collecting topics
+    firm._lib.collect.collect(firm, NOON)
+    assert read(firm, ref)["status"] == "drafting"                          # the analyst drafts
+    run_all_local(firm, log=quiet)
+    assert read(firm, ref)["status"] == "drafting"                          # the lead reads the draft
+    labels = {s["id"]: s["label"] for s in firm.workflow("sbir-batch")[0].shape["states"]}
+    assert labels["pending"] == "Collecting topics" and labels["drafting"] == "Being reviewed"
+    decide(firm, "lee", ref, "sbir-batch", "look", "redraft", changes="x")
+    assert read(firm, ref)["status"] == "drafting"                          # still being reviewed, not collecting
+    run_all_local(firm, log=quiet)
+    decide(firm, "lee", ref, "sbir-batch", "look-again", "keep-again")
+    assert read(firm, ref)["status"] == "under-review"
+
+
 def test_the_analyst_is_shown_the_topics_framed_and_the_companys_pages_and_reads_no_record(firm):
     ref = opened(firm)
     run = run_of(firm, ref, "sbir-batch")
@@ -679,7 +697,7 @@ def test_the_lead_asks_for_one_more_draft_and_the_analyst_is_not_shown_the_first
     first = run_of(firm, ref, "sbir-batch")["ctx"]["review"]
     assert refused(lambda: decide(firm, "lee", ref, "sbir-batch", "look", "redraft"))      # say what to change
     decide(firm, "lee", ref, "sbir-batch", "look", "redraft", changes="Shorter, and lead with the open-source topics.")
-    assert read(firm, ref)["status"] == "pending" and not read(firm, ref).get("review_page")
+    assert read(firm, ref)["status"] == "drafting" and not read(firm, ref).get("review_page")
     run = run_of(firm, ref, "sbir-batch")
     seen = firm.engine.context(firm.member(AGENT), item_for(firm, run, "redo"))["context"]
     assert seen["look.changes"] == "Shorter, and lead with the open-source topics." and "review" not in seen
@@ -925,7 +943,9 @@ def test_management_sends_it_back_with_a_note_and_the_next_pass_starts_in_sme_re
     sme = firm.db.items.get(item_for(firm, second, "sme"))
     assert sme["assignee"] == "kim" and not firm.db.items.find_one({"run_id": second["id"], "step_id": "draft"})   # in SME review, not drafting again
     # the SME fixes it and sends it again, and management submits
+    assert read(firm, ref)["sent_back_note"]
     decide(firm, "kim", ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": "mia"})
+    assert not read(firm, ref)["sent_back_note"]                                      # answered: it no longer shows
     decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-21")
     assert read(firm, ref)["status"] == "submitted"
     note = " ".join(str(e) for e in firm.record_timeline(firm.member("lee"), ref))
@@ -1024,6 +1044,8 @@ def test_the_demo_makes_the_company_s_pages_and_a_collected_batch_and_does_nothi
     assert all(p["status"] == "published" for p in firm.records.search("WikiPage", limit=None) if p["title"] in COMPANY)
     import re
     assert "invented" in " ".join(lb.demo.PAGES.values()).lower()
+    assert "{who}" not in " ".join(lb.demo.pages_as("X").values())
+    assert "Lighthouse Accounting builds" in read(firm, ref_of("WikiPage", next(p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "Capability statement")))["body"]
     assert not re.search(r"\b[A-Z]{2,}-?\d{2}-?[A-Z]?-?\d{3,}\b", " ".join(lb.demo.PAGES.values()))   # no award or contract number
     assert not firm.db.events.find_one({"action": "outside.called"})
 

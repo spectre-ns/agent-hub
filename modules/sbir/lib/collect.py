@@ -143,8 +143,6 @@ def why(exc) -> str:
         return f"SBIR.gov refused the request ({status})" if status else "SBIR.gov refused the request"
     if isinstance(exc, outside.Blocked):
         return f"Nova may not reach SBIR.gov: {cf.plain(exc, 160)}"
-    if isinstance(exc, TypeError):
-        return "this server cannot yet make a public call without a key (it needs a newer core)"
     return f"SBIR.gov could not be read: {cf.plain(exc, 160)}"
 
 

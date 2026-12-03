@@ -287,6 +287,15 @@ label = "Send to management"
 from = "sme-review"
 to = "management-review"
 
+[[edge.do]]
+id = "note-answered"
+title = "Clear management's note: the SME has answered it"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+sent_back_note = ""
+
 [[edge]]
 id = "withdraw-sme"
 label = "Withdraw the proposal"
