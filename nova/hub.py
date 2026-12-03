@@ -2176,6 +2176,19 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return self.practice
 
     # ------------------------------------------------------------------ members
+    ACTOR_NAMES = {"clock": "Nova", "hub": "Nova", "engine": "Nova"}   # the core's own automation actors
+
+    def actor_words(self, aid) -> str | None:
+        """What to call an actor that is not a member, in words for a person: the clock work of a module
+        (``tick:<module>.<verb>``) by the name the module gave it (``TICKS`` ``name``), else "Scheduled work
+        (<module>)"; the core's own automation as "Nova". None for any other id."""
+        aid = str(aid or "")
+        if aid.startswith("tick:"):
+            tid = aid[5:]
+            ticks = getattr(self.pack, "ticks", None) or {} if self.pack else {}
+            return (ticks.get(tid) or {}).get("name") or f"Scheduled work ({tid.split('.', 1)[0]})"
+        return self.ACTOR_NAMES.get(aid)
+
     def member(self, mid: str) -> dict:
         row = self.db.members.get(mid)
         if not row:

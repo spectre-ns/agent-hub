@@ -108,7 +108,7 @@ class Pack:
     guards: dict = field(default_factory=dict)
     checks: dict = field(default_factory=dict)     # id -> fn(record, ...): a move's check that is code (problems)
     writes: dict = field(default_factory=dict)    # id -> fn(record, ...): what a move writes, as code (a dict of fields)
-    ticks: dict = field(default_factory=dict)      # "<module>.<verb>" -> {"every": seconds, "run": fn(hub, now)}: clock work
+    ticks: dict = field(default_factory=dict)      # "<module>.<verb>" -> {"every": seconds, "run": fn(hub, now), "name": optional words}: clock work
     upgrades: dict = field(default_factory=dict)   # id -> fn(hub, actor): None until it can run, then what it did
     outside: dict = field(default_factory=dict)    # OUTSIDE: provider id -> words: the providers whose text strangers wrote
     unread: dict = field(default_factory=dict)     # UNREAD: action id -> {params, words}: actions that may send an agent's words unread
@@ -801,7 +801,7 @@ TICK_LEAST = 30  # seconds: the shortest interval of a module's clock work
 
 
 def _ticks(table, module: str | None, where: str) -> dict:
-    """``TICKS`` of a pack.py: ``{"<module id>.<verb>": {"every": seconds (30 or more), "run": fn(hub, now)}}``, checked
+    """``TICKS`` of a pack.py: ``{"<module id>.<verb>": {"every": seconds (30 or more), "run": fn(hub, now)[, "name": "words"]}}``, checked
     in words. A module's ids start with its own id and a dot, as its actions do by custom; a practice's are
     ``<anything>.<verb>``. Returns a table of its own (``every`` a whole number)."""
     if not isinstance(table, dict):
@@ -820,6 +820,12 @@ def _ticks(table, module: str | None, where: str) -> dict:
         if not callable(run):
             raise ValueError(f"{where}: TICKS {tid}: run is a function fn(hub, now)")
         out[tid] = {"every": every, "run": run}
+        if isinstance(spec, dict) and spec.get("name") is not None:
+            name = spec["name"]
+            if not isinstance(name, str) or not name.strip() or len(name) > 60 or name != name.strip():
+                raise ValueError(f"{where}: TICKS {tid}: name is a few words a person reads for this work, "
+                                 f"60 characters or fewer (\"Nightly sync\")")
+            out[tid]["name"] = name
     return out
 
 

@@ -86,7 +86,7 @@ def _poll(hub, now):
     return lib.sync.sync(hub, now)   # noqa: F821
 
 
-TICKS = {"github.sync": {"every": 30, "run": _poll}}
+TICKS = {"github.sync": {"every": 30, "run": _poll, "name": "GitHub sync"}}
 
 
 # ----------------------------------------------------------------------------------- what other code may call

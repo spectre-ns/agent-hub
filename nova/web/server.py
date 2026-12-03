@@ -1166,7 +1166,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         try:
             return self.hub.member(mid)["name"]
         except NotFound:
-            return mid
+            return self.hub.actor_words(mid) or mid
 
     def _type_label(self, rtype: str) -> str:
         """A record type as people call it (its label), never its id."""
@@ -1189,6 +1189,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         try:
             m = self.hub.member(mid)
         except NotFound:
+            words = self.hub.actor_words(mid)
+            if words:
+                return (f'<span class="who"><span class="av automation" title="automation">⚙</span>{e(words)} '
+                        f'<span class="badge automation">automation</span></span>')
             return e(mid)
         return f'<span class="who">{self._av(m)}<a href="/team/{e(m["id"])}">{e(m["name"])}</a>{self._kind_tag(m)}</span>'
 
@@ -5044,8 +5048,18 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                            sig + "<p class='muted'>From the first cause down to this event.</p>" + self._events(chain, req["me"]))
 
     def _class_name(self, cid: str) -> str:
+        return self._class_title(cid).lower()
+
+    def _class_in_a_sentence(self, cid: str) -> str:
+        """A data class's name in the middle of a sentence: each word whose only capital is its first letter is
+        lowercased ("Project work" -> "project work"); a word with any other capital stays ("GitHub", "CRM")."""
+        return " ".join(w.lower() if w[:1].isupper() and w[1:] == w[1:].lower() else w
+                        for w in self._class_title(cid).split(" "))
+
+    def _class_title(self, cid: str) -> str:
+        """A data class as it names itself (its ``name``, else its id as written), not lowercased."""
         dcs = self.hub.pack.all_data_classes() if self.hub.pack else []
-        return next((d.get("name") or cid for d in dcs if d["id"] == cid), cid).lower()
+        return next((d.get("name") or cid for d in dcs if d["id"] == cid), cid)
 
     def _may_open_outbox(self, me) -> bool:
         return self.hub.is_policy_owner(me) or self.hub.can(me, "reader", f"data_class:{self.hub.message_class}")
