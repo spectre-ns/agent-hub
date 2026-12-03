@@ -34,6 +34,13 @@ between turns, among the levels its model takes and none above its profile's ``m
 (:meth:`Chat.set_thinking`); unchosen, the profile's ``thinking`` applies, else the model's own default. Each answer's
 events say the level it was asked at.
 
+A person may attach records and wiki pages to a message (``@`` or ``[[`` in the message box: ``nova/chat_attach.py``). The
+message keeps only their refs, never their words; each time the agent answers, the ones both members may read are read as
+the agent, the way its ``read`` tool reads them, and given to the model with the message (the same rule for every agent,
+a web agent too: no agent gains a tool or a write). One that is refused or missing is a plain note to the agent, and the
+chat tells the person it was not added. They count in what is fitted: an earlier turn's become stand-ins, this turn's are
+cut only when they alone overflow.
+
 A conversation is only itself: nothing carries over to another, and nothing said in one changes the agent. What an
 agent is and may do changes only through its approved profile and skills.
 
@@ -52,7 +59,7 @@ import socket
 import threading
 import time
 
-from . import mcp, sources, visibility, web_access
+from . import chat_attach, mcp, sources, visibility, web_access
 from .db import utcnow
 from .hub import Denied, HubError, Invalid, NotFound
 
@@ -195,6 +202,37 @@ class Chat:
                                                                       "with": person["id"]})
             raise Denied(f"{ref} is not one you and {person['name']} may both read")
 
+    def attachable(self, person: dict, agent: dict, offer: Offer, ref: str) -> str | None:
+        """Why ``ref`` may not be attached to a message in a chat between them, or None when it may: the agent is given
+        it only as its own ``read`` tool would give it (both may reach it, both tool lists read its type), and an agent that
+        answers from documents is given no record at all."""
+        if self.hub.is_document_agent(agent):
+            return f"{agent['name']} answers from its documents only, so it is not given records"
+        if not self.may_reach(person, agent, ref) or ("read", ref.split("/", 1)[0]) not in offer.calls:
+            return f"{ref} is not one you and {person['name']} may both read"
+        return None
+
+    def _attached(self, person: dict, agent: dict, attach) -> list[dict]:
+        """The ``attached`` parts for a message's refs: each ref once, in order, with ``why`` for one not added."""
+        if attach in (None, [], ()):
+            return []
+        if not isinstance(attach, list) or any(not isinstance(a, str) for a in attach):
+            raise Invalid("attach is a list of records, each as Type/id")
+        bad = next((a for a in attach if not REF_TEXT.fullmatch(a.strip())), None)
+        if bad is not None:
+            raise Invalid(f"{bad.strip()[:60]!r} is not a record: attach one by its ref (Type/id)")
+        offer, parts, seen = Offer(self.hub, person, agent), [], set()
+        for raw in dict.fromkeys(a.strip() for a in attach):
+            ref = self.hub.resolve_ref(raw)
+            why = f"there is no {raw}" if not ref else self.attachable(person, agent, offer, ref)
+            if (ref or raw) in seen:
+                continue
+            seen.add(ref or raw)
+            parts.append({"kind": chat_attach.KIND, "ref": ref or raw, **({"why": why} if why else {})})
+        if len(parts) > chat_attach.MAX_ATTACH:
+            raise Invalid(f"at most {chat_attach.MAX_ATTACH} records or pages in one message")
+        return parts
+
     # ------------------------------------------------------------------------------------------------ the chat
     def start(self, person: dict, agent_id: str) -> dict:
         person, agent = self._pair(person["id"], agent_id)
@@ -330,9 +368,11 @@ class Chat:
                                   data={"chat": cid, "person": person["id"], "tool": tool, "refs": list(refs)})
 
     # ------------------------------------------------------------------------------------------------ a turn
-    def ask(self, person: dict, cid: str, body: str) -> tuple[dict, int]:
+    def ask(self, person: dict, cid: str, body: str, attach=None) -> tuple[dict, int]:
         """The person's message, stored, and the chat marked busy until the agent has answered: returns the message
-        and its ``chat.asked`` event (what the answer's calls are caused by). One answer at a time in a chat."""
+        and its ``chat.asked`` event (what the answer's calls are caused by). One answer at a time in a chat.
+        ``attach``: the refs (``Type/id``) of records and pages attached to it, at most ``MAX_ATTACH``; the message
+        keeps them as ``attached`` parts (refs only), each saying ``why`` when it was not added."""
         c = self.get(person, cid)
         body = str(body or "").strip()
         if not body:
@@ -342,6 +382,7 @@ class Chat:
         if c["archived"]:
             raise Invalid(ARCHIVED)
         person, agent = self._pair(person["id"], c["agent"])
+        parts = self._attached(person, agent, attach)
         busy = {"at": utcnow(), "host": socket.gethostname(), "pid": os.getpid()}
         with _LOCK:
             if not self.db.chats.update({"_id": cid, "busy": None, "archived": None}, {"$set": {"busy": busy}}):
@@ -352,17 +393,18 @@ class Chat:
         try:
             if not c["title"]:
                 self.db.chats.set(cid, {"title": " ".join(body.split())[:80]})
-            msg = self._add(cid, "person", body)
+            msg = self._add(cid, "person", body, parts=parts)
             seq = self.hub.track.append(person, "chat.asked", f"chat:{cid}",
-                                        data={"chat": cid, "agent": agent["id"], "message": msg["id"]})
+                                        data={"chat": cid, "agent": agent["id"], "message": msg["id"],
+                                              **chat_attach.counts(parts)})
         except BaseException:
             self._idle(cid)
             raise
         return msg, seq
 
-    def say(self, person: dict, cid: str, body: str) -> dict:
+    def say(self, person: dict, cid: str, body: str, attach=None) -> dict:
         """Ask and wait for the answer: the agent's last message."""
-        _, seq = self.ask(person, cid, body)
+        _, seq = self.ask(person, cid, body, attach)
         return self.answer(person["id"], cid, seq)
 
     # ------------------------------------------------------------------------------------------------ how hard it thinks
@@ -442,6 +484,7 @@ class Chat:
         thought = None  # the last call's thinking, until a message carries it
         turn_parts: list[dict] = []  # what this turn's tools say the answer used (the ``sources`` parts)
         pages: dict = {}  # the pages fetched in this turn, so one read in parts is fetched once; kept nowhere else
+        attached = chat_attach.Attachments(self, cid, cause)  # what the person attached, read once in this answer
         done = threading.Event()
         threading.Thread(target=self._beat, args=(cid, done), daemon=True).start()
         try:
@@ -457,8 +500,9 @@ class Chat:
                 system = chat_system(agent, person, self.hub.practice.get("name") or "the practice",
                                      self._rules(agent, offer), self._menu(offer))
                 thought = _Thought(self, cid)
+                attached.bind(person, agent, offer, self.room(spec))
                 fixed = len(system) + len(json.dumps(offered, default=str))
-                history, fit = self._fit(cid, spec, fixed)
+                history, fit = self._fit(cid, spec, fixed, attached)
                 if not tools:  # the last round: it is told, after the results it has, that it must answer with them
                     history = history + [{"id": "last-round", "role": "person", "body": LAST_ROUND}]
                 if first:  # what is being sent, for the meter, until the model says what it read
@@ -474,7 +518,7 @@ class Chat:
                 except ModelError as exc:  # a request the model's window does not hold: learn its size, fit once more
                     if not self._learn(cid, fit, exc):
                         raise
-                    history, fit = self._fit(cid, spec, fixed)
+                    history, fit = self._fit(cid, spec, fixed, attached)
                     if not tools:
                         history = history + [{"id": "last-round", "role": "person", "body": LAST_ROUND}]
                     out = ask()
@@ -593,11 +637,11 @@ class Chat:
         return (window, int(room(spec)) if room and spec else min(8192, window // 4),
                 HOSTED_CHARS_PER_TOKEN if hosted else LOCAL_CHARS_PER_TOKEN)
 
-    def _history(self, cid: str, spec=None, fixed: int = 0) -> list[dict]:
+    def _history(self, cid: str, spec=None, fixed: int = 0, attached=None) -> list[dict]:
         """The conversation the model is given (:meth:`_fit`)."""
-        return self._fit(cid, spec, fixed)[0]
+        return self._fit(cid, spec, fixed, attached)[0]
 
-    def _fit(self, cid: str, spec=None, fixed: int = 0) -> tuple[list[dict], dict]:
+    def _fit(self, cid: str, spec=None, fixed: int = 0, attached=None) -> tuple[list[dict], dict]:
         """``(messages, info)``: the conversation the model ``spec`` is given, all of it (every message of the
         person's and the agent's and every tool's result, whole) when it fits the model's context window with
         ``fixed`` characters (the system prompt and the tools) and room for the answer. When it does not it is trimmed
@@ -609,8 +653,14 @@ class Chat:
            provider);
         2. then the oldest messages go, whole turns of them, but never the person's first message (it usually
            says the goal), with a marker after it saying that earlier messages are left out;
-        3. last the current turn's own tool results (everything since the person's latest message), the oldest
-           first, become stand-ins as well.
+        3. then the current turn's own tool results (everything since the person's latest message), the oldest
+           first, become stand-ins as well;
+        4. last, only if what the person attached to their latest message alone overflows, those are cut, the longest
+           first, and say so.
+
+        What the person attached (``attached``: :class:`nova.chat_attach.Attachments`) is given after the words of the
+        message that attached it, and counts with it: the attachments of earlier turns become stand-ins with the tool
+        results (step 1), as the message goes with the oldest (step 2); this turn's are kept whole until step 4.
 
         What was trimmed is kept on the chat (``context``: up to which message each went) and applied as it was while
         the model is the same, so only a conversation that grows past the window is trimmed again. A window the
@@ -629,10 +679,16 @@ class Chat:
             per = min(per, float(seen["chars_per_token"]))  # the smaller: a count too high is the one that fails
         avail = int((window - room) * CONTEXT_MARGIN * per) - fixed
         rows = self.db.chat_messages.find({"chat": cid}, sort=[("n", 1)],
-                                          fields=["id", "n", "role", "body", "tool", "args", "error"])
+                                          fields=["id", "n", "role", "body", "tool", "args", "error", "parts"])
         msgs = [{k: m[k] for k in ("id", "role", "body", "tool", "args", "error") if m.get(k) is not None}
                 for m in rows]
         ns = [m["n"] for m in rows]
+        who = {}  # whose words each attachment says it is
+        if attached is not None:  # what the person attached to a message: read now, not copied into it
+            for m, row in zip(msgs, rows):
+                if m["role"] == "person" and chat_attach.refs_of(row.get("parts")):
+                    m["attached"] = attached.items(row.get("parts"))
+                    who[m["id"]] = attached.person["name"]
         while msgs and msgs[0]["role"] != "person":
             msgs.pop(0)
             ns.pop(0)
@@ -643,20 +699,22 @@ class Chat:
         if cut > 1:
             msgs, ns, turn = [msgs[0], mark] + msgs[cut:], [ns[0], 0] + ns[cut:], turn - cut + 2
         for i, m in enumerate(msgs):
-            if m["role"] == "tool" and ns[i] <= stood:
-                msgs[i] = {**m, "body": _standin(m)}
+            if ns[i] <= stood and (m["role"] == "tool" or i < turn):  # this turn's attachments stay whole
+                msgs[i] = _stood(m)
         sizes = [_size(m) for m in msgs]
         total = sum(sizes)
 
-        def stand(i: int) -> None:
+        def stand(i: int) -> None:  # an earlier result, or what was attached then, is not repeated
             nonlocal total, stood
-            msgs[i] = {**msgs[i], "body": _standin(msgs[i])}
+            msgs[i] = _stood(msgs[i])
             total += _size(msgs[i]) - sizes[i]
             sizes[i] = _size(msgs[i])
             stood = max(stood, ns[i])
 
         def old(i: int) -> bool:
-            return msgs[i]["role"] == "tool" and not (msgs[i].get("body") or "").startswith(STAND_IN)
+            if msgs[i]["role"] == "tool":
+                return not (msgs[i].get("body") or "").startswith(STAND_IN)
+            return any(a.get("text") and not a["text"].startswith(STAND_IN) for a in msgs[i].get("attached") or ())
 
         if total > avail:
             target = int(avail * TRIM_TO)
@@ -685,10 +743,22 @@ class Chat:
                     break
                 if old(i):
                     stand(i)
+        cut_now = False
+        mine = msgs[turn].get("attached") if msgs else None
+        if total > avail and mine and chat_attach.cut(mine, total - avail):  # 4. this turn's attachments, alone
+            total += _size(msgs[turn]) - sizes[turn]
+            sizes[turn] = _size(msgs[turn])
+            cut_now = True
         trimmed = [k for k, on in (
             ("results", any(m["role"] == "tool" and m["body"].startswith(STAND_IN) for m in msgs[:turn])),
+            ("attached", any(_stood_attach(m) for m in msgs[:turn])),
             ("messages", len(msgs) > 1 and msgs[1].get("id") == "left-out"),
-            ("current", any(m["role"] == "tool" and m["body"].startswith(STAND_IN) for m in msgs[turn + 1:]))) if on]
+            ("current", any(m["role"] == "tool" and m["body"].startswith(STAND_IN) for m in msgs[turn + 1:])),
+            ("cut", cut_now)) if on]
+        for m in msgs:  # what the model is given: the words, then each attachment
+            if "attached" in m:
+                items = m.pop("attached")
+                m["body"] = "\n\n".join([m.get("body") or "", *(chat_attach.block(a, who[m["id"]]) for a in items)])
         chars = total + fixed
         return msgs, {"used": int(-(-chars // per)), "window": window, "model": name, "trimmed": trimmed,
                       "chars": chars, "standin_to": stood, "dropped_to": gone,
@@ -932,10 +1002,11 @@ class Chat:
         self._reads(person, agent, cid, "search", refs, seq)
         return {"body": _json({"records": found, "count": len(found)}), "refs": refs}
 
-    def _read(self, person, agent, offer, cid, a, cause) -> dict:
-        ref = self.hub.resolve_ref(a["ref"])
-        if not ref:
-            raise NotFound(f"there is no {a['ref']}")
+    def _look(self, person, agent, offer, cid, ref: str, cause) -> tuple[int, str, dict]:
+        """One record as the agent reads it for the person (the one way a chat reads a record, for the ``read`` tool
+        and for what a person attaches): ``(the mcp call's event, what the model is given, its summary)``. Both must
+        reach it and both tool lists must read its type; the agent's reading is redacted for the person as well, and an
+        agent's kept words written after it read outside ones are framed as untrusted (``mcp._run``)."""
         rtype, rid = ref.split("/", 1)
         self._reach(person, agent, ref)
         sid, tool, _ = offer.get("read", rtype, f"read {rtype} records")
@@ -943,10 +1014,17 @@ class Chat:
         rec = self.hub.redact(person, out["record"])  # what both may see: the agent's reading, then the person's
         gone = visibility.withheld(rec)
         self.hub.note_view(person, ref, how="withheld" if gone and gone.get("whole") else "chat")
+        summary = mcp._summary(self.hub, self.hub.record_type_for_reading(rtype), rec)
+        return seq, _json({**summary, "record": _bare(rec)}), summary
+
+    def _read(self, person, agent, offer, cid, a, cause) -> dict:
+        ref = self.hub.resolve_ref(a["ref"])
+        if not ref:
+            raise NotFound(f"there is no {a['ref']}")
+        seq, body, _ = self._look(person, agent, offer, cid, ref, cause)
         self._used(cid, ref, "read", seq)
         self._reads(person, agent, cid, "read", [ref], seq)
-        return {"body": _json({**mcp._summary(self.hub, self.hub.record_type_for_reading(rtype), rec),
-                               "record": _bare(rec)}), "refs": [ref]}
+        return {"body": body, "refs": [ref]}
 
     def _describe(self, person, agent, offer, cid, a, cause) -> dict:
         rtype = a["type"]
@@ -1064,7 +1142,21 @@ STAND_IN = "(earlier: "
 def _size(m: dict) -> int:
     """The characters one message is about to cost a model: its words, its call's arguments and a little for its
     envelope."""
-    return len(m.get("body") or "") + (len(json.dumps(m["args"], default=str)) if m.get("args") else 0) + 40
+    return (len(m.get("body") or "") + (len(json.dumps(m["args"], default=str)) if m.get("args") else 0) + 40
+            + chat_attach.size(m.get("attached") or ()))
+
+
+def _stood(m: dict) -> dict:
+    """``m`` with what it carries put as a stand-in: a tool's result, or what a person attached to their message."""
+    if m["role"] == "tool":
+        return {**m, "body": _standin(m)}
+    if m.get("attached"):
+        return {**m, "attached": [a if not a.get("text") else {**a, "text": chat_attach.standin(a)} for a in m["attached"]]}
+    return m
+
+
+def _stood_attach(m: dict) -> bool:
+    return any((a.get("text") or "").startswith(STAND_IN) for a in m.get("attached") or ())
 
 
 def _main_arg(args) -> str:

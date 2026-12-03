@@ -750,6 +750,20 @@ the list shows it, opened by its address it is read only, and Restore (`/restore
 agent records is a `chat.records_read` event (the chat, the tool, the record ids), so the track says which records were
 read in a conversation. Nobody else may archive it, an agent never, and not while its agent is answering.
 
+**Attaching records and pages.** Typing `@` (or `[[`, as in the editor) in the message box opens the editor's own link picker,
+asked about this chat (`GET /api/links/suggest?chat=<id>`): it finds records and wiki pages by title, key (COMM-12) or number,
+and lists only those that both the person and the chat's agent may read (`Chat.attachable`, the rule of its `read` tool; so
+never a title the person may not read). Choosing one puts a chip above the box, and the sent message shows each chip as a link
+to the record. The message keeps only the refs (an `attached` part), never a copy of the words. When the agent answers, each
+ref is read again as the agent, as its `read` tool reads it (the same reach check, redaction and cap, and an agent's kept words
+written after it read outside ones framed as untrusted), recorded as a read (`mcp.called`, `chat.records_read` with the tool
+`attach`, the chat's records used) and given to the model with that message. A ref that is refused or missing is a plain note to
+the agent ("COMM-12 is not one you and Sam may both read"), and the chat tells the person it was not added. Attachments count in
+the context window and the meter: this turn's are kept whole unless they alone overflow it (then they are cut, and say so); an
+earlier turn's become a one-line stand-in, as earlier tool results do. Every agent follows the same rule, a web agent too; no
+agent gains a tool or a write, and an agent that answers from documents is given no record. The track carries ids and counts
+(`chat.asked` says how many were attached and how many not added), never words.
+
 **Keeping an answer.** Under an agent's answer a person may keep it (`nova/keep.py`), one answer at a time, as a record of a
 kind whose type says it can be made from kept text (`[keep]`; the wiki's pages do), through the person's own create form, or as
 a comment on a record they reach (5000 characters at most). The click is the write, in the person's name: no agent gains a

@@ -440,9 +440,20 @@ class LivePages:
         then the records of other kinds with those words in them. Each is ``{"target", "words", "about"}``: what goes
         between the brackets (the key, number or identifier typed or begun; else its key), what the link shows (its
         title), and its kind with its number and key. Only records the member may read, and the list is on the track as
-        any search is."""
+        any search is.
+
+        With ``chat=<id>`` (the chat's composer, where ``@`` attaches a record or page: ``nova/chat_attach.py``) only the
+        records that both the person and that chat's agent may read are offered (``Chat.attachable``, the rule of the
+        chat's own ``read`` tool), whatever their kind, and none at all for an agent that answers from documents; each
+        row then also has its ``ref`` (Type/id), ``key`` and ``href``. A chat that is not the person's is not there."""
         me, hub = req["me"], self.hub
         q = " ".join(str(req["query"].get("q") or "").split())[:100]
+        both = None  # in a chat's composer: whether the person and the chat's agent may both be given a record
+        if req["query"].get("chat"):
+            from ..chat import Offer
+            person, agent = self.chat._pair(me["id"], self.chat.get(me, str(req["query"]["chat"]))["agent"])
+            offer = Offer(hub, person, agent)
+            both = lambda ref: self.chat.attachable(person, agent, offer, ref) is None
         rt = hub.record_type(str(req["query"].get("type") or ""))
         kin = set(hub.family(hub.root_of(rt))) if rt else set()
         if len(q) < 2:
@@ -454,7 +465,7 @@ class LivePages:
             ref = f"{t}/{rec.get('id')}"
             rrt = hub.record_type(t)
             if ref in seen or rrt is None or (t in kin and not target) or not hub.may_read(me, t) \
-                    or not hub.reachable([rec]):
+                    or not hub.reachable([rec]) or (both is not None and not both(ref)):
                 return
             seen.add(ref)
             shown.append(rec)
@@ -462,7 +473,8 @@ class LivePages:
             names = [n for n in hub.names_of(rrt, rec) if n != key]
             out.append({"target": target or key or (names[0] if names else ref),
                         "words": hub.short_title(rec, seen=True),
-                        "about": " · ".join([rrt.label, *names[:1], *([key] if key else [])])})
+                        "about": " · ".join([rrt.label, *names[:1], *([key] if key else [])]),
+                        **({"ref": ref, "key": key, "href": self.record_href(ref)} if both is not None else {})})
 
         found = hub.find_key(me, q)
         if found and found.get("ref"):  # named exactly: offered whatever kind it is, as it was named

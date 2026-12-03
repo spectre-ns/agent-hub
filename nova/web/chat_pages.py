@@ -87,9 +87,12 @@ class ChatPages:
                 "messages": [self._chat_msg(me, m) for m in self.chat.messages(me, cid, since)]}
 
     def api_chat_say(self, req, cid):
-        """The person's message, stored; the agent answers on a thread of its own, and the page waits for it."""
+        """The person's message, stored; the agent answers on a thread of its own, and the page waits for it. ``attach``
+        (optional): the refs of the records and pages attached to it with ``@``; the message keeps those and no words of
+        them (``nova/chat_attach.py``), each part saying ``why`` when it was not added."""
         me = self._chatter(req)
-        msg, seq = self.chat.ask(me, cid, self.body_json(req).get("body"))
+        b = self.body_json(req)
+        msg, seq = self.chat.ask(me, cid, b.get("body"), b.get("attach"))
         threading.Thread(target=self.chat.answer, args=(me["id"], cid, seq), name=f"chat-{cid}",
                          daemon=True).start()
         return {"message": self._chat_msg(me, msg)}
@@ -157,7 +160,7 @@ class ChatPages:
                 '<textarea id="cp-text" name="body" rows="1" maxlength="4000" '
                 'placeholder="Ask, or tell it what to do" aria-describedby="cp-hint"></textarea>'
                 '<button type="submit" class="btn primary">Send</button>'
-                '<p id="cp-hint" class="cp-hint chat-quiet">Enter sends. Shift and Enter start a new line.</p></form>'
+                '<p id="cp-hint" class="cp-hint chat-quiet">Enter sends. Shift and Enter start a new line. Type @ to attach a record or page.</p></form>'
                 '</section>'
                 '<aside id="cp-details" class="cp-side" aria-label="About this conversation" hidden></aside></div>')
 
@@ -238,9 +241,10 @@ class ChatPages:
         try:
             agent = self.hub.member(c["agent"])
             who = {"agent_name": agent["name"], "agent_title": agent.get("title") or "",
-                   "agent_facts": self._agent_facts(me, agent), "thinking_choices": self.chat.thinking_choices(agent)}
+                   "agent_facts": self._agent_facts(me, agent), "thinking_choices": self.chat.thinking_choices(agent),
+                   "can_attach": not self.hub.is_document_agent(agent)}
         except Exception:  # noqa: BLE001 - an agent removed since: the conversation is still theirs to read
-            who = {"agent_name": c["agent"], "agent_title": ""}
+            who = {"agent_name": c["agent"], "agent_title": "", "can_attach": False}
         used, seen = [], {}
         for r in c.get("resources") or []:
             ref = r["ref"]
@@ -278,8 +282,9 @@ class ChatPages:
 
     def _chat_msg(self, me: dict, m: dict) -> dict:
         out = {k: v for k, v in m.items() if v not in (None, [], False)}
-        if any(p.get("kind") == "kept" for p in out.get("parts") or ()):
-            out["parts"] = [self._kept_part(me, p) if p.get("kind") == "kept" else p for p in out["parts"]]
+        if any(p.get("kind") in ("kept", "attached") for p in out.get("parts") or ()):
+            out["parts"] = [self._kept_part(me, p) if p.get("kind") in ("kept", "attached") else p
+                            for p in out["parts"]]
         if m["role"] == "tool":
             out["line"] = self._chat_line(me, m)
             out["links"] = [{"ref": r, "href": self.record_href(r)} for r in m.get("refs") or []]

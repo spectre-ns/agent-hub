@@ -17781,3 +17781,28 @@ def test_the_stand_in_keeps_its_pull_requests_apart_from_the_poll_s_state_so_nei
     import test_github_standin as t
     t.test_an_act_on_the_page_during_a_follow_of_the_poll_is_not_lost_and_the_poll_keeps_its_own_waiting_follows(gh, monkeypatch)
     t.test_the_stand_in_s_pull_requests_are_in_a_setting_of_their_own_and_a_demo_built_before_is_moved_on_its_first_read(gh)
+
+
+# ===================================================================== attaching to a chat message
+from test_internet_isolation import fakes, internet_on  # noqa: E402,F401 - fixtures of the rule below
+
+
+def test_a_person_attaches_records_and_pages_to_a_chat_message_and_the_agent_is_given_only_what_both_may_read(
+        hub, keep_team, fakes, internet_on, monkeypatch):
+    """A person attaches records and wiki pages to a message with ``@`` or ``[[``: the message keeps only their refs, and
+    each time the agent answers they are read as the agent, the way its ``read`` tool reads them (both must reach the
+    record, a page of an agent's kept words written after outside ones stays framed as untrusted), recorded as a read, and
+    given to the model with that message. One either may not read is a note to the agent and said to the person; a web
+    agent is given them by the same rule and gains no tool; they count in what is fitted (an earlier turn's become
+    stand-ins, this turn's are cut only when they alone overflow); the track has ids and counts, never words
+    (tests/test_chat_attach.py)."""
+    import test_chat_attach as t
+    t.test_an_attached_record_is_kept_as_a_ref_and_read_by_the_agent_as_its_read_tool_reads_it(hub)
+    t.test_a_record_the_agent_may_not_read_is_not_given_and_the_person_is_told_it_was_not_added(hub)
+    t.test_a_record_the_person_may_not_read_is_not_given_though_the_agent_may(hub)
+    t.test_a_private_projects_record_is_given_only_when_both_are_on_it(keep_team)
+    t.test_a_page_kept_from_outside_words_keeps_its_frame_when_attached(keep_team, fakes, internet_on)
+    t.test_a_web_agent_is_given_attachments_by_the_same_rule_and_gains_no_tool(keep_team, fakes, internet_on)
+    t.test_an_earlier_turns_attachment_is_a_stand_in_when_trimming_and_this_turns_stays_whole(hub, monkeypatch)
+    t.test_an_attachment_that_alone_overflows_the_window_is_cut_and_says_so(hub, monkeypatch)
+    t.test_the_track_has_ids_and_counts_never_the_words(hub)

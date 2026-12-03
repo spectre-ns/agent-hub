@@ -102,7 +102,7 @@ window.fetch = (url, opts) => {
     else if (window.turn === 2) { window.turn = 3; more.push({ n: 90, role: "tool", tool: "read", line: "Read PRJ-1", body: "x" }, { n: 91, role: "agent", body: "All **done** now." }); }
     return json({ chat: { id: CFG.cid, agent: "a1", agent_name: "Config assistant", title: "A conversation", busy,
                          resources: [{ ref: "Project/x", how: "read", label: "PRJ-1 · A project", href: "/records/Project/x" }],
-                         agent_facts: CFG.facts, keep: CFG.keep || [], context: CFG.context || null }, messages: window.turn ? more : CFG.messages });
+                         agent_facts: CFG.facts, keep: CFG.keep || [], context: CFG.context || null, can_attach: CFG.canAttach }, messages: window.turn ? more : CFG.messages });
   }
   return json({ agents: CFG.agents, chats: CFG.chats });
 };
