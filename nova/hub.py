@@ -1363,8 +1363,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.db.set_setting("modules", [m.id for m in p.modules])  # installed with the practice: they are its
             # a practice that starts on this version has nothing an older one left: its upgrades are done
             self.db.set_setting("pack_upgrades_done", list(p.upgrades))
+            mroots = {}
             for m in p.modules:
-                mroot = self.track.append(installer, "module.installed", f"module:{m.id}", cause=root,
+                mroot = mroots[m.id] = self.track.append(installer, "module.installed", f"module:{m.id}", cause=root,
                                           data={"module": m.id, "version": m.version,
                                                 "pack_py_sha256": m.module_sha256, "digest": m.digest,
                                                 "unread": web_access.unread_list(m)})
@@ -1384,6 +1385,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             for m in p.modules:
                 if m not in first:
                     self._install_definitions(installer, m, m.id, root, types=False)
+            # what the modules add to types, views and workflows they do not own, as ``install_module`` puts it in for
+            # one installed alone: after every part's own definitions (what each adds to is then in), each module after
+            # the ones it builds on, under its own install event
+            self._defs_reset()
+            for m in self._after_what_they_build_on(p.modules):
+                self._install_extensions(installer, m, mroots[m.id])
+            self._defs_reset()
             self._modules_changed()
         self._modules_noted()
         if demo and p.module is not None and hasattr(p.module, "demo"):
@@ -1973,6 +1981,21 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self._modules_noted(name)
         self._defs_reset()
         return {"module": name, "retired": owned}
+
+    @staticmethod
+    def _after_what_they_build_on(modules: list) -> list:
+        """``modules`` as listed, each moved after the ones it ``requires`` that are in the list."""
+        by_id, out = {m.id: m for m in modules}, []
+
+        def put(m, path=()):
+            if m not in out and m.id not in path:
+                for r in m.requires:
+                    if r in by_id:
+                        put(by_id[r], (*path, m.id))
+                out.append(m)
+        for m in modules:
+            put(m)
+        return out
 
     def _install_part(self, installer: dict, p: packmod.Pack, module: str, root: int) -> None:
         """Roles, data classes and grants of a practice or module."""
