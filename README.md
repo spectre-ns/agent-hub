@@ -489,7 +489,8 @@ policy owner reviews a module's code and another installs it (`nova module revie
   source the agent never read is refused. It needs wiki.
 - **github**: the pull requests of a project's repositories, read from GitHub by polling with tokens held in the server's
   environment. Each is linked to the stories it names, and a story follows its review and merge: it is finished when no pull
-  request for it is open and at least one is merged. A member can send a comment to a pull request; Nova never approves or
+  request for it is open and at least one is merged. A member can send a comment to a pull request, and a repository may opt
+  in to a review by an agent, posted as one comment, checked twice and with a token of its own; Nova never approves or
   merges. A stand-in for GitHub serves demos. See [docs/github.md](docs/github.md). It needs projects 10.
 - **crm**, relationships: organisations and contacts outside the practice, their interactions, follow-ups and
   enquiries, with consent to commercial messages (CASL). Business data only. It installs alone.
@@ -751,8 +752,10 @@ calls, and only at addresses it has already seen. The one exception is an automa
 words unread, which the approving owners are told of.
 
 **A planning agent.** In the `openteams` overlay a planner (no internet access, `direct_writes`, a role that reads projects
-and reads and writes the wiki) plans a piece of work with a person; when they say the plan is complete it formats it as one
-page and makes the wiki entry itself, as a draft. "Plan an epic from this page" starts from it.
+and their work and reads and writes the wiki) plans a piece of work with a person; when they say the plan is complete it
+writes it as one page and makes the wiki entry itself, as a draft with that person as its owner. "Plan an epic from this
+page" starts from it. The same overlay has a pull request reviewer that reads a pull request through GitHub's own server for
+whoever asks, and, for a repository that opts in, reviews pull requests for the github module.
 
 ### Released documents
 

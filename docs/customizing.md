@@ -69,7 +69,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
 | `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
-| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher with internet access and a planner) |
+| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher with internet access, a planner and a pull request reviewer) |
 | `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
 
 This is a complete overlay:
@@ -132,7 +132,7 @@ Useful `[practice]` settings:
 | `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" (but not to a skill that says `practice_rules = false`: a module's, whose work is in no trade's words) |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
 | `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
-| `[practice.github]` | with the github module: `api`, the NAMES of the environment variables holding its read and write tokens (`read_env`, `write_env`), `poll_seconds`, `[[practice.github.repo]]` (a repository and the project its pull requests belong to) and `[practice.github.logins]` (a GitHub login and the member it is); see [docs/github.md](github.md) |
+| `[practice.github]` | with the github module: `api`, the NAMES of the environment variables holding its read and write tokens (`read_env`, `write_env`), `poll_seconds`, `[[practice.github.repo]]` (a repository and the project its pull requests belong to) and `[practice.github.logins]` (a GitHub login and the member it is), and for the review agent `review_env`, `review_max_lines`, `review_max_files`, `review_per_hour` and `review = "comment"` on a repository; see [docs/github.md](github.md) |
 | `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. The accounting office opens a `Business` or an `Individual` and the service's `Engagement` |
 
 A module's settings sit under its id, so an overlay inherits them with the rest of `[practice]`, and they change by a
@@ -264,12 +264,21 @@ changes the agent. To change how an agent behaves, change its profile or skills,
 
 **A planning agent, as the `openteams` overlay has one.** An agent may have `direct_writes` in its reviewed profile and so
 make a record itself in a chat, with the chat's own `create` tool, within what both it and you may write. The overlay's
-planning agent is one, and it has no internet access. It holds a role that reads projects and reads and writes the wiki. You
-plan a piece of work with it in the chat: the goal, what is in, what is out, the stories in outline, risks and open
-questions. When you say the planning is complete, it formats the plan as one page and makes the wiki entry itself, as a draft,
-and it stays a draft until a person publishes it. "Plan an epic from this page" (docs/projects.md) then starts from that page.
-Web research stays with the researcher, whose kept pages are in the wiki for the planner to read. (This is the overlay's
-example; the wording is to be checked against the overlay.)
+planner (`projects-planner`) is the one agent there that has it, and it has no internet access: a write by an agent that
+reads outside words is refused. Its role (`projects-planner`) reads projects and their work and reads and writes the wiki,
+and makes or moves no issue and starts no workflow. Its skill says `chat = true`, so it is told how to plan in every chat. You
+plan a piece of work with it in short turns: the goal and who it is for, what is in and out, the stories in outline, the
+risks and what is still open, reading the wiki page, project or issue you name first and saying which it used. When you say
+the planning is complete (and not before), it writes the plan as one page (Goal, Scope, Out of scope, Stories in outline,
+Risks, Open questions, Sources), asks which page it goes under if you have not said, and makes the wiki page itself, as a
+draft, with you as its owner (it is told your member id at the start of the chat). It tells you the page's key. The page stays
+a draft until a person publishes it. "Plan an epic from this page" (docs/projects.md) then starts from that page. Web
+research stays with the researcher, whose kept pages are in the wiki for the planner to read.
+
+**A pull request reviewer, as the same overlay has one.** `pr-reviewer` reads a pull request for a person who asks about one,
+in a chat, through GitHub's own MCP server (its five read tools only), and has no web search or page fetch
+(`[internet.only]`, see "Internet access" below). It says what it found in the chat and writes nothing in Nova. The same
+agent, with the module's role and skill, is the review agent of docs/github.md.
 
 ### The full-window chat
 
@@ -393,7 +402,18 @@ agents = ["researcher"]                 # a subset of [internet] agents
 tools = ["search_docs"]                 # allow-list of tool names: never empty, since an outside server may have tools that write
 # auth_env = "DOCS_TOKEN"               # http: the NAME of an environment variable sent as a Bearer token (https only)
 # env = ["BRAVE_API_KEY"]               # stdio: names of variables to pass on (never NOVA_*, MONGO*, API keys of the hub)
+
+[internet.only]                         # optional: an agent given only the tools it names
+researcher = ["search", "mcp:docs"]      # "search", "fetch" or "mcp:<server id>": no page fetch for this one
 ```
+
+**Limiting an agent's tools: `[internet.only]`.** A web agent is given every internet tool the pack gives its agents, unless
+`[internet.only]` names its tools, `agent = ["search", "fetch", "mcp:<server id>"]`. It is then given those and no others, in
+a chat and in a workflow step (a step's own `internet` list is cut down to them), and a call by name for another tool is
+refused and put on the track (`agent.internet`, status `refused`). Use it for an agent that reads one outside source and must
+not carry what it read into a search or an address: the `openteams` pull request reviewer has GitHub's own server alone, so
+what it reads of a private repository cannot leave in a query. The agent must be in `[internet] agents`, its list is never
+empty, and each `mcp:` name must be an approved server that lists it. An agent not named keeps all that the pack gives it.
 
 **A step that reads the web.** A step reads the web only when it says so: `internet = ["search", "fetch", "mcp:<server id>"]`
 on a plain skill task, for a role a web agent holds. Its work goes in two stages. In the first the agent has only the tools
@@ -417,7 +437,12 @@ workflow, not as the agent:
   by a member, and that what it read may have shaped it, so read the text and not a summary.
 
 The check runs when a workflow is proposed, when a pack is loaded (at install and every upgrade), when a role is given to a web
-agent and when the work is taken, so a workflow that fails it is never in force for such an agent. Each refusal says why. A
+agent and when the work is taken, so a workflow that fails it is never in force for such an agent. Each refusal says why. The
+module's `OUTSIDE` and `UNREAD` tables that it reads are written in pack.py as **literal tables** and are read from the file
+without running it (`ast`), from the same bytes that are hashed, so the check holds where a part's code is not running (a hub
+that has not yet reviewed a module's code, or a plan of an upgrade). A pack.py whose run tables differ from its literal ones,
+or that builds one in code, is refused when its code runs. A table that is only read never makes an action runnable or a
+provider loaded: with the code not running, an action is "no such action" and its step fails to its `on_fail`. A
 web agent given a role whose work would not pass is refused.
 
 **The one exception: `unread = true`.** An automation on that edge may send the agent's words as they are, with no person

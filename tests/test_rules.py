@@ -27,10 +27,7 @@ from test_ticks import pollers  # noqa: F401 - fixture
 from test_web import server  # noqa: F401 - fixture
 from test_wiki_epic import plan  # noqa: F401 - fixture
 from test_wiki_research import firm as research_firm, internet, pack_dir  # noqa: F401 - fixtures
-try:  # the github module's fixture, once that module is in the tree
-    from test_github import gh  # noqa: F401
-except ImportError:  # pragma: no cover
-    gh = None
+from test_github import gh  # noqa: F401 - fixture: the firm with projects and github, a fake GitHub in place of the outside client
 
 
 # ------------------------------------------------------------------------------------------- agents are members
@@ -16569,9 +16566,6 @@ def test_a_move_may_name_code_that_works_out_fields_it_writes_and_code_not_loade
 # ===================================================================== the rules of the epic workflow's work
 # Each of these states one row of AGENTS.md and holds the hub to it by running the behaviour tests that prove it. The
 # behaviour tests are in the files named; they are imported when the rule runs, since some of those files import this one.
-needs_github = pytest.mark.skipif(gh is None, reason="the github module is not in this tree")
-
-
 @pytest.fixture
 def keep_team(monkeypatch):
     """The openteams demo, as tests/test_keep.py builds it (that file imports this one, so it is built here too)."""
@@ -16794,7 +16788,6 @@ def test_the_research_guard_refuses_a_source_the_step_never_read(research_firm):
     t.test_the_agent_s_step_is_outside_work_that_leads_to_a_person_s_own_decision()
 
 
-@needs_github
 def test_a_story_is_finished_when_none_of_its_pull_requests_is_open_and_one_is_merged(gh):
     """Finished: no pull request for the story is open or draft AND at least one is merged; one closed unmerged never
     blocks it and alone finishes nothing (tests/test_github.py)."""
@@ -16802,31 +16795,96 @@ def test_a_story_is_finished_when_none_of_its_pull_requests_is_open_and_one_is_m
     t.test_a_story_is_finished_when_none_of_its_pull_requests_is_open_and_one_is_merged(gh)
 
 
-@needs_github
 def test_a_closed_unmerged_pull_request_alone_finishes_nothing(gh):
     import test_github as t
     t.test_a_story_whose_pull_requests_were_all_closed_unmerged_is_not_finished_and_the_lead_is_told(gh)
 
 
-@needs_github
-def test_a_to_do_story_with_a_merged_pull_request_walks_to_done_in_one_go_when_it_has_an_assignee(gh):
+def test_a_to_do_story_with_a_merged_pull_request_walks_to_done_in_one_run_when_it_has_an_assignee(gh):
+    """The walk is ``follow.NEXT``: a To do story that is finished goes to Done in the one run, through In review where the
+    project reviews, with the pull request's mapped author as its assignee when it has none (tests/test_github.py)."""
     import test_github as t
     t.test_a_story_still_to_do_with_a_merged_pull_request_walks_to_done_in_the_one_run_with_an_assignee_from_the_author(gh)
 
 
-@needs_github
+def test_a_reviewing_project_sends_the_finished_story_through_review_to_someone_who_does_not_work_it(gh):
+    import test_github as t
+    t.test_in_a_project_that_reviews_a_to_do_story_with_a_merged_pull_request_goes_through_review_to_done(gh)
+
+
 def test_a_to_do_story_nobody_can_work_stays_and_the_lead_is_told(gh):
     import test_github as t
     t.test_a_to_do_story_with_a_merged_pull_request_and_nobody_to_work_it_stays_and_the_lead_is_told(gh)
 
 
-@needs_github
+def test_a_pull_request_for_a_finished_story_reopens_nothing_and_says_so(gh):
+    import test_github as t
+    t.test_a_pull_request_opened_for_a_finished_story_reopens_nothing_and_says_so(gh)
+
+
+def test_a_pull_request_is_matched_to_a_story_only_by_its_own_project_s_key_or_a_person_s_link(gh):
+    import test_github as t
+    t.test_a_pull_request_is_linked_to_the_stories_its_title_branch_or_body_name_by_key(gh)
+
+
+def test_the_poll_reads_with_the_read_token_alone_and_a_comment_goes_to_the_comments_address_only(gh):
+    import test_github as t
+    t.test_a_comment_goes_to_the_comments_path_only_is_signed_and_is_kept_on_the_pull_request(gh)
+    t.test_the_comment_workflow_sends_only_what_its_starter_confirms(gh)
+
+
 def test_a_review_is_posted_by_the_one_unread_automation_once_for_each_request_and_a_stale_head_is_not_posted(gh):
-    """The review of a pull request: the comment address only, the text cleaned twice, one review for each request, a
-    stale head not posted, the findings written into no record, and the lead given the findings when the send fails
-    (tests/test_github_review.py)."""
+    """The review of a pull request: the comment address only, with the review token; the text checked twice; one review
+    for each request and head, at most three for a pull request; a stale head not posted; the findings written into no
+    record; the lead shown the findings to send by hand when the post fails; the workflow passes the core's check of
+    outside work (tests/test_github_review.py)."""
     import test_github_review as t
     t.test_a_review_asked_for_on_an_opted_in_repository_starts_a_run_and_its_findings_are_posted_once(gh)
     t.test_no_record_holds_what_the_agent_found(gh)
     t.test_a_pull_request_that_moved_on_before_the_post_is_not_posted_and_is_asked_again_at_the_next_poll(gh)
     t.test_the_review_workflow_passes_the_cores_check_of_outside_work(gh)
+
+
+def test_the_review_is_not_started_past_the_caps_and_a_fourth_review_is_not_made(gh):
+    import test_github_review as t
+    t.test_a_fourth_review_is_not_made(gh)
+    t.test_the_hours_cap_holds_the_next_review_back(gh)
+
+
+def test_a_failed_review_post_falls_to_the_lead_who_is_shown_the_findings(gh):
+    import test_github_review as t
+    t.test_a_post_that_fails_lands_in_not_posted_with_the_lead_given_the_findings(gh, "unset", "GITHUB_REVIEW_TOKEN")
+
+
+def test_the_review_agent_is_shown_only_the_pull_request_framed_and_its_findings_are_checked(gh):
+    import test_github_review as t
+    t.test_the_provider_frames_caps_and_returns_nothing_of_novas_records(gh)
+    t.test_a_planted_instruction_in_a_patch_reaches_the_agent_only_inside_the_frame(gh)
+    t.test_the_post_checks_the_words_again_whatever_reached_it(gh)
+
+
+# ================================================================ which tools a web agent has, and the literal tables
+def test_a_web_agent_is_given_every_internet_tool_unless_the_pack_s_only_table_names_its_tools():
+    """``[internet.only]``: ``agent = ["search", "fetch", "mcp:<server id>"]`` gives that agent those and no others, in a
+    chat and in a step (the step's own list is cut down to them); a call by name for another is refused and put on the
+    track (tests/test_web_work.py)."""
+    import test_web_work as t
+    t.test_an_agent_may_be_limited_to_the_internet_tools_the_pack_names_for_it()
+    t.test_the_openteams_reviewer_has_no_web_search_or_fetch()
+
+
+def test_a_call_by_name_for_a_tool_the_agent_is_not_limited_to_is_refused(monkeypatch):
+    import test_web_work as t
+    t.test_a_call_by_name_does_not_get_past_the_limit(monkeypatch)
+    t.test_chat_and_step_tools_are_the_ones_an_agent_is_limited_to(monkeypatch)
+
+
+def test_outside_and_unread_are_literal_tables_read_never_run_and_must_agree_with_what_runs(tmp_path):
+    """``OUTSIDE`` and ``UNREAD`` are written as literal tables in pack.py: read with ``ast`` from the bytes that are hashed,
+    for the checks on workflows and what owners are shown, where the code is not run; a pack.py whose run tables differ
+    from them, or that builds one in code, is refused; a read table never makes an action runnable (tests/test_web_work.py)."""
+    import test_web_work as t
+    t.test_tables_read_where_the_code_is_not_run_are_only_for_the_checks()
+    t.test_the_overlay_that_names_a_module_s_unread_action_loads_wherever_its_code_is_not_run()
+    t.test_a_module_that_builds_its_tables_in_code_is_refused_where_it_runs_and_says_why_where_it_does_not(tmp_path / "a")
+    t.test_a_pack_py_whose_run_tables_differ_from_the_literal_ones_is_refused(tmp_path / "b")

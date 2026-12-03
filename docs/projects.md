@@ -265,12 +265,17 @@ stories and approved them. The page is not changed, and may seed other epics. Th
 access to the wiki, class-wide: an agent that holds the role reads every wiki page its other grants and scope allow, so give it
 to an agent only where the wiki holds nothing it should not read.
 
-**The planning agent, as the `openteams` overlay has one.** The page can come from a chat. The overlay's planning agent has no
-internet access and has `direct_writes`, with a role that reads projects and reads and writes the wiki. A person plans a piece of
-work with it, and when they say the planning is complete it formats the plan as one page and makes the wiki entry itself, as a
-draft, with the chat's `create` tool, under their reach. The page stays a draft until a person publishes it, and "Plan an epic
-from this page" starts from it. So the path reads: plan in chat, the planner's page, the epic, its stories. (This paragraph is
-written from the overlay's description and is to be checked against the overlay.)
+**The planning agent, as the `openteams` overlay has one.** The page can come from a chat. The overlay's planner
+(`projects-planner`) has no internet access and has `direct_writes`, with a role that reads projects and their work and reads
+and writes the wiki, and makes or moves no issue. A person plans a piece of work with it; when they say the planning is
+complete it writes the plan as one page and makes the wiki entry itself, as a draft with that person as its owner, with the
+chat's `create` tool and under their reach. The page stays a draft until a person publishes it, and "Plan an epic from this
+page" starts from it. So the path reads: research in a chat (kept as a page, or drafted by wiki-research), plan in a chat, the
+planner's page, the epic, its stories, their pull requests (docs/github.md), and the epic closing by itself.
+
+The `openteams` demo walks that path with no model and no network: a research page and a plan page (drafts), an epic planned
+from the plan whose stories wait for the lead to approve, pull requests in every state on the Community release project
+(COMM; the module's stand-in for GitHub), and an epic one story from closing.
 
 ## Closing an epic
 
@@ -297,7 +302,8 @@ project workflow: In progress once a pull request is open, In review when a revi
 are requested. **A story is finished when no pull request for it is open or draft and at least one is merged**: a pull request
 closed and not merged never blocks it and alone finishes nothing. A To do story whose pull requests meet that walks through its
 project's workflow to Done in one go when it has an assignee (its own, else the pull request's mapped author); otherwise the
-lead is told. An epic then closes by itself, as above, once everything under it is done. The module's chart and outline on the
+lead is told. An epic then closes by itself, as above, once everything under it is done. A repository may also opt in to
+an agent's review of its pull requests, posted as one comment: it moves no story (docs/github.md). The module's chart and outline on the
 epic's page show its issues by where their pull requests stand.
 
 ## Views
