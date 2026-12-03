@@ -17267,14 +17267,42 @@ def test_one_epic_that_cannot_be_closed_never_undoes_another_s_close_and_the_lea
         projects_firm, monkeypatch)
 
 
-def test_nested_epics_tell_the_lead_of_one_that_cannot_be_closed_once_and_not_once_for_each_close(projects_firm):
+def test_nested_epics_tell_the_lead_of_one_that_cannot_be_closed_once_and_not_once_for_each_close(projects_firm, monkeypatch):
     import test_projects_epic_close as t
-    t.test_nested_epics_tell_the_lead_once_not_once_for_each_close_that_settles_the_outer_one(projects_firm)
+    t.test_nested_epics_tell_the_lead_once_not_once_for_each_close_that_settles_the_outer_one(projects_firm, monkeypatch)
 
 
 def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open(projects_firm):
     import test_projects_epic_close as t
     t.test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open_at_any_level(projects_firm)
+
+
+def test_an_epic_nobody_has_is_begun_by_the_lead_and_closed_and_the_history_says_so(projects_firm):
+    """An epic in To do that nobody has is begun by the project's lead and closed, and its History says "Closed by Nova:
+    every issue under it is complete (N done, M won't do)"; an epic that was complete before an upgrade is not closed by
+    it but when a person next moves it (``projects-epic-recheck``, which acts once the epic's own run has settled:
+    ``Engine.after_advancing``) (tests/test_projects_epic_close.py)."""
+    import test_projects_epic_close as t
+    t.test_an_epic_nobody_has_is_begun_by_the_lead_and_closed_and_the_history_says_so(projects_firm)
+
+
+def test_an_epic_already_complete_closes_when_a_person_next_moves_it_and_not_at_an_upgrade(projects_firm, monkeypatch):
+    import test_projects_epic_close as t
+    t.test_an_epic_already_complete_stays_open_until_a_person_moves_it_and_then_it_closes(projects_firm, monkeypatch)
+
+
+def test_a_check_that_says_a_whole_sentence_is_not_led_by_cant_and_the_keys_are_in_natural_order(projects_firm):
+    """``schema.Sentence``: a refusal the check says as one sentence stands alone (no "Can't start the work:" before it);
+    "This epic can't be closed yet: 2 issues under it are still open: WEB-3, WEB-12." (tests/test_projects_epic_close.py)."""
+    import test_projects_epic_close as t
+    t.test_the_refusal_names_the_keys_in_natural_order_five_at_most_and_how_many_more(projects_firm)
+
+
+def test_text_with_numbers_in_it_sorts_by_their_value():
+    """``nova.natural``: Stage 2 before Stage 10, PLAT-2 before PLAT-10 (tests/test_natural.py, tests/test_listing.py)."""
+    import test_natural as t
+    t.test_keys_sort_by_their_numbers_not_as_letters()
+    t.test_titles_with_numbers_sort_naturally_and_not_by_case()
 
 
 def test_a_breakdown_of_more_than_twenty_stories_is_refused(projects_firm):

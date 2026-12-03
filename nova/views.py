@@ -213,6 +213,7 @@ from datetime import date, timedelta
 from . import expr
 from . import schema
 from . import views_query
+from .natural import natural_key
 from .workflows import DefinitionError
 from . import decimals
 
@@ -1533,12 +1534,13 @@ def _mark_current(hub, rows: list[dict], member: dict) -> None:
 
 
 def _sort_key(v):
-    """Rows by a value: numbers as numbers, the rest as text, the empty ones last."""
+    """Rows by a value: numbers as numbers, the rest as text (the numbers in it by value: Stage 2 before Stage 10), the
+    empty ones last."""
     if v is None or v == "":
         return (2, 0, "")
     if isinstance(v, (int, float, decimals.Decimal)) and not isinstance(v, bool):
         return (0, v, "")
-    return (1, 0, str(v).casefold())
+    return (1, 0, natural_key(v))
 
 
 def context(hub, member: dict, view: View, of: str | None = None, start: str | None = None,

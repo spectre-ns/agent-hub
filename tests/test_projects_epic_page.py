@@ -51,8 +51,10 @@ def test_the_epic_says_how_far_it_is_by_issue_and_by_points_and_the_bars_agree_w
                                        _section(page, "Progress")).group(1))
     by_points = html.unescape(re.search(r"<div class='stackbar' role='img' aria-label='([^']*)'",
                                         _section(page, "Progress in story points")).group(1))
-    assert by_issue == "Progress: Done 1, In progress 1, To do 2, Won't do 0", by_issue
-    assert by_points == "Progress in story points: Done 5, In progress 3, To do 6, Won't do 0", by_points
+    assert by_issue == "Progress: Done 1, In progress 1, To do 2", by_issue
+    assert by_points == "Progress in story points: Done 5, In progress 3, To do 6", by_points
+    legend = re.findall(r"<li><span class='stack-key \w+'></span>([^<]+) <b>(\d+)</b></li>", _section(page, "Progress"))
+    assert legend == [("Done", "1"), ("In progress", "1"), ("To do", "2")], legend  # no "Won't do 0": a part of none is left out
     # the bar's parts are as wide as their share, each in its state's tone
     parts = re.findall(r"<span class='stack-part (\w+)' style='width:([\d.]+)%'", _section(page, "Progress"))
     assert [(c, round(float(w))) for c, w in parts] == [("success", 25), ("inprogress", 25), ("default", 50)], parts
@@ -64,6 +66,30 @@ def test_the_epic_says_how_far_it_is_by_issue_and_by_points_and_the_bars_agree_w
     assert re.findall(r"<th scope='row'>([^<]+)</th>", chart) == ["To do", "In progress", "Done"]  # lifecycle order
     points = _section(page, "Points by status")
     assert re.findall(r"<th scope='row'>([^<]+)</th>", points) == ["To do", "In progress", "Done"]
+
+
+def test_the_legend_lists_a_part_with_none_only_when_every_part_has_none(firm):
+    from nova.web.records_pages import RecordPages
+    from nova.web import records_pages
+    parts = [{"states": ["done"], "label": "Done"}, {"states": ["wont-do"], "label": "Won't do"}]
+    w = {"board_columns": parts, "empty": "Nothing under it yet.", "texts": {}}
+    srt = firm.record_type("Epic")
+    bar = RecordPages._stack_bar(object.__new__(RecordPages), w, srt, {"done": 3, "wont-do": 0}, str, "Progress")
+    assert "Done <b>3</b>" in bar and "Won&#x27;t do" not in bar and "Won't do" not in bar
+    nothing = RecordPages._stack_bar(object.__new__(RecordPages), w, srt, {"done": 0, "wont-do": 0}, str, "Progress")
+    assert "Nothing under it yet." in nothing and "stack-legend" not in nothing  # all none: its own words, no legend
+    assert records_pages
+
+
+def test_an_epic_s_outline_puts_stage_2_before_stage_10(firm, web):
+    lee = firm.member("lee")
+    proj = project(firm, lee, "WEB")
+    epic = issue(firm, lee, proj, "Plan", kind="Epic")
+    for n in (10, 2, 0, 11, 1):
+        issue(firm, lee, proj, f"Stage {n}: part", kind="Story", parent={"reference": epic})
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    titles = re.findall(r'<a href="[^"]*">(Stage \d+: part)</a>', _section(page, "Its issues"))
+    assert code == 200 and titles == [f"Stage {n}: part" for n in (0, 1, 2, 10, 11)], titles
 
 
 def test_the_epic_s_issues_are_a_table_of_key_title_status_assignee_and_points_at_every_level(firm, web):

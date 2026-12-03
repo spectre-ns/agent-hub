@@ -2127,6 +2127,12 @@ def _check_rule_paths(rt: RecordType, paths: list[str], parts: bool, read: set,
     return out
 
 
+class Sentence(str):
+    """A problem a check that names code says as a whole sentence of its own ("This job can't be closed yet: ..."),
+    not as what is wrong to follow a lead ("Can't send it on: ..."): the refusal says it as it is, with nothing put
+    before it. A check returns one in place of a plain string; it is a string in every other way."""
+
+
 def check_holds(c: dict, ctx: dict) -> bool:
     """Whether a check holds of its context: its ``when`` does not, or its ``must`` does. (One that names code is
     run by the hub: ``Hub.move_check_refusal``.)"""

@@ -2,7 +2,7 @@
 
 The projects module (`modules/projects`) keeps projects and the issues in them, the way an issue tracker does. An issue
 goes from To do to Done on its own page, each move is validated and kept in its History, and the work in each state is
-in its assignee's inbox. It installs alone (`requires = []`, core 1.10) and assumes no kind of practice: a clinic, a firm
+in its assignee's inbox. It installs alone (`requires = []`, core 1.11) and assumes no kind of practice: a clinic, a firm
 and a workshop run the same module. This page says what it holds, how an issue is walked, and what is not built yet.
 
 ## What it holds
@@ -313,17 +313,23 @@ own is closed only if its workflow keeps those names.
 
 - An epic with everything under it dropped is **not** closed: the project's lead is told, and can close it as Won't do or add
   stories.
-- An epic nobody has (it is in To do with no assignee), or one in a review project with nobody who works in the project to send
-  it to, is not closed either: the lead is told, and what is above it waits too.
+- An epic nobody has (it is in To do with no assignee) is begun by Nova for the project's lead (else whoever did the last issue,
+  else another project member) and closed; its History says so ("Started by Nova so it can be closed: ...", then "Closed by Nova:
+  every issue under it is complete (4 done, 1 won't do)"). Only when nobody who works in the project can be given it (or, in a
+  review project, sent it to review) is it left: the lead is told, and what is above it waits too.
 - An epic whose move does not go through (the workflow has no edge there, its work waits for a person's signature, or the move
   is refused) is left where it got to, and the lead is told, once, why and that they can close it themselves.
-- Closing an epic **by hand**, as Done or as Won't do, is refused while any issue under it is open, at any level, saying how many
-  and naming them (the check `projects.epic-open-under` on the issue's moves into those states). Stories, bugs, tasks and
+- Closing an epic **by hand**, as Done or as Won't do, is refused while any issue under it is open, at any level, in one
+  sentence of its own: "This epic can't be closed yet: 2 issues under it are still open: WEB-3, WEB-12." The keys are in order
+  (the numbers in them by value: WEB-3 before WEB-12), five at most, then "and 3 more" (the check `projects.epic-open-under` on the
+  issue's moves into those states, which says it as a `schema.Sentence`, so no "Can't start the work:" is put before it). Stories, bugs, tasks and
   subtasks are not held back by what is under them, and the automatic close passes the same check once nothing is open. The check
   is written on the moves of every kind of issue (a kind cannot change the type's lifecycle), so while the module's code is waiting
   for review, no issue can be moved to Done or Won't do.
-- An epic whose issues were all finished before this version is not closed by the upgrade: close it by hand, or it closes the next
-  time an issue under it is completed.
+- An epic whose issues were all finished before this version is not closed by the upgrade. It closes the next time **a person moves
+  it** (starts it, sends it for review, puts it back to To do): `projects-epic-recheck` hears the move (`record.transitioned:Epic`,
+  not the epic's own close, `event.by_workflow`), waits for the epic's own run to set its work going, and closes it as above. Or
+  it closes the next time an issue under it is completed, or by hand.
 
 ## Pull requests on an issue
 

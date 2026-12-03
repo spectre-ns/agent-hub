@@ -245,9 +245,8 @@ def test_an_epic_with_open_issues_under_it_is_refused_at_the_call_with_its_work_
         with pytest.raises(Invalid) as e:
             firm.engine.complete(kim, item, answer)
         said = " ".join(getattr(e.value, "problems", None) or [str(e.value)])
-        assert e.value.args[0].startswith("Can't do the work: ")
-        # the module's words (before and after it rewords them): the open issues under it, by key
-        assert re.search(r"open issues? under it|issues? under it (is|are) still open", said) and "WEB-2" in said, said
+        # the check's own sentence stands alone (nothing like "Can't do the work:" leads it): the open issues, by key
+        assert e.value.args[0] == "This epic can't be closed yet: 1 issue under it is still open: WEB-2.", said
         assert firm.db.items.get(item)["status"] in ("open", "claimed")  # still there
         now = firm.engine.run(run["id"])
         assert now["status"] == "running" and now["steps"]["work"]["state"] == "active"

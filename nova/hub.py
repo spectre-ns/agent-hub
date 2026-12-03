@@ -25,6 +25,7 @@ from . import filetext
 from . import markup
 from . import schema
 from . import ranks
+from .natural import natural_key
 from . import visibility
 from . import reach as reachmod
 from . import pack as packmod
@@ -4810,7 +4811,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             rel = krt.field(krt.parent)["rel"] or krt.parent
             kids += [self.records.read(*r["from_ref"].split("/", 1)) for r in self.db.links.find(
                 {"to_ref": ref, "rel": rel, "from_ref": {"$regex": f"^{re.escape(kt)}/"}})]
-        return sorted(self.reachable(self.redact(member, k) for k in kids if k), key=lambda r: self.title(r).casefold())
+        return sorted(self.reachable(self.redact(member, k) for k in kids if k),
+                      key=lambda r: natural_key(self.title(r)))
 
     # ------------------------------------------------------------------ parts and links
     def part_types(self, rtype: str) -> list[schema.RecordType]:
@@ -4865,7 +4867,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return out, hidden
 
     def tree(self, member: dict, rtype: str, where=None) -> list[tuple[int, dict]]:
-        """Every record in a tree, as (depth, record) in reading order: each under its parent, each level by title.
+        """Every record in a tree, as (depth, record) in reading order: each under its parent, each level by title
+        (the numbers in it by value: Stage 2 before Stage 10).
         A record whose parent is missing or filtered out sits at the top. The tree holds every type that shares
         it (``tree_types``) that the member may read; ``resourceType`` says which each is."""
         rt = self.record_type(rtype)
@@ -4883,7 +4886,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         out, seen = [], set()
 
         def walk(key, depth):
-            for r in sorted(under.get(key, []), key=lambda x: self.title(x).casefold()):
+            for r in sorted(under.get(key, []), key=lambda x: natural_key(self.title(x))):
                 ref = f"{r['resourceType']}/{r['id']}"
                 if ref in seen:
                     continue
@@ -6633,7 +6636,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """Why a move's checks (``[[lifecycle.transition.check]]``) refuse it for the record as it would be once
         moved, in the pack's words; None when they hold. The parts and the records pointing at it that a check reads
         are read for the hub, whatever the mover may see: the refusal says only the check's message. A check that
-        names code (``code``) is run as :meth:`code_check_problems` runs it, and says its own problems. ``bare``: only
+        names code (``code``) is run as :meth:`code_check_problems` runs it, and says its own problems (one it says as a
+        ``schema.Sentence`` is a whole sentence, said alone, whatever ``bare`` is). ``bare``: only
         what does not hold, without the ``to move a job to done`` that leads it."""
         checks = t.get("check") or []
         if not checks:
@@ -6655,6 +6659,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 failed += self.code_check_problems(rt, c["code"], ctx["record"], today)
         if not failed:
             return None
+        if all(isinstance(p, schema.Sentence) for p in failed):  # each says itself: nothing leads it
+            return schema.Sentence(" ".join(failed))
         if bare:
             return "; ".join(failed)
         return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}: "
@@ -6674,7 +6680,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         problems = fn(record, **packmod.taken(fn, hub=self, today=today, record_type=rt)) or []
         if isinstance(problems, str):
             problems = [problems]
-        return [str(p) for p in problems if p]
+        return [p if isinstance(p, schema.Sentence) else str(p) for p in problems if p]
 
     def code_move_writes(self, rt, t: dict, ref: str, rec: dict) -> dict:
         """What a move that names code (``writes = "<id>"``: ``WRITES`` in a pack's or module's pack.py) writes besides

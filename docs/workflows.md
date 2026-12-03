@@ -947,7 +947,12 @@ page offers it only where the condition holds now, and a start by hand on any ot
 A record's own events start a workflow too: `trigger.event = "record.created:<Type>"`, `record.updated:<Type>`,
 `record.transitioned:<Type>` (moved through its lifecycle), and `record.signed:<Type>` (a person signed it on its
 page, with `event.meaning`, `event.by`, `event.seq` and `event.version` for `trigger.when`). A signed move is heard as
-the move it makes. A type above the record's own hears its records' events as well.
+the move it makes. Every record event carries `event.by` (who made the change: a member's id), `event.by_kind` (`person`,
+`agent`, `service` or `automation`) and `event.by_workflow` (the workflow whose run made it, else empty: a person's move by
+the work they did is made by the workflow, so a trigger that must not hear another workflow's own moves names it, as the
+projects module's `projects-epic-recheck` leaves out `projects-epic-close`'s). A step that acts on a record the run that is
+moving it has not finished with (it has not set the next state's work going yet) can wait for that run to settle
+(`Engine.after_advancing`). A type above the record's own hears its records' events as well.
 
 An event workflow about a record may say `trigger.where` too: it starts only for a record the condition holds for. The
 condition reads `record` and, for a type keyed from another record (`key = { from = ... }`), `scope`, that other record as

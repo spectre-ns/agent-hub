@@ -733,3 +733,29 @@ def test_a_notice_about_a_record_closes_when_it_reaches_a_state_its_workflow_mar
     assert hub.db.items.get(told[0])["status"] == "done"
     closed = hub.db.events.find_one({"action": "notice.closed", "subject": f"item:{told[0]}"})
     assert closed and "finished" in closed["data"]["why"]
+
+
+# ------------------------------------------------------------------------------ acting once the record's run has settled
+def test_a_step_may_wait_for_the_run_moving_the_record_to_settle_and_acts_then_only_if_it_did(chores):
+    hub = chores
+    ref = _chore(hub)
+    rid = _run(hub, ref)["id"]
+    done = []
+    assert hub.engine.after_advancing(ref, lambda: done.append(1)) is False and done == []  # nothing is moving it
+    hub.engine._advancing.add(rid)  # its own run is moving it now
+    assert hub.engine.after_advancing(ref, lambda: done.append("a")) is True and done == []
+    hub.engine._advancing.discard(rid)
+    hub.engine.advance(rid, None)  # settles: what waited is done once, after
+    assert done == ["a"] and hub.engine._settling == {}
+    hub.engine.advance(rid, None)
+    assert done == ["a"]  # not again
+    hub.engine._advancing.add(rid)
+    assert hub.engine.after_advancing(ref, lambda: done.append("b")) is True
+    hub.engine._advancing.discard(rid)
+    real, hub.engine._advance = hub.engine._advance, lambda *a: (_ for _ in ()).throw(RuntimeError("it broke"))
+    try:
+        with pytest.raises(RuntimeError):
+            hub.engine.advance(rid, None)
+    finally:
+        hub.engine._advance = real
+    assert done == ["a"] and hub.engine._settling == {}  # a run that failed to settle did nothing, and left nothing waiting
