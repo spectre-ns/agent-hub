@@ -177,3 +177,34 @@ def test_an_ordinary_record_and_a_person_cost_no_lookup_at_all():
     marked = {**rec, "meta": {"versionId": "1", "kept": {"by": "a", "at": "t", "outside": True}}}
     assert keep.framed_for(Untouched(), {"kind": "person"}, marked) is marked
     assert keep.framed_for(Untouched(), {"kind": "agent"}, {**marked, "meta": {"kept": {"outside": False}}})["body"] == "Words."
+
+
+def test_an_agent_mentioned_on_a_kept_page_is_given_it_framed_and_a_person_mentioned_reads_it_as_written(
+        team, fakes, internet_on):
+    h = team
+    ref = web_page(h)
+    stored = h.records.read(*ref.split("/", 1))["body"]
+    from nova.live import live_of
+    live_of(h).comment(h.member(ETHAN), ref, f"@{PLANNER} and @noah, is this still right?")
+    seen = {}
+    for who in (PLANNER, "noah"):
+        item = next(i for i in h.engine.inbox(h.member(who)) if (i.get("output") or {}).get("mention"))
+        got = h.engine.context(h.member(who), item["id"])["context"]["mention"]["record"]
+        assert "meta" not in got
+        seen[who] = got["body"]
+    assert seen["noah"] == stored
+    assert seen[PLANNER].startswith(FRAME) and seen[PLANNER].endswith(END) and HOSTILE in seen[PLANNER]
+
+
+def test_an_agent_reading_the_page_over_the_api_is_given_it_framed_and_a_person_as_written(team, fakes, internet_on):
+    from nova.web.server import App
+    from test_chat_web import _api
+    from test_web import token
+    h = team
+    ref = web_page(h)
+    stored = h.records.read(*ref.split("/", 1))["body"]
+    app = App(h)
+    for who in (PLANNER, ETHAN):
+        st, rec = _api(app, "GET", f"/api/records/{ref}", token(h, who))
+        assert st == 200
+        assert (rec["body"] == stored) == (who == ETHAN) and rec["body"].startswith(FRAME) == (who == PLANNER)
