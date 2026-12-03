@@ -313,7 +313,7 @@ profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-r
 id = "projects-planner"
 kind = "agent"
 name = "Project planner"
-title = "Plans work with you and writes the plan up as a wiki page"
+title = "Plans work with you"
 sponsor = "daniel"
 roles = ["projects-planner"]
 profile = { max_risk = "low", skills = ["projects-planner"], direct_writes = true }

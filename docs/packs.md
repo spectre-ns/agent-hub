@@ -1198,6 +1198,11 @@ required = true
 A skill that says `practice_rules = false` is not told the practice's `agent_rules` (a trade's rules, which a
 module's work outside any trade has no use for, and a small model repeats into its notes).
 
+A skill that says `chat = true` (default false; anything but true or false is refused) is how its agent talks with a
+person: its instructions are said to the agent in every chat, whether or not the agent has internet access. Without
+the key a skill is for the steps that name it (and, for an agent with internet access that has no skill saying
+`chat = true`, for its chat as well, as before).
+
 The instructions go to the model with the step's context, marked as data. The output fields become a JSON schema
 for structured output, and the answer is validated against them. The model is asked for every field, in the order
 the skill lists them, and answers null for one it leaves empty: a field it may leave out is still asked, in its

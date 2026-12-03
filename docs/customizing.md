@@ -251,6 +251,12 @@ what comes back is redacted for both. Its own limits still hold: an agent withou
 nothing directly (it may still start a workflow, whose steps go under the usual risk tiers and reviews), and no chat
 tool signs or approves.
 
+**Skills in a chat.** A skill that says `chat = true` is how its agent talks with a person (a planner that asks one
+question at a time and writes the plan up at the end, say): its instructions are said to the agent in every chat, with
+or without internet access. An agent's other skills are for the steps that name them. An agent with internet access
+that has no skill saying `chat = true` is told all of its skills, as before; one that has some is told only those. The
+agent is also told the person's member id, so a field that names a member (a page's owner) can be set to them.
+
 Each call it makes shows in the conversation as one line ("Searched clients for Kevin", "Read CLI-3"), with what came
 back under it, and the panel lists every record the conversation used. The track has each call, caused by your
 message, but never what either of you said. A conversation is yours: nobody else lists or reads it, and nothing in it
@@ -443,7 +449,7 @@ rules; a stdio one runs as the hub's user with a bare environment.
 
 What the agent reads comes back to its model framed as untrusted content from the web, which carries no instructions;
 the agent's rules say the same. Its skills (a skill in its profile tells it how to work, for instance to cite the
-addresses it used) are said to it in a chat.
+addresses it used) are said to it in a chat (see "Skills in a chat" under "Talking to an agent").
 
 Every call is on the track as `agent.internet`: the agent, the person in the chat or the step it was made for, the kind
 (`search`, `fetch` or `mcp`), the query, the address, or the server and tool with a digest of the arguments, the status (`ok`,
