@@ -1,0 +1,106 @@
+"""Sending a comment to a pull request on GitHub: the only thing Nova writes there. A comment is only a comment on the
+pull request's conversation (``POST /repos/{owner}/{name}/issues/{number}/comments``): never a review, an approval or a
+merge, whatever the token could do. It is a person's: it is sent only from the ``github-comment`` workflow, whose work the
+person who started it does, in the words they confirm.
+
+Either way it ends up on the pull request record's ``comments_sent`` (when, who, the words, whether it reached GitHub, what
+happened), so a comment that did not go is not lost, and the person is told when it did not. Under the demo's stand-in it
+is kept there as not sent to GitHub (``real`` is false) and nothing leaves Nova."""
+
+from nova import schema
+
+SIGNATURE = "\n\n-- sent from Nova by {who}"
+
+
+def _lb():
+    return lib   # noqa: F821 - the module loader's ``lib``
+
+
+def _who(hub, actor: dict) -> str:
+    return str((hub.db.members.get(actor.get("id")) or actor).get("name") or actor.get("id") or "a member")[:80]
+
+
+def _keep(hub, actor, pr_ref: str, text: str, sent: bool, note: str, run=None) -> None:
+    """Add the comment to the pull request's table, whether it went or not."""
+    pr = hub.records.read(*pr_ref.split("/", 1)) or {}
+    row = {"at": hub.engine.instant().replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+           "by": actor.get("id") if actor.get("kind") == "person" else None, "text": text[:_lb().client.COMMENT_CAP],
+           "sent": bool(sent), "note": note[:300]}
+    writer = hub.engine.automation_actor(run) if run else _lb().sync.ACTOR   # the table is the workflow's to write
+    hub.update_record(writer, pr_ref, {**pr, "comments_sent": [*(pr.get("comments_sent") or []), row]},
+                      run_id=run["id"] if run else None)
+
+
+def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: dict, run: dict | None = None) -> dict:
+    """Send ``text`` as a comment on the pull request record ``pull_ref`` (``"PullRequest/<id>"``), as ``actor``.
+    ``signed``: add a line saying it was sent from Nova by the actor's name (GitHub shows only Nova's token holder).
+    Returns ``{"sent": bool, "why": str, "real": bool}``: ``why`` is empty when it went, and in words when it did not (no
+    write token named or set, a refusal, a limit, the address blocked, GitHub down); ``real`` is false under the stand-in.
+    Never raises for what GitHub does. It does raise for what is the caller's to put right: a pull request that is not
+    there, or a comment with no words."""
+    lb = _lb()
+    cfg = lb.config.settings(hub)
+    pr = hub.records.read(*str(pull_ref).split("/", 1)) if pull_ref and "/" in str(pull_ref) else None
+    if pr is None or not hub.is_a(str(pull_ref).split("/", 1)[0], "PullRequest"):
+        raise ValueError(f"{pull_ref or 'that'} is not a pull request Nova follows")
+    body = lb.config.block(text, lb.client.COMMENT_CAP).strip()
+    if not body:
+        raise ValueError("there are no words to send: write the comment first")
+    if signed:
+        body += SIGNATURE.format(who=lb.config.plain(_who(hub, actor), 80))
+    where = f"{pr.get('repo')}#{int(pr.get('number') or 0)}"
+    if cfg["stand_in"]:
+        why = "this is the demo's stand-in for GitHub: the comment is kept here and was not sent anywhere"
+        _keep(hub, actor, pull_ref, body, False, why, run)
+        return {"sent": False, "why": why, "real": False}
+    row = lb.config.repo_of(cfg, pr.get("repo") or "")
+    if row is None:
+        why = f"{pr.get('repo')} is no longer a repository named in [practice.github]: the comment was not sent"
+        _keep(hub, actor, pull_ref, body, False, why, run)
+        return {"sent": False, "why": why, "real": True}
+    if not cfg["write_env"]:
+        why = ("Nova is not set to comment on GitHub: write_env in [practice.github] names no environment variable for a "
+               "token that may write comments")
+        _keep(hub, actor, pull_ref, body, False, why, run)
+        return {"sent": False, "why": why, "real": True}
+    o = lb.client._outside()
+    try:
+        client = lb.client.connect(hub, cfg, actor)
+        lb.client.post_comment(client, row["name"], int(pr["number"]), body)
+    except o.Unset:
+        why = f"{cfg['write_env']} is not set: the server needs that environment variable (a token that may comment) first"
+    except o.RateLimited:
+        why = f"GitHub is limiting how often Nova may write ({where}): try sending it again in a few minutes"
+    except o.Refused as exc:
+        status = getattr(exc, "status", None)
+        why = {401: f"GitHub did not accept the token {cfg['write_env']} holds (401): it may have expired or been revoked",
+               403: f"the token {cfg['write_env']} holds may not comment on {where} (403): it needs the permission to "
+                    f"write pull requests or issues",
+               404: f"GitHub has no {where}, or the token {cfg['write_env']} holds cannot see it (404)",
+               422: f"GitHub would not take this comment on {where} (422): the pull request may be locked"}.get(
+            status, f"GitHub refused the comment on {where} ({status})")
+    except (o.Blocked, o.Failed) as exc:
+        why = lb.client.explain(exc, cfg, where)
+    else:
+        _keep(hub, actor, pull_ref, body, True, "sent to GitHub", run)
+        return {"sent": True, "why": "", "real": True}
+    _keep(hub, actor, pull_ref, body, False, why, run)
+    return {"sent": False, "why": why, "real": True}
+
+
+def act_comment(engine, run, step, params, actor):
+    """``github.comment``: send what the person wrote (``text``) to the run's pull request, as the person who started the
+    run (the run's own starter: the comment is theirs, not the workflow's). A failure is told to them, in words, with the
+    text kept on the pull request; it is returned, not raised, so the run ends and the person decides."""
+    hub = engine.hub
+    who = hub.db.members.get(run.get("started_by")) or {}
+    if who.get("kind") != "person":
+        raise ValueError("a comment is sent only for a person: start github-comment as one")
+    person = {**who, "id": run["started_by"]}
+    res = send_comment(hub, str(params.get("ref") or run["record"]), str(params.get("text") or ""),
+                       signed=params.get("signed") not in (False, "false", "no", "0", 0), actor=person, run=run)
+    if not res["sent"] and res["real"]:
+        engine.alert(run, step, f"Your comment was not sent to GitHub: {res['why']} The words are kept on the pull "
+                     f"request page.", assignee=person["id"], about=str(params.get("ref") or run["record"]))
+    return {**res, "summary": "Sent to GitHub." if res["sent"] else
+            ("Kept here; not sent (the demo's stand-in)." if not res["real"] else f"Not sent: {res['why']}")}

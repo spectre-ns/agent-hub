@@ -1,0 +1,79 @@
+id = "github-comment"
+title = "Comment on a pull request"
+summary = """A member sends a comment to a pull request on GitHub, in words they write and confirm first. It is a comment on
+the pull request's conversation and nothing else: never a review, an approval or a merge. It is kept on the pull request
+page with whether it reached GitHub; when it did not (no token that may comment, a refusal, a limit, GitHub down), the
+member is told why, in words, and the text is kept. Under the demo's stand-in nothing leaves Nova and the page says so."""
+record = "PullRequest"
+
+[trigger]
+starters = ["project-member", "project-lead", "project-admin"]
+
+[[input]]
+name = "body"
+label = "What to say"
+type = "text"
+help = "a draft: you read and change it before it is sent"
+
+# The words are the starter's own work (no role: nobody takes it over), so an agent may draft them in the start form but
+# only a person sends them. The edge's automation sends as that person and signs the comment with their name.
+[start]
+to = "writing"
+label = "A comment was begun"
+
+[[state]]
+id = "writing"
+label = "Waiting for you to send it"
+tone = "active"
+
+[[state.work]]
+id = "compose"
+title = "Read the comment and send it"
+kind = "task"
+assign_to = "{{run.started_by}}"
+instructions = """Read the comment once more, change it if you like, and choose Send to GitHub. Nothing is sent before
+you do. It is posted as a comment on the pull request's page by Nova's token, with a line saying you sent it."""
+[[state.work.fields]]
+name = "body"
+label = "The comment"
+type = "text"
+required = true
+default = "{{input.body}}"
+outcomes = ["send"]
+[[state.work.fields]]
+name = "signed"
+label = "Add a line saying I sent it"
+type = "boolean"
+default = true
+outcomes = ["send"]
+
+[[edge]]
+id = "send"
+label = "Send to GitHub"
+from = "writing"
+to = "handled"
+
+[[edge.do]]
+id = "post"
+title = "Post the comment on the pull request"
+action = "github.comment"
+[edge.do.params]
+ref = "{{run.record}}"
+text = "{{compose.body}}"
+signed = "{{compose.signed}}"
+
+[[edge]]
+id = "drop"
+label = "Don't send it"
+from = "writing"
+to = "dropped"
+
+[[state]]
+id = "handled"
+label = "Sent, or kept with the reason it was not"
+tone = "done"
+
+[[state]]
+id = "dropped"
+label = "Not sent"
+tone = "done"

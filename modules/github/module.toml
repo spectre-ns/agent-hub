@@ -1,0 +1,62 @@
+# GitHub: the pull requests of the repositories a project's code lives in, kept current by polling, so a story follows
+# GitHub's own review and merge. A pull request is a record of its own (read from GitHub, never written by hand) linked
+# to the stories its title, branch or description names; a story shows where its pull requests stand and moves with
+# them (to In progress, to In review, back, and to Done once its pull request is merged). A person may also send a
+# comment to a pull request from Nova.
+#
+# It builds on projects and knows nothing about any one practice. Nova reads GitHub with a token the server holds in an
+# environment variable the practice names (never a value in git, the track or a record), asks nothing it does not need,
+# and stores no pull request's description, only its title, who, the review and the checks. What it posts is a comment
+# on the pull request, signed with the name of the person who sent it: it never approves, requests changes or merges.
+# For a demo it ships a stand-in for GitHub (no network, no token), as a model has a stand-in.
+#
+# NO SECRETS HERE: tokens are named, never held. NO PULL REQUEST BODY IS KEPT: outside text stays outside.
+
+# 1: Pull requests (GHPR) of the repositories named in [practice.github], polled every poll_seconds (at least 30), with
+#  their review and checks; a story's GitHub state rolled up over all its pull requests; the github-follow workflow
+#  that moves a story with them, github-link to link or unlink one by hand, and github-comment to send a comment to a
+#  pull request; a Pull requests tab on an issue and a chart on an epic; and a stand-in for the demo.
+[module]
+requires_core = "1.6"
+id = "github"
+name = "GitHub"
+version = "1"
+changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
+token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
+title, branch or description names (a key of the repository's own project; in the description only on a line that
+starts Closes, Fixes, Resolves, For or Story) and a person may link or unlink one by hand. A story shows GitHub State
+rolled up over all its pull requests, and follows them: To do to In progress once there is a live pull request and
+someone to work it, In progress to In review when a review is asked for, back to In progress when changes are requested,
+and to Done once a pull request is merged and none is still open. A pull request linked to a finished story tells the
+project lead and the assignee; nothing is reopened. A person can send a comment to a pull request, signed with their
+name; a missing write token or a refusal by GitHub is said in words and the text kept. Nothing here approves or merges.
+A repository may opt in to the review agent (review = "comment" in [practice.github]): when a review is asked for on a
+pull request within the caps, an agent holding github-reviewer and the github-review skill reads the change (framed as
+words from outside) and posts its findings as a comment signed as the agent's, with a token of its own (review_env) and no
+person reading them first; the findings are checked twice before they go and kept in no record.
+Needs projects 10 and the core's module clock work and outside client."""
+summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
+requires = ["projects>=10"]
+shortcuts = ["PullRequest"]
+
+[[data_classes]]
+id = "github"
+name = "GitHub"
+description = "Pull requests read from GitHub: their title, who opened them, their review and checks, and the comments sent to them from Nova. Text written outside the practice (a pull request's title and branch name): not shared with assistant agents. Nothing about the people the practice serves."
+
+[grants.project-member]   # reads the pull requests of the stories they work; writes none (the sync and workflows do)
+read = ["github"]
+
+[grants.project-lead]
+read = ["github"]
+
+[grants.project-admin]
+read = ["github"]
+
+[[roles]]
+id = "github-reviewer"
+name = "Pull request review agent"
+description = "For the agent that reviews a pull request and posts its findings on it as a comment. Reads pull requests (their numbers, no description or diff: it is shown those when it reviews) and writes nothing in Nova: its one act is the comment the workflow posts after it, with a token of its own. Give it only to an agent, never to a person's account."
+
+[grants.github-reviewer]
+read = ["github"]

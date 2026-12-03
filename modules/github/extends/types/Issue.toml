@@ -1,0 +1,15 @@
+# What the github module adds to every issue: where its pull requests stand, rolled up over all of them. Written by the
+# github workflows alone (the sync's follow-up settles it), never by hand; shown only once an issue has a pull request.
+# Merged means no pull request for the issue is open or draft and at least one is merged; a closed pull request that was
+# not merged never holds it back and, alone, gives closed; otherwise the most urgent open one is what it says
+# (changes requested, then review requested, then approved, then open, then draft).
+[[field]]
+name = "github_state"
+label = "Pull requests"
+type = "choice"
+choices = ["none", "draft", "open", "review-requested", "changes-requested", "approved", "merged", "closed"]
+labels = { none = "None", draft = "Draft", open = "Open", review-requested = "Review requested", changes-requested = "Changes requested", approved = "Approved", merged = "Merged", closed = "Closed without merging" }
+tones = { draft = "waiting", open = "active", review-requested = "active", changes-requested = "attention", approved = "done", merged = "done", closed = "ended" }
+by = "workflow"
+show = "record.github_state != null and record.github_state != 'none'"
+help = "where the issue's pull requests on GitHub stand, over all of them"

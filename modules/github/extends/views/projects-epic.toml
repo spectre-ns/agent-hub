@@ -1,0 +1,17 @@
+# The pull requests under an epic: its issues (at every level) by where their pull requests stand, and the same issues
+# as an outline with that state beside them. The epic's own widgets are projects' (the tree there has no such column).
+[[widget]]
+kind = "chart"
+title = "Pull requests"
+type = "Issue"
+via = "parent"
+where = "record.github_state != null and record.github_state != 'none'"
+group_by = "github_state"
+
+[[widget]]
+kind = "tree"
+title = "Its issues and their pull requests"
+type = "Issue"
+via = "parent"
+columns = ["title", "status", "github_state", "assignee"]
+limit = 200

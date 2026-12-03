@@ -1,0 +1,15 @@
+id = "github-pull-requests"
+title = "Pull requests"
+summary = "The pull requests on GitHub that an issue is for: their state, review and checks, who opened them and when they were merged."
+of = "Issue"
+
+# A tab on an issue's page (a view of one record). The pull requests are the records whose Stories field names the issue,
+# by the key in their title or branch, the line in their description, or a link a person made by hand (github-link).
+[[widget]]
+kind = "table"
+title = "Pull requests"
+type = "PullRequest"
+via = "stories"
+columns = ["title", "state", "review", "checks", "author", "merged_on"]
+sort = "state"
+grid = { x = 0, y = 0, w = 12, h = 1 }
