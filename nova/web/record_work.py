@@ -20,6 +20,7 @@ import html
 import urllib.parse
 
 from .. import schema
+from .. import visibility
 from ..visibility import Viewer
 
 e = html.escape
@@ -416,6 +417,8 @@ class RecordWork:
     def _said_html(self, me, said: str) -> str:
         """An automation's own words, escaped, each reference to a record in them a link named in words
         (``_ref_html``: its title, or its kind for a member who may not read it)."""
+        if visibility.names_kept(self.hub, me, said, self.reach_of(me)):
+            return "done"  # a sentence that names a record out of their reach is not told
         out, at = [], 0
         for m in self.REF_RE.finditer(said):
             ref = m.group(0).rstrip("._-")  # the sentence's own stop is not part of the reference
@@ -438,6 +441,8 @@ class RecordWork:
             ref = str((run or {}).get("record") or "")
         if "/" not in ref:
             return ""
+        if self.reach_of(me).keeps_from(ref):
+            return ""  # a record out of the member's reach: no kind, state or holder, nothing
         rtype = ref.split("/", 1)[0]
         krt = hub.record_type(rtype)
         rec = hub.redact(me, hub.records.read(*ref.split("/", 1)))

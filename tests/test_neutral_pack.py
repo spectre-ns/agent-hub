@@ -34,7 +34,7 @@ def test_the_outbox_is_read_under_the_practice_s_own_message_class(yard, hub):  
     assert boatyard.message_class == "messages" and hub.message_class == "correspondence"
     app = _app(boatyard)
     assert app._may_open_outbox(boatyard.member("una")) and not app._may_open_outbox(boatyard.member("mel"))
-    code, _, body = app.handle("GET", "/outbox", {"cookie": "nova_as=mel"}, b"")
+    code, _, body = app.handle("GET", "/outbox", {"cookie": "nova_as=mel", "sec-fetch-site": "same-origin"}, b"")
     assert code == 403 and b"members who read messages" in body and b"correspondence" not in body
     assert _app(hub)._may_open_outbox(hub.member("jo"))   # the front desk reads the clinic's correspondence
 
@@ -58,7 +58,7 @@ def test_each_subject_has_its_own_pages_under_its_own_path(yard):  # noqa: F811
     hub, ids = yard
     app = _app(hub)
     assert [sd["type"] for sd in app.subjects] == ["Holder", "Vessel"] and app.main["type"] == "Holder"
-    mel = {"cookie": "nova_as=mel"}
+    mel = {"cookie": "nova_as=mel", "sec-fetch-site": "same-origin"}
     code, _, body = app.handle("GET", "/holders", mel, b"")
     page = body.decode()
     assert code == 200 and "Ida Rafuse" in page and "Register a berth holder" in page
@@ -89,8 +89,8 @@ def test_a_part_lives_under_whichever_subject_owns_it(yard):  # noqa: F811
     assert app.record_href(job) == f"/holders/{ids['Holder']}/yard-jobs/{ids['Job']}"
     assert app.flat_path(app.record_href(survey)) == f"/records/{survey}"
     wrong = f"/holders/{ids['Holder']}/surveys/{ids['Survey']}"       # a berth holder has no surveys: not found
-    assert app.handle("GET", wrong, {"cookie": "nova_as=mel"}, b"")[0] == 404
-    code, _, body = app.handle("GET", app.record_href(survey), {"cookie": "nova_as=mel"}, b"")
+    assert app.handle("GET", wrong, {"cookie": "nova_as=mel", "sec-fetch-site": "same-origin"}, b"")[0] == 404
+    code, _, body = app.handle("GET", app.record_href(survey), {"cookie": "nova_as=mel", "sec-fetch-site": "same-origin"}, b"")
     page = body.decode()
     assert code == 200 and "Rudder bearing worn" in page and "Marguerite" in page       # under its vessel's banner
     code, headers, _ = app.handle("GET", f"/items/{ids['items'][0]}", {"cookie": "nova_as=bo"}, b"")

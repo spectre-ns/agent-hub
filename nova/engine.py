@@ -1823,6 +1823,19 @@ class Engine:
         self._settling.setdefault(mine[0], []).append(later)
         return True
 
+    def _why_failed(self, run: dict, exc: Exception) -> str:
+        """``": <what went wrong>"`` for a notice of a failed step, or "" when the run names a record that falls under
+        a limited scope other than its own record's (its input or what its steps made): the notice goes to whoever is on
+        duty, who may be out of that scope's reach, and an error quotes what it was working on. The run's page says
+        it to who may read it."""
+        db = self.hub.db.records
+        own = (db.get(run["record"]) or {}).get("scope") if "/" in str(run.get("record") or "") else None
+        for ref in visibility.refs_named(self.hub, [run.get("ctx"), run.get("input")]):
+            scope = (db.get(ref) or {}).get("scope")
+            if scope and scope != own and (db.get(scope) or {}).get("scope_closed"):  # a limited scope: not for all
+                return ""
+        return f": {exc}"
+
     def _failed(self, run: dict, step, exc: Exception, seq: int) -> None:
         """Tell the practice's escalation role that a step failed, and each person who decided something in this
         run (the physician who signed "call the patient", "file this note") that what they decided has not all
@@ -1830,7 +1843,7 @@ class Engine:
         hub = self.hub
         wf, _ = hub.workflow(run["workflow_id"], run["version"])
         fb = next((s for s in wf.steps if s.id == FAILED.format(step=step.id) and s.on_edge), None)
-        text = f"{step.title} failed: {exc}"
+        text = f"{step.title} failed{self._why_failed(run, exc)}"
         if fb is not None:  # on_fail: the record goes on without it, so it is not waited on and not retried
             where = next((x.get("label") for x in (wf.shape or {}).get("states", []) if x.get("id") == fb.state),
                          None) or fb.state
@@ -2280,7 +2293,7 @@ class Engine:
             seq = self.hub.track.append(self.automation_actor(run), "step.failed", f"step:{step.id}",
                                         run_id=run["id"], cause=cause, data={"step": step.id, "until": step.until,
                                                                              "error": str(exc)})
-            self.alert(run, step, f"{step.title} failed: {exc}", role=self.hub.practice.get("escalation_role"),
+            self.alert(run, step, f"{step.title} failed{self._why_failed(run, exc)}", role=self.hub.practice.get("escalation_role"),
                        cause=seq, priority="urgent")
             return False
 

@@ -111,7 +111,7 @@ def browser(base, cookie=None):
     jar = {"cookie": cookie}
 
     def go(method, path, form=None, headers=None):
-        h = {"Content-Type": "application/x-www-form-urlencoded", **(headers or {})}
+        h = {"Content-Type": "application/x-www-form-urlencoded", "Origin": base, **(headers or {})}  # as a browser posts
         if jar["cookie"]:
             h["Cookie"] = jar["cookie"]
         req = urllib.request.Request(base + path, method=method, headers=h,

@@ -74,6 +74,7 @@ class ActivityMixin:
         steps = run.get("steps") or {}
         running = run.get("status") == "running"
         withheld = bool(view.run_withheld(run))
+        named = view.run_names_kept(run)  # its words name a record out of the viewer's reach: none of them is theirs
         out = []
         for edge in [shape.get("start"), *(shape.get("edges") or [])]:
             if not edge:
@@ -121,7 +122,7 @@ class ActivityMixin:
                 if message in _UNSENT or any(self._goes_by_itself(s.get("run")) for s in started):
                     settled = False
                 ok = view.step_visible(wf, sid)[0]
-                said = said_of(output) if state == "done" and ok and not withheld else None
+                said = said_of(output) if state == "done" and ok and not withheld and not named else None
                 try:
                     title = wf.step(sid).title or sid
                 except KeyError:
@@ -131,10 +132,10 @@ class ActivityMixin:
                             "since": (steps.get(sid) or {}).get("started_at") if ok else None,
                             "ms": (steps.get(sid) or {}).get("ms") if ok else None,
                             "at": mine[-1]["at"] if mine else None,
-                            "error": error if ok and not withheld else None, "said": said, "hidden": not ok,
+                            "error": error if ok and not withheld and not named else None, "said": said, "hidden": not ok,
                             "started": [{k: s[k] for k in ("ref", "run", "readable")} for s in started] if ok else [],
                             "message": message if ok else None, "message_id": msg.get("id") if ok else None,
-                            "message_why": msg.get("why") if ok and not withheld else None})
+                            "message_why": msg.get("why") if ok and not withheld and not named else None})
             # which way a record went is told only to who may see the work that chose it (``Viewer.edge_visible``)
             out.append({"run": run["id"], "edge": edge["id"],
                         "label": (edge.get("label") or edge["id"]) if view.edge_visible(wf, edge["id"]) else "",
@@ -179,7 +180,8 @@ class ActivityMixin:
                "time": bool(over["data"].get("woke_at")), "ref": None, "readable": False, "change": None,
                "to": None, "by": None, "via": None, "workflow": None}
         act, subject = str(cause.get("action") or ""), str(cause.get("subject") or "")
-        if seen and not withheld and act.startswith("record.") and "/" in subject:
+        if seen and not withheld and act.startswith("record.") and "/" in subject \
+                and not self.reach(viewer).keeps_from(subject):  # one out of their reach is not said to have moved
             out["ref"], out["change"] = subject, act.split(".", 1)[1].split(":", 1)[0]
             out["readable"] = self._readable_type(viewer, subject.split("/", 1)[0], subject)
             if out["change"] == "transitioned":
@@ -296,6 +298,8 @@ class ActivityMixin:
             if key in seen:
                 continue
             seen.add(key)
+            if ref and "/" in ref and self.reach(viewer).keeps_from(ref):
+                continue  # a record out of the viewer's reach was started: they are told nothing of it
             readable = bool(ref) and "/" in ref and self._readable_type(viewer, ref.split("/", 1)[0], ref)
             found.append({"ref": ref, "run": (row or {}).get("id"), "readable": readable,
                           "status": (row or {}).get("status")})

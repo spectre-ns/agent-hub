@@ -595,6 +595,8 @@ class CatalogMixin:
         withholds the record (the key would say more than its neutral name does)."""
         if not rec:
             return ""
+        if ((rec.get("meta") or {}).get("withheld") or {}).get("scope"):
+            return ""  # a record out of its reader's reach has no key to show: that would name it
         if hasattr(self, "restrictions") and self.restrictions.restricted(rec) and not (
                 seen and not ((rec.get("meta") or {}).get("withheld") or {}).get("whole")):
             return ""
