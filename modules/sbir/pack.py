@@ -30,6 +30,7 @@ def summarize(rec: dict) -> str:
 
 
 ACTIONS = {"sbir.open-batch": _act("collect", "act_open_batch"), "sbir.load-export": _act("collect", "act_load_export"),
+           "sbir.stop-collecting": _act("collect", "act_stop_collecting"),
            "sbir.file-review": _act("pages", "act_file_review"), "sbir.file-application": _act("pages", "act_file_application")}
 
 

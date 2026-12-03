@@ -84,8 +84,13 @@ def from_export(hub, batch: dict) -> dict:
     if got is None:
         raise ValueError("the attached export cannot be read: attach it again")
     cfg = _lb().config.settings(hub)
-    sols = _lb().source.parse_export(got[0], att.get("name") or "")
-    built = build(hub, cfg, batch, sols, by_agency=True)
+    try:
+        sols = _lb().source.parse_export(got[0], att.get("name") or "")
+        built = build(hub, cfg, batch, sols, by_agency=True)
+    except ValueError:
+        raise
+    except Exception:  # noqa: BLE001 - a file a stranger made can be any shape: it is refused in words, never a server error
+        raise ValueError("the attached export has a shape Nova cannot read: export JSON or CSV from SBIR.gov again") from None
     if not built["rows"]:
         raise ValueError("The export holds no new topics for the agencies, programs and words the practice follows"
                          + (f" ({built['left_out']} matched, and an earlier batch has them or this one is full)" if built["left_out"] else "")
@@ -150,14 +155,42 @@ def too_large(exc) -> bool:
     return "larger than the 2 MB" in str(exc)
 
 
-def _failed(hub, batch: dict, state: dict, exc) -> dict:
-    """A read that failed: halve the page when it was too big (not a failure yet, unless it cannot be smaller), else count it
-    on the batch; the third in a row says so in words, which ends the batch's wait."""
+BACKOFF = (300, 1800)    # seconds to wait after a first and a second failure in a row; the third ends the wait
+
+
+def _instant(hub, now):
+    """``now`` as an aware UTC instant (the tick's own time; a naive one is the practice's wall time)."""
+    from nova import clock
+    return clock.utc(now, hub.engine.zone())
+
+
+def _until_of(exc):
+    """When a rate limit ends (``RateLimited.until``), as an aware UTC time, or None."""
+    from datetime import datetime, timezone
+    t = getattr(exc, "until", None)
+    if isinstance(t, datetime):
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return None
+
+
+def _failed(hub, batch: dict, state: dict, exc, now) -> dict:
+    """A read that failed. Too big a page: asked again half the size (not a failure, unless it cannot be smaller). A rate limit:
+    the time the service gave is kept in the cursor and no tick asks before it (not a failure either). Any other failure is
+    counted on the batch and waited out (``BACKOFF``) before the next ask; the third in a row says so in words, which ends the
+    batch's wait. The batch's own three days bound all of it."""
+    from datetime import timedelta
     cf, ref = _lb().config, f"SbirBatch/{batch['id']}"
+    keep = lambda st: _save(hub, {**_load(hub), batch["id"]: st})   # noqa: E731
     if too_large(exc) and state["rows"] > cf.MIN_ROWS:
         state["rows"] = max(cf.MIN_ROWS, state["rows"] // 2)
-        _save(hub, {**_load(hub), batch["id"]: state})
+        keep(state)
         return {"batch": ref, "retry": f"asking for {state['rows']} at a time"}
+    instant = _instant(hub, now)
+    from nova import outside
+    if isinstance(exc, outside.RateLimited):
+        until = _until_of(exc) or instant + timedelta(minutes=15)
+        keep({**state, "until": until.isoformat()})
+        return {"batch": ref, "rate_limited_until": until.isoformat()}
     n = int(batch.get("fetch_failures") or 0) + 1
     rec = hub.records.read("SbirBatch", batch["id"])
     change = {"fetch_failures": n}
@@ -165,29 +198,41 @@ def _failed(hub, batch: dict, state: dict, exc) -> dict:
         change["fetch_error"] = (f"{why(exc)}. It failed {n} times in a row, so Nova has stopped asking. Attach the month's "
                                  f"export from SBIR.gov to this batch (the Export field), then choose Load the export.")
         _save(hub, {k: v for k, v in _load(hub).items() if k != batch["id"]})
+    else:
+        keep({**state, "until": (instant + timedelta(seconds=BACKOFF[min(n, len(BACKOFF)) - 1])).isoformat()})
     hub.update_record(ACTOR, ref, {**rec, **change})
     return {"batch": ref, "failed": n}
 
 
-def _step(hub, cfg: dict, batch: dict) -> dict:
-    """One page for one batch: asked, narrowed, kept; the batch is written when every agency has been read."""
+def _step(hub, cfg: dict, batch: dict, now) -> dict:
+    """One page for one batch: asked, narrowed, kept; the batch is written when every agency has been read. Everything that can
+    fail on what comes back (a reply of the wrong shape included) is inside the one ``try``, so it is counted as any failed read."""
+    from datetime import datetime
     cf, src = _lb().config, _lb().source
     ref = f"SbirBatch/{batch['id']}"
-    state = {"agency": 0, "start": 0, "rows": cf.PAGE_ROWS, "pages": 0, "found": [], **(_load(hub).get(batch["id"]) or {})}
     agencies = cfg["agencies"] or [""]
+    fresh = {"agency": 0, "start": 0, "rows": cf.PAGE_ROWS, "pages": 0, "found": [], "agencies": agencies}
+    state = {**fresh, **(_load(hub).get(batch["id"]) or {})}
+    if state.get("agencies") != agencies:   # the practice changed the agencies it follows: read them from the start
+        state = fresh
+    if state.get("until") and _instant(hub, now) < datetime.fromisoformat(state["until"]):
+        return {"batch": ref, "waiting": state["until"]}
+    state.pop("until", None)
     try:
         page = src.fetch_page(src.connect(hub, cfg, ACTOR), agencies[state["agency"]], state["start"], state["rows"])
-    except Exception as exc:  # noqa: BLE001 - an outside error is counted and tried again, never raised
-        return _failed(hub, batch, state, exc)
-    state["found"] = [*state["found"], *src.narrow(cfg, page, by_agency=False)]
-    state["pages"] += 1
-    topics = sum(len(s["solicitation_topics"]) for s in state["found"])
-    if len(page) >= state["rows"] and state["pages"] < cf.MAX_PAGES and topics < MAX_FOUND:
-        state["start"] += state["rows"]
-    else:
-        state.update(agency=state["agency"] + 1, start=0, pages=0)
-    if state["agency"] >= len(agencies) or topics >= MAX_FOUND:
-        out = write(hub, ACTOR, ref, build(hub, cfg, batch, state["found"], by_agency=False))
+        state["found"] = [*state["found"], *src.narrow(cfg, page, by_agency=False)]
+        state["pages"] += 1
+        topics = sum(len(s["solicitation_topics"]) for s in state["found"])
+        if len(page) >= state["rows"] and state["pages"] < cf.MAX_PAGES and topics < MAX_FOUND:
+            state["start"] += state["rows"]
+        else:
+            state.update(agency=state["agency"] + 1, start=0, pages=0)
+        done = state["agency"] >= len(agencies) or topics >= MAX_FOUND
+        built = build(hub, cfg, batch, state["found"], by_agency=False) if done else None
+    except Exception as exc:  # noqa: BLE001 - an outside error, or a reply of a shape nobody expected: counted, tried again, never raised
+        return _failed(hub, batch, state, exc, now)
+    if built is not None:
+        out = write(hub, ACTOR, ref, built)
         _save(hub, {k: v for k, v in _load(hub).items() if k != batch["id"]})
         return {"batch": ref, **out}
     _save(hub, {**_load(hub), batch["id"]: state})
@@ -213,7 +258,7 @@ def collect(hub, now) -> dict:
         today = hub.engine.now().date()
         built = build(hub, cfg, batch, _lb().standin.solicitations(today), by_agency=False)
         return {"batch": f"SbirBatch/{batch['id']}", **write(hub, ACTOR, f"SbirBatch/{batch['id']}", built)}
-    return _step(hub, cfg, batch)
+    return _step(hub, cfg, batch, now)
 
 
 # ------------------------------------------------------------------------------------------------ opening the month
@@ -237,3 +282,21 @@ def act_open_batch(engine, run, step, params, actor):
     made = hub.create_record(actor, "SbirBatch", {"period": period, "owner": owner}, run_id=run.get("id"))
     ref = f"SbirBatch/{made['id']}"
     return {"reference": ref, "made": True, "summary": f"Opened the batch for {cf.month_words(period)}."}
+
+
+def act_stop_collecting(engine, run, step, params, actor):
+    """``sbir.stop-collecting``: the batch's ``unread`` edge (the wait ended with nothing read, or with an error). The clock's
+    collection works on a pending batch with no snapshot and no error, so a batch with none of those is given a true one: it
+    stops asking, and a page that comes in late can no longer write topics on a batch the lead is about to load or close."""
+    hub, cf = engine.hub, _lb().config
+    ref = str(run.get("record") or "")
+    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
+    if not batch:
+        raise ValueError("sbir.stop-collecting: the run is about an SBIR batch")
+    _save(hub, {k: v for k, v in _load(hub).items() if k != batch["id"]})
+    if batch.get("fetch_error") or batch.get("snapshot"):
+        return {"summary": "Nothing more is asked of SBIR.gov for this batch."}
+    hub.update_record(actor, ref, {**batch, "fetch_error": (
+        "Nova did not finish reading SBIR.gov within 3 days, so it has stopped asking. Attach the month's export from SBIR.gov "
+        "to this batch (the Export field), then choose Load the export.")})
+    return {"summary": "Stopped asking SBIR.gov: the batch waits for an export."}

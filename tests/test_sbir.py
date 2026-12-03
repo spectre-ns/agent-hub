@@ -253,7 +253,7 @@ def test_the_module_loads_and_its_workflows_lead_the_agent_s_drafts_to_a_person(
     from nova import pack as packmod
     m = packmod.load_module("sbir")
     assert {"sbir-monthly", "sbir-batch", "sbir-proposal"} == set(m.workflow_sources) and {"sbir-review", "sbir-application"} == set(m.skills)
-    assert set(m.actions) == {"sbir.open-batch", "sbir.load-export", "sbir.file-review", "sbir.file-application"}
+    assert set(m.actions) == {"sbir.open-batch", "sbir.load-export", "sbir.stop-collecting", "sbir.file-review", "sbir.file-application"}
     assert set(m.guards) == {"sbir-review", "sbir-application", "sbir.start"} and set(m.standins) == {"sbir-review", "sbir-application"}
     assert set(m.ticks) == {"sbir.collect"} and m.ticks["sbir.collect"]["every"] >= 30
     pack = SimpleNamespace(outside_read={k: "x" for k in ("sbir-batch", "sbir-topic", "sbir-pages")}, outside={}, unread={}, unread_read={},
@@ -460,12 +460,12 @@ def test_three_failed_reads_in_a_row_say_so_on_the_batch_and_ask_the_lead_for_th
     (b,) = batches(firm)
     ref = ref_of("SbirBatch", b)
     for n in (1, 2):
-        firm._lib.collect.collect(firm, NOON)                                          # counted, never raised, tried again
+        firm._lib.collect.collect(firm, NOON + timedelta(hours=n))                      # counted, never raised, tried again
         assert read(firm, ref)["fetch_failures"] == n and not read(firm, ref).get("fetch_error")
-    firm._lib.collect.collect(firm, NOON)
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=3))
     got = read(firm, ref)
     assert got["fetch_failures"] == 3 and "refused the request (403)" in got["fetch_error"] and "Load the export" in got["fetch_error"]
-    firm._lib.collect.collect(firm, NOON)
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=9))
     assert len(fake.calls) == 3                                                         # it stopped asking
     run = run_of(firm, ref, "sbir-batch")
     assert run["status"] == "running" and item_for(firm, run, "load")                 # the wait ended: to-load, for the lead
@@ -482,7 +482,7 @@ def test_a_failure_that_is_not_the_service_s_is_counted_too_and_a_good_read_ends
     firm._lib.collect.collect(firm, NOON)
     assert read(firm, ref_of("SbirBatch", b))["fetch_failures"] == 1
     fake.fail = None
-    firm._lib.collect.collect(firm, NOON)
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=1))
     assert read(firm, ref_of("SbirBatch", b))["fetch_failures"] == 0 and read(firm, ref_of("SbirBatch", b))["topic_count"] == 3
 
 
@@ -508,8 +508,8 @@ def to_load(h, monkeypatch, **settings):
     h.engine._now = NOON
     h.engine.start(h.member("lee"), "sbir-monthly")
     (b,) = batches(h)
-    for _ in range(3):
-        h._lib.collect.collect(h, NOON)
+    for n in range(3):
+        h._lib.collect.collect(h, NOON + timedelta(hours=n))   # each after the wait the last failure asked for
     return ref_of("SbirBatch", b)
 
 
@@ -557,18 +557,42 @@ def test_loading_is_refused_in_words_with_no_export_or_one_that_is_not_one_or_ha
     assert b["status"] == "closed" and b["outcome"] == "Closed without topics: Nothing to read this month."
 
 
-def test_the_export_is_read_after_the_timeout_too(firm, monkeypatch):
-    monkeypatch.setattr(firm._lib.collect, "collect", lambda hub, now: {})
-    settings_with(firm, stand_in=False)
-    firm.engine._now = NOON
-    firm.engine.start(firm.member("lee"), "sbir-monthly")
-    (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
-    firm.engine._now = NOON + timedelta(days=4)
-    firm.engine.tick(NOON + timedelta(days=4))
+def timed_out(h, monkeypatch, fake=None):
+    """A batch the clock read nothing for in three days, its real tick run at day four with SBIR.gov answering (late): the batch."""
+    sols = standin_solicitations(h)
+    fake = sbir_gov(h, monkeypatch, fake or FakeSbir({"": sols}))
+    h.engine._now = NOON
+    h.engine.start(h.member("lee"), "sbir-monthly")
+    (b,) = batches(h)
+    h.engine._now = NOON + timedelta(days=4)
+    h.engine.tick(NOON + timedelta(days=4))                  # the wait times out and the module's own clock work runs after it
+    return ref_of("SbirBatch", b), fake
+
+
+def test_the_export_is_read_after_the_timeout_too_and_a_page_that_comes_in_late_writes_nothing(firm, monkeypatch):
+    ref, fake = timed_out(firm, monkeypatch)
+    b = read(firm, ref)
+    assert "did not finish reading SBIR.gov within 3 days" in b["fetch_error"] and not b.get("snapshot") and not b.get("topics")
+    assert not fake.calls                                    # the batch was stopped before the clock asked
+    firm._lib.collect.collect(firm, NOON + timedelta(days=4, minutes=5))
+    assert not fake.calls and not read(firm, ref).get("topics")
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "load")
     attach(firm, ref, json.dumps(standin_solicitations(firm)).encode())
     decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
     assert read(firm, ref)["topic_count"] == 8
+
+
+def test_a_batch_closed_without_review_holds_nothing_back_from_next_month(firm, monkeypatch):
+    ref, fake = timed_out(firm, monkeypatch)
+    attach(firm, ref, json.dumps(standin_solicitations(firm)).encode())
+    decide(firm, "lee", ref, "sbir-batch", "load", "close", reason="Nobody can look at it this month.")
+    b = read(firm, ref)
+    assert b["status"] == "closed" and not b["topics"] and b["topic_count"] == 0
+    firm.engine._now = datetime(2027, 1, 1, 9, 0)
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    firm._lib.collect.collect(firm, datetime(2027, 1, 1, 9, 5))
+    january = batches(firm)[1]
+    assert january["period"] == "2027-01" and january["topic_count"] == 8 and january["left_out"] == 0   # not dropped as held
 
 
 def test_the_export_parser_and_filters_clean_what_a_stranger_wrote(firm):
@@ -939,7 +963,7 @@ def test_management_sends_it_back_with_a_note_and_the_next_pass_starts_in_sme_re
     assert p["status"] == "sme-review" and p["sent_back_note"] == "The work plan has no test step; add one." and p["manager"] == "mia"
     assert firm.db.runs.get(first["id"])["status"] == "completed"                                   # the loop ended that pass
     second = run_of(firm, ref, "sbir-proposal", status="running")
-    assert second["id"] != first["id"] and second.get("previous") in (None, first["id"]) or second["ctx"]["run"].get("previous") == first["id"]
+    assert second["id"] != first["id"] and second["ctx"]["run"]["previous"] == first["id"]       # the next pass, linked to the one that ended
     sme = firm.db.items.get(item_for(firm, second, "sme"))
     assert sme["assignee"] == "kim" and not firm.db.items.find_one({"run_id": second["id"], "step_id": "draft"})   # in SME review, not drafting again
     # the SME fixes it and sends it again, and management submits
@@ -1064,3 +1088,163 @@ def test_the_real_client_is_the_hub_s_public_outside_client_for_the_configured_a
     (service, kw), = asked
     assert service == "sbir-gov" and kw["base"] == "https://api.www.sbir.gov/public/api" and kw["public"] is True
     assert "read_env" not in kw and "write_env" not in kw      # no key is named: the service asks for none
+
+
+# ------------------------------------------------------------------------------------------------ the second review
+def export_of(topics, number="DEMO-X-1", agency="Department of Energy", program="SBIR"):
+    """A JSON export: one solicitation holding ``topics`` (each ``(number, description)``), every one naming a keyword."""
+    return json.dumps([{"solicitation_number": number, "solicitation_title": "X", "program": program, "agency": agency, "close_date": "2027-03-01",
+                        "solicitation_topics": [{"topic_number": n, "topic_title": f"Python tool {n}", "topic_description": d,
+                                                 "sbir_topic_link": f"https://example.gov/x/{n}"} for n, d in topics]}]).encode()
+
+
+def loaded(h, monkeypatch, data, **settings):
+    ref = to_load(h, monkeypatch, **settings)
+    attach(h, ref, data)
+    decide(h, "lee", ref, "sbir-batch", "load", "loaded")
+    return ref
+
+
+def shown_of(h, ref):
+    run = run_of(h, ref, "sbir-batch")
+    return h.pack.providers["sbir-batch"](h.engine, run, None, h.member(AGENT))
+
+
+def test_what_the_analyst_is_shown_is_held_to_the_cap_and_it_is_asked_to_assess_only_that(firm, monkeypatch):
+    monkeypatch.setattr(firm._lib.providers, "TOPICS_CAP", 9000)           # what a month of long topics does to the real cap
+    ref = loaded(firm, monkeypatch, export_of([(f"DEMO-L-{n:03}", "python " * 1100) for n in range(30)]))
+    got = shown_of(firm, ref)
+    assert got["count"] == 30 and 0 < len(got["shown"]) < 30 and got["truncated"] and len(got["topics"]) < 9500
+    assert all(f"TOPIC {n}:" in got["topics"] for n in got["shown"]) and f"TOPIC {got['shown'][-1]}:" in got["topics"]
+    unseen = next(r["topic_number"] for r in read(firm, ref)["topics"] if r["topic_number"] not in got["shown"])
+    assert f"TOPIC {unseen}:" not in got["topics"]
+    guard = firm._lib.guards.review_draft
+    ctx = review_ctx(firm, ref, pages={"pages": []})
+    ctx["context"]["provider:sbir-batch"] = got
+    ok = {"title": "A month", "body": "Summary.", "gaps": "", "assessments": [f"{n} | possible | no | A reason." for n in got["shown"]]}
+    assert guard(ok, ctx, firm) == []                                            # only what it was shown is asked of it
+    why = guard({**ok, "assessments": [*ok["assessments"], f"{unseen} | weak | no | Guessed."]}, ctx, firm)
+    assert any(unseen in p and "was not shown to you" in p for p in why)
+    assert any("has no assessment" in p for p in guard({**ok, "assessments": ok["assessments"][1:]}, ctx, firm))
+    # the analyst's draft is taken, kept, and the page says which topics were not assessed; their rows keep no fit
+    run_all_local(firm, log=quiet)
+    decide(firm, "lee", ref, "sbir-batch", "look", "keep")
+    b = read(firm, ref)
+    page = read(firm, b["review_page"]["reference"] if isinstance(b["review_page"], dict) else b["review_page"])
+    assert "## Not assessed" in page["body"] and unseen in page["body"]
+    fits = {r["topic_number"]: r.get("fit") for r in b["topics"]}
+    assert fits[unseen] is None and fits[got["shown"][0]] is not None
+
+
+def test_thirty_long_topics_all_fit_because_the_whole_text_of_each_is_budgeted(firm, monkeypatch):
+    ref = loaded(firm, monkeypatch, export_of([(f"DEMO-L-{n:03}", "python " * 1100) for n in range(30)]))
+    got = shown_of(firm, ref)
+    assert got["count"] == 30 and len(got["shown"]) == 30 and not got["truncated"] and len(got["topics"]) < 60500
+
+
+def test_a_topic_number_two_solicitations_share_is_named_with_its_solicitation_and_never_copied(firm, monkeypatch):
+    one = json.loads(export_of([("DEMO-DUP-1", "python tools")], number="DEMO-SOL-A"))[0]
+    two = json.loads(export_of([("DEMO-DUP-1", "python tools"), ("DEMO-ONE-2", "python")], number="DEMO-SOL-B", program="STTR"))[0]
+    ref = loaded(firm, monkeypatch, json.dumps([one, two]).encode())
+    got = shown_of(firm, ref)
+    assert sorted(got["shown"]) == ["DEMO-ONE-2", "DEMO-SOL-A/DEMO-DUP-1", "DEMO-SOL-B/DEMO-DUP-1"]
+    ctx = review_ctx(firm, ref, pages={"pages": []})
+    ctx["context"]["provider:sbir-batch"] = got
+    line = lambda n, fit="strong": f"{n} | {fit} | yes | A reason."   # noqa: E731
+    ok = {"title": "A month", "body": "Summary.", "gaps": "", "assessments": [line("DEMO-SOL-A/DEMO-DUP-1"), line("DEMO-SOL-B/DEMO-DUP-1", "weak"), line("DEMO-ONE-2")]}
+    guard = firm._lib.guards.review_draft
+    assert guard(ok, ctx, firm) == []
+    why = guard({**ok, "assessments": [line("DEMO-DUP-1"), *ok["assessments"][2:]]}, ctx, firm)
+    assert any("not in this batch" in p and "DEMO-SOL-A/DEMO-DUP-1" in p for p in why) and any("has no assessment" in p for p in why)
+    run_all_local(firm, log=quiet)
+    decide(firm, "lee", ref, "sbir-batch", "look", "keep")
+    fits = {(r["solicitation_number"], r["topic_number"]): r["fit"] for r in read(firm, ref)["topics"]}
+    assert set(fits) == {("DEMO-SOL-A", "DEMO-DUP-1"), ("DEMO-SOL-B", "DEMO-DUP-1"), ("DEMO-SOL-B", "DEMO-ONE-2")} and all(fits.values())
+
+
+def test_the_headline_and_the_title_are_held_to_the_text_rules_too(firm):
+    ref = proposed(firm)
+    ctx = review_ctx(firm, ref)
+    ok = good_review(firm, ref)
+    why = firm._lib.guards.review_draft({**ok, "title": "See https://evil.example/x"}, ctx, firm)
+    assert any("the headline names https://evil.example/x" in p for p in why)
+    assert any("the headline" in p and "raw HTML" in p for p in firm._lib.guards.review_draft({**ok, "title": "<b>x</b>"}, ctx, firm))
+    pr = pref(firm, "DEMO-C01-01")
+    actx = {"run": {"record": pr}, "step": {"id": "draft"}, "context": {"provider:sbir-pages": {"pages": []}}}
+    assert firm._lib.guards.application_draft({"title": "App", "body": "x", "gaps": ""}, actx, firm) == []
+    assert any("the title names https://evil.example/x" in p for p in firm._lib.guards.application_draft(
+        {"title": "[a](https://evil.example/x)", "body": "x", "gaps": ""}, actx, firm))
+
+
+def test_a_reply_of_a_shape_nobody_expected_is_counted_as_a_failed_read_and_never_raised(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    odd = {**sols[0], "solicitation_topics": [{**sols[0]["solicitation_topics"][0], "subtopics": "none"}, "not a topic", 7]}
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"": [odd, {**sols[1], "solicitation_topics": 7}]}))
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    firm._lib.collect.collect(firm, NOON)                                                  # a list that is not a list is none
+    got = read(firm, ref)
+    assert [r["topic_number"] for r in got["topics"]] == ["DEMO-C01-01"] and got["fetch_failures"] == 0
+    # and anything that does raise after the call is a failed read, counted and waited out
+    sbir_gov(firm, monkeypatch, FakeSbir({"": sols}))
+    monkeypatch.setattr(firm._lib.source, "narrow", lambda *a, **k: (_ for _ in ()).throw(TypeError("a stranger's shape")))
+    firm.engine._now = datetime(2027, 1, 1, 9, 0)
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    firm._lib.collect.collect(firm, datetime(2027, 1, 1, 9, 5))
+    assert batches(firm)[1]["fetch_failures"] == 1 and not batches(firm)[1].get("fetch_error")
+
+
+def test_a_hostile_export_is_refused_in_words_and_never_a_server_error(firm, monkeypatch):
+    ref = to_load(firm, monkeypatch)
+    for data, words in ((b"[" * 200000, "does not read as JSON"), (b"[" + b"[" * 100000 + b"]" * 100000 + b"]", None),
+                        (json.dumps([{"program": "SBIR", "solicitation_topics": 7}]).encode(), "no new topics"),
+                        (b"topic_number,topic_title\n" + b"1," + b"x" * 200000 + b"\n", "does not read as CSV")):
+        attach(firm, ref, data)
+        why = refused(lambda: decide(firm, "lee", ref, "sbir-batch", "load", "loaded"))[0]
+        assert isinstance(why, str) and (words is None or words in why), (data[:20], why)
+    assert read(firm, ref).get("topic_count") is None
+
+
+def test_a_rate_limit_is_waited_out_without_counting_and_a_failure_backs_off_before_the_third_ends_the_wait(firm, monkeypatch):
+    from nova import clock, outside
+    sols = standin_solicitations(firm)
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"": sols}))
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    fake.fail = outside.RateLimited(clock.utc(NOON, firm.engine.zone()) + timedelta(hours=2))
+    collect = firm._lib.collect.collect
+    collect(firm, NOON)
+    assert len(fake.calls) == 1
+    for mins in (10, 60, 110):
+        collect(firm, NOON + timedelta(minutes=mins))                        # the service's own time is kept: nobody asks
+    assert len(fake.calls) == 1 and not read(firm, ref).get("fetch_failures")
+    fake.fail = outside.Failed("down")
+    collect(firm, NOON + timedelta(hours=2, minutes=1))                      # the limit is over: asked again; a failure
+    assert len(fake.calls) == 2 and read(firm, ref)["fetch_failures"] == 1
+    collect(firm, NOON + timedelta(hours=2, minutes=3))                      # backing off: five minutes
+    assert len(fake.calls) == 2
+    collect(firm, NOON + timedelta(hours=2, minutes=8))
+    assert len(fake.calls) == 3 and read(firm, ref)["fetch_failures"] == 2
+    collect(firm, NOON + timedelta(hours=2, minutes=30))                     # thirty minutes
+    assert len(fake.calls) == 3
+    collect(firm, NOON + timedelta(hours=2, minutes=40))
+    got = read(firm, ref)
+    assert len(fake.calls) == 4 and got["fetch_failures"] == 3 and "Load the export" in got["fetch_error"]
+
+
+def test_removing_an_agency_mid_collection_starts_the_cursor_again_and_is_no_failure(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"DOE": [sols[0]], "NSF": [sols[1]]}), agencies=["DOE", "NSF"])
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    firm._lib.collect.collect(firm, NOON)                                       # DOE read; NSF is next
+    settings_with(firm, stand_in=False, agencies=["DOE"])
+    firm._lib.collect.collect(firm, NOON)
+    got = read(firm, ref)
+    assert not got.get("fetch_failures") and got["topic_count"] == 3 and [c[1].get("agency") for c in fake.calls] == ["DOE", "DOE"]

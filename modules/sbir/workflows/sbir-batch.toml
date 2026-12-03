@@ -41,6 +41,12 @@ from = "pending"
 to = "to-load"
 when = "collect.timed_out or record.fetch_error != null"
 
+# nothing read in three days: the batch is given a true error, so the clock stops asking and a late page cannot write topics on it
+[[edge.do]]
+id = "stop"
+title = "Stop asking SBIR.gov for this batch"
+action = "sbir.stop-collecting"
+
 [[edge]]
 id = "none"
 label = "No new topics"
@@ -118,6 +124,9 @@ action = "record.update"
 ref = "{{run.record}}"
 [edge.do.params.set]
 outcome = "Closed without topics: {{load.reason}}"
+# nothing was reviewed, so nothing was held: a topic read and never reviewed comes up again in the next month's batch
+topics = []
+topic_count = 0
 
 # ------------------------------------------------------------------------------------------------ the analyst's review
 [[state]]

@@ -7,6 +7,7 @@ content to read. What the agent writes back is a draft a person decides on."""
 import json
 
 TOPICS_CAP = 60000       # characters of topics shown for a review
+MIN_TOPIC = 600          # the least of one topic's text worth showing: a month with more topics than fit shows the first ones
 PAGE_CAP = 6000          # characters of one company page shown
 SOURCE = "SBIR solicitations and topics, written by the agencies and by whoever republished them"
 
@@ -28,29 +29,44 @@ def _batch_of(hub, run) -> tuple[str, dict]:
     return ref, rec
 
 
-def _topic_text(s: dict, t: dict, cap: int) -> str:
-    head = (f"TOPIC {t['topic_number']}: {t['topic_title']}\n"
+def _topic_text(s: dict, t: dict, cap: int, ident: str | None = None) -> str:
+    """One topic as the agent reads it, in at most about ``cap`` characters in all: the header and the subtopics first (cut to what
+    fits), and the description in what is left. ``ident``: what the review names it by (its number, or SOLICITATION/TOPIC)."""
+    head = (f"TOPIC {ident or t['topic_number']}: {t['topic_title']}\n"
             f"Solicitation: {s.get('solicitation_number', '')} {s.get('solicitation_title', '')} ({s.get('program', '')}, "
             f"{s.get('phase', '')}), {s.get('agency', '')}, {t.get('branch') or s.get('branch', '')}\n"
             f"Closes: {s.get('close_date', '') or s.get('application_due_date', '')}\n"
             f"Link: {t.get('sbir_topic_link') or s.get('solicitation_agency_url', '')}\n")
-    subs = "".join(f"  Subtopic {x['subtopic_number']}: {x['subtopic_title']}. {x['subtopic_description']}\n"
-                   for x in t.get("subtopics") or [])
-    return head + "Description: " + (t.get("topic_description") or "")[:cap] + "\n" + subs
+    subs = "".join(f"  Subtopic {x['subtopic_number']}: {x['subtopic_title']}. {x['subtopic_description'][:300]}\n"
+                   for x in t.get("subtopics") or [])[:max(0, cap // 3)]
+    room = max(0, cap - len(head) - len(subs) - len("Description: \n"))
+    return head + "Description: " + (t.get("topic_description") or "")[:room] + "\n" + subs
 
 
 def provide_batch(engine, run, step, member) -> dict:
-    """``PROVIDERS["sbir-batch"]``: the topics of the run's batch as the review agent reads them, framed as untrusted words
-    from outside: ``{"topics": <text>, "count": n, "truncated": bool}``. Nothing else of the batch is given."""
+    """``PROVIDERS["sbir-batch"]``: the topics of the run's batch as the review agent reads them, framed as untrusted words from
+    outside: ``{"topics": <text>, "count": n, "shown": [the names of the topics in the text], "truncated": bool}``. Each topic's
+    whole text (header, subtopics and description) is held to its share of ``TOPICS_CAP``, and a topic that still does not fit is
+    left out and not named in ``shown``: the review is asked to assess only what it was shown (``guards.review_draft``). Nothing
+    else of the batch is given."""
     from nova import web_access
-    hub = engine.hub
+    hub, src = engine.hub, _lb().source
     ref, batch = _batch_of(hub, run)
-    sols = _lb().collect.snapshot_of(hub, batch)
-    topics = [(s, t) for s in sols for t in s.get("solicitation_topics") or []]
-    per = max(400, TOPICS_CAP // max(1, len(topics)))
-    text = "\n".join(_topic_text(s, t, per) for s, t in topics)
-    cut = len(text) > TOPICS_CAP
-    return {"topics": web_access.framed(SOURCE, text[:TOPICS_CAP]), "count": len(topics), "truncated": cut}
+    rows = batch.get("topics") or []
+    ids = dict(zip(((str(r.get("solicitation_number") or ""), str(r.get("topic_number") or "")) for r in rows), src.row_ids(rows)))
+    topics = [(s, t) for s in _lb().collect.snapshot_of(hub, batch) for t in s.get("solicitation_topics") or []]
+    per = TOPICS_CAP // max(1, len(topics)) - 1
+    texts, shown, used = [], [], 0
+    for s, t in topics:
+        ident = ids.get(src.topic_key(s, t), t["topic_number"])
+        text = _topic_text(s, t, max(per, MIN_TOPIC), ident)
+        if used + len(text) + 1 > TOPICS_CAP:
+            continue
+        texts.append(text)
+        shown.append(ident)
+        used += len(text) + 1
+    return {"topics": web_access.framed(SOURCE, "\n".join(texts)), "count": len(topics), "shown": shown,
+            "truncated": len(shown) < len(topics)}
 
 
 def provide_topic(engine, run, step, member) -> dict:

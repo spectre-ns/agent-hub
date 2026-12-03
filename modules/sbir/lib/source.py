@@ -76,7 +76,7 @@ def parse_export(data: bytes, name: str = "") -> list[dict]:
     if lead in ("[", "{"):
         try:
             body = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):   # not JSON, or nested so deep that reading it would not end
             raise ValueError("the export looks like JSON but does not read as JSON: export it again from SBIR.gov") from None
         return solicitations_in(body, "the export")
     reader = csv.DictReader(io.StringIO(text))
@@ -86,7 +86,10 @@ def parse_export(data: bytes, name: str = "") -> list[dict]:
                          "CSV with a header row naming the topic_number column (and topic_title, topic_description, "
                          "sbir_topic_link, solicitation_number, solicitation_title, agency, branch, program, phase, "
                          "close_date) and one topic on each row")
-    rows = list(reader)
+    try:
+        rows = list(reader)
+    except csv.Error as exc:
+        raise ValueError(f"the export does not read as CSV ({_lb().config.plain(exc, 100)}): export it again from SBIR.gov") from None
     return _group(rows)
 
 
@@ -146,6 +149,11 @@ def day_of(value) -> str | None:
         return None
 
 
+def _list(value) -> list:
+    """A value as a list of what it holds: anything that is not a list (a stranger's number or text where a list belongs) is none."""
+    return value if isinstance(value, list) else []
+
+
 def narrow(cfg: dict, solicitations: list[dict], *, by_agency: bool) -> list[dict]:
     """The solicitations of the programs the practice follows (and, for an export, its agencies), each with only the topics
     that name one of its keywords, cleaned and cut. A solicitation left with no topic is dropped. The shape stays the API's."""
@@ -159,12 +167,12 @@ def narrow(cfg: dict, solicitations: list[dict], *, by_agency: bool) -> list[dic
         if by_agency and not agency_matches(cfg["agencies"], cf.plain(s.get("agency"), 120)):
             continue
         topics = []
-        for t in s.get("solicitation_topics") or []:
+        for t in _list(s.get("solicitation_topics")):
             if not isinstance(t, dict) or not cf.plain(t.get("topic_number"), 60) or not topic_matches(cfg["keywords"], t):
                 continue
             subs = [{"subtopic_number": cf.plain(x.get("subtopic_number"), 60), "subtopic_title": cf.plain(x.get("subtopic_title"), TITLE_CAP),
                      "subtopic_description": cf.block(x.get("subtopic_description"), 2000)}
-                    for x in (t.get("subtopics") or []) if isinstance(x, dict)][:20]
+                    for x in _list(t.get("subtopics")) if isinstance(x, dict)][:20]
             topics.append({"topic_number": cf.plain(t.get("topic_number"), 60), "topic_title": cf.plain(t.get("topic_title"), TITLE_CAP),
                            "branch": cf.plain(t.get("branch"), 120), "topic_description": cf.block(t.get("topic_description"), DESCRIPTION_CAP),
                            "sbir_topic_link": cf.web(t.get("sbir_topic_link")), "subtopics": subs})
@@ -180,6 +188,17 @@ def topic_key(solicitation: dict, topic: dict) -> tuple[str, str]:
     """What names a topic once: its solicitation's number and its own."""
     cf = _lb().config
     return cf.plain(solicitation.get("solicitation_number"), 80), cf.plain(topic.get("topic_number"), 60)
+
+
+def row_ids(rows: list[dict]) -> list[str]:
+    """What names each row of a batch in a review, parallel to ``rows``: its topic number, or SOLICITATION/TOPIC when another row
+    of the batch has the same number (two solicitations may reuse a code), so no assessment is ever copied onto two rows."""
+    count: dict = {}
+    for r in rows:
+        k = str(r.get("topic_number") or "").casefold()
+        count[k] = count.get(k, 0) + 1
+    return [str(r.get("topic_number") or "") if count[str(r.get("topic_number") or "").casefold()] == 1
+            else f"{r.get('solicitation_number') or ''}/{r.get('topic_number') or ''}" for r in rows]
 
 
 def rows_of(solicitations: list[dict]) -> list[dict]:

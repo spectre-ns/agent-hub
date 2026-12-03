@@ -113,11 +113,18 @@ def act_file_review(engine, run, step, params, actor):
     if not body:
         raise ValueError("the analyst's draft has no text to keep")
     notes = _assessments(params.get("assessments"))
+    rows = batch.get("topics") or []
+    ids = lb.source.row_ids(rows)
+    by_topic = {n["topic"].casefold(): n for n in notes}
+    missed = [i for i in ids if i.casefold() not in by_topic]   # not shown to the analyst, or not assessed: no fit is written for them
     title = f"SBIR review: {lb.config.month_words(batch.get('period'))}"
     text = f"# {title}\n\n" + (f"**{headline}**\n\n" if headline else "") + body
     if notes:
         text += "\n\n## Assessments\n\n| Topic | Fit | Pursue | Why |\n|---|---|---|---|\n" + "\n".join(
             f"| {n['topic']} | {n['fit']} | {'yes' if n['pursue'] else 'no'} | {n['reason'].replace('|', '/')} |" for n in notes)
+    if missed and notes:
+        text += ("\n\n## Not assessed\n\nThe analyst did not assess these topics (their text was too long to fit what it was shown): "
+                 + ", ".join(missed) + ". Read them yourself before you decide.")
     gaps = str(params.get("gaps") or "").strip()
     if gaps:
         text += f"\n\n## What it could not establish\n\n{gaps}"
@@ -131,10 +138,9 @@ def act_file_review(engine, run, step, params, actor):
     page = _page(hub, actor, title, kept, owner, find_page(hub, cfg["parent_page"]), run)
     if outside:
         keep.mark_kept(hub, page, by=agent, outside=True)
-    by_topic = {n["topic"].casefold(): n for n in notes}
     rows = []
-    for r in batch.get("topics") or []:
-        n = by_topic.get(str(r.get("topic_number") or "").casefold())
+    for r, ident in zip(batch.get("topics") or [], ids):
+        n = by_topic.get(ident.casefold())
         rows.append({**r, **({"fit": n["fit"], "reason": n["reason"][:2000], "pursue": n["pursue"]} if n else {})})
     hub.update_record(actor, ref, {**batch, "topics": rows, "review_page": {"reference": page}}, run_id=run.get("id"))
     return {"reference": page, "summary": f"Kept the review as the wiki page “{title}”: {len(notes)} topic(s) assessed, "

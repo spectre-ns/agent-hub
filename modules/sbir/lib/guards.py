@@ -110,7 +110,11 @@ def review_draft(values, ctx, hub) -> list[str]:
     _, batch = _record(hub, ctx, "SbirBatch")
     if batch is None:
         return problems
-    wanted = [str(r.get("topic_number") or "") for r in batch.get("topics") or []]
+    problems += _text_problems(title, _lb().collect.snapshot_links(hub, batch), _pages(ctx), MAX_BODY, "the headline")
+    rows = batch.get("topics") or []
+    ids = _lb().source.row_ids(rows)   # a topic's number, or SOLICITATION/TOPIC where two rows share a number
+    shown = (((ctx.get("context") or {}).get("provider:sbir-batch") or {}).get("shown"))
+    wanted = [i for i in ids if shown is None or i in shown]   # what the agent was shown: it assesses these, and no others
     seen: dict = {}
     for line in assessment_lines(values.get("assessments")):
         parts = [p.strip() for p in line.split("|")]
@@ -119,8 +123,14 @@ def review_draft(values, ctx, hub) -> list[str]:
             continue
         number, fit, pursue, reason = parts[0], parts[1].casefold(), parts[2].casefold(), " | ".join(parts[3:]).strip()
         match = next((w for w in wanted if w.casefold() == number.casefold()), None)
+        if match is None and any(i.casefold() == number.casefold() for i in ids):
+            problems.append(f"the assessment names the topic {number[:60]!r}, which was not shown to you (its text did not fit): "
+                            f"assess only the topics you were shown")
+            continue
         if match is None:
-            problems.append(f"the assessment names the topic {number[:60]!r}, which is not in this batch: assess only the topics you were given")
+            same = [i for i in ids if i.casefold().endswith("/" + number.casefold())]
+            problems.append(f"the assessment names the topic {number[:60]!r}, which is not in this batch: assess only the topics you were given"
+                            + (f" (name it as one of {', '.join(same[:4])}: the number is used by more than one solicitation)" if same else ""))
             continue
         if fit not in ("strong", "possible", "weak"):
             problems.append(f"the fit for {match} is strong, possible or weak, not {fit[:30]!r}")
@@ -133,7 +143,7 @@ def review_draft(values, ctx, hub) -> list[str]:
         seen[match] = True
     for w in wanted:
         if w not in seen:
-            problems.append(f"{w} has no assessment: assess every topic of the batch, once")
+            problems.append(f"{w} has no assessment: assess every topic you were shown, once")
     problems += _text_problems("\n".join([body, gaps, *assessment_lines(values.get("assessments"))]),
                                _lb().collect.snapshot_links(hub, batch), _pages(ctx), MAX_BODY, "the review")
     return problems
@@ -158,6 +168,7 @@ def application_draft(values, ctx, hub) -> list[str]:
         batch = schema.ref_of(prop.get("batch"))
         b = hub.records.read(*batch.split("/", 1)) if batch and "/" in batch else None
         allowed = _lb().collect.snapshot_links(hub, b) if b else set()
+        problems += _text_problems(title, allowed, _pages(ctx), MAX_BODY, "the title")
         problems += _text_problems(f"{body}\n{gaps}", allowed, _pages(ctx), MAX_BODY, "the application")
     return problems
 

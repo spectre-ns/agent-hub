@@ -27,8 +27,8 @@ practice follows are kept, and of those only the topics that name one of its `ke
 earlier batch already holds (same solicitation number and topic number) is left out, and a batch holds at most
 `max_topics`. A page that is too large is asked for again half the size.
 
-When SBIR.gov does not answer (it has refused automated reads), a failed read is counted on the batch and tried again at the
-next tick, and never raised. After three in a row, or when three days pass with nothing read, the batch says why in words and the lead
+When SBIR.gov does not answer (it has refused automated reads), a failed read (or a reply of an unexpected shape) is counted on the
+batch, waited out (5 minutes, then 30) and tried again, and never raised; a rate limit's own time is waited for and is no failure. After three in a row, or when three days pass with nothing read (the batch is then given a true error, so a page that comes in late writes nothing on it), the batch says why in words and the lead
 is asked to attach the month's export (JSON in the API's shape, or a CSV with a header row naming `topic_number` and, for
 each topic, `topic_title`, `topic_description`, `sbir_topic_link`, `solicitation_number`, `solicitation_title`, `agency`,
 `branch`, `program`, `phase` and `close_date`) to the batch and choose Load the export. An export is kept to the same
