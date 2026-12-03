@@ -497,13 +497,14 @@ def test_the_review_agents_run_on_the_pull_request_with_a_review_asked_for_ends_
     # only the pull request with a review asked for, in the repository that opted in, has a run: not the draft, not the
     # one already approved, not the merged or the closed
     assert [n for n, r in pulls(team).items() if running(team, ref_of(r), "github-review")] == [102]
+    standin(team, REVIEWER)
     run_all_local(team, log=quiet)
     assert team.engine.run(run["id"])["status"] != "running"
     got = team.records.read("PullRequest", pr["id"])
     assert got["reviews"] == 1 and not got.get("review_wanted")           # posted once, under the stand-in
     # nothing left Nova, and what the agent found is written into no record
     everything = json.dumps([r["data"] for r in team.db.records.find({})], default=str)
-    assert "Stand-in review" not in everything
+    assert "Demo review" not in everything
     assert team.track.verify()["ok"]
     # the agent that did it holds no write and no direct writes
     reviewer = team.member(REVIEWER)

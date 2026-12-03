@@ -31,8 +31,8 @@ FIRST_PAGES = 1          # a first poll reads the most recent page only: the his
 BUDGET = 40.0            # seconds of reading one poll spends before it stops and goes on next time
 BACKOFF = 60             # seconds to wait when GitHub limits the token and says no time
 FOLLOW_TRIES = 10        # polls a follow that will not start is tried again, before it is given up (and said so)
-STAND_IN_NOTICE = ("GitHub is a stand-in here: nothing is read from GitHub and no comment is sent until `stand_in` is taken "
-                   "out of [practice.github] by a pack upgrade.")
+STAND_IN_NOTICE = ("GitHub is not connected here: Nova reads nothing from GitHub and sends no comment while "
+                   "`stand_in = true` is in [practice.github]. A pack upgrade that takes it out connects it.")
 LISTS = ("stories", "keyed", "hand_linked", "held_back")   # a record's fields compared as lists of references
 
 
@@ -386,7 +386,7 @@ def _say_stand_in(hub, state: dict) -> None:
         return
     from nova.engine import UNHANDLED_WORKFLOW, home_run
     with hub.db:
-        run_id = home_run(hub, UNHANDLED_WORKFLOW, title="GitHub is a stand-in here", started_by="clock", cause=None)
+        run_id = home_run(hub, UNHANDLED_WORKFLOW, title="GitHub is not connected here", started_by="clock", cause=None)
         hub.engine.alert({"id": run_id}, None, STAND_IN_NOTICE, role=hub.practice.get("escalation_role"))
     state["stand_in_told"] = True
     save_state(hub, state)

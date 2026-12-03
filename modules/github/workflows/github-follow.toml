@@ -15,7 +15,8 @@ record = "PullRequest"
 # hand, and by a person with "Update its stories now" on the pull request's page. A pull request whose author Nova does
 # not know (or that names too many issues) links none of them: it only tells the lead, once, how to link them. It only acts: it moves no pull request, and each story moves only by its own workflow (record.advance), so a move
 # that workflow would refuse is refused here too, and told rather than forced. The steps run one after another: the
-# stories' GitHub states first, then their assignees, then the moves they ask for, then the news.
+# stories' GitHub states first, then their assignees, then the moves they ask for, then the news, and last a check that
+# fails the run when a story's state could not be written.
 #
 #   a story's GitHub state     To do                       In progress           In review
 #   draft, open                In progress                 -                     -
@@ -65,3 +66,11 @@ action = "github.tell"
 after = ["move"]
 [start.do.params]
 ref = "{{run.record}}"
+
+# last: a story whose pull request state could not be written (settle told the lead why) fails this step, so the run
+# needs a person and does not read "completed"; the stories that were written stay written
+[[start.do]]
+id = "settled"
+title = "Check that every story's pull request state was written"
+action = "github.settled"
+after = ["tell"]
