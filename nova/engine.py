@@ -348,8 +348,14 @@ def act_record_advance(engine, run, step, params, actor):
     bool, "why": str}``; no open work, a record already there, a signed decision, a signed move or no such edge is
     ``advanced`` false and not an error. A move the record's type refuses, or an answer that does not pass, raises:
     the calling step fails, in words. Checks about who completes (eligibility, ``persons_only``, ``not_by``, skills)
-    are skipped: the workflow is doing it. The work is taken by this run's automation actor, as its track and History
-    say, whoever held it."""
+    are skipped: the workflow is doing it. A guard on the work's answer (its skill's or block's ``GUARDS``) is run on
+    the workflow's answer, as a person's is, with ``by = {"id": <this run's automation actor>, "kind":
+    "automation"}`` and the view the answerer is shown (``Engine._step_view``: the step, the data it reads, its
+    fields) built for that actor without asking who may take the work; the actor is not limited by reach or data
+    class, so the view is whole. Its problems raise ``Invalid``, so the calling step fails in the guard's words.
+    A guard whose code is not running, or a provider the view reads that is missing, is ``advanced`` false with
+    the reason: the answer is not taken unchecked. The work is taken by this run's automation actor, as its track
+    and History say, whoever held it."""
     from types import SimpleNamespace
     from .hub import Invalid
     hub = engine.hub
@@ -415,17 +421,33 @@ def act_record_advance(engine, run, step, params, actor):
     picked = engine._pick_problems(fields, values)
     if picked:
         raise Invalid("the answer has problems", picked)
-    if hub.pack:  # a guard is a hard rule on this work's answer, held by whoever does it: not run here, so not skipped
-        keys, owned = [], []
+    if hub.pack:  # a guard on this work's answer is run on the workflow's answer, as it is run on a person's
+        guard, owned = None, []  # owned: the definitions whose part's pack.py would hold it
         block = engine.block_of(wrun, wstep)
-        if block:
-            keys, owned = [f"block:{block.id}"], [("block", block.id)]
-            if not block.outputs and block.extends:
-                keys, owned = keys + [block.extends], owned + [("skill", block.extends)]
+        if block:  # a block's own guard; the extended skill's guard only while its answer has that shape
+            guard = hub.pack.guards.get(f"block:{block.id}")
+            owned.append(("block", block.id))
+            if not guard and not block.outputs and block.extends:
+                guard = hub.pack.guards.get(block.extends)
+                owned.append(("skill", block.extends))
         elif wstep.skill:
-            keys, owned = [wstep.skill], [("skill", wstep.skill)]
-        if any(k in hub.pack.guards for k in keys) or any(hub.code_not_running(k, d) for k, d in owned):
-            return no(f"'{wstep.title}' has checks on its answer that only the one doing the work passes")
+            guard = hub.pack.guards.get(wstep.skill)
+            owned.append(("skill", wstep.skill))
+        if not guard:  # fail closed: no guard loaded means no rule only while the code that would hold one runs
+            why = next((w for w in (hub.code_not_running(k, d) for k, d in owned) if w), None)
+            if why:
+                return no(f"'{wstep.title}' cannot be checked now, so it is not taken: the code that checks it is "
+                          f"not running ({why})")
+        else:
+            from .hub import ProviderMissing
+            try:  # what the answerer is shown, built for the automation actor without asking who may take the work
+                view = engine._step_view(actor, item, wrun, wf, wstep)
+            except ProviderMissing as exc:
+                return no(f"'{wstep.title}' cannot be checked now, so it is not taken: {exc}")
+            problems = guard(values, {**view, "by": {"id": actor["id"], "kind": "automation"}},
+                             **taken(guard, hub=hub)) or []
+            if problems:
+                raise Invalid("the answer does not pass the step's checks", problems)
     if edge["to"] == to:  # as a person's finish says it: the move would fail after the step
         refused = engine._refused_move(wrun, move, values, actor)
         if refused:
@@ -3874,6 +3896,14 @@ class Engine:
                                                                 "request"})
             raise Denied(f"what '{self.what(item)}' is about is withheld from {member.get('name') or member['id']} "
                          f"at the {hub.subject_word()}'s request")
+        return self._step_view(member, item, run, wf, step)
+
+    def _step_view(self, member: dict, item: dict, run: dict, wf, step) -> dict:
+        """What ``member`` is shown of ``item``'s step (``context`` after its checks of who may open it): the data the
+        step reads, its fields and their schema. Nothing here asks whether the member may take the work, so the
+        workflow itself (``record.advance``, as its automation actor, which is not limited by reach or data class)
+        builds what a guard on the answer is given from it."""
+        hub = self.hub
         data: dict = {}
         for c in step.context:
             if c.startswith("record:"):
@@ -3910,7 +3940,7 @@ class Engine:
                 for r in recs:
                     if (visibility.withheld(r) or {}).get("whole"):
                         continue  # a stub: nothing of it was seen
-                    hub.note_view(member, f"{r['resourceType']}/{r['id']}", how=f"work item {item_id}")
+                    hub.note_view(member, f"{r['resourceType']}/{r['id']}", how=f"work item {item['id']}")
                 if any(visibility.withheld(r) for r in recs):  # never silently incomplete, for a person or an agent
                     if all((visibility.withheld(r) or {}).get("scope") for r in recs if visibility.withheld(r)):
                         data["withheld"] = ("Some records are in a scope you are not a member of: what you were "

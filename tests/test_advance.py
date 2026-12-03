@@ -394,6 +394,63 @@ def test_the_people_following_the_record_are_told_as_when_a_person_finishes_the_
     assert hub.db.events.find_one({"action": "follow.told", "subject": ref})
 
 
+# ------------------------------------------------------------------------------- a guard on the work's answer is run
+@pytest.fixture
+def guarded(chores):
+    """The chore flow with a skill on its ``do`` work (``lab-triage``, whose guard each test replaces), so the answer
+    to that work has a guard to pass. Records made after this walk the new version."""
+    hub = chores
+    src = CHORE_FLOW.replace('id = "do"\ntitle = "Do it"\nkind = "task"\n', 'id = "do"\ntitle = "Do it"\nkind = "task"\nskill = "lab-triage"\n')
+    assert src != CHORE_FLOW
+    hub.approve_workflow(M(hub, "dr-amara"), "chore-flow", hub.propose_workflow(M(hub, "rana"), src, "skilled")["version"])
+    return hub
+
+
+ANSWER = '[start.do.params.answer]\nnote = "Swept the yard"\n'
+
+
+def test_a_guard_that_passes_for_an_automation_lets_the_work_be_taken(guarded, monkeypatch):
+    hub = guarded
+    seen = []
+
+    def guard(values, ctxview):
+        seen.append((values, ctxview))
+        return []
+    monkeypatch.setitem(hub.pack.guards, "lab-triage", guard)
+    ref = _chore(hub, hours=2)
+    _go(hub, ref, "working")
+    run = _go(hub, ref, "checking", ANSWER)
+    assert _said(hub, run)["advanced"] is True and _status(hub, ref) == "checking"
+    values, view = seen[0]  # run as a person's answer is checked: the answer, the view, and who answers
+    assert values["note"] == "Swept the yard"
+    assert view["by"] == {"id": f"workflow:{run['workflow_id']}@v{run['version']}", "kind": "automation"}
+    assert view["step"]["id"] == "do" and view["run"]["record"] == ref and "context" in view and "fields" in view
+
+
+def test_a_guard_that_refuses_fails_the_calling_step_in_its_words_and_changes_nothing(guarded, monkeypatch):
+    hub = guarded
+    monkeypatch.setitem(hub.pack.guards, "lab-triage", lambda values, ctxview: ["the note must name the room swept"])
+    ref = _chore(hub, hours=2)
+    _go(hub, ref, "working")
+    run = _go(hub, ref, "checking", ANSWER)
+    st = run["steps"]["close"]
+    assert st["state"] == "failed" and "does not pass the step's checks" in st["error"]
+    assert "the note must name the room swept" in st["error"]
+    assert _status(hub, ref) == "working" and hub.engine.run(_run(hub, ref)["id"])["steps"]["do"]["state"] == "active"
+
+
+def test_a_guard_whose_code_is_not_running_leaves_the_work_not_taken(guarded, monkeypatch):
+    hub = guarded
+    monkeypatch.setattr(hub.pack, "guards", {})  # not loaded: its code waits for review
+    monkeypatch.setattr(hub, "code_not_running", lambda kind, did: "its module is not running" if did == "lab-triage" else None)
+    ref = _chore(hub, hours=2)
+    _go(hub, ref, "working")
+    run = _go(hub, ref, "checking", ANSWER)
+    said = _said(hub, run)
+    assert said["advanced"] is False and "cannot be checked now" in said["why"] and "its module is not running" in said["why"]
+    assert _status(hub, ref) == "working" and hub.engine.run(_run(hub, ref)["id"])["steps"]["do"]["state"] == "active"
+
+
 # ----------------------------------------------------------------------------- another workflow's plain write stays refused
 def test_another_workflow_still_cannot_write_the_status_by_record_update(chores):
     hub = chores
