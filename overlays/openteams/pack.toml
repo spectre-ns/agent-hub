@@ -122,6 +122,11 @@ allow_domains = []
 provider = "searxng"
 url = "http://127.0.0.1:8260"
 
+# [internet.only] gives an agent only the tools it names, in a chat and in a step: the reviewer reads pull requests through
+# GitHub's own server and has no web search or page fetch, so what it reads of a private repository cannot leave in a query.
+[internet.only]
+pr-reviewer = ["mcp:github"]
+
 # An outside MCP server is approved here, by name, for the agents that may use it, and its tools reach the agent only as
 # mcp_<id>_<tool>. The tools are always listed, by name (an empty list is refused): an outside server may have tools
 # that write. This one is GitHub's, read from a pull request's own page only: the tools below read a pull request, its

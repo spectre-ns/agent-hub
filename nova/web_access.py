@@ -56,7 +56,7 @@ import time
 ENV = "NOVA_ALLOW_INTERNET"
 SEARCH_PROVIDERS = ("searxng", "none")
 TRANSPORTS = ("http", "stdio")
-TOP_KEYS = {"agents", "allow_domains", "search", "mcp"}
+TOP_KEYS = {"agents", "allow_domains", "search", "mcp", "only"}
 MCP_KEYS = {"id", "title", "transport", "url", "command", "agents", "tools", "auth_env", "auth_header", "env"}
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -177,9 +177,55 @@ def parse(doc, where: str) -> dict:
         servers.append({"id": sid, "title": str(e.get("title") or sid), "transport": transport,
                         **({"url": str(e["url"])} if transport == "http" else {"command": list(cmd)}),
                         "agents": sorted({a.strip() for a in who}), "tools": list(tools), **extra})
+    only = _only(doc.get("only"), where, agents, servers)
     out = {"agents": agents, "allow_domains": sorted({d.strip().lower() for d in domains}),
-           "search": {"provider": provider, **({"url": url} if url else {})}, "mcp": servers}
+           "search": {"provider": provider, **({"url": url} if url else {})}, "mcp": servers,
+           **({"only": only} if only else {})}
     return out if (agents or servers or provider != "none" or domains) else {}
+
+
+def _only(table, where: str, agents: list, servers: list) -> dict:
+    """``[internet.only]``: an agent id -> the internet tools it is given, by the names a step's ``internet`` list uses
+    (``search``, ``fetch``, ``mcp:<server id>``). An agent listed here has only those, in a chat and in a step; one that
+    is not has all that its pack gives it. For an agent that reads one outside source (a pull request) and must not
+    carry what it read into a search or an address."""
+    if table is None:
+        return {}
+    if not isinstance(table, dict):
+        raise ValueError(f"{where}: internet.only is a table of agent = [\"search\", \"fetch\", \"mcp:<server id>\"]")
+    by_server = {s["id"]: s for s in servers}
+    out = {}
+    for aid, names in table.items():
+        at = f"{where}: internet.only {aid}"
+        if aid not in agents:
+            raise ValueError(f"{at}: {aid} is not in [internet] agents: only an agent with internet access is limited here")
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+            raise ValueError(f"{at}: is the list of the tools it is given, never empty: \"search\", \"fetch\" or "
+                             f"\"mcp:<server id>\"")
+        for n in names:
+            if n in STEP_TOOLS:
+                continue
+            if not MCP_TOOL.fullmatch(n):
+                raise ValueError(f"{at}: {n!r} is not a tool name: \"search\", \"fetch\" or \"mcp:<server id>\"")
+            srv = by_server.get(n[4:])
+            if srv is None or aid not in srv["agents"]:
+                raise ValueError(f"{at}: {n} is not an approved outside server that lists {aid}")
+        out[aid] = sorted(set(names))
+    return out
+
+
+def only_of(pack, agent_id: str) -> list | None:
+    """The tools ``[internet.only]`` gives this agent, or None when it is not limited."""
+    return (config(pack).get("only") or {}).get(agent_id)
+
+
+def tool_allowed(pack, agent_id: str, spec: dict) -> bool:
+    """Whether the agent's ``[internet.only]`` (if it has one) lets it use this tool (``spec["kind"]``: search, fetch or
+    mcp, with the server's id)."""
+    only = only_of(pack, agent_id)
+    if only is None:
+        return True
+    return (f"mcp:{spec.get('server')}" if spec.get("kind") == "mcp" else spec.get("kind")) in only
 
 
 def config(pack) -> dict:
@@ -841,13 +887,15 @@ def chat_tools(hub, agent: dict) -> list[dict]:
     if not (server_allows() and is_web_agent(hub.pack, agent)):
         return []
     cfg = config(hub.pack)
+    only = only_of(hub.pack, agent["id"])  # an agent limited in ``[internet.only]`` is given those and no others
     out = []
-    if (cfg.get("search") or {}).get("provider") == "searxng":
+    if (cfg.get("search") or {}).get("provider") == "searxng" and (only is None or "search" in only):
         out.append({**SEARCH_TOOL, "kind": "search"})
-    out.append({**FETCH_TOOL, "kind": "fetch"})
+    if only is None or "fetch" in only:
+        out.append({**FETCH_TOOL, "kind": "fetch"})
     names = {t["name"] for t in out}
     for srv in cfg.get("mcp") or []:
-        if agent["id"] not in srv["agents"]:
+        if agent["id"] not in srv["agents"] or (only is not None and f"mcp:{srv['id']}" not in only):
             continue
         for t in _outside_tools(srv):
             tool = str(t.get("name") or "")
@@ -920,6 +968,10 @@ def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause)
     if not server_allows():
         return refused(hub, agent, person, cid, spec["name"], args, cause,
                        f"internet access is off on this server ({ENV} is not set)")
+    if not tool_allowed(hub.pack, agent["id"], spec):  # a call by name does not get past the pack's limit
+        return refused(hub, agent, person, cid, spec["name"], args, cause,
+                       f"{agent.get('name') or agent['id']} is not given this tool: the practice's [internet.only] "
+                       f"limits it to {', '.join(only_of(hub.pack, agent['id']) or [])}")
     internet = _lazy("internet") if kind in ("search", "fetch") else None
     client = _lazy("mcp_client") if kind == "mcp" else None
     if (kind in ("search", "fetch") and internet is None) or (kind == "mcp" and client is None):

@@ -20,7 +20,7 @@ from nova import workflows as wfmod
 from nova.agents.runner import RESEARCH_CALLS, AgentRunner, Refused, _Sent
 from nova.engine import Engine
 from nova.hub import Denied, Hub
-from test_internet_isolation import RESEARCHER, WORK_REFUSED, internet_on, team  # noqa: F401 - fixtures
+from test_internet_isolation import RESEARCHER, WORK_REFUSED, fakes, internet_on, team  # noqa: F401 - fixtures
 
 PACK = SimpleNamespace(outside={"mail": "the text of an email someone outside wrote"},
                        unread={"note.add": {"params": ["body"], "words": "adds the agent's words to the record's notes"}},
@@ -285,6 +285,79 @@ def test_tables_read_where_the_code_is_not_run_are_only_for_the_checks():
                            providers={}, actions={})
     assert web_access.table_problems(pack) == []  # the code that has the provider or the action is not running
     assert web_access.unread_of(pack) and not pack.unread  # and nothing here makes the action run
+
+
+# ---------------------------------------------------------------------------------------------- [internet.only]
+def _table(**more):
+    return {"agents": ["bot", "other"], "search": {"provider": "searxng", "url": "http://h:1"},
+            "mcp": [{"id": "docs", "transport": "http", "url": "https://x.org/m", "agents": ["bot"], "tools": ["t"]}],
+            **more}
+
+
+def test_an_agent_may_be_limited_to_the_internet_tools_the_pack_names_for_it():
+    got = web_access.parse(_table(only={"bot": ["mcp:docs", "fetch", "fetch"]}), "x")
+    assert got["only"] == {"bot": ["fetch", "mcp:docs"]}
+    assert "only" not in web_access.parse(_table(), "x")  # none says all that the pack gives it
+    for bad, says in (({"stranger": ["fetch"]}, "stranger is not in \\[internet\\] agents"),
+                      ({"bot": []}, "never empty"),
+                      ({"bot": "fetch"}, "never empty"),
+                      ({"bot": ["browse"]}, "not a tool name"),
+                      ({"bot": ["mcp:nowhere"]}, "not an approved outside server that lists bot"),
+                      ({"other": ["mcp:docs"]}, "not an approved outside server that lists other"),
+                      ("fetch", "internet.only is a table")):
+        with pytest.raises(ValueError, match=says):
+            web_access.parse(_table(only=bad), "x")
+
+
+def _hub(only=None):
+    asked = []
+    cfg = web_access.parse(_table(**({"only": only} if only else {})), "x")
+    cfg["mcp"] = []  # no outside client here: the tools of an approved server are the real hub tests'
+    hub = SimpleNamespace(pack=SimpleNamespace(internet=cfg),
+                          track=SimpleNamespace(append=lambda *a, **kw: asked.append((a, kw)) or 1),
+                          db=SimpleNamespace(items=Items({})))
+    return hub, asked
+
+
+def test_chat_and_step_tools_are_the_ones_an_agent_is_limited_to(monkeypatch):
+    monkeypatch.setenv(web_access.ENV, "1")
+    bot = {"id": "bot", "kind": "agent"}
+    names = lambda hub, a: [t["kind"] for t in web_access.chat_tools(hub, a)]  # noqa: E731
+    assert names(_hub()[0], bot) == ["search", "fetch"]  # not listed: as before
+    assert names(_hub({"bot": ["fetch"]})[0], bot) == ["fetch"]
+    assert names(_hub({"bot": ["mcp:docs"]})[0], bot) == []  # (the server's tools are listed by its client)
+    hub = _hub({"bot": ["fetch"]})[0]
+    step = SimpleNamespace(internet=["search", "fetch"])
+    assert [t["kind"] for t in web_access.step_tools(hub, bot, step)] == ["fetch"]  # the step's list and the agent's
+    assert [t["kind"] for t in web_access.step_tools(hub, {"id": "other", "kind": "agent"}, step)] == ["search", "fetch"]
+
+
+def test_a_call_by_name_does_not_get_past_the_limit(monkeypatch):
+    monkeypatch.setenv(web_access.ENV, "1")
+    hub, asked = _hub({"bot": ["fetch"]})
+    bot = {"id": "bot", "name": "Bot", "kind": "agent"}
+    got = web_access.run(hub, bot, {"id": "ann"}, "c1", {**web_access.SEARCH_TOOL, "kind": "search"}, {"query": "x"}, None)
+    assert got["error"] and "[internet.only] limits it to fetch" in got["body"]
+    assert asked and asked[-1][0][1] == "agent.internet" and asked[-1][1]["data"]["status"] == "refused"
+    assert web_access.tool_allowed(hub.pack, "bot", {"kind": "fetch"}) and web_access.tool_allowed(hub.pack, "other", {"kind": "search"})
+    assert not web_access.tool_allowed(hub.pack, "bot", {"kind": "mcp", "server": "docs"})
+
+
+def test_the_openteams_reviewer_has_no_web_search_or_fetch():
+    pack = packmod.load("openteams", run_code=False, run_modules=False)
+    assert pack.internet["only"] == {"pr-reviewer": ["mcp:github"]}
+    assert not web_access.tool_allowed(pack, "pr-reviewer", {"kind": "search"})
+    assert not web_access.tool_allowed(pack, "pr-reviewer", {"kind": "fetch"})
+    assert web_access.tool_allowed(pack, "pr-reviewer", {"kind": "mcp", "server": "github"})
+    assert web_access.tool_allowed(pack, "projects-researcher", {"kind": "search"})  # the researcher keeps its search
+
+
+def test_the_reviewer_is_given_only_the_github_tools_in_a_chat(team, internet_on, fakes, monkeypatch):
+    h = team
+    tools = web_access.chat_tools(h, M(h, "pr-reviewer"))
+    assert tools and {t["kind"] for t in tools} == {"mcp"} and {t["server"] for t in tools} == {"github"}
+    kinds = {t["kind"] for t in web_access.chat_tools(h, M(h, RESEARCHER))}
+    assert {"search", "fetch"} <= kinds
 
 
 def test_the_owners_who_approve_a_workflow_and_an_install_are_told_what_goes_out_unread():
