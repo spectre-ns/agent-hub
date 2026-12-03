@@ -170,6 +170,25 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 assignee = "{{review.assignee}}"
 
+# an epic put In progress with everything under it complete already (its stories were done while it was drafting or being
+# reviewed) has no issue still to finish: it is looked at as when one is completed, and closed by a run of its own, for
+# this run cannot finish its own work (projects-epic-started). Only when it is, so the normal case adds nothing to its page.
+[[edge.do]]
+id = "settle"
+title = "Find out whether it is complete already"
+action = "projects.epic-settled"
+after = ["make", "clear", "assign"]
+[edge.do.params]
+self = true
+
+[[edge.do]]
+id = "close"
+title = "Close it, for it is"
+action = "workflow.start"
+when = "count(settle.ready) > 0"
+[edge.do.params]
+workflow = "projects-epic-started"
+
 [[edge]]
 id = "redraft"
 label = "Draft again"
@@ -190,6 +209,16 @@ id = "dropped"
 label = "Won't do"
 from = "reviewing-stories"
 to = "wont-do"
+
+[[edge.do]]
+id = "clear-dropped"
+title = "Clear the draft"
+action = "record.update"
+[edge.do.params]
+ref = "{{run.record}}"
+[edge.do.params.set]
+breakdown = []
+breakdown_note = ""
 
 # ------------------------------------------------------------------------------------------------------ in progress
 [[state]]

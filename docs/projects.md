@@ -329,6 +329,10 @@ under it is complete (4 done, 1 won't do)". An epic inside another closes from t
 outside it cannot be. At least one issue must be done. An overlay's own kind of epic (a type that extends Epic) is closed the same
 way. An epic that is not In progress (still being drafted or reviewed) is not closed, and what is above it waits.
 
+**Started complete.** An epic put In progress with everything under it complete already (its stories were done while it was being
+drafted or reviewed) is closed at once by `projects-epic-started`, on the epic's own edge to Done, with the same History line; the
+epic's own run cannot finish its own work, so a run of that workflow does it. A dropped epic has its draft rows cleared.
+
 **Taking one out.** `projects-epic-regroup` hears an issue's Parent change (put under another epic, or cleared) and looks at the
 epic it left and the one it joined, nearest first, as a completed issue is: an epic In progress whose last open issue was moved out
 is closed the same way, with the same History line.

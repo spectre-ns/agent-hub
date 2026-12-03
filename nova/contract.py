@@ -47,12 +47,12 @@ CORE_CONTRACT = "1.12"  # 1.1: a decimal field (exact text) and a table field (a
 # has settled (``Engine.after_advancing``), and lists sort the numbers in text by value (``nova.natural``);
 # 1.12: a move's ``only_by`` (only a member a field of the record names, or one holding a role, makes it), a trigger's
 # ``where_says`` (the sentence a start refused by its ``where`` says), a type under another names a workflow of its own
-# (``workflow`` is no longer fixed to its parent's), and a module's ``UPGRADES`` run as a practice's do (what a new
-# version does to the records an older one left), a module names the workflows it ``replaces``, a record's own
-# ``[[check]]`` may name code (``code``, given the record and what it was) and a type's page offers to add under it only
-# while ``adds_when`` holds, and a table's column may say ``row_key`` (a row of its grid left without it is dropped, as a
-# blank one is; each row has a Remove button), and ``record.advance`` may name the record the run's record was taken out
-# from under
+# (``workflow`` is no longer fixed to its parent's), and a module's ``UPGRADES`` run as a practice's do, and when a module
+# is installed (what a new version does to the records an older one left), a module names the workflows it ``replaces``,
+# a record's own ``[[check]]`` may name code (``code``, given the record and what it was) and a type's page offers to add
+# under it only while ``adds_when`` holds, and a table's column may say ``row_key`` (a row of its grid left without it is
+# dropped, as a blank one is; each row has a Remove button), and ``record.advance`` may name the record the change that
+# started the run took its record out from under (``run.before`` holds the fields the change altered, as they were)
 NAMESPACE = "ca.nova.core"
 
 # a base field's type, as Avro (datetimes and dates are ISO text: a booking keeps its local time as written)
