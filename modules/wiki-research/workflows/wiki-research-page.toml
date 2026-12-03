@@ -7,7 +7,7 @@ Sources, and stays a draft) or drops it. The agent decides nothing, and nothing 
 record = "WikiPage"
 
 # Started by hand on a wiki page (its page offers it to a wiki editor), and only while the page has no text and is not
-# archived. The question is a start input, because a step reads the run's inputs and never the page: the agent is shown
+# archived, and while the server's internet access is on (the start guard says so in words, and no run is made). The question is a start input, because a step reads the run's inputs and never the page: the agent is shown
 # the question alone, and nothing else of Nova, since a search leaves the practice. The agent's step is outside work:
 # its answer is only a draft, its one edge saves, sends and starts nothing, and it leads to a person's own decision,
 # which is shown the draft. Only that decision, and the edges out of it, read what the agent wrote.
@@ -15,6 +15,7 @@ record = "WikiPage"
 starters = ["wiki-editor"]
 one_open_per = "record"
 where = "(record.body == null or record.body == '') and record.status != 'archived'"
+start_guard = "wiki-research.start"
 
 [[input]]
 name = "question"

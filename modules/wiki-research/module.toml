@@ -9,7 +9,7 @@
 # but the question, so its role holds no data class.
 
 [module]
-requires_core = "1.6"
+requires_core = "1.7"
 id = "wiki-research"
 name = "Wiki research"
 # 1: "Research this page" on an empty draft page (the wiki-research-page workflow): an agent with internet access
@@ -19,7 +19,8 @@ name = "Wiki research"
 version = "1"
 changes = """First version. A person with the wiki editor role may choose "Research this page" on a wiki page that has no text yet,
 and says what the page should answer (left empty, the page's own title is asked, and the run says which question went
-to the search). While the server's internet access is off its first step says so, in words, and the agent is never given the work.
+to the search). While the server's internet access is off, asking is refused in words and no research is started; work already waiting
+for the agent then may be taken by a wiki editor, who drafts the page themselves.
 An agent holding the wiki researcher role and the wiki-research skill, and named in the practice's [internet] agents,
 reads the web for the question only (its search and fetch tools; it reads nothing else in Nova and writes nothing) and
 drafts a page. The person who asked reads the draft and its sources, then keeps it (the page gets the text, a note saying

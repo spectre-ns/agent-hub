@@ -1025,6 +1025,8 @@ class Engine:
         bad = self._check_references(wf, record or subject, values, None if via_automation else actor)
         if bad:
             raise Invalid("the start form has problems", bad)
+        if wf.start_guard:  # the workflow's own words on why it cannot start: said before anything is written
+            self._start_guard(wf, actor, record, subject, values)
         run_id = _new_id("run")
         # who the run is about is shown per viewer (Hub.run_title): a title stored with a name in it would reach
         # everyone who can list runs, whether or not they may read the record
@@ -1085,6 +1087,24 @@ class Engine:
                 self._take_up_at(run_id, wf, at_state, actor)
             self.advance(run_id, seq)
         return self.run(run_id)
+
+    def _start_guard(self, wf, actor: dict, record: str | None, subject: str | None, values: dict) -> None:
+        """``trigger.start_guard``: the guard (a pack's or a module's ``GUARDS``) is given the start's inputs and
+        ``{run: {record, subject, started_by, workflow}, input, by}`` (and ``hub``, if it takes it); the problems it
+        gives (a list of words, as every guard's) refuse the start in its words (``Invalid``; one it raises itself
+        refuses it as well). A guard that is not loaded refuses every start: what it
+        would have refused is not let through while its code is not running."""
+        from .hub import Invalid
+        hub = self.hub
+        guard = hub.pack.guards.get(wf.start_guard) if hub.pack else None
+        if guard is None:
+            why = hub.code_not_running("workflow", wf.id) or "the check it needs is not loaded"
+            raise Invalid(f"{wf.title} cannot be started now: the code that checks a start is not running ({why})")
+        ctx = {"run": {"record": record, "subject": subject, "started_by": actor.get("id"), "workflow": wf.id},
+               "input": dict(values), "by": {"id": actor.get("id"), "kind": actor.get("kind")}}
+        problems = [str(p) for p in guard(dict(values), ctx, **taken(guard, hub=hub)) or []]
+        if problems:
+            raise Invalid(problems[0] if len(problems) == 1 else "; ".join(problems), problems)
 
     def _take_up_at(self, run_id: str, wf, state: str, actor: dict) -> None:
         """Start a run in ``state``: the record is there already, so what leads into it (the start edge, the edges
@@ -2934,6 +2954,10 @@ class Engine:
         if run.get("record") and step.role and (self.hub.scoped_types() or self.hub.restrictions.of_subject(
                 self.hub.restrictions.subject_of_ref(run["record"]) or "")):
             role, persons_only, assignee = self._directive_route(run, step, assignee)
+        # no agent may read the web now: people do it, in the step's people_role (when no person holds it, the work
+        # stays where it is, for the agent once access is back on)
+        if self.people_now(step) and self.hub.active_holders(step.people_role, persons_only=True):
+            role, persons_only = step.people_role, True
         return {"role": role, "assignee": assignee, "persons_only": int(persons_only), "due_at": due_at,
                 "priority": step.priority}
 
@@ -3388,7 +3412,9 @@ class Engine:
         # (every other rule below still holds: the data it reads, who did what, the directive, signing)
         escalated_to_them = (bool(item.get("escalated")) and not is_agent
                              and getattr(step, "escalate_to", None) in member["roles"])
-        if not item["assignee"] and item["role"] not in member["roles"] and not escalated_to_them:
+        # web work routed to an agent's role before the server's internet access was turned off: its people take it
+        taken_over = not is_agent and item["kind"] == "task" and self.people_now(step) in member["roles"]
+        if not item["assignee"] and item["role"] not in member["roles"] and not escalated_to_them and not taken_over:
             yield f"it needs the {hub.role_name(item['role'])}"
         why = self.not_by_bar(run, step, member, you=you)
         if why:
@@ -3538,9 +3564,20 @@ class Engine:
         rows = self._open_items()
         out = []
         reach = self.hub.reach(member)  # one for the whole list: what it reads of the scopes is read once
+        over = None  # web work a person may take over while the server's internet access is off (``people_now``)
+
+        def taken_over(item) -> bool:
+            nonlocal over
+            if item["kind"] != "task" or member["kind"] != "person" or web_access.server_allows():
+                return False
+            if over is None:  # looked up once, and only for a person holding a people_role of such a step in force
+                over = bool(set(member["roles"]) & {s.people_role for w in self.hub.workflows()
+                                                    for s in w["workflow"].steps if s.internet and s.people_role})
+            return over and self.people_now(self.step_of(item)[2]) in member["roles"]
         for r in rows:
             item = self.item(r["id"])
-            if item["kind"] != "notice" and self.holder(item) != member["id"] and item["role"] not in member["roles"]:
+            if item["kind"] != "notice" and self.holder(item) != member["id"] and item["role"] not in member["roles"] \
+                    and not taken_over(item):
                 continue
             run = self.run(item["run_id"])
             if run["record"] and kept_by_reach(self.hub, member, run["record"], reach) and not (
@@ -3826,6 +3863,16 @@ class Engine:
             taken = self.take_over(member, item["id"], (note or "").strip() or f"Overdue: {member['name']} took it over")
         self.acknowledge(member, notice_id)
         return taken
+
+    @staticmethod
+    def people_now(step) -> str | None:
+        """The role whose people do a step that reads the web while the server's internet access is off (no agent
+        may take it then: ``_agent_fits``): its ``people_role``. None for any other step, or while access is on.
+        Work routed before access was turned off keeps its role, and the people_role's holders may take it too
+        (``_refusals``, ``inbox``)."""
+        if getattr(step, "internet", None) and getattr(step, "people_role", None) and not web_access.server_allows():
+            return step.people_role
+        return None
 
     def _directive_route(self, run: dict, step, assignee: str | None) -> tuple[str, bool, str | None]:
         """Where work on a file with a subject's directive, or a record under a scope, goes: (role, persons_only,

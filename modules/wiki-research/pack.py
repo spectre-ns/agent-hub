@@ -67,12 +67,7 @@ OFF = ("Internet access is off on this server, so an agent cannot research this 
 def question_asked(engine, run, step, params, actor):
     """``wiki-research.question``: the question the agent is shown: the one the person asked, else the page's own title
     (read as that person, who asked). Asked of a search outside the practice, so what it is is said back in the run's
-    own words. Fails, in words, while the server's internet access is off (``web_access.server_allows``, the one
-    switch): no agent could take the step, and nothing would end the wait, so the work is never offered. (A refusal
-    of the start itself needs a start guard in the core: ``Engine.start`` after ``_check_references``.)"""
-    from nova import web_access
-    if not web_access.server_allows():  # no agent can read the web: say so now, not after a wait nobody ends
-        raise ValueError(OFF)
+    own words. (While the server's internet access is off the start itself is refused: ``start_allowed``.)"""
     given = " ".join(str(params.get("question") or "").split())
     if not given:
         ref, page = str(run.get("record") or ""), None
@@ -160,6 +155,14 @@ ACTIONS = {"wiki-research.file": file_page, "wiki-research.question": question_a
 
 
 # ----------------------------------------------------------------------------------------------------------- guard
+def start_allowed(values, ctx) -> list[str]:
+    """The workflow's start guard (``trigger.start_guard``): while the server's internet access is off
+    (``web_access.server_allows``, the one switch) no agent could research the page, so the person is told so when
+    they ask, and no run is made."""
+    from nova import web_access
+    return [] if web_access.server_allows() else [OFF]
+
+
 def keep_problems(values, ctx, hub) -> list[str]:
     """The person's answer to the draft (the approval step has the skill too, so its answer comes here): keeping it is
     refused, before they are done, once the page has text or is archived. Dropping it is always allowed."""
@@ -231,7 +234,7 @@ def guard_research(values, ctx, hub=None):
     return problems
 
 
-GUARDS = {"wiki-research": guard_research}
+GUARDS = {"wiki-research": guard_research, "wiki-research.start": start_allowed}
 
 
 # -------------------------------------------------------------------------------------------------------- stand-ins

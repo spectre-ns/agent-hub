@@ -41,6 +41,9 @@ true for the life of the run: each time the record is saved, a run of the workfl
 claimed, finished or held) whose record no longer meets ``trigger.where`` is withdrawn, its open work cancelled, and the
 record's History says why (``run.stopped``: "withdrawn: the record no longer meets its start condition"). A run someone
 has begun is never withdrawn.
+``trigger.start_guard = "<guard>"`` names a guard in a pack.py's ``GUARDS`` (a pack's or a module's code) that may
+refuse a start in its own words: ``Engine.start`` runs it on the start's inputs before anything is written, and a
+start it gives problems for is refused with them, so no run is made (a guard that is not loaded refuses every start).
 
 A ``[deadline]`` table (``within = "5d"``, ``escalate_to = "<role>"``) gives every run a time to be done by: a run still
 open after it is flagged once (``run.deadline_missed``, a notice to that role) and keeps ``deadline_missed_at``.
@@ -311,6 +314,7 @@ class Workflow:
     for_each: str | None = None      # a record type: one run per matching record when the schedule fires
     where: str | None = None         # trigger.where: a condition over ``record`` (and ``scope``) for for_each, or an event
     ends_when_not: bool = False      # trigger.ends_when_not: an untouched run is withdrawn once its record leaves ``where``
+    start_guard: str | None = None   # trigger.start_guard: the guard (GUARDS) that may refuse a start in its own words
     deadline: str | None = None      # [deadline] within: a run still open this long after it started is late
     deadline_escalate_to: str | None = None  # [deadline] escalate_to: the role told when it is
     one_open_per: str | None = None  # trigger.one_open_per: "record" or "input.<name>": one open run per value
@@ -435,6 +439,11 @@ def parse(source: str, catalog=None) -> Workflow:
     elif trig.get("ends_when_not") is True and not (trig.get("where") and doc.get("record")):
         problems.append("trigger.ends_when_not: withdraws a run whose record no longer meets trigger.where; it needs "
                         "a where and a record the workflow is about")
+    start_guard = trig.get("start_guard")
+    if start_guard is not None and not (isinstance(start_guard, str) and start_guard.strip()):
+        problems.append("trigger.start_guard: the name of a guard (in a pack.py's GUARDS) that may refuse a start in "
+                        "its own words")
+        start_guard = None
     inputs = []
     for spec in doc.get("input", []) or []:
         problems += check_spec(spec)
@@ -727,7 +736,7 @@ def parse(source: str, catalog=None) -> Workflow:
                   record=doc.get("record"), starters=list(trig.get("starters", []) or []), event=trig.get("event"),
                   inputs=inputs, steps=steps, source=source, when=trig.get("when"), schedule=trig.get("schedule"),
                   for_each=trig.get("for_each"), where=trig.get("where"),
-                  ends_when_not=trig.get("ends_when_not") is True,
+                  ends_when_not=trig.get("ends_when_not") is True, start_guard=start_guard or None,
                   deadline=deadline.get("within") or None, deadline_escalate_to=deadline.get("escalate_to") or None,
                   one_open_per=one or None, allow_duplicate=trig.get("allow_duplicate") is True,
                   one_open_while=while_ or None, new_record=dict(new_record),
