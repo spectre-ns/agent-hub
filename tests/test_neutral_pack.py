@@ -114,6 +114,7 @@ def _pack_with(tmp_path, edit):
     (lambda t: t.replace("[[subjects]]\ntype = \"Holder\"", "[subject]\ntype = \"Holder\""), r"\[subject\] is written \[\[subjects\]\]"),
     (lambda t: t.replace('path = "vessels"', 'path = "holders"'), "two subjects have the path 'holders'"),
     (lambda t: t.replace('path = "vessels"', 'path = "records"'), "/records is an address of the hub's own"),
+    (lambda t: t.replace('path = "vessels"', 'path = "pages"'), "/pages is an address of the hub's own"),
     (lambda t: t.replace('path = "vessels"', 'path = "Our Vessels"'), "lower-case letters, digits and dashes"),
     (lambda t: t.replace('icon = "records"', 'ikon = "records"'), r"unknown key 'ikon' \(did you mean 'icon'\?\)"),
     (lambda t: t.replace('icon = "records"', 'icon = "anchor"'), "icon is one of people"),
