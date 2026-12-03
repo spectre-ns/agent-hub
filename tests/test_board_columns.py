@@ -65,7 +65,16 @@ def test_a_board_names_its_own_columns_with_label_states_and_a_limit(hub):
 
 def test_a_column_is_only_for_a_board_and_needs_states(hub):
     one, wrong = viewmod.widget({"kind": "table", "type": "Job", "column": [{"states": ["open"]}]}, 0)
-    assert wrong == ["widget 1: column is for a board: its columns, each holding some states"]
+    refused = ["widget 1: column is for a board (its columns, each holding some states) or a stacked bar chart "
+               "(its parts)"]
+    assert wrong == refused
+    # a chart takes column only as a stacked bar chart's parts: an unstacked one, and any other kind, is refused
+    chart = {"kind": "chart", "type": "Job", "group_by": "status", "column": [{"states": ["open"]}]}
+    assert viewmod.widget(chart, 0)[1] == refused
+    assert viewmod.widget({**chart, "stack": False}, 0)[1] == refused
+    assert viewmod.widget({**chart, "stack": True}, 0)[1] == []
+    for kind in ("count", "list", "line", "tree"):
+        assert refused[0] in viewmod.widget({"kind": kind, "type": "Job", "column": [{"states": ["open"]}]}, 0)[1]
     assert _board(column=[{"label": "x"}])[1] == [
         'widget 1: column \'x\': states is a list of the states it holds, like ["in-progress"]']
     assert _board(column=[{"states": []}])[1] == [

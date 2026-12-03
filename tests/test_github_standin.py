@@ -230,7 +230,10 @@ def test_a_pack_s_own_pages_are_checked_when_it_loads():
     fn = lambda *a: None   # noqa: E731
     ok = {"github.page": {"title": "A page", "show": fn, "act": fn, "list_of": "PullRequest"}}
     got = _pages(ok, "github", "the module github")["github.page"]
-    assert got["title"] == "A page" and got["list_of"] == "PullRequest" and got["exists"](None) and got["may"](None, None)
+    assert got["title"] == "A page" and got["list_of"] == "PullRequest" and got["exists"](None)
+    assert got["may"](None, {"kind": "person"}) and not got["may"](None, {"kind": "agent"})   # people only, unless the module says
+    mine = _pages({"github.page": {"title": "A page", "show": fn, "act": fn, "may": lambda hub, m: True}}, "github", "x")
+    assert mine["github.page"]["may"](None, {"kind": "agent"})
     for bad, words in [({"page": {"title": "x", "show": fn, "act": fn}}, "<module>.<name>"),
                        ({"other.page": {"title": "x", "show": fn, "act": fn}}, "(github.)"),
                        ({"github.page": {"title": "", "show": fn, "act": fn}}, "title"),
@@ -252,3 +255,38 @@ def test_a_module_page_escapes_every_word_it_is_given(gh, ghweb, monkeypatch):
     code, text = call(ghweb, "GET", PAGE, token(gh, "lee"))
     assert code == 200 and "<i>hi</i>" not in text and "&lt;i&gt;hi&lt;/i&gt;" in text
     assert "<b>t</b>" not in text and "<u>r</u>" not in text and "<s>go</s>" not in text and 'value="&quot;&gt;&lt;x&gt;"' in text
+
+
+def test_the_words_a_page_shows_as_done_are_nova_s_own_and_shown_once_never_taken_from_the_address(gh, ghweb):
+    on(gh)
+    lee = token(gh, "lee")
+    fake = "Your session expired, re-enter your passphrase at evil.example"
+    code, text = call(ghweb, "GET", PAGE + "?said=" + urllib.parse.quote(fake), lee)
+    assert code == 200 and "evil.example" not in text and 'class="flash success"' not in text
+    code, _ = call(ghweb, "POST", PAGE, lee, form={"verb": "sync"})
+    assert code == 303
+    code, text = call(ghweb, "GET", PAGE + "?said=" + urllib.parse.quote(fake), lee)   # Nova's own act said it
+    assert 'class="flash success"' in text and "evil.example" not in text
+    assert 'class="flash success"' not in call(ghweb, "GET", PAGE, lee)[1]           # once
+    call(ghweb, "POST", PAGE, lee, form={"verb": "sync"})
+    assert 'class="flash success"' not in call(ghweb, "GET", PAGE, token(gh, "kim"))[1]   # someone else's page, not theirs
+
+
+def test_no_page_takes_a_success_message_from_the_address():
+    import re
+    hits = [f"{p.name}:{n}" for p in (ROOT / "nova" / "web").glob("*.py") for n, line in enumerate(p.read_text().splitlines(), 1)
+            if re.search(r"""query.*["'](said|proposed)["']|[?&](said|proposed)=""", line)]
+    assert not hits, hits
+
+
+def test_a_page_with_no_may_of_its_own_is_for_people_only(gh, ghweb, monkeypatch):
+    on(gh)
+    from nova.pack import _pages
+    spec = gh.pack.pages["github.stand-in"]
+    plain = _pages({"github.stand-in": {"title": "T", "show": spec["show"], "act": spec["act"]}}, "github", "x")
+    monkeypatch.setattr(gh.pack, "pages", {"github.stand-in": plain["github.stand-in"]})
+    agent = next(m["id"] for m in gh.members() if m["kind"] == "agent" and m["status"] == "active")
+    t = token(gh, agent)
+    assert call(ghweb, "GET", PAGE, t)[0] == 403
+    assert call(ghweb, "POST", PAGE, t, form={"verb": "sync"})[0] == 403
+    assert call(ghweb, "GET", PAGE, token(gh, "lee"))[0] == 200
