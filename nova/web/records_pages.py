@@ -665,6 +665,12 @@ class RecordPages:
                     out.append(e(str(item)))
         return "<br>".join(out) if out else "<span class='muted'>—</span>"
 
+    def _prose_html(self, prose, rec) -> str:
+        """A page's long-text fields, read: each under its label when the type has two or more. One with nothing in
+        it is left out, as an empty field is no row of the details table (never a bare dash)."""
+        return "".join((f"<h2 class='prose-label'>{e(f['label'])}</h2>" if len(prose) > 1 else "") + self._value_html(f, rec)
+                       for f in prose if self._has_value(f, rec))
+
     def _named_html(self, value: str) -> str:
         """One value of a ``people = true`` field: a role by its name, marked a role; a member as ``who`` shows
         them; anything else as written."""
@@ -2714,8 +2720,7 @@ class RecordPages:
         if gone and gone.get("whole"):
             fields, prose, adv_rows = "", [], ""
         main = [(self.withheld_panel(me, rec, ref) if gone else "") + f"<table class='kv'>{fields}</table>"
-                + "".join((f"<h2 class='prose-label'>{e(f['label'])}</h2>" if len(prose) > 1 else "")
-                          + self._value_html(f, rec) for f in prose)
+                + self._prose_html(prose, rec)
                 + (f"<details class='advanced'><summary>All values</summary><table class='kv'>{adv_rows}</table>"
                    f"</details>" if adv_rows else "")]
         views_tabs = [(t, v.title) for t, v in of_views.items()]
@@ -3041,9 +3046,7 @@ class RecordPages:
             rest = main[1:]
             live = live or {}
             if tab == "details":  # its text is the page; the other fields are in the bar
-                rest[1] = f'<article class="page-body"{live.get("article", "")}>' + "".join(
-                    (f"<h2 class='prose-label'>{e(f['label'])}</h2>" if len(prose) > 1 else "")
-                    + self._value_html(f, rec) for f in prose) + "</article>"
+                rest[1] = f'<article class="page-body"{live.get("article", "")}>' + self._prose_html(prose, rec) + "</article>"
                 if live.get("side"):  # its comments beside it
                     rest[1] = f'<div class="page-with-side">{rest[1]}{live["side"]}</div>'
             return bar + live.get("banner", "") + work + "".join(rest) + live.get("after", "")

@@ -251,6 +251,24 @@ def test_planning_from_the_page_lands_on_the_epic_which_shows_the_page_beside_it
     assert flow.shape["start"]["open"] == "make"
 
 
+def test_an_epic_with_no_description_shows_no_bare_dash_under_its_details_and_one_with_text_shows_it(plan, web):
+    """An empty long-text field is no row, as an empty field is none of the details table: never a lone dash."""
+    lee = plan.member("lee")
+    web_proj = project(plan, lee, "WEB")
+    src = page(plan, title="Checkout plan")
+    code, to = where(web, "/start", tok(plan, "lee"), {"_workflow": "wiki-epic-plan", "_record": src, "_fixed": "1",
+                                                       "project": web_proj, "title": "New checkout"})
+    assert code == 303
+    (epic,) = epics(plan)
+    assert not epic.get("description")
+    code, shown = call(web, "GET", to + "?tab=details", tok(plan, "lee"))
+    assert code == 200 and "<table class='kv'>" in shown
+    assert "—" not in shown and '<div class="prose">' not in shown          # nothing, not a dash with no label
+    plan.update_record(lee, f"Epic/{epic['id']}", {"description": "Take card payments."})
+    code, shown = call(web, "GET", to + "?tab=details", tok(plan, "lee"))
+    assert '<div class="prose">' in shown and "Take card payments." in shown and "—" not in shown
+
+
 def test_a_start_s_open_names_an_automation_that_makes_a_record():
     from nova.states import compile_states
     found: list = []

@@ -152,6 +152,14 @@ class Pack:
         return [self, *self.modules]
 
     # --- lookups, across the practice and its modules
+    def event_label(self, action: str) -> str | None:
+        """The label a pack or module declares for an event (``[[events]]``: ``id``, ``label``), as the track names it."""
+        for part in self.all_parts():
+            for ev in part.events:
+                if isinstance(ev, dict) and ev.get("id") == action and isinstance(ev.get("label"), str) and ev["label"].strip():
+                    return ev["label"].strip()
+        return None
+
     def role_ids(self) -> set[str]:
         return {r["id"] for p in self.all_parts() for r in p.roles}
 

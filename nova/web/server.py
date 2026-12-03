@@ -4116,6 +4116,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         rt = self.hub.record_type(ref.split("/", 1)[0]) if ref and "/" in ref else None
         return f"Open the {rt.label.lower()}" if rt else "See the request"
 
+    def _action_name(self, action: str) -> str:
+        """An event's name in words: the label its practice or module declares for it (``[[events]]`` with an ``id`` and
+        a ``label``), else the key as words (``record.created`` -> Record created)."""
+        pack = self.hub.pack
+        return (pack.event_label(action) if pack is not None else None) or self.human(action.replace(".", " "))
+
     def _events(self, events, me) -> str:
         rows, who, memo = [], {}, {}
         for ev in Viewer(self.hub, me).events(events):
@@ -4125,7 +4131,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             data = {k: v for k, v in ev["data"].items() if k not in ("signed", "attested")}
             rows.append(f'<tr><td><a href="/track/{ev["seq"]}">#{ev["seq"]}</a></td>'
                         f'<td class="muted">{self._at(ev["at"])}</td><td>{who[ev["actor"]]}</td>'
-                        f'<td>{e(self.human(ev["action"].replace(".", " ")))}{signed}</td>'
+                        f'<td>{e(self._action_name(ev["action"]))}{signed}</td>'
                         f'<td>{self._event_on(me, ev["subject"], self._event_workflow(ev, me, memo))}</td>'
                         f'<td class="muted">{"#" + str(ev["cause"]) if ev["cause"] else ""}</td>'
                         f'<td>{self._event_words(ev, me, memo) if data else ""}</td></tr>')
@@ -5099,7 +5105,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     # ------------------------------------------------------------------------------------------ track, outbox, schedule
     def page_track(self, req):
         if not self.hub.is_policy_owner(req["me"]):  # who opened what is itself personal health information
-            raise Denied("the track is read by a policy owner (the privacy officer)")
+            raise Denied(f"the track is read by {self.hub.policy_owners_words()}")
         v = self.hub.verify(full=False)  # the events since the last verify; 'nova verify' checks them all
         checked = (f' This view checked the events after {v["from"]}; the ones before were checked earlier '
                    f'(<code>nova verify</code> checks them all).' if v.get("from") else "")
@@ -5159,7 +5165,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return self.layout(req, "Access report", form, crumbs=[("/track", "Track"), (None, "Access report")])
         if not subject:
             if not self.hub.is_policy_owner(me):
-                raise Denied("the privacy officer (a policy owner) reports who accessed a file")
+                raise Denied(f"who accessed a file is reported by {self.hub.policy_owners_words()}")
             return self.layout(req, "Access report", self._unreviewed_html() + form,
                                crumbs=[("/track", "Track"), (None, "Access report")])
         rows = self.hub.access_report(me, subject)

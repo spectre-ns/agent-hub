@@ -91,7 +91,6 @@ words = ["emergency access", "privacy officer"]
 
 # Words a page of the neutral practice still shows, and the step that takes each out.
 [rendered]
-"privacy officer" = "1.7 restrictions"
 
 # Words the neutral practice's portal still shows, and the step that takes each out.
 [portal]
