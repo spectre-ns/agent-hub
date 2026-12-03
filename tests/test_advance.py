@@ -759,3 +759,58 @@ def test_a_step_may_wait_for_the_run_moving_the_record_to_settle_and_acts_then_o
     finally:
         hub.engine._advance = real
     assert done == ["a"] and hub.engine._settling == {}  # a run that failed to settle did nothing, and left nothing waiting
+
+
+def test_a_callback_that_waited_for_a_run_to_settle_and_failed_is_noted_and_the_rest_still_run(chores):
+    """What waits on ``after_advancing`` is isolated: one that raises (a ``Denied``, say) does not drop the ones after it
+    and does not turn the move of the run that settled into an error; the track says it (``trigger.failed``)."""
+    from nova.hub import Invalid
+    hub = chores
+    ref = _chore(hub)
+    rid = _run(hub, ref)["id"]
+    done = []
+
+    def breaks():
+        raise Invalid("nobody may do that")
+
+    hub.engine._advancing.add(rid)
+    for later in (lambda: done.append("a"), breaks, lambda: done.append("c")):
+        assert hub.engine.after_advancing(ref, later) is True
+    hub.engine._advancing.discard(rid)
+    hub.engine.advance(rid, None)  # does not raise
+    assert done == ["a", "c"] and hub.engine._settling == {}
+    failed = hub.db.events.find({"action": "trigger.failed", "run_id": rid})
+    assert len(failed) == 1 and "what waited for it to settle: nobody may do that" in failed[0]["data"]["error"]
+
+
+# ------------------------------------------------------------------------------ who made a change (event.by_workflow)
+def test_a_change_made_while_a_record_is_advanced_is_the_asking_workflow_s_only_for_that_record(chores):
+    """The advanced record's own events say the workflow that asked; another record that its workflow changes on the way
+    (its edge's automation) is changed by that workflow, whoever asked."""
+    hub = chores
+    other = _chore(hub, "Other")
+    flow = CHORE_FLOW.replace(
+        'id = "skip"\nlabel = "Skip it"\nfrom = "waiting"\nto = "finished"\n',
+        'id = "skip"\nlabel = "Skip it"\nfrom = "waiting"\nto = "finished"\n[[edge.do]]\nid = "touch"\n'
+        'title = "Touch the other"\naction = "record.update"\n[edge.do.params]\n'
+        f'ref = "{other}"\nset = {{ trail = "touched" }}\n')
+    assert flow != CHORE_FLOW
+    rana, amara = M(hub, "rana"), M(hub, "dr-amara")
+    hub.approve_workflow(amara, "chore-flow", hub.propose_workflow(rana, flow, "touches another")["version"])
+    ref = _chore(hub, "Sweep", reason="r")
+    listener = ('id = "listens"\ntitle = "Listens"\n[trigger]\nevent = "record.updated:Chore"\n[start]\nlabel = "Heard"\n'
+                '[[start.do]]\nid = "x"\ntitle = "X"\naction = "context.set"\n')
+    hub.approve_workflow(amara, "listens", hub.propose_workflow(rana, listener, "listens")["version"])
+    seen, real = [], hub.engine._starts_on
+
+    def watching(wf, event_type, ctx):
+        if wf.id == "listens":
+            seen.append((ctx["event"]["ref"], ctx["event"]["by_workflow"]))
+        return real(wf, event_type, ctx)
+
+    hub.engine._starts_on = watching
+    assert _said(hub, _go(hub, ref, "finished"))["advanced"] is True
+    assert hub.records.read(*other.split("/", 1))["trail"] == "touched"
+    assert (ref, "close-1") in seen  # its own move: the workflow that asked
+    assert (other, "chore-flow") in seen and (other, "close-1") not in seen  # what its workflow changed beside it
+    assert hub.engine._advanced_by is None

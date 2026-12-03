@@ -518,7 +518,7 @@ def act_record_advance(engine, run, step, params, actor):
                      data={"step": item["step_id"], "how": f"taken by {actor['id']}", **({"from": held} if held else {})})
     if say:
         engine._saying[wrun["id"]] = say
-    before, engine._advanced_by = engine._advanced_by, run["workflow_id"]  # the move is this workflow's (event.by_workflow)
+    before, engine._advanced_by = engine._advanced_by, (run["workflow_id"], ref)  # the move of ``ref`` is this workflow's
     try:
         with picking:
             engine._finish(actor, item, wrun, wstep, values, action="item.completed", cause=cause)
@@ -846,7 +846,12 @@ class Engine:
         self._now = None
         self._zone = None  # (until, the practice's ZoneInfo): ``zone`` reads the setting at most every 2 seconds
         self._advancing: set = set()  # runs advancing now (a record change inside one does not re-enter it)
-        self._advanced_by: str | None = None  # the workflow whose ``record.advance`` is finishing another record's work
+        # (the workflow, the record) whose ``record.advance`` is finishing the open work of that record: that record's own
+        # events (event.by_workflow) are the asking workflow's; what else changes while it runs is made by whoever made it
+        self._advanced_by: tuple[str, str] | None = None
+        # (the member, the record) whose work the workflow's move of that record follows: ``event.by`` and ``event.by_kind``
+        # of that record's event name them (a person's move by the work they did), ``event.by_workflow`` the workflow
+        self._doing: tuple[dict, str] | None = None
         self._settling: dict = {}  # run id -> what waits for it to finish advancing (``after_advancing``)
         # the people chosen, in the transition that is being made, for the work it sets going: "<workflow>/<step>" ->
         # member id (``assignments_needed``); read by ``_route`` for work that names no one itself
@@ -1599,8 +1604,13 @@ class Engine:
                 by = next((run["steps"][s]["by"] for s in reversed(step.needs or [])
                            if (run["steps"].get(s) or {}).get("by")), by)
             mover = hub.db.members.get(by) if isinstance(by, str) and t and t.get("stamp") else None
-            hub.update_record(actor, ref, moved, cause=cause, run_id=run["id"], _mover=mover,
-                              comment=self._saying.pop(run["id"], None))
+            doer = hub.db.members.get(by) if isinstance(by, str) else None  # the one whose work this move follows
+            before, self._doing = self._doing, ((doer, ref) if doer else None)
+            try:
+                hub.update_record(actor, ref, moved, cause=cause, run_id=run["id"], _mover=mover,
+                                  comment=self._saying.pop(run["id"], None))
+            finally:
+                self._doing = before
 
     def _outside_work_behind(self, run: dict, step) -> bool:
         """Whether the move this step makes follows work an agent did from outside words (``_outside_marked``): the step
@@ -1777,7 +1787,26 @@ class Engine:
             self._advancing.discard(run_id)
             waiting = self._settling.pop(run_id, [])
         for later in waiting if settled else []:  # what waited for this run to settle (nothing, after a failure)
-            later()
+            try:  # each on its own: one that fails is noted and told, and neither stops the rest nor this run's move
+                with self.hub.db:
+                    later()
+            except Exception as exc:  # noqa: BLE001
+                self._deferred_failed(run_id, exc)
+
+    def _deferred_failed(self, run_id: str, exc: Exception) -> None:
+        """What waited for a run to settle (``after_advancing``) failed: it is on the track (``trigger.failed``, as a
+        trigger that cannot start is) and told to the practice's escalation role; the run it waited for is settled."""
+        hub = self.hub
+        try:
+            run = self.run(run_id)
+            why = "; ".join(getattr(exc, "problems", None) or [str(exc)])
+            seq = hub.track.append(self.automation_actor(run), "trigger.failed", run.get("record") or f"run:{run_id}",
+                                   run_id=run_id, data={"workflow": run["workflow_id"],
+                                                        "error": f"what waited for it to settle: {why}"})
+            self.alert({"id": run_id}, None, f"Something that waited for '{run['title']}' to settle did not happen: "
+                       f"{why}", role=hub.practice.get("escalation_role"), cause=seq, priority="urgent")
+        except Exception:  # noqa: BLE001 - noting the failure never fails the move that settled
+            pass
 
     def after_advancing(self, ref: str, later) -> bool:
         """Make ``later()`` (no arguments) once the run of the record's own workflow (the one that moves it) that is
@@ -4972,7 +5001,8 @@ class Engine:
         ``by`` (who made the change: a member's id), ``by_kind`` (``person``, ``agent``, ``service`` or
         ``automation``) and ``by_workflow`` (the id of the workflow whose run made it, or whose ``record.advance`` asked
         for it, else empty: a person's move by the work they did is made by the workflow, so a trigger that must
-        not hear another workflow's own moves names it)."""
+        not hear another workflow's own moves names it). That move still says who did the work: ``by`` and ``by_kind``
+        are theirs (a person's), as the workflow's own automatic moves say ``automation``."""
         ref = f"{rt.id}/{rec['id']}"
         kin = (rt.id, *rt.ancestors)
         state = rec.get((rt.lifecycle or {}).get("field") or "")
@@ -4995,9 +5025,10 @@ class Engine:
             if str(actor.get("id", "")).startswith(f"workflow:{wf.id}@"):
                 continue
             by = str(actor.get("id") or "")
-            ctx = {"event": {"by": by, "by_kind": actor.get("kind"),
-                             "by_workflow": self._advanced_by or (
-                                 by.removeprefix("workflow:").partition("@")[0] if by.startswith("workflow:") else ""),
+            made_by = self._advanced_by[0] if self._advanced_by and self._advanced_by[1] == ref else (
+                by.removeprefix("workflow:").partition("@")[0] if by.startswith("workflow:") else "")
+            who = self._doing[0] if self._doing and self._doing[1] == ref and by.startswith("workflow:") else actor
+            ctx = {"event": {"by": who.get("id"), "by_kind": who.get("kind"), "by_workflow": made_by,
                              **(event or {}), "type": wf.event, "change": change, "ref": ref}, "record": rec,
                    "before": before or {}}
             if not self._starts_on(wf, wf.event, ctx) or (wf.where and not self._where_holds(wf, rec)):

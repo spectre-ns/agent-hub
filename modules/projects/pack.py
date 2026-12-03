@@ -648,7 +648,8 @@ def close_epics(engine, run, step, params, actor):
     another's close: an epic inside another is closed and stays closed when the outer one fails. A move that does not
     happen for a reason other than there being nothing to do, or that is refused, leaves the epic where it got to and
     tells the project's lead (once), in words. An epic whose own run is moving it now (a person just moved it: its work
-    is not set going yet) is closed once that run has settled. ``moved`` are the epics it moved, ``told`` the notices."""
+    is not set going yet) is closed once that run has settled (``deferred``: its step has ended by then, so it is not in ``moved`` or ``told``; the
+    track says what came of it, ``step.deferred``). ``moved`` are the epics it moved, ``told`` the notices."""
     hub = engine.hub
     order: list[str] = []
     by_epic: dict[str, list[dict]] = {}
@@ -681,10 +682,19 @@ def close_epics(engine, run, step, params, actor):
                               f"could not close it: {why.rstrip('.')}. Close it yourself on its page.")
         return []
 
+    def close_later(ref: str) -> None:  # once the epic's own run has settled: the step has ended, so the track says what came of it
+        before = len(moved)
+        notified = close_one(ref)
+        hub.track.append(actor, "step.deferred", ref, run_id=run["id"], data={
+            "step": step.id, "record": ref, "moved": len(moved) > before, "told": len(notified)})
+
+    deferred = []
     for ref in order:
-        if not engine.after_advancing(ref, lambda ref=ref: close_one(ref)):
+        if engine.after_advancing(ref, lambda ref=ref: close_later(ref)):
+            deferred.append(ref)  # not decided yet: neither moved nor told below
+        else:
             told.extend(close_one(ref))
-    return {"moved": moved, "told": told}
+    return {"moved": moved, "told": told, "deferred": deferred}
 
 
 def check_one_active_sprint(record: dict, hub, record_type) -> list[str]:
