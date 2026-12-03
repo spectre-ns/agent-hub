@@ -15,6 +15,7 @@ import pytest
 
 from conftest import M
 from nova import bpmn, web_access
+from nova import pack as packmod
 from nova import workflows as wfmod
 from nova.agents.runner import RESEARCH_CALLS, AgentRunner, Refused, _Sent
 from nova.engine import Engine
@@ -228,6 +229,62 @@ def test_only_a_person_decides_on_a_draft_so_no_workflow_takes_that_work():
     plain = wfmod.parse(source().replace('context = ["write"]', "context = []"))
     assert not web_access.decides_on_draft(plain, plain.step("check"), READER, PACK)  # it reads none (and is refused elsewhere)
     assert not web_access.decides_on_draft(wf_of(work=""), wf_of(work="").step("check"), frozenset(), PACK)  # no outside work
+
+
+# ------------------------------------------------------------------------- tables read where the code is not run
+def _module(tmp_path, source: str, where: str = "a"):
+    d = tmp_path / where / "tmpmod"
+    d.mkdir(parents=True)
+    (d / "module.toml").write_text('[module]\nid = "tmpmod"\nrequires_core = "1.6"\n')
+    (d / "pack.py").write_text(source)
+    return str(d)
+
+
+def test_the_overlay_that_names_a_module_s_unread_action_loads_wherever_its_code_is_not_run():
+    for kw in ({"run_modules": False}, {"run_code": False}, {}):
+        loaded = packmod.load("openteams", **kw)
+        assert any("github.post-review" in line for line in web_access.unread_list(loaded)), kw
+        assert any(line.startswith("outside: github-pr: ") for line in web_access.unread_list(loaded)), kw
+    cold = packmod.load("openteams", run_code=False)
+    assert cold.unread == {} and cold.outside == {} and "github.post-review" not in cold.actions  # nothing runnable
+    assert "github.post-review" in cold.unread_read and "github-pr" in cold.outside_read
+    assert "github.post-review" in packmod.load("openteams").unread  # when run, it is the code's own table
+
+
+def test_a_module_that_builds_its_tables_in_code_is_refused_where_it_runs_and_says_why_where_it_does_not(tmp_path):
+    d = _module(tmp_path, 'WORDS = {"params": ["a"], "words": "w"}\nUNREAD = {"tmpmod.go": dict(WORDS)}\n')
+    cold = packmod.load_module(d, run_code=False)
+    assert cold.unread_read == {} and cold.built == ["tmpmod: UNREAD"]
+    assert web_access.unread_declared(cold) == ["unread: pack.py builds UNREAD in code: read it before approving"]
+    with pytest.raises(ValueError, match="pack.py builds UNREAD in code. Write UNREAD out as a literal table"):
+        packmod.load_module(d)
+    # a workflow that says unread on such an action is refused, in words that say the code was not run
+    pack = SimpleNamespace(outside={}, unread={}, outside_read={}, unread_read=cold.unread_read, built=cold.built,
+                           internet={"agents": ["bot"], "mcp": []})
+    got = problems(wf_of(edge_do=UNREAD), pack=pack)
+    assert any("tmpmod: UNREAD is built in code, and the code was not run, so it cannot be read" in p for p in got), got
+
+
+def test_a_pack_py_whose_run_tables_differ_from_the_literal_ones_is_refused(tmp_path):
+    d = _module(tmp_path, 'UNREAD = {"tmpmod.go": {"params": ["a"], "words": "w"}}\n'
+                          'UNREAD["tmpmod.more"] = {"params": ["a"], "words": "more"}\n')
+    cold = packmod.load_module(d, run_code=False)
+    assert list(cold.unread_read) == ["tmpmod.go"]  # what is read is the literal, and only it
+    with pytest.raises(ValueError, match="UNREAD as pack.py runs it is not the literal table it declares"):
+        packmod.load_module(d)
+    ok = _module(tmp_path, 'UNREAD = {"tmpmod.go": {"params": ["a"], "words": "w"}}\n', "b")
+    assert packmod.load_module(ok).unread == packmod.load_module(ok, run_code=False).unread_read
+
+
+def test_tables_read_where_the_code_is_not_run_are_only_for_the_checks():
+    declared, built = web_access.read_tables({"pack.py": b'OUTSIDE = {"p": "w"}\nUNREAD = make()\n'})
+    assert declared == {"OUTSIDE": {"p": "w"}, "UNREAD": {}} and built == ["UNREAD"]
+    assert web_access.read_tables({"pack.py": b"def ("}) == ({"OUTSIDE": {}, "UNREAD": {}}, ["OUTSIDE", "UNREAD"])
+    assert web_access.read_tables(None) == ({"OUTSIDE": {}, "UNREAD": {}}, [])
+    pack = SimpleNamespace(outside={}, unread={}, outside_read=declared["OUTSIDE"], unread_read={"a": {"params": [], "words": "w"}},
+                           providers={}, actions={})
+    assert web_access.table_problems(pack) == []  # the code that has the provider or the action is not running
+    assert web_access.unread_of(pack) and not pack.unread  # and nothing here makes the action run
 
 
 def test_the_owners_who_approve_a_workflow_and_an_install_are_told_what_goes_out_unread():
@@ -554,6 +611,6 @@ def test_the_guard_asks_for_a_step_the_agent_holds_with_the_roles_the_hub_gives_
     assert role in h.web_roles()
 
 
-def test_the_install_event_carries_what_the_code_lets_go_unread_and_that_is_none_for_this_pack(team):
+def test_the_install_event_carries_what_the_code_lets_go_unread(team):
     ev = team.db.events.find({"action": "practice.installed"}, limit=1)[0]
-    assert ev["data"].get("unread") == []
+    assert any("github.post-review" in line for line in ev["data"].get("unread") or [])

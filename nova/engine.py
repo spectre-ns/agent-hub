@@ -4524,7 +4524,7 @@ class Engine:
         hub = self.hub
         if member.get("kind") != "agent":
             return values
-        kind = web_access.outside_kind(step, hub.web_roles(), getattr(hub.pack, "outside", None) or {})
+        kind = web_access.outside_kind(step, hub.web_roles(), web_access.outside_of(hub.pack))
         if kind == "web" and not (hub.is_web_agent(member) or step.internet):
             kind = None
         if not kind:

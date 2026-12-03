@@ -239,23 +239,92 @@ def web_roles_of(pack) -> frozenset:
                      for r in m.get("roles") or [])
 
 
+# ``OUTSIDE`` and ``UNREAD`` are tables of a part's pack.py, and its code does not always run where the checks do (a
+# hub opens with the practice's code not run until it is reviewed; a plan reads a module it has not reviewed). So the
+# checks read two kinds of table: those the code made when it ran (``pack.outside``, ``pack.unread``), and those it
+# DECLARES, read from the same bytes that are hashed and would be run, as literals, without running them
+# (``pack.outside_read``, ``pack.unread_read``). The read ones are for the checks and for what owners are shown, and
+# for nothing else: they never make an action runnable or a provider loaded (the engine dispatches only from the code
+# tables; an action whose code is not running is "no such action", and the step fails to its ``on_fail``). When the
+# code runs, the two must agree (:func:`agree`), so what is read is what runs.
+TABLE_NAMES = ("OUTSIDE", "UNREAD")
+
+
+def outside_of(pack) -> dict:
+    """The providers whose text strangers wrote, as the checks read them: those the code gave, and those it declares."""
+    return {**(getattr(pack, "outside_read", None) or {}), **(getattr(pack, "outside", None) or {})}
+
+
+def unread_of(pack) -> dict:
+    """The actions that may send an agent's words unread, as the checks read them (see :func:`outside_of`)."""
+    return {**(getattr(pack, "unread_read", None) or {}), **(getattr(pack, "unread", None) or {})}
+
+
+def read_tables(code) -> tuple[dict, list]:
+    """``({"OUTSIDE": table, "UNREAD": table}, built)``: the tables a pack.py declares as literals, read from its bytes
+    (``code``: the files as ``pack._code`` read them, the very bytes that are hashed and run) with ``ast``, never run.
+    A table is the last top-level assignment to its name that ``ast.literal_eval`` reads as a dict; one that is none
+    (built in code, or the file does not parse) is empty here and named in ``built``. No assignment: empty, and not
+    built."""
+    import ast
+    tables, built = {n: {} for n in TABLE_NAMES}, []
+    src = (code or {}).get("pack.py")
+    if src is None:
+        return tables, built
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        return tables, list(TABLE_NAMES)
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        for t in targets:
+            if isinstance(t, ast.Name) and t.id in TABLE_NAMES and getattr(node, "value", None) is not None:
+                try:
+                    got = ast.literal_eval(node.value)
+                except ValueError:
+                    got = None
+                if isinstance(got, dict):
+                    tables[t.id] = got
+                    built = [b for b in built if b != t.id]
+                else:
+                    tables[t.id] = {}
+                    built = [*[b for b in built if b != t.id], t.id]
+    return tables, built
+
+
+def agree(run: dict, declared: dict, built: list, where: str) -> None:
+    """Refuse (``ValueError``, in words) a pack.py whose ``OUTSIDE`` or ``UNREAD`` as it runs is not the literal table it
+    declares: reviewers and ``module plan`` read the literal, so it must be what runs."""
+    for name in built:
+        if run.get(name):
+            raise ValueError(f"{where}: pack.py builds {name} in code. Write {name} out as a literal table (a dict written "
+                             f"in the file), so what a reviewer reads, and what the checks on workflows read when the code "
+                             f"is not run, is what runs")
+    for name in TABLE_NAMES:
+        if name not in built and run.get(name, {}) != declared.get(name, {}):
+            raise ValueError(f"{where}: {name} as pack.py runs it is not the literal table it declares. Write {name} out "
+                             f"as a literal table and change it nowhere else, so what a reviewer reads is what runs")
+
+
 def table_problems(pack) -> list[str]:
-    """``OUTSIDE`` and ``UNREAD`` as a part's pack.py gives them (merged into the practice's): the shapes, and that
-    each names something the practice runs."""
+    """``OUTSIDE`` and ``UNREAD`` as a part's pack.py gives them (merged into the practice's): the shapes, and, of the
+    tables its code ran, that each names something the practice runs (a table only read says what it declares: the
+    code that has the provider or the action is not running, and nothing here makes it so)."""
     from .engine import CORE_ACTIONS
     out = []
-    for pid, words in (getattr(pack, "outside", None) or {}).items():
+    for pid, words in outside_of(pack).items():
         if not isinstance(words, str) or not words.strip():
             out.append(f"OUTSIDE {pid}: say in words whose text the provider gives (text strangers wrote)")
-        if pid not in (getattr(pack, "providers", None) or {}):
+        if pid in (getattr(pack, "outside", None) or {}) and pid not in (getattr(pack, "providers", None) or {}):
             out.append(f"OUTSIDE {pid}: the practice has no provider of that name")
-    for aid, spec in (getattr(pack, "unread", None) or {}).items():
+    for aid, spec in unread_of(pack).items():
         if not (isinstance(spec, dict) and set(spec) == {"params", "words"} and isinstance(spec["params"], list)
                 and all(isinstance(x, str) and x for x in spec["params"]) and isinstance(spec["words"], str)
                 and spec["words"].strip()):
             out.append(f"UNREAD {aid}: is {{\"params\": [the parameters that may carry the agent's words], "
                        f"\"words\": \"what it does with them\"}}")
-        if aid not in CORE_ACTIONS and aid not in (getattr(pack, "actions", None) or {}):
+        if aid in (getattr(pack, "unread", None) or {}) and aid not in CORE_ACTIONS \
+                and aid not in (getattr(pack, "actions", None) or {}):
             out.append(f"UNREAD {aid}: the practice has no action of that name")
     return out
 
@@ -289,7 +358,7 @@ def check_pack(pack) -> None:
                 raise ValueError(f"{where}: the agent {aid} has internet access, and its roles let it change things "
                                  f"({'; '.join(dict.fromkeys(can))}). {WHY}. Give it a role that only reads")
     else:
-        workflows = _workflows(pack, quick=not getattr(pack, "outside", None))
+        workflows = _workflows(pack, quick=not outside_of(pack))
     roles = web_roles_of(pack)
     problems = [f"workflow {wid}: {p}" for wid, wf in workflows.items() for p in work_problems(wf, roles, pack)]
     if problems:
@@ -404,8 +473,8 @@ def work_problems(wf, web_roles, pack) -> list[str]:
     automations and ``when``s on the edges out of F may read W's output, since a person has it by then; at most one in
     the workflow. E then leads to a state for a person only (as above) or to a state worked by automations alone,
     whose automations and edges read what A made and never W's output."""
-    outside = getattr(pack, "outside", None) or {}
-    unread_ok = getattr(pack, "unread", None) or {}
+    outside = outside_of(pack)
+    unread_ok = unread_of(pack)
     steps = list(wf.steps)
     out_of = [s for s in steps if outside_kind(s, web_roles, outside)]
     marked = [(e, a) for e in (wf.shape or {}).get("edges", []) + ([wf.shape["start"]] if wf.shape else [])
@@ -546,9 +615,12 @@ def work_problems(wf, web_roles, pack) -> list[str]:
         action = a.get("action")
         spec = unread_ok.get(action) if isinstance(action, str) else None
         if spec is None:
+            built = getattr(pack, "built", None) or []
             problems.append(f"{where}: unread = true is only for an action its module lists in UNREAD; "
                             f"{action or 'a block'} is not one"
-                            + (f" (those are {', '.join(sorted(unread_ok))})" if unread_ok else " (none is)"))
+                            + (f" (those are {', '.join(sorted(unread_ok))})" if unread_ok else " (none is)")
+                            + (f". {', '.join(built)} is built in code, and the code was not run, so it cannot be read: "
+                               f"the module must write the table out as a literal" if built else ""))
             continue
         params = a.get("params") if isinstance(a.get("params"), dict) else {}
         beyond = sorted(set(params) - set(spec["params"]))
@@ -589,7 +661,7 @@ def decides_on_draft(wf, step, web_roles, pack) -> bool:
 def unread_in(wf, pack=None) -> list[str]:
     """Each automation of the workflow that sends an agent's words unread, in words, for the owners who approve it:
     ``workflow <id>: <step> (<action>): <what the module says it does>``."""
-    table = getattr(pack, "unread", None) or {}
+    table = unread_of(pack)
     out = []
     for e in [*((wf.shape or {}).get("edges", [])), *([wf.shape["start"]] if (wf.shape or {}).get("start") else [])]:
         for a in e.get("do") or []:
@@ -604,41 +676,21 @@ def unread_list(pack) -> list[str]:
     """What the practice's code lets send an agent's words unread, and what it names as text strangers wrote, in words:
     printed at install and upgrade, and written into the install event beside the code's hash."""
     out = [f"unread: {aid} ({', '.join(spec['params'])}): {spec['words']}"
-           for aid, spec in sorted((getattr(pack, "unread", None) or {}).items()) if isinstance(spec, dict)]
-    out += [f"outside: {pid}: {words}" for pid, words in sorted((getattr(pack, "outside", None) or {}).items())]
+           for aid, spec in sorted(unread_of(pack).items()) if isinstance(spec, dict)]
+    out += [f"outside: {pid}: {words}" for pid, words in sorted(outside_of(pack).items())]
+    out += [f"built in code, not read: {b}" for b in getattr(pack, "built", None) or []]
     return out
 
 
 def unread_declared(pack) -> list[str]:
-    """What the pack.py on disk declares in ``UNREAD`` and ``OUTSIDE`` (literal tables), read without running it, for a
-    plan of an upgrade whose code no one has reviewed yet. A table that is not a literal is said so."""
-    import ast
-    path = getattr(pack, "dir", None)
-    path = path / "pack.py" if path is not None else None
-    if path is None or not path.is_file():
-        return []
-    try:
-        tree = ast.parse(path.read_text())
-    except (OSError, SyntaxError, ValueError):
-        return []
-    found = {}
-    for node in tree.body:
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
-        for t in targets:
-            if isinstance(t, ast.Name) and t.id in ("UNREAD", "OUTSIDE") and getattr(node, "value", None) is not None:
-                try:
-                    found[t.id] = ast.literal_eval(node.value)
-                except ValueError:
-                    found[t.id] = None
-    out = []
-    for name, table in found.items():
-        if not isinstance(table, dict):
-            out.append(f"{name.lower()}: pack.py builds {name} in code: read it before approving")
-        elif name == "UNREAD":
-            out += [f"unread: {aid} ({', '.join(spec.get('params') or [])}): {spec.get('words')}"
-                    for aid, spec in sorted(table.items()) if isinstance(spec, dict)]
-        else:
-            out += [f"outside: {pid}: {words}" for pid, words in sorted(table.items())]
+    """What the pack.py on disk declares in ``UNREAD`` and ``OUTSIDE`` (literal tables, read without running it: the
+    ``pack.outside_read`` and ``pack.unread_read`` ``pack.load`` filled from its bytes), for a plan of an upgrade whose
+    code no one has reviewed yet. A table that is not a literal is said so."""
+    out = [f"unread: {aid} ({', '.join(spec.get('params') or [])}): {spec.get('words')}"
+           for aid, spec in sorted((getattr(pack, "unread_read", None) or {}).items()) if isinstance(spec, dict)]
+    out += [f"outside: {pid}: {words}" for pid, words in sorted((getattr(pack, "outside_read", None) or {}).items())]
+    out += [f"{b.rpartition(': ')[2].lower()}: pack.py builds {b.rpartition(': ')[2]} in code: read it before approving"
+            for b in getattr(pack, "built", None) or []]
     return out
 
 
@@ -650,8 +702,8 @@ def checked(hub, wf, web_roles=None) -> list[str]:
     pack = getattr(hub, "pack", None)
     roles = frozenset(web_roles if web_roles is not None else hub.web_roles())
     key = (hashlib.sha256((wf.source or f"{wf.id}\n{wf.steps!r}\n"
-                          + json.dumps(wf.shape, sort_keys=True, default=str)).encode()).hexdigest(), roles, tuple(sorted(getattr(pack, "outside", {}) or {})),
-           json.dumps(getattr(pack, "unread", {}) or {}, sort_keys=True, default=str),
+                          + json.dumps(wf.shape, sort_keys=True, default=str)).encode()).hexdigest(), roles, tuple(sorted(outside_of(pack))),
+           json.dumps(unread_of(pack), sort_keys=True, default=str),
            tuple(m["id"] for m in (getattr(pack, "internet", None) or {}).get("mcp", [])))
     got = _CHECKED.get(key)
     if got is None:
@@ -675,7 +727,7 @@ def work_barred(hub, member: dict, item: dict, wf, step, *, taking: bool = True)
     if bad:
         return (f"this workflow does not lead what {member.get('name') or member['id']} writes to a person's own "
                 f"decision, so it is given none of its work: {bad[0]}")
-    if not outside_kind(step, hub.web_roles() | {r for r in member.get("roles") or []}, getattr(hub.pack, "outside", {}) or {}):
+    if not outside_kind(step, hub.web_roles() | {r for r in member.get("roles") or []}, outside_of(hub.pack)):
         return "this step is not one an agent that reads outside words may take"
     if taking and step.internet and not server_allows():
         return "internet access is off on this server, so this step waits for a person"
