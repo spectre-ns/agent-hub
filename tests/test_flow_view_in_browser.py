@@ -180,7 +180,7 @@ def test_a_click_or_a_key_on_a_state_or_a_way_out_opens_its_details_beside_the_g
     assert any(k.startswith("do:approved:") for k in picks)
     # the AI mark says which agent
     assert got["aiMark"] == 1 and got["ai"] and "Project assistant" in got["ai"][0]
-    assert got["marks"]["n"] == "3" and got["marks"]["a"] and "runs 3 automations" in got["marks"]["title"]
+    assert got["marks"]["n"] == "5" and got["marks"]["a"] and "runs 5 automations" in got["marks"]["title"]
     # a state: the work, the agent by name with its skill, model, thinking and risk; marked; the graph stays
     st = got["state"]
     assert st["title"] == "Drafting stories" and st["region"] == "region" and st["named"] and st["marked"] and st["pressed"] == "true"
@@ -192,7 +192,7 @@ def test_a_click_or_a_key_on_a_state_or_a_way_out_opens_its_details_beside_the_g
     # a way out: its automations in order, in plain English, with the raw action id small
     ed = got["edge"]
     assert ed["marked"] and ed["stateUnmarked"]
-    assert len(ed["items"]) == 3
+    assert len(ed["items"]) == 5
     assert "Makes one Story for each row of Draft stories." in ed["items"][0] and "action: record.create" in ed["items"][0]
     assert "clears Draft stories" in ed["items"][1] and "Waits for" in ed["items"][1]
     assert "Whoever does the work in Reviewing stories" in ed["text"] and "Then the record moves to In progress" in ed["text"]

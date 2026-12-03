@@ -96,7 +96,7 @@ def test_an_agent_that_reads_outside_words_is_said_to_write_only_a_draft(firm):
 def test_automations_that_go_through_a_table_are_said_in_order_with_their_action_ids(firm):
     d = details(firm, "projects-epic")
     approved = d["edges"]["approved"]
-    assert approved["title"] == "Make the stories and start" and approved["chips"] == ["a person's move", "3 automations"]
+    assert approved["title"] == "Make the stories and start" and approved["chips"] == ["a person's move", "5 automations"]
     items = section(approved, "On the way")["items"]
     make, clear = items[0], items[1]
     assert make["k"] == "1. Make a story for each row" and make["id"] == "make" and make["s"] == "action: record.create"
@@ -104,6 +104,7 @@ def test_automations_that_go_through_a_table_are_said_in_order_with_their_action
     assert clear["k"] == "2. Clear the draft" and clear["s"] == "action: record.update"
     assert clear["t"] == "Changes this record: clears Draft stories and clears Asked of the draft."
     assert items[2]["id"] == "assign" and items[2]["s"] == "action: record.update"
+    assert [i.get("id") for i in items[3:5]] == ["settle", "close"]  # then it is looked at, and closed if complete already
     # the record then moves, and the way out is a person's choice among three
     assert "Then the record moves to In progress" in items[-1]["t"]
     who = section(approved, "Who takes it")["items"][0]
