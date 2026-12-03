@@ -326,7 +326,7 @@ requests (a project lead) can:
 | Mark ready, Mark draft | Sets the draft flag |
 | Request review, Approve, Request changes | Asks a reviewer, or adds that reviewer's decision (a reviewer is one of the practice's mapped logins, never the author); an approval or a request for changes ends the request |
 | Set checks | Passing, failing or pending |
-| Merge | Merges an open pull request that is not a draft |
+| Merge | Merges an open pull request that is not a draft, as the login named in **Merged by** (a field on the button, filled in with the login the practice mapped to the person pressing it, else whoever approved the pull request last, else a mapped login that is not the author's; refused in words when there is none) |
 | Close without merging | Closes it |
 | Sync now | Runs the sync as the clock would |
 
@@ -334,7 +334,7 @@ An act changes **only the stand-in's own data**: no record is written and nothin
 to `poll_seconds`) or when someone presses Sync now, through the same `apply_pulls` and `github-follow` as GitHub's own, so a
 story moves to In progress when a pull request is opened for it, to In review when a review is asked for, and to Done when
 it is merged, by its project's own workflow. Each act goes on the track as `github.stand_in.<act>` by the person who did it,
-with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the module declares. The open form says which keys a
+with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the module declares. **Which login it was done as.** The person who pressed the button is the track's actor (the real actor on the stand-in), and an act done as a GitHub login also records that login: opening is done as the author, Approve and Request changes as the reviewer, Merge as "Merged by". The track row reads, besides the repository and number, "Done: merged as hannah-ot (Hannah Roy)" (the person the login is mapped to in `[practice.github.logins]`, when it is) and "Login: hannah-ot"; the stand-in's page says it under each pull request ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana Reid)", "Merged as hannah-ot (Hannah Roy)"); and once the sync has made the record, so does its On GitHub panel, from the fields Reviewer's GitHub account, Merged by (GitHub account) and Merged by (the mapped member). A merge on the stand-in carries `merged_by` as GitHub's own payload does. The open form says which keys a
 title or branch may name: a key of the repository's own project (`WEB-12` for a repository whose project is WEB), of a
 story, task or bug; an epic's key links the pull request to the epic itself, so it is for a pull request that is for the
 whole epic.

@@ -11,7 +11,7 @@ import pytest
 
 from conftest import item_for, quiet
 from nova.agents.runner import run_all_local
-from nova.hub import Invalid
+from nova.hub import Invalid, member_ref
 from test_projects import (assistant, begin_epic, do, firm, issue, project, refused, run_of, state,  # noqa: F401
                            web)
 from test_projects_epic_close import drop, finish, history, under  # noqa: E402
@@ -598,3 +598,115 @@ def test_dropping_an_epic_from_reviewing_stories_clears_its_draft_stories(firm, 
     do(firm, lee, epic, "review", "dropped", reason="No")
     assert state(firm, epic) == "wont-do" and not _rows(firm, epic)
     assert "Draft stories" not in call(web, "GET", f"/records/{epic}?tab=details", token(firm, "lee"))[1]
+
+
+# ----------------------------------------------------------------------------------- who has each story (version 13)
+def _name(firm, epic, *people):
+    """The lead's pick for each row, in order (a row with none left alone)."""
+    rows = _rows(firm, epic)
+    firm.update_record(firm.member("lee"), epic, {"breakdown": [{**r, **({"assignee": p} if p else {})}
+                                                                for r, p in zip(rows, people)]})
+
+
+def test_the_agent_suggests_no_one_and_an_older_draft_with_no_one_still_opens_and_can_be_changed(firm, web):
+    lee = firm.member("lee")
+    epic = _epic(firm)
+    _drafted(firm, epic)
+    assert all(not r.get("assignee") for r in _rows(firm, epic))              # the draft names no one
+    page = call(web, "GET", f"/records/{epic}?tab=details", token(firm, "lee"))[1]
+    assert "Draft stories" in page and "Who has it" in page and "A guest can pay without an account" in page
+    rows = _rows(firm, epic)
+    firm.update_record(lee, epic, {"breakdown": [{**rows[0], "title": "Guest checkout"}, *rows[1:]]})  # still editable
+    assert [r["title"] for r in _rows(firm, epic)][0] == "Guest checkout" and state(firm, epic) == "reviewing-stories"
+
+
+def test_each_story_is_made_with_the_person_its_row_names_and_is_in_their_inbox(firm):
+    lee = firm.member("lee")
+    epic = _epic(firm)
+    _drafted(firm, epic)
+    _name(firm, epic, "kim", "ana", "lee")
+    do(firm, lee, epic, "review", "approved", assignee="ana")                  # the epic's own person is another pick
+    got = {r["title"]: r for r in firm.search_records(lee, "Story", limit=None)}
+    assert {t: r["assignee"] for t, r in got.items()} == {
+        "A guest can pay without an account": "kim", "A saved cart is kept for a week": "ana", "Coupons apply once": "lee"}
+    assert firm.read_record(lee, epic)["assignee"] == "ana"
+    first = got["A guest can pay without an account"]
+    item = firm.engine.item(item_for(firm, run_of(firm, f"Story/{first['id']}"), "begin"))
+    assert item["assignee"] == "kim"                                              # their work, in their inbox from the start
+
+
+def test_the_stories_are_not_made_while_a_row_has_no_one_and_the_lead_is_told_in_words_which(firm, web):
+    lee = firm.member("lee")
+    epic = _epic(firm)
+    _drafted(firm, epic)
+    _name(firm, epic, "kim", None, "ana")                                         # the middle row has no one
+    said = " ".join(refused(lambda: do(firm, lee, epic, "review", "approved", assignee="kim", bare=True)))
+    assert said == ("Choose who has each story before making them: “A saved cart is kept for a week” has no one yet. "
+                    "Press Edit on the epic, pick a person in Who has it on each row, then make the stories."), said
+    assert state(firm, epic) == "reviewing-stories" and not _stories(firm)       # nothing is made, the epic stays
+    _name(firm, epic, None, None, None)
+    firm.update_record(lee, epic, {"breakdown": [{**r, "assignee": ""} for r in _rows(firm, epic)]})
+    said = " ".join(refused(lambda: do(firm, lee, epic, "review", "approved", assignee="kim", bare=True)))
+    assert "“A guest can pay without an account”, “A saved cart is kept for a week”, “Coupons apply once” have no one yet" in said
+    item = item_for(firm, run_of(firm, epic), "review")                           # and the dialog says it, as it does the rest
+    code, page = call(web, "POST", f"/items/{item}/complete", token(firm, "lee"),
+                      form={"outcome": "approved", "assignee": "kim", "_back": f"/records/{epic}"})
+    assert code in (200, 400, 422) and "have no one yet" in html.unescape(page) and not _stories(firm)
+
+
+def test_a_person_who_is_not_on_the_project_is_refused_for_a_row_and_the_agent_or_a_person_off_the_role_cannot_be_picked(firm):
+    lee = firm.member("lee")
+    epic = _epic(firm, code="TEAM")
+    _drafted(firm, epic)
+    rows = _rows(firm, epic)
+    pat_team = [{**r, "assignee": "pat"} for r in rows]
+    proj = _project_of(firm, epic)
+    team = firm.read_record(lee, proj)["members"]
+    # a row cannot name someone off the project when it is written (the core's own rule for a member of a project) ...
+    said = " ".join(refused(lambda: firm.update_record(lee, epic, {"breakdown": pat_team})))
+    assert "Pat Doyle is not a member of this project, so cannot be picked" in said, said
+    # ... and when the team changes after the lead picked, the stories are not made for a person who has left it
+    firm.authz.write([("role:project-member", "assignee", member_ref("pat"))])
+    firm.update_record(lee, proj, {"members": [*team, "pat"]})
+    firm.update_record(lee, epic, {"breakdown": pat_team})
+    firm.update_record(lee, proj, {"members": team})
+    said = " ".join(refused(lambda: do(firm, lee, epic, "review", "approved", assignee="kim", bare=True)))
+    assert said == ("Pat Doyle is not on TEAM's team, so cannot have \u201cA guest can pay without an account\u201d. "
+                    "Pick someone on the project, or add them to it first."), said
+    assert state(firm, epic) == "reviewing-stories" and not _stories(firm)
+    firm.update_record(lee, proj, {"members": [*team, "pat"]})                    # back on the team: made
+    do(firm, lee, epic, "review", "approved", assignee="kim", bare=True)
+    assert {r["assignee"] for r in firm.search_records(lee, "Story", limit=None)} == {"pat"}
+
+
+def test_an_epic_with_no_draft_rows_has_no_one_to_name_and_its_hand_made_stories_start_it(firm):
+    lee = firm.member("lee")
+    epic = _epic(firm)
+    _drafted(firm, epic)
+    firm.update_record(lee, epic, {"breakdown": []})
+    _under(firm, epic)
+    do(firm, lee, epic, "review", "approved", assignee="kim", bare=True)           # nothing to name: not refused
+    assert state(firm, epic) == "in-progress"
+
+
+def test_the_lead_picks_a_person_for_each_row_on_the_epics_edit_page_and_the_dialog_then_makes_the_stories(firm, web):
+    lee = firm.member("lee")
+    tok = token(firm, "lee")
+    epic = _epic(firm)
+    _drafted(firm, epic)
+    url = f"/records/{epic}"
+    page = call(web, "GET", f"{url}?tab=details&edit=1", tok)[1]
+    assert 'name="breakdown.0.assignee"' in page and "Who has it" in page          # a picker on every row
+    rows = _rows(firm, epic)
+    ver = firm.read_record(lee, epic)["meta"]["versionId"]
+    form = {"_version": str(ver), "breakdown": "rows"}
+    for i, (r, who) in enumerate(zip(rows, ("kim", "ana", "lee"))):
+        form.update({f"breakdown.{i}.title": r["title"], f"breakdown.{i}.points": str(r.get("points", "")),
+                     f"breakdown.{i}.description": r.get("description", ""), f"breakdown.{i}.assignee": who})
+    code, _ = call(web, "POST", f"{url}/edit", tok, form=form)
+    assert code in (200, 302, 303) and [r.get("assignee") for r in _rows(firm, epic)] == ["kim", "ana", "lee"]
+    item = item_for(firm, run_of(firm, epic), "review")
+    code, _ = call(web, "POST", f"/items/{item}/complete", tok,
+                   form={"outcome": "approved", "assignee": "kim", "_back": f"/records/{epic}"})
+    assert code in (200, 302, 303) and state(firm, epic) == "in-progress"
+    assert sorted(r["assignee"] for r in firm.search_records(lee, "Story", limit=None)) == ["ana", "kim", "lee"]

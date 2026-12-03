@@ -2,6 +2,7 @@
 lead opens, reviews, checks and merges them. Each act changes only the stand-in's data; the sync (or Sync now) takes it
 through ``apply_pulls`` and the real github-follow workflow. Nothing goes on the track as GitHub."""
 
+import html
 import importlib.util
 import re
 import urllib.parse
@@ -222,6 +223,79 @@ def test_every_act_is_on_the_track_as_the_person_on_the_stand_in_and_nothing_as_
     assert all("nothing went to GitHub" in e["data"]["words"] for e in made)
     github = [e for e in gh.db.events.find({}) if "tick:github" in str(e.get("actor"))]
     assert not github                                                     # nothing before the sync is written as GitHub
+
+
+def _act_events(gh):
+    return {e["action"].rsplit(".", 1)[-1]: e for e in sorted(gh.db.events.find({}), key=lambda e: e["seq"])
+            if str(e.get("action")).startswith("github.stand_in.")}
+
+
+def test_each_act_records_the_github_login_it_was_done_as_and_the_member_who_pressed_the_button(gh):
+    on(gh)
+    stage, lee = acts(gh)
+    s = story(gh, "OPS", "Report")
+    stage.act(gh, lee, "open", {"repo": OPS, "title": f"{gh.key_of(s)} report", "branch": "r", "author": "ethan-b"})
+    stage.act(gh, lee, "ask", {"repo": OPS, "number": "101", "reviewer": "dana-r"})
+    stage.act(gh, lee, "changes", {"repo": OPS, "number": "101", "reviewer": "dana-r"})
+    stage.act(gh, lee, "approve", {"repo": OPS, "number": "101", "reviewer": "dana-r"})
+    said = stage.act(gh, lee, "merge", {"repo": OPS, "number": "101", "merged_by": "dana-r"})
+    assert "is merged by dana-r (Ana Roy)" in said
+    made = _act_events(gh)
+    assert made["open"]["data"]["login"] == "ethan-b" and made["open"]["data"]["done"] == "opened as ethan-b (Kim Doucette)"
+    assert made["changes"]["data"]["done"] == "asked for changes as dana-r (Ana Roy)"
+    assert made["approve"]["data"]["done"] == "approved as dana-r (Ana Roy)" and made["approve"]["data"]["login"] == "dana-r"
+    assert made["merge"]["data"]["login"] == "dana-r" and made["merge"]["data"]["done"] == "merged as dana-r (Ana Roy)"
+    assert "login" not in made["ask"]["data"]                                  # asking is not done as a login
+    assert {(e["actor"]["id"] if isinstance(e.get("actor"), dict) else e.get("actor")) for e in made.values()} == {"lee"}
+    assert gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]["merged_by"] == {"login": "dana-r"}
+    assert stage.as_words(gh, "stranger-x") == "stranger-x"                    # a login nobody mapped is said as it is
+
+
+def test_merged_by_defaults_to_the_login_mapped_to_whoever_merges_then_to_the_last_approver_and_is_never_blank(gh):
+    on(gh)
+    stage, lee = acts(gh)
+    for n, title in enumerate(("One", "Two", "Three"), 101):
+        stage.act(gh, lee, "open", {"repo": OPS, "title": title, "branch": f"b{n}", "author": "ethan-b"})
+    stage.act(gh, lee, "merge", {"repo": OPS, "number": "101"})                    # Lee is lee-l
+    assert _act_events(gh)["merge"]["data"]["login"] == "lee-l"
+    assert stage.merger(gh, gh.member("ana")) == "dana-r"                           # Ana is dana-r: her own login
+    stage.act(gh, lee, "approve", {"repo": OPS, "number": "102", "reviewer": "dana-r"})
+    nobody = {"id": "nobody", "kind": "person"}                                     # mapped to no login: the one who approved
+    stage.act(gh, nobody, "merge", {"repo": OPS, "number": "102"})
+    assert _act_events(gh)["merge"]["data"]["login"] == "dana-r"
+    with pytest.raises(Invalid) as e:
+        stage.act(gh, lee, "merge", {"repo": OPS, "number": "103", "merged_by": "not a login"})
+    assert "Merged by is a GitHub login" in str(e.value)
+    held = gh._lib.sync.load_stand_in(gh)[0]["pulls"][2]
+    assert stage.merger(gh, nobody, {**held, "reviews": []}) == "dana-r"            # else a mapped login that is not the author's
+    settings_with(gh, stand_in=True, logins={})                                     # none mapped, none named: said in words
+    with pytest.raises(Invalid) as e:
+        stage.act(gh, nobody, "merge", {"repo": OPS, "number": "103"})
+    assert "Say who merged it" in str(e.value)
+
+
+def test_the_page_the_track_and_the_pull_request_say_who_each_act_was_done_as_in_words(gh, ghweb):
+    on(gh)
+    stage, lee = acts(gh)
+    tok = token(gh, "lee")
+    s = story(gh, "OPS", "Report")
+    stage.act(gh, lee, "open", {"repo": OPS, "title": f"{gh.key_of(s)} report", "branch": "r", "author": "ethan-b"})
+    page = call(ghweb, "GET", PAGE, tok)[1]
+    assert "Opened as ethan-b (Kim Doucette)" in page and 'name="merged_by"' in page and "Merged by (GitHub login)" in page
+    assert 'value="lee-l"' in page                                                    # the signed-in member's own login, to start
+    call(ghweb, "POST", PAGE, tok, form={"verb": "approve", "repo": OPS, "number": "101", "reviewer": "dana-r", "text": ""})
+    call(ghweb, "POST", PAGE, tok, form={"verb": "merge", "repo": OPS, "number": "101", "merged_by": "dana-r"})
+    page = call(ghweb, "GET", PAGE, tok)[1]
+    assert "Approved as dana-r (Ana Roy)" in page and "Merged as dana-r (Ana Roy)" in page
+    stage.sync_now(gh, lee)
+    track = html.unescape(call(ghweb, "GET", "/track", tok)[1])
+    assert "GitHub stand-in: pull request merged" in track and "merged as dana-r (Ana Roy)" in track
+    assert "approved as dana-r (Ana Roy)" in track and "opened as ethan-b (Kim Doucette)" in track
+    rec = prs(gh)[101]
+    assert rec["merged_by_login"] == "dana-r" and rec["merged_by"] == "ana" and rec["reviewer_login"] == "dana-r"
+    panel = side_panel(page_of(gh, ghweb, f"PullRequest/{rec['id']}", "lee"), "On GitHub")
+    assert "Opened as ethan-b (Kim Doucette)." in panel and "Approved as dana-r (Ana Roy)." in panel
+    assert "Merged as dana-r (Ana Roy)." in panel
 
 
 # ----------------------------------------------------------------------------------- the core: a module's own page

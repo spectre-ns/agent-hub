@@ -606,6 +606,45 @@ def check_epic_has_work(record: dict, hub, record_type) -> list[str]:
                             "story under it, or draft again, then make the stories and start it.")]
 
 
+def _who_words(hub, mid: str) -> str:
+    row = hub.db.members.get(str(mid).removeprefix("member:")) or {}
+    return row.get("name") or str(mid)
+
+
+def check_story_people(record: dict, hub, record_type) -> list[str]:
+    """projects.story-people, a check on the move from Reviewing stories to In progress, beside projects.epic-has-work
+    (written on Issue, so it passes every kind but an epic at once): the lead names who has each story while approving,
+    so every draft row says it (``assignee``, Who has it; the agent suggests none) and the stories are not made until
+    each does. A row's person is refused when the project lists its members and they are not one of them (nor its lead):
+    a private project's story is seen by its members alone. A project that lists no one (open to everyone who may read
+    projects) takes any person who holds project-member, which the column itself asks. An epic with no draft rows (its
+    stories added by hand) has nothing to name."""
+    kind = record.get("resourceType") or getattr(record_type, "id", "")
+    if not kind or not hub.is_a(kind, "Epic") or not record.get("id"):
+        return []
+    rows = record.get("breakdown")
+    if rows is None:  # not among what the check was handed: the record as it is stored
+        rows = (hub.records.read(kind, record["id"]) or {}).get("breakdown")
+    rows = [r for r in rows or [] if r]
+    bare = [str(r.get("title") or "A story") for r in rows if not r.get("assignee")]
+    if bare:
+        shown = ", ".join(f"\u201c{t}\u201d" for t in bare[:4]) + (f" and {len(bare) - 4} more" if len(bare) > 4 else "")
+        return [schema.Sentence(f"Choose who has each story before making them: {shown} "
+                                f"{'has' if len(bare) == 1 else 'have'} no one yet. Press Edit on the epic, pick a person in Who has "
+                                f"it on each row, then make the stories.")]
+    proj = _project_of(hub, record if record.get("project") else (hub.records.read(kind, record["id"]) or {}))
+    team = [str(m).removeprefix("member:") for m in (proj or {}).get("members") or []]
+    if team and (proj or {}).get("lead"):
+        team.append(str(proj["lead"]).removeprefix("member:"))
+    out = []
+    for r in rows:
+        who = str(r["assignee"]).removeprefix("member:")
+        if team and who not in team:
+            out.append(schema.Sentence(f"{_who_words(hub, who)} is not on {(proj or {}).get('code') or 'the project'}'s team, so "
+                                       f"cannot have \u201c{r.get('title')}\u201d. Pick someone on the project, or add them to it first."))
+    return out[:1]
+
+
 def _tell_lead(engine, run, step, epic: dict, text: str) -> list[str]:
     """Tell an epic's project's lead (else whoever holds project-lead) that the epic is not closed, once: the notice is
     about the epic, and while one about it is open the lead has been told already (the closing of an epic inside
@@ -1041,7 +1080,8 @@ ACTIONS = {"projects.triage-wanted": triage_wanted, "projects.draft-breakdown": 
            "projects.found": found_project, "projects.epic-settled": epic_settled,
            "projects.close-epics": close_epics}
 CHECKS = {"projects.one-active-sprint": check_one_active_sprint, "projects.epic-open-under": check_epic_open_under,
-          "projects.epic-has-work": check_epic_has_work, "projects.parent-is-open": check_parent_is_open}
+          "projects.epic-has-work": check_epic_has_work, "projects.story-people": check_story_people,
+          "projects.parent-is-open": check_parent_is_open}
 WRITES = {"projects.release-notes": release_move_writes}
 UPGRADES = {EPIC_WORKFLOW: upgrade_epic_workflow}
 
@@ -1511,7 +1551,9 @@ def demo(hub) -> None:
     with at(21, "10:30"):  # the epic's stories: the assistant drafted them, and the lead kept them (one is made from the draft)
         step(epic, None, by="projects-assistant", stories=[
             "Checkout receipts | 2 | The visitor is emailed a receipt when they have paid."])
-    with at(20):
+    with at(20):  # the lead names who has each story while approving (the agent suggests none), then makes them
+        rows = (hub.records.read(*epic.split("/", 1)) or {}).get("breakdown") or []
+        hub.update_record(hub.member(boss), epic, {"breakdown": [{**r, "assignee": who(1)} for r in rows]})
         step(epic, "approved", by=boss, assignee=who(0))
     with at(19):
         step(done, "started", assignee=who(3))

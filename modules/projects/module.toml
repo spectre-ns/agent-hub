@@ -64,6 +64,9 @@
 #  says "No stories yet" when it is empty; its two charts list the states in the workflow's order. Board cards and
 #  backlog rows end with what the issue is part of (its parent, by key and title), and the roadmap's epic bars show how
 #  much of each is done ("4 of 9 done", a timeline's progress).
+# 13: The lead names who has each story while approving: a draft row has a person (Who has it, picked from the project's
+#  people; the agent suggests none), the stories are not made while a row has none or one off the project
+#  (projects.story-people), and each story is made with its row's person.
 # 12: An epic has one workflow of its own (projects-epic), in place of the one its project chooses for its issues, the
 #  breakdown beside it and the recheck: Drafting stories (the agent drafts), Reviewing stories (the lead keeps, changes,
 #  drops or adds rows, then makes the stories, asks for another draft or drops it), In progress, Done, Won't do. A new
@@ -74,7 +77,7 @@
 requires_core = "1.12"
 id = "projects"
 name = "Projects"
-version = "12"
+version = "13"
 changes = """An epic has one workflow of its own. It no longer walks the workflow its project chooses for its issues (To do,
 In progress, perhaps In review), and a breakdown is no longer asked for beside it: a new epic starts in Drafting stories,
 where the project assistant drafts its stories (from the epic's words and the page or record it was planned from, as
@@ -111,6 +114,16 @@ stories with draft rows), never In progress, and closes one that was complete al
 upgrades. A dropped epic's draft rows are cleared. Draft stories are changed on the epic's Edit page, where each row has a Remove button and a row
 left without its story is dropped (the table's column says row_key, contract 1.12), and the step says so; a Won't do story
 made from a row no longer reads "Done" beside its state in the lists of what a move made.
+
+Version 13: the lead assigns each story while approving. Each draft row has a Who has it column (a person on the project,
+or an agent; the agent that drafts suggests none), changed on the epic's Edit page with the rest of the row, and "Make the
+stories and start" makes each story with its row's person (their work is in their inbox from the start). It is refused, in
+words, while a row has no one (\u201cChoose who has each story before making them: \u201cGuest checkout\u201d has no one yet.
+Press Edit on the epic, pick a person in Who has it on each row, then make the stories.\u201d), and while a row names a person
+who is not on a project that lists its members (\u201cKim Doucette is not on WEB's team, so cannot have \u201cGuest checkout\u201d.
+Pick someone on the project, or add them to it first.\u201d); a project that lists no one takes any person who holds
+project-member. A draft made before this version has rows with no one: it still opens and is reviewed, and the lead picks
+a person for each row before making the stories. The epic's own assignee (Who has the epic) is chosen as before.
 
 Upgrading: the upgrade stops the breakdown runs under way (this version replaces projects-breakdown; their draft rows stay
 on the epics), and, once the Issue and Epic types are approved, carries each open epic to the state that matches (a

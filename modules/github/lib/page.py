@@ -39,7 +39,7 @@ def _named(hub, row: dict, project, p: dict) -> list[str]:
     return out
 
 
-def _row(hub, cfg, row, project, p, record, people) -> dict:
+def _row(hub, cfg, row, project, p, record, people, member=None) -> dict:
     lb = _lb()
     state = lb.rollup.pull_state(p)
     known = lambda login, assoc: lb.config.trusted(cfg, login, assoc)   # noqa: E731
@@ -72,10 +72,20 @@ def _row(hub, cfg, row, project, p, record, people) -> dict:
             "name": "checks", "label": "Checks are", "kind": "select", "value": checks if checks in CHECKS else "passing",
             "options": [["passing", "Passing"], ["failing", "Failing"], ["pending", "Pending"]]}], submit="Set checks"))
         if state == "open":
-            forms.append(_button("Merge", "merge", hid, tone="primary"))
+            forms.append(_button("Merge", "merge", hid, tone="primary", fields=[
+                {"name": "merged_by", "label": "Merged by (GitHub login)", "suggest": people, "required": True,
+                 "value": lb.stage.merger(hub, member, p), "help": "The login the merge is done as: yours if the practice mapped one."}],
+                submit="Merge"))
         forms.append(_button("Close without merging", "close", hid, tone="danger"))
     named = _named(hub, row, project, p)
-    lines = [f"Opened by {author or 'no one'} from the branch {(p.get('head') or {}).get('ref') or ''}.",
+    # who each act was done as, in words, with the person the practice mapped the login to
+    reviews = [f"{'Approved' if r.get('state') == 'APPROVED' else 'Asked for changes'} as "
+               f"{lb.stage.as_words(hub, (r.get('user') or {}).get('login'))}."
+               for r in p.get("reviews") or [] if (r.get("user") or {}).get("login")
+               and r.get("state") in ("APPROVED", "CHANGES_REQUESTED")]
+    merged = str((p.get("merged_by") or {}).get("login") or "")
+    lines = [f"Opened as {lb.stage.as_words(hub, author) if author else 'no one'} from the branch {(p.get('head') or {}).get('ref') or ''}.",
+             *reviews, *([f"Merged as {lb.stage.as_words(hub, merged)}."] if merged else []),
              ("Names " + ", ".join(named) + "." if named else "Names no story, so Nova links it to none."),
              ("Nova has it." if record else "Not in Nova yet: it comes with the next sync.")]
     return {"text": f"#{p['number']} {p.get('title') or ''}", "ref": f"PullRequest/{record['id']}" if record else None,
@@ -94,7 +104,7 @@ def show(hub, member, query):
     for r in repos:
         row = lb.config.repo_of(cfg, r["repo"])
         project = lb.match.project_ref(hub, row["project"])
-        rows = [_row(hub, cfg, row, project, p, have[r["repo"]].get(p["number"]), people)
+        rows = [_row(hub, cfg, row, project, p, have[r["repo"]].get(p["number"]), people, member)
                 for p in sorted(r["pulls"], key=lambda x: -int(x["number"]))]
         sections.append({"title": r["repo"], "lines": [
             f"Its pull requests belong to the project {row['project']}. "

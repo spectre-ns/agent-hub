@@ -181,6 +181,14 @@ def pull_request(hub, me, ref: str, rec: dict):
         rows.append({"ref": sref, "text": f"{hub.key_of(sref) or ''} {story.get('title') or ''}".strip(),
                      "tags": [{"text": srt.state_label(st), "tone": (lc.get("tones") or {}).get(str(st))}] if st else []})
     lines = [f"For {len(rows)} stor{'ies' if len(rows) != 1 else 'y'}:" if rows else "Not linked to a story."]
+    # who each act on GitHub was done as, in words, with the person the practice mapped the account to
+    said = lib.stage.as_words   # noqa: F821 - the module loader's ``lib``
+    who = [f"Opened as {said(hub, rec['author_login'])}." if rec.get("author_login") else "",
+           f"{'Approved' if rec.get('review') == 'approved' else 'Asked for changes'}"
+           f" as {said(hub, rec['reviewer_login'])}." if rec.get("reviewer_login") and rec.get("review") in
+           ("approved", "changes-requested") else "",
+           f"Merged as {said(hub, rec['merged_by_login'])}." if rec.get("merged_by_login") else ""]
+    lines = [w for w in who if w] + lines
     comment = _review_comment(cfg, rec)
     return {"title": "On GitHub", "link": _page(cfg, rec.get("repo"), rec.get("number"), "Open {repo}#{number} on GitHub"),
             "tags": tags,

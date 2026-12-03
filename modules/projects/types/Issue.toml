@@ -224,7 +224,8 @@ back = "Duplicated by"
 # the answer that starts the work), and an epic is closed, done or dropped, only when nothing under it, at any level, is
 # still open (projects.epic-open-under: a check that passes every other kind at once, so it sits here on the type every
 # kind shares). An epic is started (Reviewing stories to In progress) with something to work on: stories to make from its
-# draft, or an issue under it already (projects.epic-has-work, the same way). The edges that make these moves keep the
+# draft, or an issue under it already (projects.epic-has-work, the same way), and each draft row says who has its story
+# (projects.story-people: the lead picks them while approving, a person on the project). The edges that make these moves keep the
 # checks. Drafting stories and Reviewing stories are an epic's states alone: no other kind of issue is ever in them.
 # Nothing is put under an epic that is done or won't do, whether the issue is made there or moved there (a Parent
 # changed): an issue already under it when it closed stays (projects.parent-is-open).
@@ -249,6 +250,8 @@ by = "workflow"
 requires = ["assignee"]
 [[lifecycle.transition.check]]
 code = "projects.epic-has-work"
+[[lifecycle.transition.check]]
+code = "projects.story-people"
 
 [[lifecycle.transition]]
 from = ["in-progress", "in-review"]
