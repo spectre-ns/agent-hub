@@ -575,12 +575,16 @@ settled here."""
         page(me, "Which licences do plugin authors usually choose?", "")
 
     if _runs(hub, "wiki-epic") and _runs(hub, "projects") and made.get("comm"):
-        # the plan a person made with the project planner, as the planner writes it up: the planner itself makes the page
-        # (its profile allows direct writes, and its role writes the wiki), a draft its person owns. Where the practice
-        # has no planner, a person makes the page and says so
+        # the plan a person made with the project planner: its last answer is the whole page, and the person kept it
+        # ("Keep as a wiki page"), built by the keep code as the chat's keep builds it, a draft in the person's name
+        # marked as written after the planner read the web (it reads the web, so it writes nothing itself). Where the
+        # practice has no planner, a person makes the page and says so
         found = hub.key_of(f"WikiPage/{research['id']}") if research else None
-        sources = f"- [[{found}]]" if found else "None"
-        plan = f"""## Goal
+        entry_points = "https://docs.example.org/plugins/entry-points"   # a page the planner read on the web
+        sources = "\n".join([f"- [[{found}]]"] * bool(found) + [f"- {entry_points}"])
+        plan = f"""# Plan: faster plugin loading
+
+## Goal
 
 Sandpiper starts quickly with ten plugins and slowly with fifty. Plugin authors and the people who run the library
 should not wait on loading, and a plugin that fails to load should be named. This matters now because the next release
@@ -589,7 +593,8 @@ adds a dozen plugins.
 ## Design
 
 Plugins are loaded from an ordered list of names in the settings, not found by looking through a folder. The loader reads
-the list, loads each plugin in turn, times it, and says which one failed and why.
+the list, loads each plugin in turn, times it, and says which one failed and why. Plugins that announce themselves at
+install time start quickest but are the hardest to see why one did not load ({entry_points}), so the list is kept.
 
 Decisions:
 
@@ -644,14 +649,16 @@ and a plugin taken out of the list is not loaded.
 {sources}
 """
         planner = hub.db.members.get("projects-planner")
-        by_agent = bool(planner and planner.get("status") == "active" and hub.writes_directly(planner)
-                        and hub.may_write(planner, "WikiPage"))
         with hub.as_of(2, "11:00"):
-            if by_agent:
-                plan_page = page(planner, "Plan: faster plugin loading", plan.strip())
+            if planner and planner.get("status") == "active":
+                title, body = keep.compose(plan, agent_name=planner.get("name") or "Project planner",
+                                           date=shift_date(today, "-", 2, "d"), outside=True, sources=[])
+                plan_page = page(keeper, title, body)
+                keep.mark_kept(hub, f"WikiPage/{plan_page['id']}", by=planner["id"], outside=True)
             else:
-                plan_page = page(keeper, "Plan: faster plugin loading",
-                                 "> Written with a person's help, as the project planner would.\n\n" + plan.strip())
+                title, _, rest = plan.strip().partition("\n")
+                plan_page = page(keeper, title[2:], "> Written with a person's help, as the project planner would.\n\n"
+                                 + rest.strip())
         # the lead makes an epic from it: the plan is the epic's source, and the assistant drafts the stories, which wait
         # for the lead to keep, change or drop them
         hub.engine.start(keeper, "wiki-epic-plan", record=f"WikiPage/{plan_page['id']}",

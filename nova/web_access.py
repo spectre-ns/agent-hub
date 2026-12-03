@@ -1110,9 +1110,11 @@ LIMIT = 8000   # characters of one result, with its frame
 FRAME = 400
 
 
-def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause) -> dict:
+def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause, room: int = LIMIT) -> dict:
     """One internet tool call by a web agent in a chat: ``{"body", "error", "limit"}``. Whatever happens (an address
-    refused, a host that does not answer, an outside tool's error) is on the track and told to the model as data."""
+    refused, a host that does not answer, an outside tool's error) is on the track and told to the model as data.
+    ``room``: how much of a result the chat's model is given (``Chat.room``); a result holds ``LIMIT`` at least."""
+    limit = max(LIMIT, room)
     kind, asked = spec["kind"], _asked(spec, args)
     cfg = config(hub.pack)
     if not server_allows():
@@ -1150,7 +1152,7 @@ def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause)
             text, source = str(got.get("text") or ""), f"{server['title']}, an outside tool"
             if got.get("is_error"):
                 track(hub, agent, person, cid, kind, cause, "error", what=asked, size=len(text.encode()))
-                return {"body": framed(source, text)[:LIMIT], "error": True, "limit": LIMIT}
+                return {"body": framed(source, text)[:limit], "error": True, "limit": limit}
     except Exception as exc:  # noqa: BLE001 - however it fails, the model is told and the track has it
         names = {c.__name__ for c in type(exc).__mro__}
         blocked = bool(names & {"Blocked", "_Blocked"})
@@ -1160,9 +1162,9 @@ def run(hub, agent: dict, person: dict, cid: str, spec: dict, args: dict, cause)
         say = (f"refused: {exc}" if blocked else f"it could not be reached or read: {str(exc)[:200]}" if outside
                else "it could not be reached or read")
         return {"body": say, "error": True}
-    text = text[:LIMIT - FRAME]
+    text = text[:limit - FRAME]
     track(hub, agent, person, cid, kind, cause, "ok", what=asked, size=len(text.encode()))
-    return {"body": framed(source, text), "limit": LIMIT}
+    return {"body": framed(source, text), "limit": limit}
 
 
 def system_rules(hub, agent: dict) -> list[str]:

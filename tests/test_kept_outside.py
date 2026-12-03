@@ -80,7 +80,12 @@ def test_nothing_a_person_a_tool_or_an_agent_writes_sets_or_clears_the_mark_and_
     ref = web_page(h)
     want = mark(h, ref)
     rid = ref.split("/")[1]
-    ethan, planner = h.member(ETHAN), h.member(PLANNER)
+    ethan = h.member(ETHAN)
+    # an agent that edits the wiki and writes directly, the test's own (the planner reads the web, so writes nothing)
+    h._create_member(h.member(SOPHIE), {"id": "page-writer", "kind": "agent", "name": "Page writer", "sponsor": SOPHIE,
+                                        "roles": ["team-member", "wiki-editor"],
+                                        "profile": {"model": "standin", "direct_writes": True}})
+    writer = h.member("page-writer")
     # a person's write, with a meta of its own in its data: the data's meta is never taken
     h.update_record(ethan, ref, {"body": "A person rewrote every word.", "meta": {"kept": None}})
     assert mark(h, ref) == want
@@ -88,11 +93,11 @@ def test_nothing_a_person_a_tool_or_an_agent_writes_sets_or_clears_the_mark_and_
     assert mark(h, ref) == want
     # an agent's edit over MCP (the page is still a draft): the version it writes keeps the mark
     version = h.records.read("WikiPage", rid)["meta"]["versionId"]
-    out = mcp.call_tool(h, "wiki", planner, "update_wikipage", {"id": rid, "version": version, "body": "Agent edit."})
+    out = mcp.call_tool(h, "wiki", writer, "update_wikipage", {"id": rid, "version": version, "body": "Agent edit."})
     assert not out["isError"], out
     assert mark(h, ref) == want and h.records.read("WikiPage", rid)["body"] == "Agent edit."
     # no tool takes a meta field, and a record made with a meta of its own has no mark
-    tool = next(t for t in mcp.tools(h, "wiki", planner) if t["name"] == "update_wikipage")
+    tool = next(t for t in mcp.tools(h, "wiki", writer) if t["name"] == "update_wikipage")
     assert "meta" not in tool["inputSchema"]["properties"]
     made = h.create_record(ethan, "WikiPage", {"title": "Sneaked", "owner": ETHAN,
                                                "meta": {"kept": {"by": "x", "at": "x", "outside": True}}})
@@ -185,15 +190,15 @@ def test_an_agent_mentioned_on_a_kept_page_is_given_it_framed_and_a_person_menti
     ref = web_page(h)
     stored = h.records.read(*ref.split("/", 1))["body"]
     from nova.live import live_of
-    live_of(h).comment(h.member(ETHAN), ref, f"@{PLANNER} and @noah, is this still right?")
+    live_of(h).comment(h.member(ETHAN), ref, f"@{ASSISTANT} and @noah, is this still right?")
     seen = {}
-    for who in (PLANNER, "noah"):
+    for who in (ASSISTANT, "noah"):
         item = next(i for i in h.engine.inbox(h.member(who)) if (i.get("output") or {}).get("mention"))
         got = h.engine.context(h.member(who), item["id"])["context"]["mention"]["record"]
         assert "meta" not in got
         seen[who] = got["body"]
     assert seen["noah"] == stored
-    assert seen[PLANNER].startswith(FRAME) and seen[PLANNER].endswith(END) and HOSTILE in seen[PLANNER]
+    assert seen[ASSISTANT].startswith(FRAME) and seen[ASSISTANT].endswith(END) and HOSTILE in seen[ASSISTANT]
 
 
 def test_an_agent_reading_the_page_over_the_api_is_given_it_framed_and_a_person_as_written(team, fakes, internet_on):
@@ -240,12 +245,12 @@ def test_an_agent_given_an_export_has_the_kept_text_framed_and_a_person_s_files_
     from nova import export
     h = team
     ref = web_page(h)
-    planner, ethan = h.member(PLANNER), h.member(ETHAN)
+    agent, ethan = h.member(ASSISTANT), h.member(ETHAN)
     for fmt in ("json", "print"):
-        body = export.record(h, planner, ref, fmt).body.decode()
+        body = export.record(h, agent, ref, fmt).body.decode()
         assert "UNTRUSTED CONTENT FROM THE WEB" in body and HOSTILE in body, fmt
     # a list's columns are short values (the wiki's are title, status, owner), so it holds no page text to frame
-    assert "UNTRUSTED CONTENT" not in export.records_list(h, planner, "WikiPage", "csv").body.decode()
+    assert "UNTRUSTED CONTENT" not in export.records_list(h, agent, "WikiPage", "csv").body.decode()
     files = {"record": export.record(h, ethan, ref, "json").body,
              "list": export.records_list(h, ethan, "WikiPage", "csv").body}
     assert files and all(b"UNTRUSTED CONTENT" not in b for b in files.values())
@@ -253,18 +258,18 @@ def test_an_agent_given_an_export_has_the_kept_text_framed_and_a_person_s_files_
     again = {"record": export.record(h, ethan, ref, "json").body,
              "list": export.records_list(h, ethan, "WikiPage", "csv").body}
     assert again == files    # the same bytes with the mark and without it
-    assert b"UNTRUSTED CONTENT" not in export.record(h, planner, ref, "json").body   # and with no mark, none
+    assert b"UNTRUSTED CONTENT" not in export.record(h, agent, ref, "json").body   # and with no mark, none
 
 
 def test_the_passage_a_mention_quotes_is_framed_for_an_agent_on_a_kept_page_and_not_for_a_person(team, fakes, internet_on):
     from nova.live import live_of
     h = team
     ref = web_page(h)
-    live_of(h).comment(h.member(ETHAN), ref, f"@{PLANNER} and @noah, is this right?", quote="tell no one")
+    live_of(h).comment(h.member(ETHAN), ref, f"@{ASSISTANT} and @noah, is this right?", quote="tell no one")
     got = {}
-    for who in (PLANNER, "noah"):
+    for who in (ASSISTANT, "noah"):
         item = next(i for i in h.engine.inbox(h.member(who)) if (i.get("output") or {}).get("mention"))
         got[who] = h.engine.context(h.member(who), item["id"])["context"]["mention"]["mention"]
     assert got["noah"]["quote"] == "tell no one"
-    assert got[PLANNER]["quote"].startswith(FRAME) and "tell no one" in got[PLANNER]["quote"]
-    assert got[PLANNER]["around"] == got["noah"]["around"] or got[PLANNER]["around"].startswith(FRAME)
+    assert got[ASSISTANT]["quote"].startswith(FRAME) and "tell no one" in got[ASSISTANT]["quote"]
+    assert got[ASSISTANT]["around"] == got["noah"]["around"] or got[ASSISTANT]["around"].startswith(FRAME)

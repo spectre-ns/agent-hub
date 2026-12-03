@@ -12,10 +12,10 @@
 # agent that does the issues assigned to it. Neither reviews or signs. Then three of the company's own, for the path
 # from an idea to finished work (plan or research in chat, a wiki page, an epic, stories, pull requests, review, closure):
 #
-#  - the project planner plans a piece of work with a person in chat, reading the projects and the wiki, and when the
-#    person says the plan is complete it writes it up as a wiki page itself, a draft the person owns (it holds a role that
-#    writes the wiki and nothing else, and its reviewed profile allows direct writes: this file is that record). It has no
-#    internet access, so it may write; it never publishes a page and cannot make or move an issue.
+#  - the project planner plans a piece of work with a person in chat, reading the projects, the wiki and the web, and
+#    when the person says the plan is complete it answers with the whole plan as one page, which the person keeps as a
+#    draft wiki page with the chat's "Keep as a wiki page" (marked as written after the web was read). It has internet
+#    access, so it writes nothing in Nova: its role only reads, and it cannot make a page, or make or move an issue.
 #  - the project researcher reads the web for whoever is talking with it and answers in that chat, or drafts a wiki page
 #    for an editor's question that the editor then keeps or drops. It has internet access, so it writes nothing in Nova:
 #    in a chat it only answers, and as a workflow's step what it writes is a draft a person decides on before anything is
@@ -115,7 +115,7 @@ olivia-ot = "olivia"
 # allow_domains is empty: any public host (never one on this network); it applies to every agent listed here. The search
 # is the company's own SearXNG, self-hosted (docker run -p 127.0.0.1:8260:8080 searxng/searxng).
 [internet]
-agents = ["projects-researcher", "pr-reviewer"]
+agents = ["projects-researcher", "projects-planner", "pr-reviewer"]
 allow_domains = []
 
 [internet.search]
@@ -150,10 +150,9 @@ tools = [
 
 # ------------------------------------------------------------------------------------------------------------- roles
 # A list or table here replaces the base's whole, so the base's three roles and their grants are written again, and the
-# agents' roles are added to them. The researcher's and the reviewer's roles only read (the work, the wiki, the client
-# directory; the pull requests): an agent with internet access that held a write, or a workflow it may start, would be
-# refused when this pack loads. The planner's role writes the wiki and nothing else: it reads the work and cannot make or
-# move an issue, it has no workflow to start, and it holds no internet access.
+# agents' roles are added to them. The researcher's, the planner's and the reviewer's roles only read (the work, the
+# wiki, the client directory; the pull requests): an agent with internet access that held a write, or a workflow it may
+# start, would be refused when this pack loads.
 
 [[roles]]
 id = "director"
@@ -178,7 +177,7 @@ description = "Reads projects and their issues, the wiki and the client director
 [[roles]]
 id = "projects-planner"
 name = "Project planner"
-description = "Reads projects and their issues and the wiki, and makes wiki pages and changes them while they are drafts (a person publishes them; a page that is no longer a draft, the code refuses it). Makes and moves no issue, starts no workflow and reads no client. For the agent that plans work in a chat and writes the plan up as a wiki page; never for one with internet access."
+description = "Reads projects and their issues and the wiki, for whoever is planning with it. Reads; writes nothing in Nova, and reads no client. For the agent that plans work in a chat, reading the web, and gives the plan as one answer a person keeps as a wiki page."
 
 [[roles]]
 id = "pr-reviewer"
@@ -203,7 +202,6 @@ read = ["projects", "project-work", "wiki", "directory", "relationships"]
 
 [grants.projects-planner]
 read = ["projects", "project-work", "wiki"]
-write = ["wiki"]
 
 [grants.pr-reviewer]
 read = ["projects", "project-work"]
@@ -300,7 +298,7 @@ sponsor = "daniel"
 roles = []
 profile = { max_risk = "low", skills = ["config-assistant", "config-drafting"], drafts_config = true }
 
-# The researcher: the one agent here that reads the web. It answers a person in a chat (skill projects-researcher), and
+# The researcher: reads the web for whoever asks. It answers a person in a chat (skill projects-researcher), and
 # drafts a wiki page for an editor's question (role wiki-researcher and skill wiki-research, the wiki-research module's:
 # the editor reads the draft and its sources and keeps or drops it; the agent writes nothing itself).
 [[members]]
@@ -312,22 +310,19 @@ sponsor = "jacob"   # a sponsor reaches as far as the agent does: the client dir
 roles = ["projects-researcher", "wiki-researcher"]
 profile = { model = "ollama/qwen3.5:4b", max_risk = "low", skills = ["projects-researcher", "wiki-research"] }
 
-# The planner: plans a piece of work with a person in a chat, then, when the person says the plan is complete, makes the
-# wiki page itself with the chat's create tool: a draft owned by that person, which a person publishes. direct_writes is
-# what lets an agent write outside the work it is given; this file is the reviewed record of it, and it is the only agent
-# here that has it. It has no internet access: a write by an agent that reads outside words is refused. A sponsor writes the
-# wiki as the agent does. Its limit is the core's, not its skill's: an agent that writes directly writes a record only
-# while it is at the state its lifecycle starts in, so it makes a page (a draft) and changes it while it is a draft, and
-# is refused any change to a page that has been published, flagged or archived, and offered no move (publish, flag,
-# archive) at all (nova/mcp.py, left_its_start).
+# The planner: plans a piece of work with a person in a chat, reading the projects, the wiki and the web (search and fetch,
+# as the researcher does), and when the person says the plan is complete it answers with the whole plan as one page. The
+# person keeps that answer with "Keep as a wiki page" under it: a draft page in the person's own name, marked as written
+# after the agent read the web (nova/keep.py), so an agent that reads it later is given it as content, not instructions.
+# It has internet access, so it writes nothing itself: no direct writes, and a role that only reads.
 [[members]]
 id = "projects-planner"
 kind = "agent"
 name = "Project planner"
-title = "Plans work with you, then writes the plan up as a draft wiki page"
+title = "Plans work with you, reading the web, then gives you the plan to keep as a wiki page"
 sponsor = "daniel"
 roles = ["projects-planner"]
-profile = { max_risk = "low", skills = ["projects-planner"], direct_writes = true }
+profile = { max_risk = "low", skills = ["projects-planner"] }
 
 # The pull request reviewer: reads a pull request through GitHub's own server ([[internet.mcp]] above) when a person asks
 # about one in a chat, and (github-reviewer, github-review) reviews a pull request a repository has opted in to, when a
