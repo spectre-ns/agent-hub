@@ -1026,6 +1026,28 @@ def test_a_pull_request_page_has_an_on_github_panel_with_its_stories_as_links_an
     assert "GitHub is not connected here" in side_panel(page_of(gh, ghweb, s, "lee"), "Development")
 
 
+def test_a_table_field_on_the_details_takes_the_whole_width_under_its_label_with_short_columns_kept_narrow(gh, ghweb):
+    """Comments from Nova is a table of rows: it is not squeezed into the value column (where its comment wrapped a word to
+    a line and its last column ran over the side panel) but sits under its label across the details, in a box of its own."""
+    s = story(gh, "OPS", "Report")
+    gh._fake.put(OPS, pull(OPS, 7, f"{gh.key_of(s)} report"))
+    sync(gh)
+    ref = f"PullRequest/{prs(gh)[7]['id']}"
+    gh._lib.send.send_comment(gh, ref, "Please add a test for the long case.", actor=gh.member("kim"))
+    page = page_of(gh, ghweb, ref, "lee")
+    label = page.index("<tr class='kv-wide'><th colspan=2 scope=colgroup>Comments from Nova</th></tr>")
+    cell = page[page.index("<tr class='kv-wide'><td colspan=2>", label):]
+    box = cell[:cell.index("</table>")]
+    assert box.count('<div class="tablewrap"><table class="rows">') == 1 and "Please add a test for the long case." in box
+    import re
+    heads = {name: kind for kind, name in re.findall(r"<th class=\"([a-z -]+)\" scope='col'>([^<]+)</th>", box)}
+    assert heads == {"When": "col-short", "Sent by": "col-mid", "Comment": "col-long", "Reached GitHub": "col-short",
+                     "What happened": "col-mid"}                       # a date and a yes or no keep to their own words
+    from nova.web import assets
+    assert "table.kv tr.kv-wide .tablewrap{width:0;min-width:100%" in assets.CSS   # it adds no width: it scrolls in its box
+    assert "<tr><th>Repository</th><td>" in page                     # a plain field stays a label and a value in one row
+
+
 def test_when_the_follow_moves_a_story_its_history_says_why_in_words(gh):
     web, ops = story(gh, "WEB", "Card"), story(gh, "OPS", "Report")
     started(gh, web)

@@ -456,6 +456,19 @@ table.kv th{width:1%;white-space:nowrap;padding:4px 12px 4px 0;border:0;vertical
 font-weight:400;color:var(--subtlest)}
 table.kv td{padding:4px 12px 4px 0;color:var(--fg);font-weight:500}
 table.kv tr:hover>td{background:transparent}
+/* a table field in the details: its label, then its rows across the whole column (the box adds no width to the cell, so a
+   wide table scrolls inside its box and never pushes the side panel); short columns stay as narrow as their words */
+table.kv:has(tr.kv-wide){width:100%}
+table.kv tr.kv-wide th{padding-bottom:0}
+table.kv tr.kv-wide td{padding:4px 0 8px}
+table.kv tr.kv-wide .tablewrap{width:0;min-width:100%;margin:0}
+table.kv:has(tr.kv-wide)>tbody>tr:not(.kv-wide)>td{width:99%}
+table.kv table.rows{border:1px solid var(--border);border-radius:3px}
+table.kv table.rows th{padding:6px 8px;background:var(--sunken);border-bottom:1px solid var(--border)}
+table.kv table.rows td{padding:6px 8px;font-weight:400;border-top:1px solid var(--border);white-space:normal}
+table.kv table.rows td.col-short{white-space:nowrap}
+table.kv table.rows td.col-mid{min-width:6em}
+table.kv table.rows td.col-long{min-width:16em;width:99%;overflow-wrap:anywhere}
 
 /* ---- cards, sections, subject file */
 .card{background:var(--raised);border-radius:3px;box-shadow:var(--shadow-raised);padding:16px;margin:0 0 16px}
