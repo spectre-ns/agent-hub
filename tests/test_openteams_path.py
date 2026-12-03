@@ -100,6 +100,17 @@ def test_the_hub_has_the_modules_their_types_and_workflows(team):
         assert web_access.checked(team, team.workflow(wid)[0]) == [], wid
 
 
+def test_what_the_github_module_adds_to_the_projects_types_and_views_came_with_the_install(team):
+    """The overlay bundles github: its additions to Issue and to the epic view are in as when it is installed alone,
+    so the module has nothing to change and every story takes its pull request's state."""
+    assert team.record_type("Issue").field("github_state") and team.record_type("Story").field("github_state")
+    assert any(w.get("title") == "Pull requests" for w in team.view("projects-epic").widgets)
+    plan = team.module_plan("github")
+    assert not (plan["new"] or plan["changed"] or plan["kept"] or plan["pending"] or plan["clashes"]), plan
+    assert {"type Issue", "view projects-epic"} <= set(plan["same"])
+    assert not [n for n in team.db.notices.find({}) if "could not be written" in json.dumps(n, default=str)]
+
+
 # ----------------------------------------------------------------------------------------------------- the planner
 def test_the_planner_is_a_writing_agent_without_internet_and_the_pack_is_the_record_of_it(team):
     planner = team.member(PLANNER)

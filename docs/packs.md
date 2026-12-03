@@ -88,6 +88,16 @@ later change of the default moves no agent. `model = "standin"` answers from the
 `vision_model` names the model a picture is shown to, and `reading_model` the one a picture is read with first
 ([workflows.md](workflows.md#context-what-work-reads)).
 
+### Modules a pack installs with it
+
+A pack (or an overlay's `modules`) may name modules to be installed with the practice. Each comes as it would from
+`nova module install`, including what it adds to types, views and workflows another part owns (its `extends/types`,
+`extends/views` and `extends/workflows`, additions only: a field, a widget, a state): they are put in once every
+part's own definitions are in, each module after the ones it `requires`. `nova module plan <module>` on a new practice
+therefore shows nothing to change. Because the additions come after every definition, a module's own types, workflows
+and views cannot use a field or widget that another module installed with it adds; install such a module afterwards
+with `nova module install`.
+
 ### Models off the premises (`[[models.hosted]]`)
 
 Some models send what they are given off the premises:

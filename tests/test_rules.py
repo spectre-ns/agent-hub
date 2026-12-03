@@ -1493,6 +1493,57 @@ def test_a_practice_change_keeps_what_a_module_added_and_never_takes_it_over(hub
     assert hub.record_type("Document").field("site")["choices"] == ["north", "south"]
 
 
+def _practice_bundling_dms_site(mods, tmp_path):
+    """An overlay of the clinic pack that names dms and the dms-site module (which adds a field to dms's Document and a
+    widget to its documents view) in its own ``modules``, in the wrong order: it is installed with them."""
+    m = _site_module(mods)
+    (m / "extends" / "views").mkdir()
+    (m / "extends" / "views" / "dms-documents.toml").write_text(
+        '[[widget]]\nkind = "chart"\ntitle = "By site"\ntype = "Document"\ngroup_by = "site"\n')
+    d = tmp_path / "overlays" / "northside"
+    d.mkdir(parents=True)
+    (d / "pack.toml").write_text('base = "general-practice"\nmodules = ["dms-site", "dms"]\n'
+                                 '[practice]\nname = "Northside"\n')
+    return d
+
+
+def test_a_module_a_practice_installs_with_adds_to_what_others_own_as_when_installed_alone(mods, tmp_path, monkeypatch):
+    """Rule: a module a practice pack or overlay bundles (``modules``) adds to another part's types and views
+    (``extends/``) at install, exactly as when it is installed on its own after the ones it builds on: the same
+    definitions in force, owned by the same part, the field and the widget there, a record takes the field, and the
+    module's plan shows nothing to change."""
+    from nova.hub import Hub
+
+    def events(h, subject):
+        return sorted(h.db.events.find({"subject": subject}), key=lambda e: e["seq"])
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    d = _practice_bundling_dms_site(mods, tmp_path)
+    bundled = Hub(None, pack=str(d))
+    bundled.install(str(d))
+    alone = Hub(None, pack="general-practice")  # the same modules, one by one
+    alone.install("general-practice", demo=False)
+    install(alone, "dms")
+    install(alone, "dms-site")
+    for h in (bundled, alone):
+        assert h.record_type("Document").field("site")["choices"] == ["north", "south"]
+        assert any(w.get("title") == "By site" for w in h.view("dms-documents").widgets)
+    for kind, did in (("type", "Document"), ("view", "dms-documents")):
+        a, b = (next(v for v in h.definition_versions(kind, did) if v["status"] == "active") for h in (bundled, alone))
+        assert a["source"] == b["source"] and a["module"] == b["module"] == "dms-site"
+        assert bundled._owner_of(kind, did) == alone._owner_of(kind, did) == "dms"
+        assert [e["action"] for e in events(bundled, f"{kind}:{did}")] == \
+            [e["action"] for e in events(alone, f"{kind}:{did}")] == [f"{kind}.installed", f"{kind}.extended"]
+    ext = events(bundled, "type:Document")[-1]  # under the module's own install event, as when installed alone
+    assert ext["cause"] == events(bundled, "module:dms-site")[0]["seq"]
+    doc = bundled.create_record({"id": "module:dms", "kind": "automation", "name": "Document control", "status": "active"},
+                                "Document", {"title": "Rota", "status": "draft", "site": "north"})
+    assert doc["site"] == "north"
+    plan = bundled.module_plan("dms-site")
+    assert not (plan["new"] or plan["changed"] or plan["kept"] or plan["pending"] or plan["clashes"]), plan
+    assert {"type Document", "view dms-documents"} <= set(plan["same"])
+    assert bundled.track.verify()["ok"]
+
+
 def test_a_module_is_named_never_given_as_a_path(hub):
     with pytest.raises(Invalid):
         install(hub, "../../tmp/evil")
