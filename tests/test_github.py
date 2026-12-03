@@ -273,7 +273,7 @@ def test_an_unchanged_poll_starts_no_follow_and_only_a_change_the_follow_reads_s
     gh._fake.version += 1
     out = sync(gh, T0 + timedelta(minutes=6))
     assert out["changed"] == [ref] and not tried and len(follow_runs(gh)) == n
-    assert prs(gh)[9]["additions"] == 77
+    assert prs(gh)[9]["title"].endswith("reworded")                                # written, though no story reads it
     # a review asked for, a new commit: the follow reads those
     gh._fake.pulls[OPS][9].update(updated_at="2026-12-01T14:00:00Z", requested_reviewers=[{"login": "dana-r"}])
     gh._fake.version += 1

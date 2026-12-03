@@ -17451,8 +17451,8 @@ def test_a_formatted_text_field_in_a_views_table_is_shown_as_its_reader_sees_it_
     assert markup.inline("[a/b#3](https://github.com/a/b/pull/3)") == \
         '<a href="https://github.com/a/b/pull/3" rel="noopener noreferrer">a/b#3</a>'
     assert markup.inline("**bold** and `code`\nsecond line") == "<strong>bold</strong> and <code>code</code> second line"
-    assert "javascript:" not in markup.inline("[x](javascript:alert(1))") and "<a " not in markup.inline("[x](javascript:alert(1))")
-    long = markup.inline("[w](https://e.example/x) " * 40)
+    assert markup.inline("[x](javascript:alert)") == "x"                               # an unsafe address is not a link
+    long = markup.inline("[word](https://e.example/x) " * 120)
     assert "](" not in long and long.endswith("…")
 
 
