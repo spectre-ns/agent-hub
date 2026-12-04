@@ -2190,7 +2190,7 @@ function editor(root, boot) {
       if (!r) return;
       let x = PAD + (W - rowW[i]) / 2;
       const h = Math.max(...r.map((v) => ns.get(v).h));
-      for (const v of r) { const n = ns.get(v); n.x = x; n.y = y + (h - n.h) / 2; x += n.w + GX; }
+      for (const v of r) { const n = ns.get(v); n.x = x; n.y = y + (h - n.h) / 2; n.rt = y; n.rb = y + h; x += n.w + GX; }  // rt, rb: the row's top and bottom
       y += h + GY;
     });
     return { back, width: W + 2 * PAD, height: y - GY + PAD };
@@ -2255,6 +2255,23 @@ function editor(root, boot) {
     const rowClick = (row, fn) => row.addEventListener("click", (ev) => { ev.stopPropagation(); fn(); });
     // the way out of a state, drawn with its mark when it carries automations or is taken with no one's click
     const edgeOn = (e) => isSel(e) || (ro && !!sel && sel.type === "do" && sel.owner === e);
+    // whether a box of the same row lies between node n and its side's lane, at height y
+    const shut = (n, y, left) => [...ns.values()].some((m) => m !== n && y > m.y - 4 && y < m.y + m.h + 4 && (left ? m.x + m.w <= n.x : m.x >= n.x + n.w));
+    // where a way round meets the gap above (up) or below a box's row, and the place on the box it uses: each
+    // takes the next free place, so two ways round one gap or one box do not lie on each other
+    const used = new Map();
+    const nextUse = (k) => { const i = used.get(k) || 0; used.set(k, i + 1); return Math.min(i, 5); };
+    const gapY = (n, up) => up ? n.rt - 12 - 7 * nextUse("gt" + n.rt) : n.rb + 12 + 7 * nextUse("gb" + n.rb);
+    const stubX = (n, top, left) => { const i = nextUse(`${n.id}:${top ? "t" : "b"}${left ? "l" : "r"}`); return left ? n.x + 14 + 10 * i : n.x + n.w - 14 - 10 * i; };
+    const rounded = (pts, r = 8) => {  // a line through the points, its corners rounded
+      const p = pts.filter((q, i) => !i || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1]);
+      let d = `M${p[0][0]} ${p[0][1]}`;
+      for (let i = 1; i < p.length - 1; i++) {
+        const [a, q, c] = [p[i - 1], p[i], p[i + 1]], l1 = Math.hypot(q[0] - a[0], q[1] - a[1]), l2 = Math.hypot(c[0] - q[0], c[1] - q[1]), k = Math.min(r, l1 / 2, l2 / 2);
+        d += `L${q[0] + (a[0] - q[0]) * k / l1} ${q[1] + (a[1] - q[1]) * k / l1}Q${q[0]} ${q[1]} ${q[0] + (c[0] - q[0]) * k / l2} ${q[1] + (c[1] - q[1]) * k / l2}`;
+      }
+      return d + `L${p[p.length - 1][0]} ${p[p.length - 1][1]}`;
+    };
     function arrow(a, b, o) {  // from node a to node b: forward left to right, a way back under everything
       const A = ns.get(a), B = ns.get(b);
       let d, lx, ly;
@@ -2264,6 +2281,22 @@ function editor(root, boot) {
         const x = L ? off + PAD - 12 - LANE * k : off + width + 8 + LANE * k;
         const y1 = A.y + A.h / 2 + (o.back ? 0 : 6), y2 = B.y + B.h / 2 + (o.back ? 8 : -6), v = y2 < y1 ? -8 : 8;
         const x1 = L ? A.x : A.x + A.w, x2 = L ? B.x - 2 : B.x + B.w + 2;
+        // out of the side of its box, and into the side of the other, unless a box of the same row is in the way
+        // (the line would run through it): then it leaves by the top (up) or bottom (down) into the gap between the
+        // rows, runs along it to the lane, and arrives through the gap by the other box's bottom or top
+        const outA = B.y !== A.y && shut(A, y1, L), inB = B.y !== A.y && shut(B, y2, L);
+        if (outA || inB) {
+          const up = B.y < A.y, pts = [];
+          if (outA) {
+            const sx = stubX(A, up, L), gy = gapY(A, up);
+            pts.push([sx, up ? A.y : A.y + A.h], [sx, gy], [x, gy]);
+          } else pts.push([x1, y1], [x, y1]);
+          if (inB) {
+            const ex = stubX(B, !up, L), gy = gapY(B, !up);
+            pts.push([x, gy], [ex, gy], [ex, up ? B.y + B.h + 2 : B.y - 2]);
+          } else pts.push([x, y2], [x2, y2]);
+          d = rounded(pts);
+        } else
         d = `M${x1} ${y1}H${x - 8 * s}Q${x} ${y1} ${x} ${y1 + v}V${y2 - v}Q${x} ${y2} ${x - 8 * s} ${y2}H${x2}`;
         lx = x;
         ly = o.back ? (y1 + y2) / 2 : o.atEnd ? y2 - Math.min(36, (y2 - y1) / 2) : y1 + Math.min(36, (y2 - y1) / 2);
@@ -2275,7 +2308,7 @@ function editor(root, boot) {
         [lx, ly] = bez(x1, y1, x2, y2, c, o.atEnd ? 1 - near : near);
       }
       const p = sv("path", { d, class: "fl-edge" + (o.cond ? " cond" : "") + (o.auto ? " auto" : "") + (o.fail ? " fail" : "") + (o.sel ? " sel" : ""),
-        "marker-end": `url(#${mid}${o.fail ? "-f" : o.sel ? "-s" : ""})` });
+        "marker-end": `url(#${mid}${o.fail ? "-f" : o.sel ? "-s" : ""})`, "data-from": a, "data-to": b });
       edgesG.append(p);
       return [lx, ly];
     }
@@ -2340,7 +2373,7 @@ function editor(root, boot) {
       }
     }
     for (const n of ns.values()) {
-      const g = sv("g", { class: `wf-node k-${n.kind}` + (isSel(n.obj) ? " sel" : ""), transform: `translate(${n.x} ${n.y})` });
+      const g = sv("g", { class: `wf-node k-${n.kind}` + (isSel(n.obj) ? " sel" : ""), transform: `translate(${n.x} ${n.y})`, "data-node": n.id });
       if (n.kind === "start") {
         g.append(sv("rect", { width: n.w, height: n.h, rx: n.h / 2, class: "box" }));
         g.append(sv("text", { x: n.w / 2, y: n.h / 2 + 4, "text-anchor": "middle" }, "Enters"));

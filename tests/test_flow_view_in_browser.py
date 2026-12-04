@@ -237,3 +237,49 @@ def test_the_proposed_version_is_drawn_the_same_and_opens_its_details(firm):  # 
     assert got.get("error") is None, got.get("error")
     assert got["ids"] == ["wf-boot", "v2-boot"]
     assert "Put the drafted rows on the epic" in got["proposed"]["text"] and not got["proposed"]["activeOpen"] and got["closed"]
+
+
+# the picture's lines: sampled along each path, against the boxes drawn, by what the page itself says (data-from,
+# data-to, data-node), so a line that runs through a box is found whatever way it is built
+ROUTES = SCRIPT + """
+(async () => {
+  try {
+    await until(() => document.querySelector("[data-wf-view] .wf-canvas svg"), "the graph");
+    const svg = document.querySelector("[data-wf-view] .wf-canvas svg");
+    const boxes = [...svg.querySelectorAll("g.wf-node[data-node]")].map((g) => {
+      const m = /translate\\(([-\\d.]+) ([-\\d.]+)\\)/.exec(g.getAttribute("transform")), r = g.querySelector("rect.box");
+      return { id: g.dataset.node, x: +m[1], y: +m[2], w: +r.getAttribute("width"), h: +r.getAttribute("height"),
+        words: [...g.querySelectorAll("text")].map((t) => t.textContent).join(" ") };
+    });
+    const IN = 3;  // a point is inside a box when it is this far in from every side
+    out.boxes = boxes.length;
+    out.lines = [...svg.querySelectorAll("path.fl-edge[data-from]")].map((p) => {
+      const from = p.dataset.from, to = p.dataset.to, len = p.getTotalLength(), through = [];
+      for (let at = 0; at <= len; at += 2) {
+        const pt = p.getPointAtLength(at);
+        for (const b of boxes) if (pt.x > b.x + IN && pt.x < b.x + b.w - IN && pt.y > b.y + IN && pt.y < b.y + b.h - IN && !through.includes(b.id)) through.push(b.id);
+      }
+      return { from, to, through };
+    });
+    out.words = Object.fromEntries(boxes.map((b) => [b.id, b.words]));
+  } catch (e) { out.error = String(e) + " | done: " + Object.keys(out); }
+  document.getElementById("out").textContent = JSON.stringify(out);
+})();
+"""
+
+
+def test_no_arrow_of_the_epic_workflow_runs_through_a_box_and_the_way_back_goes_round_the_automations(firm):  # noqa: F811
+    """"Draft again" goes back to Drafting stories from an automation that sits beside "Make a story for each row"
+    in its row: the line out of its side ran through that box and out of the other side, so it read as if making the
+    stories sent the epic back to drafting. A way that would pass through a box of its row leaves by the gap between
+    the rows instead."""
+    got = served(firm, "/workflows/projects-epic", ROUTES, 1440, 900)
+    assert got.get("error") is None, got.get("error")
+    words = got["words"]
+    assert got["lines"] and got["boxes"] > 10
+    through = {f'{ln["from"]} > {ln["to"]}': [words[b] for b in ln["through"]] for ln in got["lines"] if ln["through"]}
+    assert not through, through
+    back = [ln for ln in got["lines"] if ln["to"] == "s:drafting-stories" and ln["from"].startswith("a:")]
+    assert back, "the way back to Drafting stories, from the automation that says what to change"
+    assert "Say what to change" in words[back[0]["from"]]
+    assert any("Make a story for each row" in w for w in words.values())  # the box it used to run through is there

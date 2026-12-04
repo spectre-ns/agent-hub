@@ -7488,7 +7488,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
         ``full=False`` (the Track page) checks only the events since the last verify, from its sealed result kept in
         the settings, and adds what it finds to that result; ``nova verify`` checks everything. The result is
-        kept, with when it was checked and from which event."""
+        kept, with when it was checked and from which event. The result says how many events this call checked
+        (``checked_now``) and, when it built on an earlier check, when that was (``earlier_at``)."""
         from .track import canonical
         last = self.db.get_setting("track_verified") if not full else None
         if last and not hmac_ok(self.track, last):
@@ -7499,16 +7500,19 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 # nothing since the last check: its sealed result stands, and nothing is recomputed or rewritten
                 # (anchors are checked whenever there are new events, and by 'nova verify')
                 v = {"ok": True, "events": last["events"], "problems": [], "head": last["head"],
-                     "from": last["head"]["seq"], "at": last["at"], "full": False}
+                     "from": last["head"]["seq"], "at": last["at"], "full": False, "checked_now": 0,
+                     "earlier_at": last["at"]}
                 defs = self.definitions_problems()
                 return {**v, "ok": False, "problems": defs} if defs else v
         if last:
             v = self.track.verify(since=last["head"])
             v = {**v, "events": last["events"] + v["events"], "from": last["head"]["seq"],
+                 "checked_now": v["events"], "earlier_at": last["at"],
                  "problems": list(last["problems"]) + [p for p in v["problems"] if p not in last["problems"]]}
             v["ok"] = not v["problems"]
         else:
             v = {**self.track.verify(), "from": 0}
+            v["checked_now"] = v["events"]
         track_part = {"ok": v["ok"], "events": v["events"], "problems": v["problems"], "head": v["head"],
                       "at": utcnow(), "full": full or not last, "from": v["from"]}
         track_part["mac"] = self.track.seal("verified:" + canonical({k: x for k, x in track_part.items() if k != "mac"}))
