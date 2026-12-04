@@ -482,8 +482,12 @@ table.kv table.rows{border:1px solid var(--border);border-radius:3px}
 table.kv table.rows th{padding:6px 8px;background:var(--sunken);border-bottom:1px solid var(--border)}
 table.kv table.rows td{padding:6px 8px;font-weight:400;border-top:1px solid var(--border);white-space:normal}
 table.kv table.rows td.col-short{white-space:nowrap}
-table.kv table.rows td.col-mid{min-width:6em;max-width:28em;overflow-wrap:anywhere}
-table.kv table.rows td.col-long{min-width:16em;max-width:28em;width:99%;overflow-wrap:anywhere}
+/* a word that fits its cell stays whole (a cell breaks a word only when the word is longer than the cell); a long column
+   keeps a least width and shares what is left with the others by what each holds, so an empty one takes none; a web
+   address has no spaces to wrap at, so it may break anywhere */
+table.kv table.rows td.col-mid{min-width:6em;max-width:28em;overflow-wrap:break-word}
+table.kv table.rows td.col-long{min-width:16em;max-width:28em;overflow-wrap:break-word}
+table.kv table.rows td.url{min-width:12em;word-break:break-all}
 /* a phone: a table field's rows stack as the parts table's do (a card a row, each cell under its column's name), so a long
    text column has the whole width instead of a sliver of a table that scrolls sideways */
 @media (max-width:640px){table.kv table.rows,table.kv table.rows tbody{display:block}table.kv table.rows thead{display:none}

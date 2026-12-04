@@ -175,4 +175,45 @@ def test_a_wide_table_shows_where_it_scrolls_and_long_cells_wrap_at_a_cap():
     assert "@media print{.tablewrap{background:none;overflow:visible}}" in CSS
     for kind in ("col-long", "col-mid"):
         rule = CSS.split(f"td.{kind}{{", 1)[1].split("}", 1)[0]
-        assert "max-width:28em" in rule and "overflow-wrap:anywhere" in rule
+        assert "max-width:28em" in rule and "overflow-wrap:break-word" in rule and "anywhere" not in rule
+    assert "width:99%" not in CSS.split("td.col-long{", 1)[1].split("}", 1)[0]    # no column takes every spare pixel
+    assert "word-break:break-all" in CSS.split("td.url{", 1)[1].split("}", 1)[0]
+
+
+def _rows_table(columns, rows):
+    """A table field's html as the record page draws it, with its heads and its cells' classes by column name."""
+    import re
+    from nova.web.records_pages import RecordPages
+
+    class Pages(RecordPages):
+        hub = None
+
+        def _choice_label(self, f, item):
+            return str(item)
+    cols = [{"name": n, "label": n.title(), "path": n, "type": t} for n, t in columns]
+    page = Pages()._table_html({"columns": cols}, rows)
+    heads = {label: kind for kind, label in re.findall(r'<th class="([^"]+)" scope=\'col\'>([^<]+)</th>', page)}
+    cells = [re.findall(r'<td class="([^"]+)"', tr) for tr in page.split("<tr>")[2:]]
+    return page, heads, cells
+
+
+def test_a_table_column_is_given_room_by_what_it_holds_not_only_by_its_type():
+    page, heads, cells = _rows_table(
+        [("why", "text"), ("note", "text"), ("title", "string"), ("agency", "string"), ("link", "string"), ("n", "number")],
+        [{"why": "", "note": "Fits our past work.", "title": "Hypersonic flight control for long range vehicles, phase one",
+          "agency": "Energy", "link": "https://example.test/topics/1", "n": 3},
+         {"why": None, "note": "", "title": "Short", "agency": "NASA", "link": "see below", "n": 4}])
+    assert heads["Why"] == "col-short"                                # nothing in any row: it takes no room for a dash
+    assert heads["Note"] == "col-long"                                # one row has words: a text column wraps at its spaces
+    assert heads["Title"] == "col-long"                               # a string over 40 characters in these rows
+    assert heads["Agency"] == "col-mid"                               # short strings keep a middle width
+    assert heads["N"] == "num col-short"                              # a number stays right-aligned and narrow
+    assert [c[0] for c in cells] == ["col-short", "col-short"] and cells[0][1] == "col-long"   # a cell takes its column's class
+    assert "url" in cells[0][4].split() and "url" not in cells[1][4].split()   # only a whole web address
+    assert "url" not in heads["Link"].split()
+    assert "<a " not in page.split("<tbody>")[1]                      # still text, as before: no new links
+
+
+def test_a_text_column_with_a_value_is_long_and_a_short_string_column_is_middle():
+    _, heads, _ = _rows_table([("why", "text"), ("agency", "string")], [{"why": "Because.", "agency": "NASA"}])
+    assert heads == {"Why": "col-long", "Agency": "col-mid"}
