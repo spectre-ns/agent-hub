@@ -165,3 +165,14 @@ def test_a_reply_that_stays_reloads_however_the_dialog_closes():
     assert "if (stayed) { stayed = false; location.reload(); }" in listener
     stay = JS.split('indexOf("data-modal-stay")', 1)[1].split("return;", 1)[0]
     assert "advice.tabIndex = -1; advice.focus();" in stay
+
+
+def test_a_wide_table_shows_where_it_scrolls_and_long_cells_wrap_at_a_cap():
+    from nova.web.assets import CSS
+    wrap = CSS.split(".tablewrap{", 1)[1].split("}", 1)[0]
+    assert "overflow-x:auto" in wrap and "scrollbar-width:thin" in wrap
+    assert wrap.count("no-repeat local") == 2 and wrap.count("no-repeat scroll") == 2
+    assert "@media print{.tablewrap{background:none;overflow:visible}}" in CSS
+    for kind in ("col-long", "col-mid"):
+        rule = CSS.split(f"td.{kind}{{", 1)[1].split("}", 1)[0]
+        assert "max-width:28em" in rule and "overflow-wrap:anywhere" in rule

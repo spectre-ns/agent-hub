@@ -311,7 +311,15 @@ details.break-glass{margin-top:8px}details.break-glass>summary{cursor:pointer;fo
 nav.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:2px solid var(--border);margin:0 0 16px}nav.tabs a{padding:6px 10px;color:var(--subtle);text-decoration:none;margin-bottom:-2px;border-bottom:2px solid transparent}nav.tabs a:hover{color:var(--fg)}nav.tabs a[aria-current]{color:var(--selected-fg);border-bottom-color:currentColor;font-weight:600}.issue-side h2{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--subtle);margin:16px 0 4px}.sign{font-size:14px}
 
 /* ---- tables (wrap wide ones in <div class="tablewrap">) */
-.tablewrap{overflow-x:auto;position:relative;max-width:100%;margin:0 0 16px}
+.tablewrap{overflow-x:auto;position:relative;max-width:100%;margin:0 0 16px;scrollbar-width:thin;
+/* a table wider than its box shows a shadow on the edge that has more (CSS only, none when it all fits): the covers
+   scroll with the content (local) and hide the shadows (scroll) at the ends */
+background:linear-gradient(to right,var(--surface) 30%,transparent) left center/40px 100% no-repeat local,
+linear-gradient(to left,var(--surface) 30%,transparent) right center/40px 100% no-repeat local,
+radial-gradient(farthest-side at 0 50%,rgba(9,30,66,.35),transparent) left center/12px 100% no-repeat scroll,
+radial-gradient(farthest-side at 100% 50%,rgba(9,30,66,.35),transparent) right center/12px 100% no-repeat scroll}
+.tablewrap::-webkit-scrollbar{height:8px}.tablewrap::-webkit-scrollbar-thumb{background:var(--control-border);border-radius:4px}
+@media print{.tablewrap{background:none;overflow:visible}}
 .tablewrap>table{margin:0}
 table{width:100%;border-collapse:collapse;border:0;background:transparent;margin:0 0 16px}
 th,td{text-align:left;padding:8px;vertical-align:top}
@@ -474,8 +482,8 @@ table.kv table.rows{border:1px solid var(--border);border-radius:3px}
 table.kv table.rows th{padding:6px 8px;background:var(--sunken);border-bottom:1px solid var(--border)}
 table.kv table.rows td{padding:6px 8px;font-weight:400;border-top:1px solid var(--border);white-space:normal}
 table.kv table.rows td.col-short{white-space:nowrap}
-table.kv table.rows td.col-mid{min-width:6em}
-table.kv table.rows td.col-long{min-width:16em;width:99%;overflow-wrap:anywhere}
+table.kv table.rows td.col-mid{min-width:6em;max-width:28em;overflow-wrap:anywhere}
+table.kv table.rows td.col-long{min-width:16em;max-width:28em;width:99%;overflow-wrap:anywhere}
 /* a phone: a table field's rows stack as the parts table's do (a card a row, each cell under its column's name), so a long
    text column has the whole width instead of a sliver of a table that scrolls sideways */
 @media (max-width:640px){table.kv table.rows,table.kv table.rows tbody{display:block}table.kv table.rows thead{display:none}
