@@ -386,7 +386,10 @@ textarea.markdown{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospa
 .page-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.page-controls .grow{flex:1}
 .page-controls nav.tabs{margin:0;border-bottom:0}.page-controls form.inline{margin:0}
 .page-body{max-width:780px}
-.lozenge.editing-flag{background:var(--brand);color:#fff}
+.lozenge.editing-flag{display:inline-flex;align-items:center;gap:5px;flex:none;margin-right:6px;padding:1px 8px 1px 6px;
+border:1px solid var(--brand);border-radius:999px;background:var(--loz-inprogress-bg);color:var(--loz-inprogress-fg);
+font-size:12px;line-height:16px;font-weight:700;user-select:none;-webkit-user-select:none}
+.lozenge.editing-flag::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--brand);flex:none}
 details.menu-pop{position:relative}details.menu-pop>summary{list-style:none}
 details.menu-pop>summary::-webkit-details-marker{display:none}
 details.menu-pop>ul{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:240px;max-height:60vh;overflow:auto;
