@@ -1071,8 +1071,8 @@ class Anthropic:
     (each model's own default, unless ``NOVA_MODEL_EFFORT`` says), and thinking is never turned off, which
     the newest models refuse. A refusal goes to people: there is no fallback to another model, which the practice's
     list of hosted models might not name. It answers in fast mode when ``NOVA_MODEL_SPEED=fast``, on the models that
-    take it, and falls back to standard speed when the fast mode's own limit is reached. Each answer says which model served it and what it used (``served_by``,
-    ``usage``), for the step's audit entry.
+    take it, and falls back to standard speed when the fast mode's own limit is reached. Each answer says which model
+    served it and what it used (``served_by``, ``usage``), for the step's audit entry.
     """
 
     external = True
