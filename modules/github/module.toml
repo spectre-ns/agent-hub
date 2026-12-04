@@ -20,11 +20,13 @@
 #  commit so Nova links them, a History line that says in words why github-follow moved a story, and plainer labels.
 # 5: The stand-in records which GitHub login an act was done as (the author, the reviewer, "Merged by" on the Merge
 #  button), on the track, on the stand-in's page and on the pull request's On GitHub panel, beside the member who pressed it.
+# 6: A merge is not an agent's writing (no deliverable); the author who is the assignee takes the work github-follow starts;
+#  the stand-in pushes a commit (a new head, checks pending) and a review is asked for as a login, so a whole review loop can be acted out.
 [module]
 requires_core = "1.10"
 id = "github"
 name = "GitHub"
-version = "5"
+version = "6"
 changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
 token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
@@ -79,6 +81,14 @@ request, and so does the pull request's On GitHub panel ("Opened as ethan-b (Eth
 Reid)", "Merged as hannah-ot (Hannah Roy)"). A pull request has three new fields for it: Reviewer's GitHub account, Merged
 by (GitHub account) and Merged by (the mapped member), shown only once they have a value; what GitHub says of who merged
 a pull request it lists singly is kept the same way. Nothing an act records is sent to GitHub.
+Version 6: a merge is no longer written as an agent's work: github-follow leaves a story's deliverable (what the agent
+wrote) alone, on a move to In review or Done, and says the merge only in the story's History and the step's note. A story
+that github-follow moves to In progress (or back to it after changes were asked for) for a pull request by the person its
+open work is given to is taken by that person (through the engine's claim, as theirs, caused by the follow, so the track
+and the History say who took it and why), so it no longer reads "given, not yet taken" while their pull request is open;
+work given to anyone else is left as it is. The stand-in can act out a whole review loop: "Push a commit" (a new head,
+with a pasted diff or a small one it makes, as the author or the login named; its checks start again), and a review asked
+for is done as the author (or the login named, "Asked by"), so every act is recorded with the login that did it.
 Needs projects 10 and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]
@@ -112,6 +122,11 @@ fields = []
 [[events]]
 id = "github.stand_in.changes"
 label = "GitHub stand-in: changes asked for on a pull request"
+fields = []
+
+[[events]]
+id = "github.stand_in.push"
+label = "GitHub stand-in: commit pushed to a pull request"
 fields = []
 
 [[events]]

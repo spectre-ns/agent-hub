@@ -60,14 +60,22 @@ def _row(hub, cfg, row, project, p, record, people, member=None) -> dict:
     if state in ("draft", "open"):
         forms.append(_button("Mark ready" if state == "draft" else "Mark draft", "ready" if state == "draft" else "draft", hid))
         if state == "open":
-            forms.append(_button("Request review", "ask", hid, fields=[{**who, "name": "reviewer", "required": True}],
-                                 submit="Request review"))
+            forms.append(_button("Request review", "ask", hid, fields=[
+                {**who, "name": "reviewer", "required": True},
+                {"name": "by", "label": "Asked by (GitHub login, the author's if empty)", "kind": "text", "suggest": [author]}],
+                submit="Request review"))
             forms.append(_button("Approve", "approve", hid, fields=[
                 {**who, "name": "reviewer", "required": True},
                 {"name": "text", "label": "What they say (optional)", "kind": "text"}], submit="Approve"))
             forms.append(_button("Request changes", "changes", hid, fields=[
                 {**who, "name": "reviewer", "required": True},
                 {"name": "text", "label": "What they ask for (optional)", "kind": "text"}], submit="Request changes"))
+        forms.append(_button("Push a commit", "push", hid, fields=[
+            {"name": "pusher", "label": "Pushed by (GitHub login, the author's if empty)", "kind": "text", "suggest": [author]},
+            {"name": "message", "label": "Commit message (optional)", "kind": "text"},
+            {"name": "diff", "label": "Its change (optional)", "kind": "textarea",
+             "help": "Paste a diff, or leave it empty and the stand-in makes a small one. The pull request gets a new head and "
+                     "its checks start again."}], submit="Push"))
         forms.append(_button("Set checks", "checks", hid, fields=[{
             "name": "checks", "label": "Checks are", "kind": "select", "value": checks if checks in CHECKS else "passing",
             "options": [["passing", "Passing"], ["failing", "Failing"], ["pending", "Pending"]]}], submit="Set checks"))

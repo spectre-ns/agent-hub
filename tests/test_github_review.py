@@ -1014,3 +1014,102 @@ def test_a_review_a_person_has_taken_up_is_left_to_them_when_the_review_is_no_lo
     gh._fake.version += 1
     sync(gh, T0 + timedelta(minutes=3))
     assert gh.engine.run(run["id"])["status"] == "running"
+
+
+# --------------------------------------------------------------- the stand-in acts out a whole review loop
+def test_the_stand_in_acts_out_the_whole_review_loop_through_the_real_sync_and_follow(gh):
+    """Review asked, the agent comments, changes asked, a commit pushed (a new head, checks running, then passing), review asked
+    again, the agent reviews the new head, approved, merged: each act on the stand-in as the login that did it, each read by
+    the poll's own path, the story following it all."""
+    settings_review(gh, stand_in=True, repo=[{"name": WEB, "project": "WEB", "review": "comment"}])
+    stage, lee = gh._lib.stage, gh.member("lee")
+    s = story(gh, "WEB", "Retry failed uploads", assignee="kim")
+    key = gh.key_of(s)
+    pull_of = lambda: read(gh, f"PullRequest/{prs(gh, WEB)[101]['id']}")   # noqa: E731
+    held = lambda: gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]            # noqa: E731
+    work_of = lambda: gh.open_step(gh.type_for(gh.record_type("Story"), read(gh, s)), s)[3]   # noqa: E731
+
+    stage.act(gh, lee, "open", {"repo": WEB, "title": f"{key}: Retry failed uploads", "branch": "r", "author": "ethan-b"})
+    stage.act(gh, lee, "checks", {"repo": WEB, "number": "101", "checks": "passing"})
+    stage.sync_now(gh, lee)
+    assert read(gh, s)["status"] == "in-progress"
+    assert work_of()["status"] == "claimed" and work_of()["claimed_by"] == "kim"   # Ethan's open pull request: his work is taken
+
+    # 1. review asked: the story goes to In review and the review agent comments on this head
+    stage.act(gh, lee, "ask", {"repo": WEB, "number": "101", "reviewer": "dana-r"})
+    stage.sync_now(gh, lee)
+    assert read(gh, s)["status"] == "in-review" and pull_of()["review_wanted"] is True
+    first = held()["head"]["sha"]
+    reviewed(gh)
+    got = pull_of()
+    assert got["reviews"] == 1 and got["reviewed_sha"] == first and len(review_runs(gh, f"PullRequest/{got['id']}")) == 1
+
+    # 2. changes asked as dana-r: the story goes back to In progress, and Ethan takes the work again
+    stage.act(gh, lee, "changes", {"repo": WEB, "number": "101", "reviewer": "dana-r", "text": "Cover the retry with a test"})
+    stage.sync_now(gh, lee)
+    assert pull_of()["review"] == "changes-requested" and read(gh, s)["status"] == "in-progress"
+    assert work_of()["status"] == "claimed" and work_of()["claimed_by"] == "kim"
+
+    # 3. a commit pushed as the author: a new head, its own change, its checks running (then passing)
+    said = stage.act(gh, lee, "push", {"repo": WEB, "number": "101", "message": "Cover the retry",
+                                        "diff": "@@ -1,1 +1,3 @@\n def retry():\n+    pass\n+    pass\n"})
+    second = held()["head"]["sha"]
+    assert second != first and second[:7] in said and len(second) == 40 and held()["additions"] == 2
+    assert held()["check_runs"][0]["status"] == "in_progress" and held()["reviews"][-1]["state"] == "CHANGES_REQUESTED"
+    stage.sync_now(gh, lee)
+    got = pull_of()
+    assert got["head_sha"] == second and got["checks"] == "pending" and got["review"] == "changes-requested"
+    assert read(gh, s)["status"] == "in-progress" and got["reviews"] == 1 and not got["review_wanted"]
+    stage.act(gh, lee, "checks", {"repo": WEB, "number": "101", "checks": "passing"})
+
+    # 4. review asked again: the agent reviews the new head (a second time), the story is in review again
+    stage.act(gh, lee, "ask", {"repo": WEB, "number": "101", "reviewer": "dana-r"})
+    stage.sync_now(gh, lee)
+    got = pull_of()
+    assert got["review"] == "requested" and got["checks"] == "passing" and got["review_wanted"] is True
+    assert read(gh, s)["status"] == "in-review"
+    reviewed(gh)
+    got = pull_of()
+    assert got["reviews"] == 2 and got["reviewed_sha"] == second and not got["review_wanted"]
+    rows = [r for r in got["comments_sent"] if r["note"].startswith("Review agent: ")]
+    assert len(rows) == 2 and all(r["sent"] is False and r["by"] == AGENT for r in rows)
+
+    # 5. approved and merged as dana-r
+    stage.act(gh, lee, "approve", {"repo": WEB, "number": "101", "reviewer": "dana-r"})
+    stage.sync_now(gh, lee)
+    assert pull_of()["review"] == "approved" and read(gh, s)["status"] == "in-review"
+    stage.act(gh, lee, "merge", {"repo": WEB, "number": "101", "merged_by": "dana-r"})
+    stage.sync_now(gh, lee)
+    done = read(gh, s)
+    assert done["status"] == "done" and done["github_state"] == "merged" and not done.get("deliverable")
+    assert pull_of()["state"] == "merged" and pull_of()["merged_by_login"] == "dana-r"
+
+    # every act is on the track as the login that did it, beside the member who pressed the button
+    made = [e for e in sorted(gh.db.events.find({}), key=lambda e: e["seq"]) if str(e["action"]).startswith("github.stand_in.")]
+    as_login = [(e["action"].rsplit(".", 1)[-1], e["data"].get("login")) for e in made if e["data"].get("login")]
+    assert as_login == [("open", "ethan-b"), ("ask", "ethan-b"), ("changes", "dana-r"), ("push", "ethan-b"), ("ask", "ethan-b"),
+                        ("approve", "dana-r"), ("merge", "dana-r")]
+    push = next(e for e in made if e["action"].endswith(".push"))
+    assert push["data"]["done"] == "pushed as ethan-b (Kim Doucette)" and push["data"]["head"] == second
+    assert {e["actor"] for e in made} == {"lee"}
+
+
+def test_a_push_changes_only_what_github_would_report_and_is_refused_on_a_closed_pull_request(gh):
+    settings_review(gh, stand_in=True)
+    stage, lee = gh._lib.stage, gh.member("lee")
+    stage.act(gh, lee, "open", {"repo": OPS, "title": "OPS-1 x", "branch": "b", "author": "ethan-b"})
+    before = dict(gh._lib.sync.load_stand_in(gh)[0]["pulls"][0])
+    stage.act(gh, lee, "push", {"repo": OPS, "number": "101", "pusher": "dana-r"})   # no diff: a small change is made
+    after = gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]
+    changed = {k for k in after if after[k] != before.get(k)}
+    assert {"head", "files", "check_runs"} <= changed <= {"head", "files", "additions", "deletions", "changed_files", "check_runs",
+                                                         "updated_at"}   # nothing GitHub would not report of a push
+    assert after["head"]["ref"] == before["head"]["ref"] and after["state"] == "open" and after["user"] == before["user"]
+    assert [e for e in gh.db.events.find({"action": "github.stand_in.push"})][0]["data"]["login"] == "dana-r"
+    with pytest.raises(Invalid) as bad:
+        stage.act(gh, lee, "push", {"repo": OPS, "number": "101", "diff": "not a diff"})
+    assert "not a diff" in str(bad.value)
+    stage.act(gh, lee, "close", {"repo": OPS, "number": "101"})
+    with pytest.raises(Invalid) as bad:
+        stage.act(gh, lee, "push", {"repo": OPS, "number": "101"})
+    assert "closed, so it cannot be pushed to" in str(bad.value)

@@ -245,7 +245,8 @@ def test_each_act_records_the_github_login_it_was_done_as_and_the_member_who_pre
     assert made["changes"]["data"]["done"] == "asked for changes as dana-r (Ana Roy)"
     assert made["approve"]["data"]["done"] == "approved as dana-r (Ana Roy)" and made["approve"]["data"]["login"] == "dana-r"
     assert made["merge"]["data"]["login"] == "dana-r" and made["merge"]["data"]["done"] == "merged as dana-r (Ana Roy)"
-    assert "login" not in made["ask"]["data"]                                  # asking is not done as a login
+    assert made["ask"]["data"]["login"] == "ethan-b"                           # the author asks (or the login named in "by")
+    assert made["ask"]["data"]["done"] == "asked for a review as ethan-b (Kim Doucette)"
     assert {(e["actor"]["id"] if isinstance(e.get("actor"), dict) else e.get("actor")) for e in made.values()} == {"lee"}
     assert gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]["merged_by"] == {"login": "dana-r"}
     assert stage.as_words(gh, "stranger-x") == "stranger-x"                    # a login nobody mapped is said as it is
@@ -464,3 +465,19 @@ def test_the_stand_in_s_pull_requests_are_in_a_setting_of_their_own_and_a_demo_b
     assert gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]["state"] == "closed"               # and written to the new place
     gh.db.set_setting("github_sync", {**gh.db.get_setting("github_sync"), "stand_in": held})   # a stale copy left behind is not read
     assert gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]["state"] == "closed"
+
+
+def test_the_page_has_a_push_button_and_the_form_pushes_a_new_head(gh, ghweb):
+    on(gh)
+    stage, lee = acts(gh)
+    tok = token(gh, "lee")
+    stage.act(gh, lee, "open", {"repo": OPS, "title": "OPS-1 report", "branch": "r", "author": "ethan-b"})
+    mine = lambda: next(r for r in stage.held(gh) if r["repo"] == OPS)["pulls"][0]   # noqa: E731
+    first = mine()["head"]["sha"]
+    page = call(ghweb, "GET", PAGE, tok)[1]
+    assert "Push a commit" in page and 'value="push"' in page and "Commit message (optional)" in page
+    code, _ = call(ghweb, "POST", PAGE, tok, form={"verb": "push", "repo": OPS, "number": "101", "pusher": "", "message": "Fix it",
+                                                   "diff": ""})
+    assert code == 303
+    assert mine()["head"]["sha"] != first and mine()["check_runs"][0]["status"] == "in_progress"
+    assert "pushed as ethan-b (Kim Doucette)" in str([e["data"] for e in events(gh, r"github\.stand_in\.push")])

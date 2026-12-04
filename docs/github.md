@@ -38,7 +38,7 @@ pull request, and an agent that read them could be steered by them. The core can
 is given to a role of its own, **`github-reader`** (and to `project-lead` and `project-admin`), and not to `project-member`,
 which agents hold. A pack gives `github-reader` to its people and **never to an agent**; no role the module defines for an
 agent (the review agent's included) reads the class. A limit in the core (a grant an agent cannot hold) would be stronger
-than this. Nothing the module writes into a notice, a story's note, deliverable or History names a pull request by its title
+than this. Nothing the module writes into a notice, a story's note or History names a pull request by its title
 or branch: it says `owner/name#number`, and the Pull requests tab carries the link. The words from outside it does keep (the
 title, the branch, a login) have every control character and every Unicode format character taken out (bidi marks, zero-width
 spaces, soft hyphens, tag characters) and are cut short.
@@ -199,6 +199,12 @@ not made:
   project lists any), then anyone who holds the role: but only from among those the story's review step may be given to now
   (its own rules, such as who did the work, and the project's reach), so a pick the workflow would refuse is never made. When there is nobody, the story stays, and the lead is told once that
   nobody who works in the project can be sent it to review.
+- **The author who has the work takes it.** When a move to In progress (a story started by a pull request, or sent back after
+  changes were asked for) leaves a story whose open work is given to the pull request's author (the member the login is mapped to),
+  that person takes the work through the engine's own claim: the track says they took it and the follow's step caused it, and the
+  story reads “taken”, not “given, not yet taken”. Work given to anyone else, or already taken, is left as it is.
+- **A merge is no agent's writing.** The module writes no story's `deliverable` (“What the agent wrote”): a merge or a move to In review
+  is said in the story's History and the step's note only.
 - **A move the story's workflow would refuse is refused here too**, and told to the lead once, with the reason in words and
   “Move it yourself on its page”, never forced. The attempt leaves nothing behind (no “taken by” line in the story's History).
   A project whose workflow has no such move (a simple one has no In review) is passed over quietly: the story goes as far as
@@ -214,7 +220,7 @@ not made:
   once. If the author is mapped to a member the project will not take (no project role, or not on a private project), the lead
   is told once, with the reason.
 - Each piece of news is told once. A poll that changes the pull request again does not repeat it, and the flag is forgotten
-  when what it said no longer holds. What a story's note, deliverable, History line and each notice says names the pull
+  when what it said no longer holds. What a story's note, History line and each notice says names the pull
   request as `owner/name#number` (“Sent for review because pull request owner/name#12 is approved on GitHub”): never its
   title or branch, and never link markup.
 
@@ -324,7 +330,8 @@ requests (a project lead) can:
 |---|---|
 | Open a pull request | Makes a new open one: repository, title, branch (made from the title when empty), the author's GitHub login and, if wanted, a diff to paste (otherwise the stand-in makes a small one from the title and branch). A login the practice has not mapped is a stranger's pull request, which moves nothing |
 | Mark ready, Mark draft | Sets the draft flag |
-| Request review, Approve, Request changes | Asks a reviewer, or adds that reviewer's decision (a reviewer is one of the practice's mapped logins, never the author); an approval or a request for changes ends the request |
+| Request review, Approve, Request changes | Asks a reviewer (as the author, or the login named in **Asked by**), or adds that reviewer's decision (a reviewer is one of the practice's mapped logins, never the author); an approval or a request for changes ends the request. A reviewer who asks for changes and is asked again is asked afresh: a review asked for shows over the earlier decision, as on GitHub |
+| Push a commit | Pushes to an open (or draft) pull request, as the author or the login named in **Pushed by**: its head becomes a new sha, its change becomes the diff pasted (or a small one the stand-in makes from the commit message), its checks start again (running) and nothing else changes: the reviews stay as they were, as on GitHub, until the author asks for a review again |
 | Set checks | Passing, failing or pending |
 | Merge | Merges an open pull request that is not a draft, as the login named in **Merged by** (a field on the button, filled in with the login the practice mapped to the person pressing it, else whoever approved the pull request last, else a mapped login that is not the author's; refused in words when there is none) |
 | Close without merging | Closes it |
@@ -334,7 +341,7 @@ An act changes **only the stand-in's own data**: no record is written and nothin
 to `poll_seconds`) or when someone presses Sync now, through the same `apply_pulls` and `github-follow` as GitHub's own, so a
 story moves to In progress when a pull request is opened for it, to In review when a review is asked for, and to Done when
 it is merged, by its project's own workflow. Each act goes on the track as `github.stand_in.<act>` by the person who did it,
-with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the module declares. **Which login it was done as.** The person who pressed the button is the track's actor (the real actor on the stand-in), and an act done as a GitHub login also records that login: opening is done as the author, Approve and Request changes as the reviewer, Merge as "Merged by". The track row reads, besides the repository and number, "Done: merged as hannah-ot (Hannah Roy)" (the person the login is mapped to in `[practice.github.logins]`, when it is) and "Login: hannah-ot"; the stand-in's page says it under each pull request ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana Reid)", "Merged as hannah-ot (Hannah Roy)"); and once the sync has made the record, so does its On GitHub panel, from the fields Reviewer's GitHub account, Merged by (GitHub account) and Merged by (the mapped member). A merge on the stand-in carries `merged_by` as GitHub's own payload does. The open form says which keys a
+with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the module declares. **Which login it was done as.** The person who pressed the button is the track's actor (the real actor on the stand-in), and an act done as a GitHub login also records that login: opening, Request review and Push a commit are done as the author (or the login named), Approve and Request changes as the reviewer, Merge as "Merged by". The track row reads, besides the repository and number, "Done: merged as hannah-ot (Hannah Roy)" (the person the login is mapped to in `[practice.github.logins]`, when it is) and "Login: hannah-ot"; the stand-in's page says it under each pull request ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana Reid)", "Merged as hannah-ot (Hannah Roy)"); and once the sync has made the record, so does its On GitHub panel, from the fields Reviewer's GitHub account, Merged by (GitHub account) and Merged by (the mapped member). A merge on the stand-in carries `merged_by` as GitHub's own payload does. A whole review loop can be acted out this way: review asked, the review agent comments, changes asked (the story goes back to In progress), a commit pushed (a new head, checks running, then Set checks to passing), review asked again (the agent reviews the new head), approved, merged (the story is Done). The open form says which keys a
 title or branch may name: a key of the repository's own project (`WEB-12` for a repository whose project is WEB), of a
 story, task or bug; an epic's key links the pull request to the epic itself, so it is for a pull request that is for the
 whole epic.

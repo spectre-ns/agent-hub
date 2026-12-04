@@ -773,7 +773,7 @@ def test_nothing_a_pull_request_wrote_is_in_what_the_stories_notices_and_runs_ca
                              "ran": [e["data"] for e in gh.db.events.find({"action": "action.ran"})]}, default=str)
     assert marker not in everything and "BRANCHMARK" not in everything
     assert "](" not in json.dumps(read(gh, new), default=str)          # no link markup in a plain-text field
-    assert f"Merged on GitHub: pull request {OPS}#38." in read(gh, new)["deliverable"]
+    assert not read(gh, new).get("deliverable")                      # a merge is no one's writing: History says it
 
 
 def test_the_pull_request_class_is_read_by_people_and_not_by_the_role_agents_hold(gh):
@@ -1220,7 +1220,7 @@ def test_a_story_finished_by_a_merge_names_the_merged_pull_request_not_the_one_c
     assert got["status"] == "done"
     assert said_on(gh, s)[-1] == f"Moved to Done: pull request {OPS}#108 was merged on GitHub"
     assert f"{OPS}#109" not in " ".join(said_on(gh, s)) and f"{OPS}#109" not in json.dumps(got, default=str)
-    assert got["deliverable"] == f"Merged on GitHub: pull request {OPS}#108."
+    assert not got.get("deliverable")                                  # never labelled as an agent's writing
 
 
 def test_a_story_finished_by_two_merges_names_them_both(gh):
@@ -1237,7 +1237,7 @@ def test_a_story_finished_by_two_merges_names_them_both(gh):
     got = read(gh, s)
     assert got["status"] == "done"
     assert said_on(gh, s)[-1] == f"Moved to Done: pull requests {OPS}#110 and {OPS}#111 were merged on GitHub"
-    assert got["deliverable"] == f"Merged on GitHub: pull requests {OPS}#110 and {OPS}#111."
+    assert not got.get("deliverable")
     assert "#112" not in " ".join(said_on(gh, s))
 
 
@@ -1363,3 +1363,42 @@ def test_a_comments_words_are_in_the_track_only_for_those_who_may_read_the_pull_
     for name, sees in (("kim", True), ("lee", True), ("ana", False)):
         shown = json.dumps([e["data"] for e in Viewer(gh, gh.member(name)).events(events)])
         assert ("private words" in shown or "Secret draft" in shown) is sees, name
+
+
+# ------------------------------------------------- the work a pull request starts is taken by its author who has it
+def _open_item(h, ref):
+    opened = h.open_step(h.type_for(h.record_type(ref.split("/", 1)[0]), read(h, ref)), ref)
+    return opened[3] if opened else None
+
+
+def _claims(h, item):
+    return [e for e in sorted(h.db.events.find({"action": "item.claimed"}), key=lambda e: e["seq"])
+            if e["subject"] == f"item:{item['id']}"]
+
+
+def test_a_pull_request_by_the_person_a_story_is_given_to_takes_the_work_for_them_caused_by_the_follow(gh):
+    from nova.web.holder import holder
+    s = story(gh, "OPS", "Given to its author", assignee="kim")
+    gh._fake.put(OPS, pull(OPS, 140, f"{gh.key_of(s)} the change"))          # ethan-b is Kim
+    sync(gh)
+    assert read(gh, s)["status"] == "in-progress"
+    item = _open_item(gh, s)
+    assert item["status"] == "claimed" and item["claimed_by"] == "kim" and item["assignee"] == "kim"
+    assert holder(item)["how"] == "taken"                                     # no longer "given, not yet taken"
+    mine = [e for e in _claims(gh, item) if e["actor"] == "kim"]
+    assert len(mine) == 1 and mine[0]["actor_kind"] == "person"
+    follows = {r["id"] for r in gh.db.runs.find({"workflow_id": "github-follow"})}
+    cause = gh.track.get(mine[0]["cause"])                                    # the track says why: the follow's own event
+    assert cause is not None and cause["run_id"] in follows
+
+
+def test_a_story_with_no_one_assigned_is_given_to_the_author_who_takes_it_and_one_given_to_someone_else_is_left(gh):
+    mine = story(gh, "OPS", "Nobody yet")
+    other = story(gh, "OPS", "Ana has it", assignee="ana")
+    gh._fake.put(OPS, pull(OPS, 141, f"{gh.key_of(mine)} one"))
+    gh._fake.put(OPS, pull(OPS, 142, f"{gh.key_of(other)} two"))
+    sync(gh)
+    a, b = _open_item(gh, mine), _open_item(gh, other)
+    assert read(gh, mine)["assignee"] == "kim" and a["status"] == "claimed" and a["claimed_by"] == "kim"
+    assert read(gh, other)["status"] == "in-progress" and b["status"] == "open" and b["assignee"] == "ana"
+    assert not b.get("claimed_by") and not [e for e in _claims(gh, b) if e["actor_kind"] == "person"]
