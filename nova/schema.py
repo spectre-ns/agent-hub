@@ -297,8 +297,8 @@ record follows, is not retired. A type with no ``from`` is as it was.
 A path may use ``*`` for every item of a list (``participant.*.actor``).
 
 Inheritance. A type may extend another (``extends = "<Type>"``): one of the core's base types, or any type of the
-hub. The core ships abstract base types (``nova/base/*.toml``: ``Subject``, ``Booking``) that say what the core
-and its modules need from a record, and nothing about any practice. A type that extends one says which of its fields
+hub. The core ships abstract base types (``nova/base/*.toml``: ``Subject``, ``Booking``, ``Page``) that say what the
+core and its modules need from a record, and nothing about any practice. A type that extends one says which of its fields
 holds each of the base's fields:
 
     id = "Appointment"
@@ -354,6 +354,15 @@ definition is its parent's as in force, with what it says itself merged in.
   fields it adds) and key. A type that sets no key shares its parent's, and so
   the counter its records' keys are given from.
 - Never inherited: id, label, plural and slug (each from its own id when it says none), and abstract.
+
+A tree of kinds. A base that names a ``parent`` (``Page``) makes one tree of every type under it. Each type keeps its
+own data class, lifecycle, key and workflow (under a base, each is the top of its own family), and holds the tree
+field through its own ``parent`` field, which may point at any type under the base: a type says which in its
+``target``. The tree, a record's children and its ancestors, the navigator, and ``[[Title]]`` links run across the
+kinds, and a reader sees a kind's pages only if they may read its data class, never as a count or a gap. One type
+gives the tree's tops (``[navigator] tops``); the others say only ``hide = [states]``, their own. A type under such a
+base is laid out as a page unless it says ``layout = "record"``, and a search or count on the base takes in the kinds
+the reader may read.
 
 ``abstract = true``: nothing creates a record of the type; the types under it have the records (those it had before
 it became abstract stay, and change only by moving under it). Naming a type (a reference's target, a view, a data
@@ -1497,10 +1506,17 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                 problems.append(f"{key}: {{{n}}} is not one of its fields" + (f" (did you mean {{{near[0]}}}?)"
                                                                            if near else ""))
     kin = {tid, *rt.ancestors}  # its own kind: itself and the types above it
-    if doc.get("parent"):
-        pf = rt.field(str(doc["parent"]))
-        if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"] or not kin & set(pf["target"]):
-            problems.append(f"parent: {doc['parent']!r} is not a field that refers to one other {tid}")
+    parent_name = doc.get("parent")
+    if parent_name is None and base is not None and base.parent:  # a base that names its tree field: the field that holds it
+        parent_name = ((base_map.get(base.doc["parent"]) or {}).get("fields") or [None])[0]
+    in_tree = base is not None and bool(base.parent)  # one tree with every type under the base (``tree_base``)
+    if parent_name:
+        pf = rt.field(str(parent_name))
+        # under a base that names a tree, the field may point at any type under the base, not only its own kind
+        # (the catalog checks the types it names: ``CatalogMixin._tree_problems``)
+        if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"] \
+                or not (in_tree or kin & set(pf["target"])):
+            problems.append(f"parent: {parent_name!r} is not a field that refers to one other {tid}")
         else:
             rt.parent = pf["path"]
     if doc.get("part_of"):
@@ -1536,19 +1552,26 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             problems.append("navigator: a table of tops (words) and hide (states)")
         elif set(nav) - KEYS["navigator"]:
             problems += _unknown("navigator", nav, "navigator")
-        elif not doc.get("parent"):
+        elif not parent_name:
             problems.append("navigator: only a type whose records form a tree (parent) has one")
         elif not isinstance(hide, list) or any(not isinstance(h, str) or (states and h not in states) for h in hide):
             problems.append(f"navigator.hide: states of its lifecycle ({', '.join(sorted(states)) or 'none'})")
         else:
-            rt.navigator = {"tops": str(nav.get("tops") or rt.plural)[:40], "hide": list(hide)}
-    layout = doc.get("layout", "record")
-    if layout not in ("record", "page"):
-        problems.append(f"layout: 'record' or 'page', not {layout!r}")
-    elif layout == "page" and not any(f["type"] == "markdown" for f in rt.fields):
-        problems.append("layout: a page is formatted text; give the type a field of type markdown")
+            # ``says_tops``: it gives the tree's tops (its spaces); in a tree of several types only one does, the others
+            # say only which of their own states to hide
+            rt.navigator = {"tops": str(nav.get("tops") or rt.plural)[:40], "hide": list(hide),
+                            "says_tops": bool(nav.get("tops"))}
+    has_text = any(f["type"] == "markdown" for f in rt.fields)
+    if "layout" not in doc and base is not None and base.layout == "page" and has_text:
+        rt.layout = "page"  # a base that is a page lays out the types under it as pages, unless they say otherwise
     else:
-        rt.layout = layout
+        layout = doc.get("layout", "record")
+        if layout not in ("record", "page"):
+            problems.append(f"layout: 'record' or 'page', not {layout!r}")
+        elif layout == "page" and not has_text:
+            problems.append("layout: a page is formatted text; give the type a field of type markdown")
+        else:
+            rt.layout = layout
     if doc.get("consent") is not None:
         problems += _check_consent(rt, doc["consent"])
     if doc.get("contact") is not None:
@@ -2895,6 +2918,13 @@ def bases() -> dict[str, RecordType]:
             out[rt.id] = rt
         _BASES = out
     return _BASES
+
+
+def tree_base(rt: RecordType) -> RecordType | None:
+    """The core base type that makes ``rt``'s records one tree with every other type under it (a base that names a
+    ``parent``), or None: a type under no such base keeps its own tree."""
+    base = bases().get(rt.base or "")
+    return base if base is not None and base.parent else None
 
 
 def provided_problems(rt: RecordType, rec: dict, before: dict | None) -> list[str]:

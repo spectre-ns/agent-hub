@@ -4197,6 +4197,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if field and rtype and visibility.hides_path(self, member, rtype, field):
             raise Denied(f"{member.get('name', '')} may not search {rtype} records by {field}")
         kin = self.family(rtype) if rtype else None
+        if checked and kin:
+            kin = self._readable_kin(member, rtype, kin)
+            if not kin:
+                return []
         listed = {k: v for k, v in (("match", match), ("order", order)) if v is not None}
         if listed and not hasattr(self.records, "reindex"):
             raise Invalid("a list is filtered and sorted in Nova's own record store, and this practice keeps its "
@@ -4225,6 +4229,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         words = words_of(text)
         return [r for r in recs if not visibility.withheld(r) or all(w in search_text(r) for w in words)]
 
+    def _readable_kin(self, member: dict, rtype: str, kin: list[str]) -> list[str]:
+        """The types a search or count on ``rtype`` takes in for the member. A family shares one data class, so it is
+        all of it or (for a member who may not read it) refused; but a core base type (Page) takes in types of
+        several classes, and the member is given only the kinds they may read."""
+        if rtype not in schema.bases():
+            return kin
+        return [t for t in kin if self.may_read(member, t)]
+
     def reach_filter(self, member: dict | None, types=None) -> dict | None:
         """The database condition that leaves out of a query on ``records`` what the member may not reach under
         scopes (``Reach.filter``), or None: no limit (the hub's own automation, no member, no scoped type, a store
@@ -4237,6 +4249,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """How many records :meth:`search_records` would list for the member (a type and those under it, or every
         type), counted in the database with the same reach condition, so a count never differs from its list."""
         kin = self.family(rtype) if isinstance(rtype, str) else list(rtype) if rtype else None
+        if kin and isinstance(rtype, str) and member is not None and not visibility._sees_all(member):
+            kin = self._readable_kin(member, rtype, kin)
+            if not kin:
+                return 0
         if not hasattr(self.records, "count"):
             return len(self.records.search(kin, subject=subject, limit=None))
         return self.records.count(kin, subject=subject, reach=self.reach_filter(member, kin))
@@ -4738,7 +4754,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def mention_ref(self, rt: schema.RecordType | None, target: str) -> str | None:
         """The record a ``[[target]]`` in a record of ``rt`` points at: ``Type/id`` as written (a type above the
         record's own finds it), the record of the same family (the types from the top of ``rt``'s chain down)
-        titled ``target`` (case and accents aside), else the record of any type that people name so: its key (DOC-7),
+        titled ``target`` (case and accents aside; for a type under a core base that makes one tree of its types, the
+        page of any kind under it: its own kind's first, else the oldest), else the record of any type that people name
+        so: its key (DOC-7),
         its own number or its identifier (SOP-014; :meth:`find_key`). None when there is none: a link not yet made."""
         from .records import fold
         if target.startswith("work:"):
@@ -4747,16 +4765,45 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return self.resolve_ref(target) if self.record_type(target.partition("/")[0]) else None
         key = fold(target).strip()
         kin = self._titled_family(rt) if rt is not None else []  # text outside a record (a draft): keys only
-        row = self.db.titles.find_one({"type": {"$in": kin}, "key": key}, sort=[("_id", 1)]) if key and kin else None
-        if row:
-            return row["_id"]
+        if key and kin:
+            own = self.family(self.root_of(rt))
+            if rt is not None and schema.tree_base(rt):
+                # a page of a tree by a base: its own kind's page first, else the oldest of the other kinds' pages
+                for among in (own, [t for t in kin if t not in own]):
+                    rows = self.db.titles.find({"type": {"$in": among}, "key": key}) if among else []
+                    if rows:
+                        return self._oldest([r["_id"] for r in rows])
+            else:
+                row = self.db.titles.find_one({"type": {"$in": kin}, "key": key}, sort=[("_id", 1)])
+                if row:
+                    return row["_id"]
         found = self.find_key(None, target.strip()) if key else None  # linked for everyone; shown to who may read it
         return (found or {}).get("ref")
 
+    def _oldest(self, refs: list[str]) -> str:
+        """The record of ``refs`` made first: its first version's time (to the second), then the place of its creation
+        on the track; the ref only decides what neither does."""
+        def made(ref):
+            row = self.db.record_versions.get(f"{ref}@1")
+            at = (row or {}).get("at") or ""
+            return at, ref
+        refs = sorted(refs)
+        best = min(made(r)[0] for r in refs)
+        tied = [r for r in refs if made(r)[0] == best]
+        if len(tied) == 1:
+            return tied[0]
+
+        def placed(ref):
+            ev = self.db.events.find_one({"subject": ref, "action": "record.created"}, sort=[("seq", 1)])
+            return ((ev or {}).get("seq") or 1 << 62, ref)
+        return min(tied, key=placed)
+
     def _titled_family(self, rt: schema.RecordType, skip: str | None = None) -> list[str]:
         """The types whose titles a ``[[title]]`` in a record of ``rt`` is looked up among (its family, from the top
-        of its chain), each with its titles indexed."""
-        kin = self.family(self.root_of(rt))
+        of its chain; for a type under a core base that makes one tree of its types, every type under that base),
+        each with its titles indexed."""
+        base = schema.tree_base(rt)
+        kin = self.family(base.id) if base is not None else self.family(self.root_of(rt))
         for t in kin:
             krt = rt if t == rt.id else self.record_type(t)
             if krt is not None:
@@ -4804,11 +4851,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not rt or not rt.parent:
             return [rtype] if rt else []
         mine = rt.field(rt.parent)["target"]
+        base = schema.tree_base(rt)  # under a core base that names a parent: every type under it has the one tree
         out = [rtype]
         for tid, other in sorted(self.record_types().items()):
             if tid == rtype or not other.parent or other.abstract:  # an abstract type holds no records
                 continue
-            if any(other.is_a(m) for m in mine) and any(rt.is_a(t) for t in other.field(other.parent)["target"]):
+            if (base is not None and other.is_a(base.id)) or \
+                    (any(other.is_a(m) for m in mine) and any(rt.is_a(t) for t in other.field(other.parent)["target"])):
                 out.append(tid)
         return out
 
@@ -4946,10 +4995,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         record is in. Records in their type's hidden states are left out, but the open one and those above it
         never. Opened from any type in the tree, it is the tree of the first type in it that has a navigator."""
         rt = self.record_type(rtype)
-        if rt and not rt.navigator:
-            rtype = next((t for t in self.tree_types(rtype) if self.record_type(t).navigator), rtype)
+        if rt and (not rt.navigator or (schema.tree_base(rt) and not rt.navigator["says_tops"])):
+            # the type that gives the tree's tops: in a tree of several types by one base, the one that says them
+            # (the others only hide their own states); else the first with a navigator
+            tree = [self.record_type(t) for t in self.tree_types(rtype)]
+            gives = next((t for t in tree if t.navigator and t.navigator["says_tops"]), None)
+            rtype = gives.id if gives else next((t.id for t in tree if t.navigator and not schema.tree_base(t)), rtype)
             rt = self.record_type(rtype)
-        if not rt or not rt.navigator or not self.may_read(member, rtype):
+        if not rt or not rt.navigator or (schema.tree_base(rt) and not rt.navigator["says_tops"]) \
+                or not self.may_read(member, rtype):
             return None
         refof = lambda r: f"{r['resourceType']}/{r['id']}"
         above = self.ancestors(member, ref) if ref else []
@@ -4961,7 +5015,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             trt = self._rt_of(r)
             if not trt or not trt.lifecycle:
                 return True
-            hide = set((trt.navigator or rt.navigator)["hide"])
+            # a kind in a tree by a base hides only the states its own type names; any other tree: the one navigator's
+            hide = set((trt.navigator or ({"hide": []} if schema.tree_base(trt) else rt.navigator))["hide"])
             return schema.first(r, trt.lifecycle["path"]) not in hide
         rows = self.tree(member, rtype, where=shown)
         tops = [r for d, r in rows if d == 0]

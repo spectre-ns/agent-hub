@@ -673,8 +673,16 @@ page lists, under those words, the records naming it there that the reader may r
 records under it are done, and none of those listed again under it), above a page's text and in a record's main
 column; and the record naming it shows the field's label and that record, by its key and title, beside its title.
 A type can extend one of the core's base types
-(`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar), so the
-core's pages and every module work with it.
+(`extends = "Subject"` for whoever the practice serves, `extends = "Booking"` for something on the calendar,
+`extends = "Page"` for a page of formatted text in a tree of pages), so the core's pages and every module work with it.
+
+Types under `Page` share one tree, even when each has its own data class, statuses, key and workflow. Each holds its
+place in the tree in its own `parent` field, and that field may point at any type under `Page`: a wiki page under a
+wiki page, or another kind of page under a wiki page. A reader sees a kind of page only if they may read its data class;
+the others are not in their tree, search, counts or links. One type gives the tree's side column (`[navigator]` with
+`tops = "Spaces"`); the others say only `[navigator] hide = ["archived"]`, which names their own states. A `[[Title]]`
+link in any of them finds a page of any kind, its own kind first, then the oldest. A page is laid out as a page unless
+the type says `layout = "record"`.
 
 ### Who may see a record: the members of its client
 

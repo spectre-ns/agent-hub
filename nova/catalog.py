@@ -840,6 +840,7 @@ class CatalogMixin:
                             (rt.is_a(x) if t == rt.id else self.is_a(t, x)) for x in bf["target"]):
                         problems.append(f"base.{bname}: {base.id}'s {bname} is a {' or '.join(bf['target'])}; "
                                         f"{t} does not extend it")
+        problems += self._tree_problems(rt, known)
         problems += self._key_problems(rt)
         problems += self._reach_problems(rt)
         problems += self._part_problems(rt, known)
@@ -862,6 +863,26 @@ class CatalogMixin:
                     schema.scope_of(other)[0])["target"]):
                 problems += [f"{other.label}: {p}" for p in self._from_problems(other, {rt.id: rt})]
         return problems
+
+    def _tree_problems(self, rt: schema.RecordType, known: set) -> list[str]:
+        """A type under a core base that makes one tree of its types (a base that names a ``parent``): its parent field
+        points only at types under that base (or its own kind), and only one type in the tree gives its tops (the
+        spaces its navigator opens with): the others say only which of their own states to hide."""
+        base = schema.tree_base(rt)
+        if base is None or not rt.parent:
+            return []
+        out = []
+        pf = next((f for f in rt.fields if f["path"] == rt.parent), None)
+        for t in (pf or {}).get("target", []):
+            if t in known and t != rt.id and not rt.is_a(t) and not self.is_a(t, base.id):
+                out.append(f"parent: {pf['name']} points at {t}, which is not {schema.a_an(base.label)} type: the types "
+                           f"under {base.label} share one tree and sit under one another only")
+        if rt.navigator and rt.navigator.get("says_tops"):
+            for tid, other in self.record_types().items():
+                if tid != rt.id and other.is_a(base.id) and (other.navigator or {}).get("says_tops"):
+                    out.append(f"navigator: {other.label} gives the tops of the tree already, and the types under "
+                               f"{base.label} share one: a type says only hide = [...] beside it")
+        return out
 
     def _reach_problems(self, rt: schema.RecordType) -> list[str]:
         """What is wrong with a type's ``[members]`` and ``[access]`` in this practice: they work in Nova's own store

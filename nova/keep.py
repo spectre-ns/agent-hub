@@ -17,8 +17,9 @@ form and the same calls any record is made or commented on by; no agent is given
 * ``keep_on``: the comment path: the answer, kept as a comment on a record the person reaches.
 * ``mark_kept`` and ``framed_for``: the record keeps a mark that its words were an agent's (``meta.kept``: ``by``,
   ``at``, ``outside``), which only the core writes and every later version carries (``Records.update``), and an
-  agent that reads such a record is given its ``[keep]`` text framed as content to read, not instructions, when the
-  agent had read outside words (``outside``). A person reads the record as it is.
+  agent that reads such a record is given its ``[keep]`` text (a page's body, when it has no ``[keep]``) framed as
+  content to read, not instructions, when the agent had read outside words (``outside``). A person reads the record
+  as it is.
 
 Nothing here reads a record raw: a record is read through ``Hub.read_record`` (reach and redaction apply), a key is
 found through ``Hub.find_key``, and whether the person may make a record of a type is ``Hub.may_create``.
@@ -396,12 +397,26 @@ def framed_for(hub, member: dict, rec: dict, mark: dict | None = None) -> dict:
     if mark is None:
         return rec
     rt = hub.record_type_for_reading(rec.get("resourceType") or "")
-    if rt is None or not rt.keep:
+    path = _text_path(rt)
+    if path is None:
         return rec
-    text = schema.first(rec, rt.keep["text"])
+    text = schema.first(rec, path)
     if not isinstance(text, str) or not text:
         return rec
-    return schema.put(rec, rt.keep["text"], _frame(mark, text))
+    return schema.put(rec, path, _frame(mark, text))
+
+
+def _text_path(rt) -> str | None:
+    """The path of the words of a type's records that are framed for an agent: its ``[keep]`` text; for a type under a
+    core base that is a page (``Page``) and keeps nothing by a chat's answer (a workflow keeps its words), the field
+    that holds the base's body. None: it has no words to frame."""
+    if rt is None:
+        return None
+    if rt.keep:
+        return rt.keep["text"]
+    body = (rt.base_map.get("body") or {}).get("fields") if schema.tree_base(rt) else None
+    field = rt.field(body[0]) if body else None
+    return field["path"] if field and field["type"] == "markdown" else None
 
 
 def framed_all(hub, member: dict, recs: list[dict]) -> list[dict]:

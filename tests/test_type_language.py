@@ -657,3 +657,70 @@ def test_a_type_under_another_is_read_the_same_while_others_read_it_in_other_thr
         schema.parse = slow
     assert got == []
     assert not getattr(hub, "broken_types", {})
+
+
+# ------------------------------------------------------------------------------------------ the core's Page base
+PAGE = 'id = "Memo"\nextends = "Page"\ndata_class = "clinical"\n'
+PAGE_STATUS = ('[[field]]\nname = "status"\ntype = "choice"\nchoices = ["live", "gone"]\n[lifecycle]\nfield = "status"\n'
+               'initial = "live"\n[[lifecycle.transition]]\nfrom = ["live"]\nto = "gone"\n')
+
+
+def test_a_type_under_the_page_base_has_its_tree_its_text_and_its_layout():
+    """``Page`` is a core base: a type under it holds a title, a page of text, the place it sits under and an owner,
+    is one tree with every other type under the base, and is laid out as a page unless it says otherwise."""
+    page = schema.bases()["Page"]
+    assert page.abstract and page.parent == "parent" and page.layout == "page"
+    assert [f["name"] for f in page.fields] == ["title", "body", "parent", "owner"]
+    rt = ok(PAGE)
+    assert rt.parent == "parent" and rt.layout == "page" and rt.base == "Page" and schema.tree_base(rt).id == "Page"
+    assert rt.base_map["body"] == {"fields": ["body"]} and rt.field("parent")["target"] == ["Page"]
+    assert ok(PAGE + 'layout = "record"\n').layout == "record"
+    assert ok(HEAD).layout == "record" and schema.tree_base(ok(HEAD)) is None      # a type under no base keeps its own
+    noted = ok('id = "Memo"\nextends = "Page"\ndata_class = "clinical"\n[base]\nbody = false\n')
+    assert noted.layout == "record"                                                 # no text, so nothing to lay out
+    # the tree field is the one that holds the base's parent, whatever it is called
+    under = ok(PAGE + '[base]\nparent = "up"\n[[field]]\nname = "up"\ntype = "reference"\ntarget = ["Memo"]\n')
+    assert under.parent == "up"
+
+
+def test_a_parent_field_may_point_at_another_kind_only_under_a_base_that_names_a_tree():
+    elsewhere = '[[field]]\nname = "parent"\ntype = "reference"\ntarget = ["Elsewhere"]\n'
+    assert ok(PAGE + elsewhere).parent == "parent"           # another kind of page (the catalog says which exist)
+    own = 'id = "Folder"\ndata_class = "clinical"\nparent = "up"\n[[field]]\nname = "up"\ntype = "reference"\n'
+    assert any("is not a field that refers to one other Folder" in p
+               for p in problems(own + 'target = ["Elsewhere"]\n'))   # a tree of no base is still its own kind's
+
+
+def test_a_navigator_under_a_page_base_says_its_tops_or_only_what_its_own_states_hide():
+    tops = ok(PAGE + PAGE_STATUS + '[navigator]\ntops = "Rooms"\nhide = ["gone"]\n')
+    assert tops.navigator == {"tops": "Rooms", "hide": ["gone"], "says_tops": True}
+    hides = ok(PAGE + PAGE_STATUS + '[navigator]\nhide = ["gone"]\n')
+    assert hides.navigator["says_tops"] is False and hides.navigator["hide"] == ["gone"]
+    assert any("navigator.hide" in p for p in problems(PAGE + PAGE_STATUS + '[navigator]\nhide = ["nowhere"]\n'))
+
+
+def _page_types(hub, *srcs):
+    for src in srcs:
+        tid = schema.parse(src).id
+        hub.approve(M(hub, "dr-amara"), "type", tid, hub.propose("type", M(hub, "rana"), src)["version"])
+
+
+def test_only_one_type_in_a_tree_of_kinds_gives_its_tops_and_a_parent_points_only_under_the_base(hub):
+    _page_types(hub, PAGE + PAGE_STATUS + '[navigator]\ntops = "Rooms"\nhide = ["gone"]\n')
+    other = PAGE.replace("Memo", "Leaflet")
+    with pytest.raises(Invalid) as e:  # a second type giving tops: the tree has one set of them
+        hub.propose("type", M(hub, "rana"), other + PAGE_STATUS + '[navigator]\ntops = "Shelves"\n')
+    assert any("Memo gives the tops of the tree already" in p for p in e.value.problems), e.value.problems
+    _page_types(hub, other + PAGE_STATUS + '[navigator]\nhide = ["gone"]\n')                # hiding its own is fine
+    assert hub.tree_types("Memo") == ["Memo", "Leaflet"] and hub.record_type("Leaflet").navigator["says_tops"] is False
+    # a parent field pointing at a type that is not under the base, or not there, is refused in words
+    for target, why in (("Practitioner", "not a Page type"), ("Nowhere", "there is no record type")):
+        src = ('id = "Slip"\nextends = "Page"\ndata_class = "clinical"\n[[field]]\nname = "parent"\ntype = "reference"\n'
+               f'target = ["{target}"]\n')
+        if target == "Practitioner":
+            _page_types(hub, 'id = "Practitioner"\ndata_class = "clinical"\n')
+        with pytest.raises(Invalid) as e:
+            hub.propose("type", M(hub, "rana"), src)
+        assert any(why in p for p in e.value.problems), e.value.problems
+    _page_types(hub, 'id = "Slip"\nextends = "Page"\ndata_class = "clinical"\n[[field]]\nname = "parent"\n'
+                'type = "reference"\ntarget = ["Memo", "Leaflet"]\n')                       # across kinds: fine
