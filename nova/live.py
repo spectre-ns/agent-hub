@@ -561,10 +561,16 @@ class Live:
         self._reached(member, ref, "read its comments")
         cs = self.db.live_comments.find({"ref": ref}, sort=[("at", 1)])
         if file is None:
-            return cs
-        if not file:
-            return [c for c in cs if not c.get("file")]
-        return [c for c in cs if c.get("file") == file and (field is None or c.get("field") == field)]
+            pass
+        elif not file:
+            cs = [c for c in cs if not c.get("file")]
+        else:
+            cs = [c for c in cs if c.get("file") == file and (field is None or c.get("field") == field)]
+        if cs and self._framed(member, ref):  # the words a comment quotes are the page's: an agent is given them framed
+            rec = self._record(ref)
+            cs = [{**c, "quote": keep.framed_words(member, rec, c["quote"])} if c.get("quote") and not c.get("file")
+                  else c for c in cs]
+        return cs
 
     @property
     def mentions(self):

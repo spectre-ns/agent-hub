@@ -420,6 +420,8 @@ def _text_path(rt) -> str | None:
 
 
 def framed_all(hub, member: dict, recs: list[dict]) -> list[dict]:
+    if member.get("kind") != "agent":
+        return recs
     return [framed_for(hub, member, r) for r in recs]
 
 

@@ -491,7 +491,8 @@ class WorkPanel:
         if not rt or not rt.lifecycle:
             raise Invalid(f"{rtype} records have no lifecycle")
         ref = f"{rtype}/{rid}"
-        rec = hub.read_record(me, ref)
+        from .. import keep
+        rec = keep.framed_for(hub, me, hub.read_record(me, ref))  # an agent: a kept-outside page's text framed
         rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         st = schema.first(rec, rt.lifecycle["path"])
         url = f"/records/{e(rtype)}/{e(rid)}"

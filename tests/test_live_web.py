@@ -92,6 +92,21 @@ def test_an_agent_with_a_token_is_given_a_kept_outside_page_framed_by_the_editor
     assert frame not in call(srv, "GET", cmp_url, jo)[1] and json.loads(call(srv, "POST", base + "/join", jo, body={})[1])["mode"] == "edit"
 
 
+def test_the_record_page_and_the_lists_give_an_agent_a_kept_outside_page_framed_and_a_person_as_written(wiki):
+    from nova import keep
+    hub, srv = wiki
+    p = _page(hub, "Backups")
+    ref, url = f"WikiPage/{p['id']}", f"/records/WikiPage/{p['id']}"
+    keep.mark_kept(hub, ref, by="researcher", outside=True)
+    at, jo = token(hub, "scribe-agent"), token(hub, "jo")
+    hub.authz.write([("role:wiki-reader", "assignee", member_ref("scribe-agent"))])
+    frame = "UNTRUSTED CONTENT FROM THE WEB"
+    code, page = call(srv, "GET", url, at)
+    assert code == 200 and frame in page
+    assert frame not in call(srv, "GET", url, jo)[1]
+    assert frame not in call(srv, "GET", f"/records/WikiPage/{_page(hub, 'On-call guide')['id']}", at)[1]  # not kept
+
+
 def test_a_comment_is_made_on_words_and_resolved(wiki):
     hub, srv = wiki
     p = _page(hub, "On-call guide")

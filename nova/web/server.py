@@ -4044,7 +4044,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         me = req["me"]
         ref = self.subject_ref(pid, sp)  # of its own type: a subject type's kinds are found by the id alone
         st = ref.split("/", 1)[0]
-        p = self.hub.read_record(me, ref)
+        from .. import keep
+        p = keep.framed_for(self.hub, me, self.hub.read_record(me, ref))  # an agent: a kept-outside page's text framed
         of_views = {v.id: v for v in self.hub.record_views(me, st)}  # the views of one of them: a tab each
         shown = of_views.get(req["query"].get("view") or "")
         here = f"/{sc['path']}/{pid}"

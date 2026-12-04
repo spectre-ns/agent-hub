@@ -1603,12 +1603,12 @@ class RecordPages:
         from .server import SHOWN
         linked = req["query"].get("linked", "")
         if "add" in req["query"]:  # the filter form: a filter added to the address, which then says it plainly
-            keep = {k: v for k, v in req["query"].items() if k not in ("add", "value") and not k.startswith("value.")}
+            carry = {k: v for k, v in req["query"].items() if k not in ("add", "value") and not k.startswith("value.")}
             added = req["query"]["add"]  # what was typed, else what was picked from the field's own list
             said = (req["query"].get("value", "").strip() or req["query"].get(f"value.{added}", "").strip()) if added else ""
             if said:
-                keep[f"f.{added}"] = said
-            raise self._redirect(self._list_href(rtype, keep))
+                carry[f"f.{added}"] = said
+            raise self._redirect(self._list_href(rtype, carry))
         lst = listing.parse(hub, me, rt, req["query"])
         if lst.active and not hasattr(hub.records, "reindex"):  # a store that cannot filter in its database
             lst = listing.Listing(problems=["This practice keeps its records elsewhere, so a list cannot be filtered "
@@ -1621,7 +1621,7 @@ class RecordPages:
             recs, more = self._linked_records(me, rtype, rt, linked), False
         elif today:
             day = hub.engine.now().date().isoformat()
-            recs = [r for r in hub.search_records(me, rtype, limit=None, text=q or None, **listed)
+            recs = [r for r in keep.framed_all(hub, me, hub.search_records(me, rtype, limit=None, text=q or None, **listed))
                     if schema.record_date(rt, r)[:10] == day]
             if not lst.order:
                 recs.sort(key=lambda r: schema.record_date(rt, r))
@@ -1629,7 +1629,8 @@ class RecordPages:
         else:
             # a search of a tree of kinds (the wiki's pages) takes in every kind of page the member may read, as the tree does
             tree = schema.tree_base(rt) if q and not lst.active else None
-            recs = hub.search_records(me, tree.id if tree else rtype, limit=SHOWN + 1, text=q or None, **listed)  # without what they may not read
+            recs = keep.framed_all(hub, me, hub.search_records(me, tree.id if tree else rtype, limit=SHOWN + 1,
+                                                               text=q or None, **listed))  # without what they may not read
             more, recs = len(recs) > SHOWN, recs[:SHOWN]
             if timed and not lst.order:
                 recs.sort(key=lambda r: schema.record_date(rt, r), reverse=True)
@@ -2745,7 +2746,7 @@ class RecordPages:
             got = hub.resolve_ref(ref)
             if got and got != ref:
                 raise self._redirect(self.record_href(got))
-        rec = hub.read_record(me, ref)
+        rec = keep.framed_for(hub, me, hub.read_record(me, ref))  # an agent reads a kept-outside page's text framed
         rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         lc = rt.lifecycle
         st = schema.first(rec, lc["path"]) if lc else None
@@ -3449,7 +3450,7 @@ class RecordPages:
         rt = hub.record_type(rtype)
         if not rt or not rt.lifecycle:
             raise Invalid(f"a {rtype} has no lifecycle")
-        rec = hub.read_record(me, f"{rtype}/{rid}")
+        rec = keep.framed_for(hub, me, hub.read_record(me, f"{rtype}/{rid}"))
         return self._move_page(req, rt, rec, req["query"].get("to", ""),
                                back=self.safe_back(req["query"].get("_back")))
 

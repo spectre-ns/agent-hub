@@ -1452,6 +1452,9 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
                                                                              **scope(ctx)})]
         rt = hub.record_type(w["type"])
         rows.sort(key=lambda r: schema.record_date(rt, r), reverse=True)
+        if member.get("kind") == "agent":  # an agent is given a kept-outside page's text framed, in a list as on the page
+            from . import keep
+            rows = keep.framed_all(hub, member, rows)
         return rows, note
     if w["source"] == "items":
         from .visibility import Viewer, kept_by_reach
@@ -1844,6 +1847,9 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[
                 d["aside"] = (f"only the first {w['limit']} records below it are shown, and there are more "
                               f"(the widget's limit is {w['limit']})")
             d["tree"] = [(dep, r) for dep, r in hub.tree(member, w["type"], where=lambda r: r["id"] in keep)][: w["limit"]]
+            if member.get("kind") == "agent":  # a tree reads its rows apart from the list's: framed alike
+                from . import keep as kept_words
+                d["tree"] = [(dep, kept_words.framed_for(hub, member, r)) for dep, r in d["tree"]]
             d["rows"] = [r for _, r in d["tree"]]
         elif w["kind"] == "timeline":
             d.update(timeline_of(hub, member, w, rows, value, ctx))
