@@ -486,21 +486,40 @@ class LivePages:
                         "about": " · ".join([rrt.label, *names[:1], *([key] if key else [])]),
                         **({"ref": ref, "key": key, "href": self.record_href(ref)} if both is not None else {})})
 
+        # what is offered, best first: the record the words name exactly (its key, number or identifier), then the
+        # records whose title starts with the words, then those with the words elsewhere in the title, then those whose
+        # key, number or identifier starts with them, then the records with the words in their body. The order inside
+        # each is the order found.
+        cands: dict[str, list] = {}  # ref -> [rank, record, the name it is linked by]
+
+        def want(rec, rank, target=None):
+            ref = f"{rec.get('resourceType')}/{rec.get('id')}"
+            title = " ".join(hub.short_title(rec, seen=True).lower().split())
+            if rank > 1 and title.startswith(q.lower()):
+                rank = 1
+            elif rank > 2 and all(w in title for w in q.lower().split()):
+                rank = 2
+            if ref not in cands:
+                cands[ref] = [rank, rec, target]
+            else:
+                cands[ref][0] = min(cands[ref][0], rank)
+                cands[ref][2] = cands[ref][2] or target
+
         found = hub.find_key(me, q)
         if found and found.get("ref"):  # named exactly: offered whatever kind it is, as it was named
             rec = hub.redact(me, hub.records.read(*found["ref"].split("/", 1)))
             if rec:
-                add(rec, found.get("identifier") or found.get("number") or found["key"])
+                want(rec, 0, found.get("identifier") or found.get("number") or found["key"])
         for got in hub.names_starting(me, q, limit=self.LINK_SUGGESTIONS):  # named in part: as it would be named
-            if len(out) >= self.LINK_SUGGESTIONS:
-                break
             rec = hub.redact(me, hub.records.read(*got["ref"].split("/", 1)))
             if rec:
-                add(rec, got["name"])
-        for rec in hub.search_records(me, None, text=q, limit=4 * self.LINK_SUGGESTIONS):
+                want(rec, 3, got["name"])
+        for rec in hub.search_records(me, None, text=q, limit=10 * self.LINK_SUGGESTIONS):
+            want(rec, 4)
+        for _, rec, target in sorted(cands.values(), key=lambda c: c[0]):  # stable: the order found within a rank
             if len(out) >= self.LINK_SUGGESTIONS:
                 break
-            add(rec)
+            add(rec, target)
         hub.note_list(me, shown, how="search", what="links", text=q)
         return {"records": out}
 
