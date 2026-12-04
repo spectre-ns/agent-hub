@@ -55,7 +55,7 @@ agents = ["projects-researcher", "projects-assistant", "pr-reviewer", "sbir-anal
 [practice]
 id = "openteams"
 name = "OpenTeams"
-requires_core = "1.13"   # the researcher's profile says settle and max thinking (core contract 1.13)
+requires_core = "1.18"   # [internet.comments]: the SBIR analyst agent answers a person's @ of it in the thread (core contract 1.18)
 timezone = "America/Toronto"
 # The base's placeholder organisation is in Ontario and keeps its data in Canada; nothing has been checked of
 # OpenTeams, so this overlay names no jurisdiction and no residency (blank, so the sidebar says nothing of where the
