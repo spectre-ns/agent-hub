@@ -837,3 +837,37 @@ def test_a_declined_mention_is_closed_and_a_later_answer_is_refused(team, monkey
     assert not h.engine.web_mention_ok(item["id"], M(h, ANALYST))
     with pytest.raises(Invalid, match="closed"):
         answer(h, row["id"], "Here is my answer.")
+
+
+def test_a_refused_first_reply_is_declined_or_put_aside_and_the_runner_goes_on(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    client = LocalClient(h, ANALYST)
+    from nova.agents.runner import Refused
+
+    def refused(mid, body):
+        raise Refused("reach withdrawn")
+    monkeypatch.setattr(client, "reply_mention", refused)
+    runner = AgentRunner(client, Models(h).gateway, quiet)
+    runner.work_once()  # does not raise
+    assert mention_notice(h, row["id"])["status"] == "done"
+
+
+def test_a_set_aside_notice_survives_between_run_all_local_rounds(team, monkeypatch):
+    from nova.agents import runner as rn
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    models = Models(h)
+    real = rn.LocalClient
+
+    class Stuck(real):
+        def reply_mention(self, mid, body):
+            raise rn.Refused("no")
+
+        def acknowledge(self, iid):
+            raise rn.Refused("no")
+    monkeypatch.setattr(rn, "LocalClient", Stuck)
+    rn.run_all_local(h, models.gateway, rounds=1, log=quiet)
+    asked = models.asked
+    rn.run_all_local(h, models.gateway, rounds=1, log=quiet)
+    assert asked >= 1 and models.asked == asked
