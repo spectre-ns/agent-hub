@@ -296,8 +296,12 @@ class JourneyPages:
                 "stopped": f"Thought for {took}, and stopped before it answered"}.get(t["end"], f"Thought for {took}")
         if t.get("refused"):
             said += "; the answer was not taken"
-        head = (f"Attempt {t['attempt']}: " if several else "") + said
+        # the words are the thinking's size, not the answer's: said beside the thought, in brackets
         size = f'{t["words"]:,} words' + (" so far" if t["going"] else "")
+        if f"Thought for {took}" in said:
+            said = said.replace(f"for {took}", f"for {took} ({size})", 1)
+            size = ""
+        head = (f"Attempt {t['attempt']}: " if several else "") + said
         model = f' · {e(t["model"])}' if t.get("model") else ""
         cut = (f'<p class="muted small">{t["cut"]:,} characters from the middle are left out.</p>'
                if t.get("cut") else "")

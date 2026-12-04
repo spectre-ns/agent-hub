@@ -1220,13 +1220,13 @@ function drawFlow(svg, data, opts) {
     const clickable = !!(opts.onSelect || links[s.id]);
     const g = sv("g", { class: `fl-node k-${s.kind} ${st ? "st-" + st : ""} ${opts.selected === s.id ? "sel" : ""} ${clickable ? "click" : ""}`,
       tabindex: clickable ? "0" : "-1" });
-    g.append(sv("title", {}, `${s.title} (${s.kind}${s.role ? ", " + s.role : ""})${s.when ? " — only " + s.when : ""}${s.timing ? " — " + s.timing : ""}`));
+    g.append(sv("title", {}, `${s.title} (${s.kind}${s.role ? ", " + (s.role_label || s.role) : ""})${s.action ? " — runs " + s.action : ""}${s.when ? " — only " + s.when : ""}${s.timing ? " — " + s.timing : ""}`));
     g.append(sv("rect", { x, y, width: W, height: H, rx: 7, class: "box" }));
     g.append(sv("rect", { x, y: y + 6, width: 4, height: H - 12, rx: 2, class: "bar" }));
     const kind = (s.kind === "gate" ? "decision" : s.kind).toUpperCase();
-    g.append(sv("text", { x: x + 14, y: y + 18, class: "k" }, fit(kind + " · " + (s.role || s.action || ""), W - 22 - (s.agents_may ? 34 : 0), FONT(10, 700))));
+    g.append(sv("text", { x: x + 14, y: y + 18, class: "k" }, fit(kind + ((s.role_label || s.role) ? " · " + (s.role_label || s.role) : ""), W - 22 - (s.agents_may ? 34 : 0), FONT(10, 700))));
     g.append(sv("text", { x: x + 14, y: y + 36 }, fit(s.title || s.id, W - 22, FONT(12, 600))));
-    g.append(sv("text", { x: x + 14, y: y + 52, class: "s" }, st ? st : fit(s.when || s.timing || s.id, W - 22, FONT(11, 500))));
+    g.append(sv("text", { x: x + 14, y: y + 52, class: "s" }, st ? st : fit(s.when || s.timing || "", W - 22, FONT(11, 500))));
     if (s.agents_may) {
       g.append(sv("rect", { x: x + W - 30, y: y + 7, width: 22, height: 14, rx: 3, class: "ai" }));
       g.append(sv("text", { x: x + W - 25, y: y + 18, class: "ai-t" }, "AI"));

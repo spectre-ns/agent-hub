@@ -3266,8 +3266,8 @@ def test_an_agent_s_thinking_is_folded_under_its_work_in_the_history_and_grows_t
     assert "3 words so far" in frag and "ollama/thinker" in frag
     hub.engine.think(agent, item["id"], 1, "Is <b>H</b> high? Yes, abnormal.", end="answered")
     code, _, frag = _get_with(server, f"/records/{ref}/journey", tok, {"If-None-Match": head.get("ETag")})
-    assert code == 200 and 'class="jr-think"' in frag and key in frag and ", then answered" in frag
-    assert "Thinking now" not in frag and "5 words ·" in frag
+    assert code == 200 and 'class="jr-think"' in frag and key in frag and "words), then answered" in frag
+    assert "Thinking now" not in frag and "(5 words)" in frag
     js = call(server, "GET", "/static/app.js", tok)[1]
     assert "data-scroll-key" in js and "details.jr-think.going" in js and "chat-think" in js and "tick=" in js
 
