@@ -24,8 +24,12 @@
 requires_core = "1.16"
 id = "sbir"
 name = "SBIR opportunities"
-version = "2"
-changes = """The SBIR batch and each SBIR proposal are now kinds of page, in the wiki's tree. The batch sits under the practice's SBIR
+version = "3"
+changes = """Version 3: the batch's page and line no longer show the collector's bookkeeping ("Failed reads in a row" is said only once a read has
+failed, and "What was read" is kept on the record but not shown); the notice step of a withdrawal or an answer now says "Sent a notice to
+Priya Singh, Daniel MacDonald and Sophie Tremblay." where it said "Told ... on the board."; a proposal withdrawn at "To keep or drop" (or at the second
+draft) now holds the draft on its page, headed as a draft that was never kept and marked like any outside draft, so the sealed page shows what was
+there. Version 2: The SBIR batch and each SBIR proposal are now kinds of page, in the wiki's tree. The batch sits under the practice's SBIR
 space page ([practice.sbir] space, a wiki page found by its title or key, or made, published and owned by the lead, when it is not there)
 and is titled "SBIR topics: December 2026"; each proposal sits under the batch it was picked from. The review and the application are no
 longer wiki pages of their own: keeping a draft ("Keep it") writes it as the record's own body, marked as made of an agent's words that
