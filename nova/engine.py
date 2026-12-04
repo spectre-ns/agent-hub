@@ -3592,7 +3592,7 @@ class Engine:
             if not (item and item["status"] in ("open", "claimed") and self._is_its_mention(member, item)):
                 return False
             row = self.hub.db.mentions.get(item["output"]["mention"])
-            return bool(row and row["member"] == member["id"] and not row.get("answered")
+            return bool(row and row["member"] == member["id"] and not row.get("answered") and not row.get("declined")
                         and (self.hub.db.members.get(row["by"]) or {}).get("kind") == "person")
         except Exception:  # noqa: BLE001 - what cannot be read is not allowed
             return False
@@ -5065,21 +5065,36 @@ class Engine:
         return self.item(item_id)
 
     def _tell_mentioner(self, agent: dict, item: dict) -> None:
-        """A web agent put its own mention notice aside without answering it (it could no longer read where it was
-        mentioned): the person who mentioned it is told, in a notice of their own, so the mention does not just vanish.
-        Written by the hub, not by the agent: no event of the agent's, and no words of the agent's in it."""
-        row = self.hub.db.mentions.get((item.get("output") or {}).get("mention") or "")
-        if not row or not row.get("by"):
+        """A web agent put its own mention notice aside without answering it: the mention is closed (``declined``; a
+        later answer of the agent's is refused) and the person who mentioned it is told, in a notice of their own and
+        in words true whatever the reason. Written by the hub, not by the agent: no event of the agent's, and no words
+        of the agent's in it. Only that person is told: if they are no longer an active person nothing is sent, and if
+        they can no longer read the record the notice names no title. Either way the track says so."""
+        hub = self.hub
+        mid = (item.get("output") or {}).get("mention") or ""
+        row = hub.db.mentions.get(mid)
+        if not row:
             return
+        hub.db.mentions.set(mid, {"declined": True, "declined_at": utcnow()})
+        who = row.get("by")
+        run = self.run(item["run_id"])
+        if not who or not self._active_person(who):
+            hub.track.append(self.automation_actor(run), "mention.notice_skipped", row["ref"], run_id=item["run_id"],
+                             cause=item["cause"], data={"mention": mid, "why": "the person who mentioned it is not an active person"})
+            return
+        title = None
         try:
-            rec = self.hub.records.read(*row["ref"].split("/", 1))
-        except Exception:  # noqa: BLE001 - the title is only for the words
-            rec = None
-        title = self.hub.short_title(rec) if rec else row["ref"]
-        self.alert(self.run(item["run_id"]), None,
-                   f"{agent['name']} could not answer your mention on \u201c{title}\u201d: it can no longer read it. "
-                   f"Nobody has answered; please look, or ask whoever looks after {agent['name']} to let it read it.",
-                   assignee=row["by"], cause=item["cause"])
+            person = hub.db.members.get(who)
+            rtype, rid = row["ref"].split("/", 1)
+            rec = hub.records.read(rtype, rid)
+            if rec and hub.may_read(person, rtype) and not hub.kept_from(person, row["ref"]):
+                title = hub.short_title(rec)
+        except Exception:  # noqa: BLE001 - what cannot be read is not shown
+            title = None
+        where = f" on \u201c{title}\u201d" if title else ""
+        self.alert(run, None,
+                   f"{agent['name']} could not answer your mention{where}. Nobody has answered; please look.",
+                   assignee=who, cause=item["cause"], about=row["ref"] if title else None)
 
     # ------------------------------------------------------------------ inbound events
     def _starts_on(self, wf, event_type: str, ctx: dict) -> bool:

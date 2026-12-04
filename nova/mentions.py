@@ -325,13 +325,18 @@ the file in ``field`` it is about, when it is about a file rather than the field
             raise Denied(web_access.barred_words(member, "suggest a change: it may only comment", why))
         if (self.hub.db.members.get(row["by"]) or {}).get("kind") != "person":
             raise Denied(web_access.barred_words(member, "answer anyone but a person who mentioned it", why))
+        if row.get("declined"):
+            raise Invalid(f"{member['name']} put this mention aside without answering it, so it is closed")
         body = str(body or "").strip()
         problems = web_access.comment_problems(body, self._known_words(member, row))
         if problems:
             raise Invalid("; ".join(problems), problems)
         with self.db:  # one answer per mention: the check and the write are one transaction (the second waits, then sees it)
-            if self.get(mid).get("answered"):
+            now = self.get(mid)
+            if now.get("answered"):
                 raise Invalid("this mention was answered already")
+            if now.get("declined"):
+                raise Invalid(f"{member['name']} put this mention aside without answering it, so it is closed")
             with self.answering(member, row):
                 return self._reply(member, row, body, None)
 
