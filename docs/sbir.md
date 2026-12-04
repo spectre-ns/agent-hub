@@ -111,7 +111,7 @@ The SME improves the application and sends it to management, naming the manager 
 (saying when, and the agency's confirmation) or sends it back to the SME with a note, which is added as a comment on the proposal
 (by the manager, one for each time it is sent back, so a second cycle keeps the first note) and which the SME's next work points to;
 the SME records the agency's answer, selected for award or not selected (the statuses keep the ids `accepted` and `rejected`; the
-words are the agencies' own, as a portal's "accepted" means a proposal was received). The SBIR lead and each manager are told the answer on the board.
+words are the agencies' own, as a portal's "accepted" means a proposal was received). The SBIR lead and each manager are sent a notice with the answer.
 A proposal may be withdrawn, with a reason, from the SME's decision on a
 draft, SME review, management review or while it is submitted, and the SBIR lead is told which proposal and why (the lead
 `[practice.sbir] lead` names, else each person holding `sbir-lead`; a person only, never an agent). The SME's review is due ten days, and management's three days, before the topic closes.

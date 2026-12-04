@@ -139,6 +139,21 @@ from = "to-keep"
 to = "withdrawn"
 
 [[edge.do]]
+id = "unkept-draft"
+title = "Put the unkept draft on this page"
+action = "sbir.keep-application"
+[edge.do.params]
+withdrawn = true
+title = "{{draft.title}}"
+body = "{{draft.body}}"
+gaps = "{{draft.gaps}}"
+agent = "{{draft.by_name}}"
+person = "{{read.by_name}}"
+by = "{{read.by}}"
+outside = "{{draft.outside}}"
+date = "{{run.today}}"
+
+[[edge.do]]
 id = "withdrawn-draft-said"
 title = "Say why it was withdrawn"
 action = "record.update"
@@ -251,6 +266,21 @@ id = "withdraw-again"
 label = "Withdraw the proposal"
 from = "to-keep-again"
 to = "withdrawn"
+
+[[edge.do]]
+id = "unkept-draft-again"
+title = "Put the unkept draft on this page"
+action = "sbir.keep-application"
+[edge.do.params]
+withdrawn = true
+title = "{{redo.title}}"
+body = "{{redo.body}}"
+gaps = "{{redo.gaps}}"
+agent = "{{redo.by_name}}"
+person = "{{read-again.by_name}}"
+by = "{{read-again.by}}"
+outside = "{{redo.outside}}"
+date = "{{run.today}}"
 
 [[edge.do]]
 id = "withdrawn-again-said"

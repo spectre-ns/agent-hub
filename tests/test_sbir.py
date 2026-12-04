@@ -1278,6 +1278,42 @@ def test_the_configured_lead_is_told_which_proposal_was_withdrawn_and_why_at_eve
     assert row["status"] == "open" and row["persons_only"]         # on the board still: the proposal is final, the notice is not "about" it
 
 
+def test_the_notice_step_says_plainly_who_was_sent_a_notice(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "withdraw-mgmt", reason="Not this year.")
+    run = run_of(firm, ref, "sbir-proposal")
+    said = json.dumps(list(firm.db.events.find({})), default=str)
+    assert "Sent a notice to " in said
+    assert "on the board" not in said
+
+
+@pytest.mark.parametrize("stage", ["to-keep", "to-keep-again"])
+def test_a_proposal_withdrawn_before_its_draft_was_kept_holds_the_draft_marked_as_never_kept(firm, stage):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    if stage == "to-keep":
+        decide(firm, "kim", ref, "sbir-proposal", "read", "withdraw-draft", reason="Not for us.")
+    else:
+        decide(firm, "kim", ref, "sbir-proposal", "read", "redraft", changes="x")
+        run_all_local(firm, log=quiet)
+        decide(firm, "kim", ref, "sbir-proposal", "read-again", "withdraw-again", reason="Not for us.")
+    p = read(firm, ref)
+    assert p["status"] == "withdrawn" and p["withdrawn_reason"] == "Not for us."
+    body = p["body"]
+    assert "never kept" in body.splitlines()[0] and "withdrawn by" in body and "## Technical objectives" in body
+    assert len(body) > 400                                   # the draft itself, not only the line
+    assert (p.get("meta") or {}).get("kept", {}).get("outside") is True    # framed for any agent that reads it later
+
+
+def test_a_withdrawal_leaves_a_kept_application_as_it_is(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    assert "withdrawn before" not in read(firm, ref)["body"]
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "withdraw-mgmt", reason="Not this year.")
+    assert "withdrawn before" not in read(firm, ref)["body"]  # a kept application is left as it is
+
+
 def test_with_no_lead_set_each_person_holding_sbir_lead_is_told_of_a_withdrawal_and_never_an_agent(firm):
     proposed(firm)
     settings_with(firm, lead="")
@@ -1700,6 +1736,31 @@ def test_the_status_follows_the_record_through_the_moves_the_workflow_makes_itse
     assert lozenges(page("kim"))[0] == "Submitted"
 
 
+def test_the_batch_page_hides_the_collectors_bookkeeping_until_a_read_has_failed(firm, web, monkeypatch):
+    from nova import outside
+    fake = sbir_gov(firm, monkeypatch)
+    fake.fail = outside.Refused(403, "Forbidden")
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    tok = token(firm, "lee")
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=1))                          # one failed read: counted, said
+    page = call(web, "GET", f"/records/{ref}", tok)[1]
+    assert "Failed reads in a row" in page
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=2))
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=3))
+    assert "refused the request (403)" in call(web, "GET", f"/records/{ref}", tok)[1]    # why a lead is asked for the export
+
+
+def test_a_collected_batch_page_shows_the_month_and_the_narrowing_but_not_the_bookkeeping(firm, web):
+    ref = opened(firm)
+    page = call(web, "GET", f"/records/{ref}", token(firm, "lee"))[1]
+    assert "Failed reads in a row" not in page and "What was read" not in page and "Narrowed to" in page and "Month" in page
+    got = read(firm, ref)
+    assert got["snapshot"]["blob"] and got["fetch_failures"] == 0                       # still on the record
+
+
 def test_the_batch_status_is_told_the_same_way(firm, web):
     ref = reviewed(firm)
     assert lozenges(call(web, "GET", f"/records/{ref}", token(firm, "lee"))[1])[0] == "To keep or drop"
@@ -1984,3 +2045,4 @@ def test_the_words_on_screen_are_the_video_script_s_and_the_statuses_read_as_the
         "Collecting topics", "Being reviewed", "Being redrafted", "Waiting for the export", "Assigning topics", "Closed"]
     assert firm.record_type("SbirProposal").field("body")["label"] == "Application" and firm.record_type("SbirBatch").field("body")["label"] == "Review"
     assert firm.record_type("SbirBatch").field("owner")["label"] == "Lead"
+

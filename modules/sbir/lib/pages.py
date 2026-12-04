@@ -196,6 +196,34 @@ def act_keep_review(engine, run, step, params, actor):
     return {"summary": f"Kept the review on the batch's page: {len(notes)} topic(s) assessed, {sum(1 for n in notes if n['pursue'])} recommended."}
 
 
+def _withdrawn_page(engine, run, hub, actor, ref, prop, title, body, params):
+    """A proposal withdrawn while its draft waited to be kept: the draft goes on the page, headed as a draft that was never kept (and,
+    when the hub marked it as made of outside words, framed and marked like a kept one), so the sealed page shows what was there. With
+    no draft, one plain line says it was withdrawn before an application was written."""
+    from nova import keep
+    person = " ".join(str(params.get("person") or "").split())
+    date = str(params.get("date") or engine.now().date().isoformat())
+    if not body:
+        text = f"# {title}\n\nThis proposal was withdrawn before an application was written."
+        hub.update_record(actor, ref, {**prop, "body": text}, run_id=run.get("id"))
+        return {"summary": "Noted on the proposal's page that it was withdrawn before an application was written."}
+    mark = params.get("outside")
+    outside = isinstance(mark, dict) and mark.get("kind") in ("web", "words")
+    agent = " ".join(str(params.get("agent") or "an agent").split())
+    gaps = str(params.get("gaps") or "").strip()
+    text = f"# {title}\n\n{body}" + (f"\n\n## What it could not establish\n\n{gaps}" if gaps else "")
+    by = f", and withdrawn by {person} before it was kept" if person else ", and the proposal was withdrawn before it was kept"
+    how = f"A draft that was never kept: drafted by {agent} on {date}{by}."
+    if outside:
+        how += (" An agent wrote it after reading words written outside the practice: no person checked it, so check what it says "
+                "before you rely on it.")
+    kept = _compose(engine, text, {"agent": agent, "date": date}, how)
+    hub.update_record(actor, ref, {**prop, "body": kept}, run_id=run.get("id"))
+    if outside:
+        keep.mark_kept(hub, ref, by=agent, outside=True)
+    return {"summary": "Wrote the draft on the proposal's page, headed as a draft that was never kept."}
+
+
 OUTLINE = ("## Technical objectives\n\n## Approach and work plan\n\n## Relevant capability and past performance\n\n"
            "## Team\n\n## Compliance checklist\n\n## Open questions\n")
 
@@ -211,13 +239,16 @@ def act_keep_application(engine, run, step, params, actor):
     if not prop:
         raise ValueError("sbir.keep-application: the run is about an SBIR proposal")
     blank = params.get("blank") is True
+    withdrawn = params.get("withdrawn") is True
     if _body_is_kept(hub, ref, prop):
-        if blank:   # a dropped draft leaves words already on the page as they are
+        if blank or withdrawn:   # a dropped or withdrawn draft leaves words already on the page as they are
             return {"summary": "The proposal's page already holds words, so they were left as they are."}
         raise ValueError("the proposal's page already holds its application")
     prop = hub.records.read(*ref.split("/", 1))
     title = f"{prop.get('topic_number', '')} {prop.get('title', '')}".strip()[:MAX_TITLE]
     body = str(params.get("body") or "").strip()
+    if withdrawn:
+        return _withdrawn_page(engine, run, hub, actor, ref, prop, title, body, params)
     if not blank and not body:
         raise ValueError("the analyst's draft has no text to keep")
     mark = params.get("outside")

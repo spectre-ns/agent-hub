@@ -24,8 +24,9 @@
 requires_core = "1.16"
 id = "sbir"
 name = "SBIR opportunities"
-version = "3"
-changes = """3: when a batch is accepted, the Proposal column of its table shows each proposal by its key ("SBIR-1", written [[SBIR-1|SBIR-1]]) and no longer by its topic and title, which widened the table. A page already accepted under version 2 keeps its links as they were.
+version = "4"
+changes = """4: the batch's page and line no longer show the collector's bookkeeping ("Failed reads in a row" is said only once a read has failed, and "What was read" is kept on the record but not shown); the notice step of a withdrawal or an answer now says "Sent a notice to Priya Singh, Daniel MacDonald and Sophie Tremblay." where it said "Told ... on the board."; a proposal withdrawn at "To keep or drop" (or at the second draft) now holds the draft on its page, headed as a draft that was never kept and marked like any outside draft, so the sealed page shows what was there.
+3: when a batch is accepted, the Proposal column of its table shows each proposal by its key ("SBIR-1", written [[SBIR-1|SBIR-1]]) and no longer by its topic and title, which widened the table. A page already accepted under version 2 keeps its links as they were.
 2: The SBIR batch and each SBIR proposal are now kinds of page, in the wiki's tree. The batch sits under the practice's SBIR
 space page ([practice.sbir] space, a wiki page found by its title or key, or made, published and owned by the lead, when it is not there)
 and is titled "SBIR topics: December 2026"; each proposal sits under the batch it was picked from. The review and the application are no

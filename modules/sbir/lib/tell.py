@@ -41,7 +41,7 @@ def _name(hub, ref: str) -> str:
 
 
 def act_tell(engine, run, step, params, actor):
-    """``sbir.tell``: tells the SBIR lead on the board that a proposal was withdrawn and why, or, with ``managers``, tells the
+    """``sbir.tell``: tells the SBIR lead, by a notice, that a proposal was withdrawn and why, or, with ``managers``, tells the
     lead and each manager the agency's answer. ``reason`` is the person's own words; ``answer`` is what the agency said, in
     words. People only: a notice is never sent to an agent."""
     hub = engine.hub
@@ -62,4 +62,5 @@ def act_tell(engine, run, step, params, actor):
             told.append(hub.member(mid)["name"])
     if not who:   # nobody holds the lead's role on duty: the practice's escalation role, as for any late work
         engine.alert(run, step, _cap(text), role="sbir-lead")
-    return {"told": told, "summary": f"Told {', '.join(told)} on the board." if told else "Nobody on duty to tell on the board."}
+    names = told[0] if len(told) == 1 else ", ".join(told[:-1]) + " and " + told[-1] if told else ""
+    return {"told": told, "summary": f"Sent a notice to {names}." if told else "No notice sent to a person: nobody on duty holds the SBIR lead's role."}

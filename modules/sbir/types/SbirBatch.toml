@@ -167,6 +167,7 @@ label = "Failed reads in a row"
 type = "number"
 min = 0
 by = "workflow"
+show = "record.fetch_failures != null and record.fetch_failures > 0"   # the collector's count: said only once a read has failed
 
 [[field]]
 name = "fetch_error"
@@ -187,6 +188,7 @@ name = "snapshot"
 label = "What was read"
 type = "attachment"
 by = "workflow"
+show = false      # the collector's own copy, kept on the record for checking the month later; not a thing a reader needs on the page
 help = "the solicitations and topics kept, as they were read, so the month can be checked later"
 
 [[field]]
