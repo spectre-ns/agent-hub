@@ -211,6 +211,26 @@ def test_a_report_sent_back_goes_to_fieldwork_and_the_next_pass_is_reported_agai
     assert not [c for c in hub.records.search("CAPA", limit=None) if c.get("source") == ref]  # no nonconformity
 
 
+def test_the_note_on_a_decision_is_on_the_next_pass_s_first_work_and_in_history_under_the_move(quality):
+    """The Note given with a decision (any module's) is not a comment: it is under the move in the record's History
+    with who wrote it, and on the work the move hands to, across the pass a return starts."""
+    hub = quality
+    liam = M(hub, "dr-liam")
+    ref = _audit(hub)
+    _report(hub, ref, findings=FINDINGS[2:])
+    first = open_run(hub, "qms-audit", ref)
+    g = item_for(hub, first, "report")
+    hub.engine.claim(liam, g)
+    hub.engine.decide(liam, g, "return", "Sample the training records too")
+    second = open_run(hub, "qms-audit", ref)
+    work = hub.db.items.get(item_for(hub, second, "fieldwork"))
+    assert work["note"] == f"Note from {liam['name']}: Sample the training records too"
+    notes = [(m["label"], m["note"]["text"], m["note"]["by"]["id"]) for st in hub.record_journey(liam, ref)["stages"]
+             for m in st["moves"] if m.get("note")]
+    assert notes and all(t == "Sample the training records too" and who == "dr-liam" for _, t, who in notes)
+    assert not hub.db.live_comments.find({"ref": ref})
+
+
 def test_what_follows_a_report_or_an_approval_says_no_longer_returned_only_once_it_was_sent_back(quality, server):
     """Closing an audit, or approving a review, clears why it was sent back: its decision dialog's "What follows"
     says so, and the move does it, only on one that was sent back. One never sent back is promised nothing about

@@ -149,9 +149,23 @@ class JourneyPages:
             dot = (f'<span class="jr-dot" title="{e("Made" if ent else "Moved here")} by {e(by["name"])}" '
                    f'aria-hidden="true">{self._av(by["id"])}</span>')
         day = self._at(st["at"])[:10] if st["at"] else None
-        lines = "".join(self._line_html(me, ln, day) for ln in st["lines"])
-        moves = "".join(self._move_html(me, rt, m, day) for m in st["moves"])
-        inner = (f'<ul class="plain jr-lines">{lines}</ul>' if lines else "") + moves
+        # in the order it happened: a move that did not end the stage (a send-back's next pass starting) stands among
+        # the lines it came before, the one that ended it last
+        among: dict = {}
+        for m in st["moves"]:
+            if m.get("place") is not None:
+                among.setdefault(m["place"], []).append(m)
+        inner = ""
+        run: list = []
+        for i, ln in enumerate(st["lines"] + [None]):
+            for m in among.get(i, []):
+                inner += (f'<ul class="plain jr-lines">{"".join(run)}</ul>' if run else "") \
+                    + self._move_html(me, rt, m, day)
+                run = []
+            if ln is not None:
+                run.append(self._line_html(me, ln, day))
+        inner += f'<ul class="plain jr-lines">{"".join(run)}</ul>' if run else ""
+        inner += "".join(self._move_html(me, rt, m, day) for m in st["moves"] if m.get("place") is None)
         if not inner:
             inner = '<p class="muted small jr-none">Nothing was done here.</p>' if not st["now"] else ""
         return (f'<li class="jr-stage{" now" if st["now"] else ""}{" by" if dot else ""}" id="jr-{e(st["key"])}">'
@@ -350,6 +364,9 @@ class JourneyPages:
         if m.get("comment"):
             extra.append(e(m["comment"]))
         wrote = f'<p class="jr-wrote muted small">{"; ".join(extra)}</p>' if extra else ""
+        if m.get("note"):  # the Note given with the answer that took this move, and who wrote it
+            wrote += (f'<p class="jr-handnote small"><span class="muted">Note from</span> '
+                      f'{self._by(m["note"]["by"]) or "someone"}: {e(m["note"]["text"])}</p>')
         ran = [{"state": s["status"], "title": s["title"], "error": s.get("error"), "said": s.get("said"),
                 "message": s.get("message"),
                 "message_id": s.get("message_id"), "message_why": s.get("message_why"),

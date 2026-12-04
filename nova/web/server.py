@@ -2195,7 +2195,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                ("Created", self._at(item["created_at"])), ("Updated", self._at(item["updated_at"]))]
         details = ('<aside class="details"><h3>Details</h3><dl>'
                    + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in dl) + "</dl></aside>")
-        note = f'<div class="note card">Note: {e(item["note"])}</div>' if item.get("note") else ""
+        note = (f'<div class="note card">{"" if item["note"].startswith("Note from ") else "Note: "}{e(item["note"])}</div>'
+                if item.get("note") else "")  # (a move's Note says who wrote it)
         actions = ""
         main = [note, self._pass_strip(me, run), self._blocked_html(item)]
         if error is not None:

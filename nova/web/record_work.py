@@ -140,6 +140,8 @@ class RecordWork:
                 status.append(f'<span class="rs-item"><span class="muted">Now:</span> {where}</span>'
                               f'<span class="rs-item">{self.holder_html(item)}{self._urgency(item)}</span>')
                 stuck.append(self._blocked_html(item))
+                if visible and item.get("note", "").startswith("Note from "):  # the Note on the move that gave it
+                    stuck.append(f'<div class="card hand-note" role="note">{e(item["note"])}</div>')
                 if visible:
                     # how the time before ended (which time it is, the status above says)
                     stuck.append(self._pass_strip(me, run, lead=False))
