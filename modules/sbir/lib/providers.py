@@ -9,6 +9,7 @@ import json
 TOPICS_CAP = 60000       # characters of topics shown for a review
 MIN_TOPIC = 600          # the least of one topic's text worth showing: a month with more topics than fit shows the first ones
 PAGE_CAP = 6000          # characters of one company page shown
+REVIEW_CAP = 40000       # characters of the month's review page shown whole: the review guard allows a body of 30000, then comes its table and gaps
 SOURCE = "SBIR solicitations and topics, written by the agencies and by whoever republished them"
 
 
@@ -88,7 +89,7 @@ def provide_topic(engine, run, step, member) -> dict:
                                               f"holds its text: draft only from what is stated here, and say so)"), "found": False}
 
 
-def _page_text(hub, member, rec: dict) -> str:
+def _page_text(hub, member, rec: dict, cap: int = PAGE_CAP) -> str:
     """A wiki page as ``member`` is given it: read through the hub as the agent would (its data class, and an agent's kept
     words framed), its body cut."""
     from nova import keep, schema
@@ -97,7 +98,7 @@ def _page_text(hub, member, rec: dict) -> str:
     except Exception:  # noqa: BLE001 - not the member's to read: nothing of it
         return ""
     got = keep.framed_for(hub, member, got)
-    return str(schema.first(got, "body") or "")[:PAGE_CAP]
+    return str(schema.first(got, "body") or "")[:cap]
 
 
 def provide_pages(engine, run, step, member) -> dict:
@@ -119,7 +120,7 @@ def provide_pages(engine, run, step, member) -> dict:
         review = schema.ref_of(batch.get("review_page"))
         got = hub.records.read(*review.split("/", 1)) if review and "/" in review else None
         if got:
-            text = _page_text(hub, member, got)
+            text = _page_text(hub, member, got, REVIEW_CAP)   # whole: the proposal's own topic may be its last section
             if text.strip():
                 out.append({"key": hub.key_of(review) or review, "title": got.get("title") or "", "text": _framed(got, text),
                             "review": True})

@@ -1248,3 +1248,19 @@ def test_removing_an_agency_mid_collection_starts_the_cursor_again_and_is_no_fai
     firm._lib.collect.collect(firm, NOON)
     got = read(firm, ref)
     assert not got.get("fetch_failures") and got["topic_count"] == 3 and [c[1].get("agency") for c in fake.calls] == ["DOE", "DOE"]
+
+
+def test_a_proposal_s_analyst_is_given_the_whole_review_page_even_when_its_topic_is_the_last_section(firm):
+    ref = proposed(firm)
+    from nova import schema
+    page_ref = schema.ref_of(read(firm, ref)["review_page"])
+    page = read(firm, page_ref)
+    nova = {"id": "x", "kind": "automation", "name": "Nova", "status": "active"}
+    last = "## DEMO-S03-01\n\nFit: strong. THE LAST SECTION: the assessment of this proposal's own topic."
+    firm.update_record(nova, page_ref, {**page, "body": page["body"] + "\n\n" + ("A long paragraph of the review. " * 40 + "\n\n") * 8 + last})
+    assert len(read(firm, page_ref)["body"]) > 7000
+    prop = pref(firm, "DEMO-C01-01")
+    got = firm.pack.providers["sbir-pages"](firm.engine, run_of(firm, prop, "sbir-proposal"), None, firm.member(AGENT))
+    review = next(p for p in got["pages"] if p.get("review"))
+    assert "THE LAST SECTION" in review["text"]
+    assert all("THE LAST SECTION" not in p["text"] for p in got["pages"] if not p.get("review")) and len(got["pages"]) == 5
