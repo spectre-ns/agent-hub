@@ -149,7 +149,9 @@ class Mentions:
         ok, refused = self.resolve(ref, text, author)
         if refused:
             who = ", ".join(m["name"] for m in refused)
-            self.hub.track.append(author, "mention.refused", ref, data={"who": [m["id"] for m in refused]})
+            # the refusal stays on the track though a transaction around the comment (an answer, say) is undone by it
+            self.hub.db.surviving(lambda: self.hub.track.append(author, "mention.refused", ref,
+                                                                data={"who": [m["id"] for m in refused]}))
             raise Invalid(f"{who} may not read this, so cannot be mentioned here. Take the mention out, or ask "
                           f"whoever looks after {'them' if len(refused) > 1 else 'that member'} to let "
                           f"{'them' if len(refused) > 1 else 'it' if refused[0]['kind'] == 'agent' else 'them'} "
