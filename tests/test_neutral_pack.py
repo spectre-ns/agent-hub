@@ -63,7 +63,8 @@ def test_each_subject_has_its_own_pages_under_its_own_path(yard):  # noqa: F811
     page = body.decode()
     assert code == 200 and "Ida Rafuse" in page and "Register a berth holder" in page
     assert 'href="/holders"' in page and 'href="/vessels"' in page and ">Vessels<" in page   # both in the sidebar
-    assert 'action="/holders" method="get"' in page and "Search berth holders" in page       # the top bar: the first
+    assert 'action="/holders" method="get"' in page and 'placeholder="Search records or open a key"' in page
+    assert "Search berth holders" not in page      # the top bar searches the first subject, in no pack's nouns
     assert "Start a new berth holder" in page                                                 # its intake box
     code, _, body = app.handle("GET", "/vessels", mel, b"")
     page = body.decode()
