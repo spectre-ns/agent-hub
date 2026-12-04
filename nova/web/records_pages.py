@@ -1623,7 +1623,9 @@ class RecordPages:
                 recs.sort(key=lambda r: schema.record_date(rt, r))
             more = False
         else:
-            recs = hub.search_records(me, rtype, limit=SHOWN + 1, text=q or None, **listed)  # without what they may not read
+            # a search of a tree of kinds (the wiki's pages) takes in every kind of page the member may read, as the tree does
+            tree = schema.tree_base(rt) if q and not lst.active else None
+            recs = hub.search_records(me, tree.id if tree else rtype, limit=SHOWN + 1, text=q or None, **listed)  # without what they may not read
             more, recs = len(recs) > SHOWN, recs[:SHOWN]
             if timed and not lst.order:
                 recs.sort(key=lambda r: schema.record_date(rt, r), reverse=True)
@@ -1631,7 +1633,13 @@ class RecordPages:
         lc = rt.lifecycle
         heads = visibility.shown(hub, me, rt, schema.list_columns(rt))  # a part: which record it is part of, first; the export has the same
         keyed = any((r.get("meta") or {}).get("key") for r in recs)  # a store that keeps keys: a Key column
-        kinds = len(hub.family(rtype)) > 1  # a type with kinds under it lists theirs too: a Type column says which
+        kinds = len(hub.family(rtype)) > 1 or any(r.get("resourceType") not in (None, rtype) for r in recs)  # a type with kinds under it lists theirs too: a Type column says which
+
+        def own(r):  # a kind of the tree is read by its own type: its states, its fields
+            return hub.record_type(r.get("resourceType") or rtype) or rt
+
+        def fields_of(r):
+            return {f["path"] for f in own(r).fields}
 
         def kind(r):
             k = hub.record_type(r.get("resourceType") or rtype)
@@ -1640,8 +1648,9 @@ class RecordPages:
             "<tr>" + (f'<td class="key">{e((r.get("meta") or {}).get("key") or "")}</td>' if keyed else "")
             + f'<td><a href="{e(self.record_href(f"{r.get("resourceType") or rtype}/{r["id"]}"))}">{e(hub.title(r))}</a></td>'
             + kind(r)
-            + (f'<td>{self._state_loz(schema.first(r, lc["path"]), rt)}</td>' if lc else "")
-            + "".join(f"<td>{self._value_html(f, r) if schema.shows(rt, f, r) else ''}</td>" for f in heads)
+            + (f'<td>{self._state_loz(schema.first(r, lc["path"]), own(r))}</td>' if lc else "")
+            + "".join(f"<td>{self._value_html(f, r) if schema.shows(own(r), f, r) and (own(r).id == rt.id or f['path'] in fields_of(r)) else ''}</td>"
+                      for f in heads)
             + "</tr>" for r in recs)
         said_q = req["query"].get("q", "").strip()  # what was searched for: an empty result then says nothing matches it
         table = (f'<div class="tablewrap"><table><tr>' + ("<th>Key</th>" if keyed else "") + f'<th>{e(rt.label)}</th>'
@@ -3146,8 +3155,8 @@ class RecordPages:
         def a(r, cls=""):
             here = ' aria-current="page"' if link(r) == ref else ""
             key = "" if cls == "top" else self.key_tag_of(r, hub.title(r))  # a space is named, not keyed: its key is no help in a list of spaces
-            return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}>{key}{e(hub.title(r))}'
-                    f'{self._kind_badge(rtype, r)}</a>')
+            return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}{self._tree_tip(r)}>{key}'
+                    f'{e(hub.title(r))}{self._kind_badge(rtype, r)}</a>')
         tops = "".join(f'<li>{a(r, "top")}</li>' for r in nav["tops"]) or '<li class="muted">None yet</li>'
         top = next((r for r in nav["tops"] if link(r) == nav["top"]), None)
         rows = nav["tree"]
@@ -3189,6 +3198,16 @@ class RecordPages:
             return ""
         other = self.hub.record_type(t)
         return f' <span class="kind-badge">{e(other.label if other else t)}</span>' if other else ""
+
+    def _tree_tip(self, r: dict) -> str:
+        """The tooltip of a row in a tree of pages: its full title (a narrow column cuts it short) and, for a kind with
+        a lifecycle, where it stands, in that kind's own words ("SBIR topics: November 2026 (Closed)"). It says what
+        the reader may see in the row already: the status only when the record gave it to them."""
+        rt = self.hub.record_type(r.get("resourceType") or "")
+        title = self.hub.title(r)
+        lc = getattr(rt, "lifecycle", None)
+        st = schema.first(r, lc["path"]) if lc else None
+        return f' title="{e(title + (f" ({rt.state_label(st)})" if st else ""))}"'
 
     def _signed_outcome(self, s: dict) -> str:
         """The way a signed decision went, in words: on a workflow written as states and edges, its edge's label
@@ -3757,8 +3776,9 @@ class RecordPages:
         if w["kind"] == "tree":
             cols = self._tree_columns(w)
             items = "".join(
-                f'<li style="--depth:{d}">{self._key_tag(w, r)}<a href="{e(self._view_href(w, r))}">'
-                f'{keep_dates(hub.title(r))}</a>'
+                f'<li style="--depth:{d}">{self._key_tag(w, r)}<a href="{e(self._view_href(w, r))}"'
+                f'{self._tree_tip(r) if w.get("every_kind") else ""}>{keep_dates(hub.title(r))}</a>'
+                f'{self._kind_badge(w["type"], r) if w.get("every_kind") else ""}'
                 + (' <span class="tree-cs">' + "".join(
                     f'<span class="tree-c{"" if cell else " none"}"><span class="vh">{e(c["label"])}: </span>{cell}</span> '
                     for c, cell in ((c, self._tree_cell(w, r, c)) for c in cols)) + "</span>" if cols else "")
@@ -4096,7 +4116,8 @@ class RecordPages:
         text = self._markdown_cell(w, c["path"], val) if not first else None
         text = keep_dates(self._cell_words(val)) if text is None else text
         return (self._key_tag(w, r) if tag and first else "") + (
-            f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>' if first else text)
+            f'<a href="{e(self._view_href(w, r))}">{text or e(r.get("id", ""))}</a>'
+            + (self._kind_badge(w["type"], r) if w.get("every_kind") else "") if first else text)
 
     def _board_moves(self, me, w):
         """The record type whose lifecycle a board widget shows (grouped by its state), when the member may move

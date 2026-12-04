@@ -1807,6 +1807,85 @@ def test_a_wiki_only_reader_and_the_analyst_agent_see_neither_the_batch_nor_its_
                 firm.read_record(who, target)
 
 
+def home_widgets(h, who):
+    """The wiki home's widgets as the reader sees them, by title."""
+    from nova import views as viewmod
+    return {w["title"]: w for w in viewmod.compute(h, who, h.view("wiki-home"))}
+
+
+def test_the_wiki_s_home_lists_every_kind_of_page_the_reader_may_read_each_marked_with_its_kind(firm, web):
+    proposed(firm)
+    lee, wes = firm.member("lee"), wiki_reader(firm)
+    assert firm.check_view(firm.view("wiki-home")) == []
+    batch_titles = {b["title"] for b in batches(firm)}
+    for who in (lee, wes):
+        w = home_widgets(firm, who)
+        tree, recent = w["Spaces and pages"], w["Recently changed"]
+        shown = [r["title"] for _, r in tree["tree"]]
+        assert tree["total"] == len(tree["tree"]) and set(r["title"] for r in recent["rows"]) <= set(shown)
+        assert ("Capability statement" in shown) and ("SBIR opportunities" in shown)
+        if who is lee:
+            assert batch_titles <= set(shown) and {p["title"] for p in proposals(firm)} <= set(shown)
+            assert {r["resourceType"] for _, r in tree["tree"]} == {"WikiPage", "SbirBatch", "SbirProposal"}
+        else:                                  # a wiki-only reader: no SBIR page in the tree, the count or the list
+            assert not (batch_titles & set(shown)) and {r["resourceType"] for _, r in tree["tree"]} == {"WikiPage"}
+            assert {r["resourceType"] for r in recent["rows"]} == {"WikiPage"}
+    tok = token(firm, "lee")
+    page = call(web, "GET", "/views/wiki-home", tok)[1]
+    assert page.count('<span class="kind-badge">SBIR batch</span>') >= 2 and "SBIR topics: December 2026" in page
+    assert '<span class="kind-badge">SBIR proposal</span>' in page
+    assert re.search(r"Recently changed <span class='badge'>\d+</span>", page)
+    only = call(web, "GET", "/views/wiki-home", token(firm, "wes"))[1]
+    assert "SBIR topics" not in only and "kind-badge" not in only and "DEMO-" not in only and "SBIRB" not in only
+
+
+def test_the_wiki_s_own_search_finds_every_kind_of_page_the_reader_may_read(firm, web):
+    proposed(firm)
+    wiki_reader(firm)
+    lee_tok, wes_tok = token(firm, "lee"), token(firm, "wes")
+    page = call(web, "GET", "/records/WikiPage?q=December", lee_tok)[1]
+    assert "SBIR topics: December 2026" in page and "SBIR batch" in page and "No wiki pages match" not in page
+    both = call(web, "GET", "/records/WikiPage?q=capability", lee_tok)[1]
+    assert "Capability statement" in both
+    found = call(web, "GET", "/records/WikiPage?q=DEMO", lee_tok)[1]
+    assert all(p["title"] in found for p in proposals(firm)) and found.count("SBIR proposal") >= 2
+    for q in ("December", "SBIR topics", "DEMO"):
+        got = call(web, "GET", f"/records/WikiPage?q={q.replace(' ', '+')}", wes_tok)[1]
+        assert "/records/SbirBatch/" not in got and "/records/SbirProposal/" not in got and "SBIRB" not in got
+    assert "No wiki pages match" in call(web, "GET", "/records/WikiPage?q=December", wes_tok)[1]
+    assert "Capability statement" in call(web, "GET", "/records/WikiPage?q=capability", wes_tok)[1]
+    # the list as it was without words: wiki pages only, as the type's own list
+    assert "SBIR topics" not in call(web, "GET", "/records/WikiPage", lee_tok)[1]
+
+
+def test_a_tree_item_says_its_full_title_and_where_it_stands_to_whoever_may_read_it(firm, web):
+    proposed(firm)
+    wiki_reader(firm)
+    space = "WikiPage/" + space_page(firm)["id"]
+    lee_tok, wes_tok = token(firm, "lee"), token(firm, "wes")
+    page = call(web, "GET", f"/records/{space}", lee_tok)[1]
+    states = {b["title"]: firm.record_type("SbirBatch").state_label(b["status"]) for b in batches(firm)}
+    for title, state in states.items():
+        assert f'title="{title} ({state})"' in page                                 # in the page's tree
+    assert 'title="Capability statement (Published)"' in page
+    prop = proposals(firm)[0]
+    assert f'title="{firm.title(prop)} (' in call(web, "GET", f"/records/SbirBatch/{batches(firm)[-1]['id']}", lee_tok)[1]
+    only = call(web, "GET", f"/records/{space}", wes_tok)[1]
+    assert 'title="Capability statement (Published)"' in only
+    assert "SBIR topics" not in only and "DEMO-" not in only
+
+
+def test_every_kind_is_for_a_widget_of_records_of_a_type_in_a_tree_of_kinds(firm):
+    from nova import views as viewmod
+    says = lambda **kw: (lambda one, wrong: wrong or firm.check_view(viewmod.View(id="t", title="T", widgets=[one])))(  # noqa: E731
+        *viewmod.widget({"kind": "table", "type": "WikiPage", **kw}, 0))
+    assert says(every_kind=True) == [] and says() == []
+    assert "every_kind is true or false" in says(every_kind="yes")[0]
+    other = next(t for t in firm.record_types() if firm.record_type(t).extends is None and not firm.record_type(t).abstract
+                 and t not in ("WikiPage", "SbirBatch", "SbirProposal") and firm.record_type(t).fields)
+    assert "is in no tree of kinds" in says(type=other, every_kind=True)[0]
+
+
 def test_the_space_is_made_when_it_is_missing_published_and_owned_by_the_lead(firm):
     settings_with(firm, space="SBIR files")
     assert not [p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "SBIR files"]
