@@ -606,7 +606,7 @@ def test_a_mention_it_can_no_longer_read_is_put_aside_with_its_event_and_the_per
     assert not h.db.live_comments.get(c["id"])["replies"]
     told = [i for i in h.db.items.find({"kind": "notice", "assignee": "sophie", "status": "open"})
             if "could not answer your mention" in (i.get("title") or "")]
-    assert len(told) == 1 and "no longer read" in told[0]["title"]
+    assert len(told) == 1 and "could not answer your mention" in told[0]["title"]
     runner.work_once()  # nothing comes back
     assert models.asked == 0 and len(events(h, "notice.acknowledged")) == 1
 
@@ -787,3 +787,53 @@ def test_an_agent_that_is_not_a_web_agent_says_it_cannot_answer_exactly_as_befor
     assert AgentRunner(client, gateway, quiet).answer_mention(client.me(), notice) == "declined"
     old = why.replace("@", "").strip().rstrip(".")
     assert sent == [f"I can't answer this: {old}. A person should look."]
+
+
+def decline(h, monkeypatch, row):
+    cannot_read(h, monkeypatch)
+    AgentRunner(LocalClient(h, ANALYST), Models(h).gateway, quiet).work_once()
+    return mention_notice(h, row["id"])
+
+
+def test_an_inactive_mentioner_is_not_told_through_a_role_broadcast(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    h.db.members.set("sophie", {"status": "inactive"})
+    before = {i["id"] for i in h.db.items.find({"kind": "notice"})}
+    decline(h, monkeypatch, row)
+    new = [i for i in h.db.items.find({"kind": "notice"}) if i["id"] not in before]
+    assert not new
+    assert events(h, "mention.notice_skipped")
+
+
+def test_a_mentioner_who_lost_read_access_is_told_without_the_title(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    real = h.kept_from
+    monkeypatch.setattr(h, "kept_from", lambda member, r, reaching=False, reach=None:
+                        (member or {}).get("id") in (ANALYST, "sophie") or real(member, r, reaching, reach))
+    AgentRunner(LocalClient(h, ANALYST), Models(h).gateway, quiet).work_once()
+    title = h.short_title(h.records.read(*ref.split("/", 1)))
+    told = [i for i in h.db.items.find({"kind": "notice", "assignee": "sophie", "status": "open"})
+            if "could not answer your mention" in (i.get("title") or "")]
+    assert len(told) == 1 and title not in told[0]["title"]
+
+
+def test_the_notice_to_the_mentioner_is_about_the_record_and_names_no_cause_it_cannot_know(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    decline(h, monkeypatch, row)
+    told = next(i for i in h.db.items.find({"kind": "notice", "assignee": "sophie", "status": "open"})
+                if "could not answer your mention" in (i.get("title") or ""))
+    assert told["output"]["about"] == ref and "no longer read" not in told["title"]
+
+
+def test_a_declined_mention_is_closed_and_a_later_answer_is_refused(team, monkeypatch):
+    from nova.hub import Invalid
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    item = decline(h, monkeypatch, row)
+    assert item["status"] == "done" and h.db.mentions.get(row["id"])["declined"]
+    assert not h.engine.web_mention_ok(item["id"], M(h, ANALYST))
+    with pytest.raises(Invalid, match="closed"):
+        answer(h, row["id"], "Here is my answer.")
