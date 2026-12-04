@@ -218,7 +218,7 @@ def window_days(hub, w: dict, ctx: dict | None) -> tuple[date, date]:
         if day is None:
             rt = hub.record_type(of.get("resourceType", "")) if of else None
             label = next((f["label"] for f in (rt.fields if rt else []) if missing in (f["name"], f["path"])), missing)
-            raise ValueError(f"the window needs this {(rt.label if rt else 'record').lower()}'s "
+            raise ValueError(f"the window needs this {schema.mid_sentence(rt.label if rt else 'record')}'s "
                              f"{label.lower()}, and it has none")
         days.append(day)
     a, b = days
@@ -411,7 +411,7 @@ def history_numbers(hub, member, w: dict, ctx: dict | None = None) -> tuple[dict
     texts = lambda vs: [text_of(v, unit) if v is not None else "–" for v in vs]  # noqa: E731
     pad = [None] * (span - drawn)
     out_series = [{"name": s["name"], "values": s["values"] + pad, "texts": texts(s["values"] + pad)} for s in series]
-    measure = f"{_WORDS[fn]} of {mc.label.lower()}" if fn else "How many"
+    measure = f"{_WORDS[fn]} of {schema.mid_sentence(mc.label)}" if fn else "How many"
     guide = None
     if w.get("guide"):
         top = start_m if fn else start_n
@@ -479,7 +479,7 @@ def _series(hub, w: dict, cols: dict, dn: dict, dm: dict, drawn: int, labels: La
         keys = shown + ([OTHER] if OTHER in keys else [])
         name_of = {**named, OTHER: OTHER}
     else:
-        name_of = {None: f"{_WORDS[fn]} of {mc.label.lower()}" if fn else "How many"}
+        name_of = {None: f"{_WORDS[fn]} of {schema.mid_sentence(mc.label)}" if fn else "How many"}
         keys = keys or [None]
         daily.setdefault(None, [zero] * drawn)
 

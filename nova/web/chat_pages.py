@@ -300,7 +300,7 @@ class ChatPages:
             ref = self.hub.resolve_ref(s(k))
             return self._chat_ref(me, ref)["label"] if ref else s(k)
         plural = lambda t: ((self.hub.record_type(t) and self.hub.record_type(t).plural) or t or "records").lower()
-        one = lambda t: ((self.hub.record_type(t) and self.hub.record_type(t).label) or t or "record").lower()
+        one = lambda t: schema.mid_sentence((self.hub.record_type(t) and self.hub.record_type(t).label) or t or "record")
         line = {"find": lambda: f"Looked up {s('key').upper()}",
                 "search": lambda: (f"Searched {plural(s('type'))}" + (f" about {r('about')}" if s("about") else "")
                                    + (f" for “{s('text')}”" if s("text") else "")),

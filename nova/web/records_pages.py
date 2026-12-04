@@ -2762,7 +2762,7 @@ class RecordPages:
                                for f in rt.fields if f.get("show", True) is not False
                                and not (lc and f["path"] == lc["path"]) and schema.first(d, schema.locate(d, f["path"], f.get("with"))) not in (None, ""))
                 main.append(f'<section class="card in-use"><h3>In use: the {e(lc["in_use"])} version</h3>'
-                            f'<p class="muted">This {e(rt.label.lower())} is being revised ({e(rt.state_label(st).lower())}). Until the '
+                            f'<p class="muted">This {e(schema.mid_sentence(rt.label))} is being revised ({e(rt.state_label(st).lower())}). Until the '
                             f'revision is {e(lc["in_use"])}, work from this version (saved {self._at(used["at"])}).'
                             f'</p><table class="kv">{body}</table></section>')
             if locked and schema.sealed(rt, st):
@@ -3260,7 +3260,7 @@ class RecordPages:
         rel = str(k.get("rel") or req["query"].get("rel") or "")
         x = next((x for x in rt.links if x["rel"] == rel), None)
         if x is None:
-            raise Invalid(f"{a_an(rt.label.lower())} has no link {rel!r} made by hand")
+            raise Invalid(f"{a_an(schema.mid_sentence(rt.label))} has no link {rel!r} made by hand")
         url = e(self.record_href(ref)) if rt.part_of else f"/records/{e(rtype)}/{e(rid)}"
         err = ""
         if error is not None:
@@ -3363,7 +3363,7 @@ class RecordPages:
         if m is None:
             no = next((x for x in screen["may_not"] if x["to"] == to), None)
             if no is None:
-                raise Invalid(f"{a_an(rt.label.lower())} does not move to {rt.state_label(to).lower()} from "
+                raise Invalid(f"{a_an(schema.mid_sentence(rt.label))} does not move to {rt.state_label(to).lower()} from "
                               f"{rt.state_label(screen['state']).lower()}")
             # refused: it reads "Can't release 3.0" (the move's one word and the record), then why, said once; a move
             # of several words ("Send for review") keeps the record to the line below
@@ -3404,7 +3404,7 @@ class RecordPages:
             raw = hub.records.read(rt.id, rec["id"]) or rec
             ticked = " checked" if (form or {}).get("_sign_ok") else ""
             sign = (f'<div class="sign-move"><p class="sign">Moving it is your electronic signature: '
-                    f'<b>“{e(m["sign"])}”</b>, over this {e(rt.label.lower())} as it is now. If it changes before you '
+                    f'<b>“{e(m["sign"])}”</b>, over this {e(schema.mid_sentence(rt.label))} as it is now. If it changes before you '
                     f'move it, you are asked to read it again.</p>'
                     f'<label class="check"><input type="checkbox" name="_sign_ok" value="1" required{ticked}> '
                     f'I have read it, and I sign it “{e(m["sign"])}”</label>{self._sign_prompt(me)}'
@@ -3467,7 +3467,7 @@ class RecordPages:
         me, hub = req["me"], self.hub
         rtype, _, rid = ref.partition("/")
         if not rt.lifecycle:
-            raise Invalid(f"{a_an(rt.label.lower())} has no lifecycle")
+            raise Invalid(f"{a_an(schema.mid_sentence(rt.label))} has no lifecycle")
         rec = hub.read_record(me, ref)
         rt = hub.type_for(rt, rec)  # the moves of the workflow this record follows
         st, to = schema.first(rec, rt.lifecycle["path"]), f.get("to", "")

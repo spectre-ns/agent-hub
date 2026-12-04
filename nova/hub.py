@@ -1073,8 +1073,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """A record of a type keyed from a record is refused when the one it points at holds no code to key it by."""
         if rt.key_from and not self.scope_code(rt, rec):
             f = rt.field(rt.key_from["field"])
-            raise Invalid(f"{f['label']} has no code yet, so {schema.a_an(rt.label.lower())} cannot be keyed by it: give it one "
-                          f"first", [f"{f['label']}: it has no code to key {schema.a_an(rt.label.lower())} by"])
+            raise Invalid(f"{f['label']} has no code yet, so {schema.a_an(schema.mid_sentence(rt.label))} cannot be keyed by it: give it one "
+                          f"first", [f"{f['label']}: it has no code to key {schema.a_an(schema.mid_sentence(rt.label))} by"])
 
     def _number_of(self, rtype: str, rec: dict) -> str | None:
         """A record's own number ([number]: INV-2026-0012), or None: its type numbers none, or it has none yet."""
@@ -2329,7 +2329,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         short = self.short_title(rec) if rec else ""
         if not short:
             return rt.label
-        return short if short.lower().startswith(rt.label.lower()) else f"{rt.label} {short}"
+        return short if short.lower().startswith(schema.mid_sentence(rt.label)) else f"{rt.label} {short}"
 
     def named_by(self, value) -> tuple[str, str]:
         """What one value of a ``people = true`` field names, as (kind, words): ``("role", its name)`` for a role's
@@ -4035,8 +4035,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """A person or an agent changes only a record they reach: a person cannot write what they cannot see."""
         reach = self.reach(member)
         if reach.keeps_from(before):
-            self._refuse_reach(member, ref, rt.id, reach.scope_of(before), f"change {rt.label.lower()} records",
-                               f"change this {rt.label.lower()}: not a member of the {self._scope_label(rt.id)}.")
+            self._refuse_reach(member, ref, rt.id, reach.scope_of(before), f"change {schema.mid_sentence(rt.label)} records",
+                               f"change this {schema.mid_sentence(rt.label)}: not a member of the {self._scope_label(rt.id)}.")
 
     def _check_reach_after(self, member: dict, rt: schema.RecordType, ref: str, before: dict, after: dict) -> None:
         """A record moved to another scope needs reach to both: the one it left (asked before) and the one it enters."""
@@ -4046,8 +4046,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         reach = self.reach(member)
         now = reach.scope_of({"resourceType": rt.id, **after})
         if now and now != reach.scope_of(before) and reach._scope_row(now) is not None and not reach.reaches(now):
-            self._refuse_reach(member, ref, rt.id, now, f"move {rt.label.lower()} records",
-                               f"move this {rt.label.lower()} to another {self._scope_label(rt.id)}: not a member of it.")
+            self._refuse_reach(member, ref, rt.id, now, f"move {schema.mid_sentence(rt.label)} records",
+                               f"move this {schema.mid_sentence(rt.label)} to another {self._scope_label(rt.id)}: not a member of it.")
 
     def _check_reach_create(self, member: dict, rt: schema.RecordType, data: dict) -> None:
         """A record is made in a scope the person is a member of (or holds an override role of): a person adds nothing
@@ -4058,8 +4058,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         reach = self.reach(member)
         scope = reach.scope_of({"resourceType": rt.id, **data})
         if scope and reach._scope_row(scope) is not None and not reach.reaches(scope):
-            self._refuse_reach(member, f"{rt.id}/", rt.id, scope, f"add {rt.label.lower()} records",
-                               f"add {schema.with_article(rt.label.lower())} to {schema.with_article(self._scope_label(rt.id))} "
+            self._refuse_reach(member, f"{rt.id}/", rt.id, scope, f"add {schema.mid_sentence(rt.label)} records",
+                               f"add {schema.with_article(schema.mid_sentence(rt.label))} to {schema.with_article(self._scope_label(rt.id))} "
                                f"they are not a member of.")
 
     def _label_of(self, rtype: str) -> str:
@@ -4171,7 +4171,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def _scope_word(self, scope_rec: dict) -> str:
         """What a scope record's type is called, in lower case: for the note on work released when a member leaves it."""
         rt = self.record_type_for_reading(scope_rec.get("resourceType") or "")
-        return rt.label.lower() if rt is not None else "scope"
+        return schema.mid_sentence(rt.label) if rt is not None else "scope"
 
     def search_records(self, member: dict, rtype: str | None = None, *, text: str | None = None,
                        limit: int | None = 200, subject: str | None = None, field: str | None = None,
@@ -4586,7 +4586,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 rt = self.record_type(ref.split("/", 1)[0])
                 f = rt.field(m.group(1)) if rt else None
                 if not f or f["type"] != "member":
-                    return (f"it is kept from whoever {name} names, and a {rt.label.lower() if rt else 'record'} has "
+                    return (f"it is kept from whoever {name} names, and a {schema.mid_sentence(rt.label) if rt else 'record'} has "
                             f"no such member field: nobody does it until that is mended")
                 rec = rec if rec is not None else (self.records.read(*ref.split("/", 1)) or {})
                 named = [v for got in schema.get(rec, f["path"]) for v in (got if isinstance(got, list) else [got])]
@@ -4675,17 +4675,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self.reached_record(member, ref, f"{'link' if make else 'unlink'} this {self._label_of(rtype)}")
         x = rt.link(rel)
         if not x:
-            raise Invalid(f"{schema.a_an(rt.label.lower())} has no link {rel!r}"
+            raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} has no link {rel!r}"
                           + (f" (its links: {', '.join(y['rel'] for y in rt.allowed_links())})" if rt.allowed_links() else ""))
         if x.get("field"):
-            raise Invalid(f"{schema.a_an(rt.label.lower())}'s {x['label'].lower()} is a field: fill it in on the record instead")
+            raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))}'s {x['label'].lower()} is a field: fill it in on the record instead")
         if not schema.REF_TEXT.fullmatch(to or ""):
             raise Invalid("link to a record (Type/id)")
         ttype, tid = to.split("/", 1)
         trt = self.record_type(ttype)
         if not trt or ("*" not in x["to"] and ttype not in self.concrete(x["to"])):
-            raise Invalid(f"{schema.a_an(rt.label.lower())}'s {x['label'].lower()} is a {' or '.join(self._labels(x['to']))}, "
-                          f"not a {trt.label.lower() if trt else ttype}")
+            raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))}'s {x['label'].lower()} is a {' or '.join(self._labels(x['to']))}, "
+                          f"not a {schema.mid_sentence(trt.label) if trt else ttype}")
         self.reached_record(member, to, f"{'link to' if make else 'unlink from'} this {self._label_of(ttype)}")
         with self.db:
             rec = self.records.read(rtype, rid)
@@ -4700,17 +4700,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     raise Invalid("a record is not linked to itself")
             st = schema.first(rec, rt.lifecycle["path"]) if rt.lifecycle else None
             if schema.sealed(rt, st):
-                raise Invalid(f"{schema.a_an(rt.label.lower())} that is {rt.state_label(st).lower()} is final: nothing links "
+                raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} that is {rt.state_label(st).lower()} is final: nothing links "
                               f"or unlinks it")
             if rt.lifecycle and st in rt.lifecycle.get("locked", []) and not self._by_workflow(member, run_id):
-                raise Invalid(f"{schema.a_an(rt.label.lower())} that is {rt.state_label(st).lower()} is not linked or unlinked")
+                raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} that is {rt.state_label(st).lower()} is not linked or unlinked")
             key = f"{ref}|{rel}|{to}"
             there = self.db.links.find_one({"_id": key})
             if make:
                 if there:
                     return {"ref": ref, "rel": rel, "to": to, "changed": False}
                 if not x["many"] and self.db.links.count({"from_ref": ref, "rel": rel}):
-                    raise Invalid(f"{schema.a_an(rt.label.lower())} has one {x['label'].lower()}: unlink the one it has first")
+                    raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} has one {x['label'].lower()}: unlink the one it has first")
                 self.db.links.insert({"_id": key, "from_ref": ref, "rel": rel, "to_ref": to, "hand": True})
             else:
                 if not there or not there.get("hand"):
@@ -5035,14 +5035,14 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 else schema.first(there, tsf["path"])
             if theirs != mine:
                 name = self.title(there)
-                one = (self.record_type(f["target"][0]) or tt).label.lower() if len(f["target"]) == 1 else tt.label.lower()
+                one = (self.record_type(f["target"][0]) or tt).label.lower() if len(f["target"]) == 1 else schema.mid_sentence(tt.label)
                 label, scope = f["label"], sf["label"].lower()
                 if not mine:
-                    out.append(f"{label}: this {rt.label.lower()} has no {scope}, so it has no {one} to choose")
+                    out.append(f"{label}: this {schema.mid_sentence(rt.label)} has no {scope}, so it has no {one} to choose")
                     continue
                 # the field it shares changed while the reference stayed: say what to do about the one it kept
                 kept = bool(before) and to == schema.ref_of(schema.first(before, f["path"]))
-                out.append(f"{label}: {name} is not of the same {scope} as this {rt.label.lower()}: "
+                out.append(f"{label}: {name} is not of the same {scope} as this {schema.mid_sentence(rt.label)}: "
                            + (f"clear {label.lower()} or " if kept else "") + f"choose {schema.with_article(one)} of its own {scope}")
         return out
 
@@ -5083,7 +5083,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         stale.append(f"{key} {self.title(other)}" if key else self.title(other))
                 if apart and not stale:  # nothing of them said: not their type, nor the field that names this one
                     out.append(f"{sf['label']}: {'a record' if apart == 1 else f'{apart} records'} you are not a member "
-                               f"of {'has' if apart == 1 else 'have'} this {rt.label.lower()} in its old "
+                               f"of {'has' if apart == 1 else 'have'} this {schema.mid_sentence(rt.label)} in its old "
                                f"{sf['label'].lower()}, so it cannot change until {'that one' if apart == 1 else 'they'} "
                                f"{'is' if apart == 1 else 'are'} cleared by a member")
                 elif stale:
@@ -5092,7 +5092,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     if apart:
                         shown += f" and {'a record' if apart == 1 else f'{apart} records'} you are not a member of"
                     many = len(stale) + apart > 1
-                    out.append(f"{sf['label']}: {shown} {'have' if many else 'has'} this {rt.label.lower()} as "
+                    out.append(f"{sf['label']}: {shown} {'have' if many else 'has'} this {schema.mid_sentence(rt.label)} as "
                                f"{'their' if many else 'its'} {f['label'].lower()}, in its old {sf['label'].lower()}: "
                                f"clear {f['label'].lower()} on {'them' if many else 'it'} first")
         return out
@@ -5120,7 +5120,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if not ok:
                 problems.append(f"{rt.label}: {rel} names {to}, which is not a record you may read")
         if problems:
-            raise Invalid(f"the {rt.label.lower()} has problems", problems)
+            raise Invalid(f"the {schema.mid_sentence(rt.label)} has problems", problems)
 
     def _check_people_named(self, member: dict, rt: schema.RecordType, rec: dict, before: dict | None,
                             run_id: str | None) -> None:
@@ -5168,7 +5168,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         problems.append(f"{label}: {m.get('name') or mid} is not a member of this "
                                         f"{self._scope_label(rt.id)}, so cannot be picked")
         if problems:
-            raise Invalid(f"the {rt.label.lower()} has problems", problems)
+            raise Invalid(f"the {schema.mid_sentence(rt.label)} has problems", problems)
 
     def scope_to_name_in(self, rt: schema.RecordType, rec: dict) -> str | None:
         """The scope record a record of a scoped type names, when it limits who a member field of the record may name:
@@ -5269,7 +5269,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 if c.get("code") and expr.holds(c.get("when"), ctx):
                     problems += self.code_check_problems(rt, c["code"], rec, today, before=before)
         if problems:
-            raise Invalid(f"the {rt.label.lower()} has problems", problems)
+            raise Invalid(f"the {schema.mid_sentence(rt.label)} has problems", problems)
 
     GRAPH_DEPTH = 50  # how far a graph reference is followed: past any real part made of parts
     TRACE_ROWS = 500  # the rows a record's page shows of a trace; the rest are counted, and the export has them all
@@ -5311,7 +5311,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         while frontier:
             if depth > self.GRAPH_DEPTH:
                 return (f"{rt.label}: {g['down']} would go more than {self.GRAPH_DEPTH} levels deep from it: no real "
-                        f"{rt.label.lower()} goes that deep, so a level is likely named twice")
+                        f"{schema.mid_sentence(rt.label)} goes that deep, so a level is likely named twice")
             nxt = []
             for x in self.db.links.find({"from_ref": {"$in": frontier}, "rel": {"$in": g["rels"]}},
                                         fields=["from_ref", "to_ref"]):
@@ -5421,7 +5421,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 named = self.title(other) or ref
                 problems.append(f"{labels}: another {kind} already has {shown} ({named})")
         if problems:
-            raise Invalid(f"the {rt.label.lower()} is not unique", problems)
+            raise Invalid(f"the {schema.mid_sentence(rt.label)} is not unique", problems)
 
     def _check_key_code(self, rt: schema.RecordType, rec: dict, before: dict | None = None,
                         member: dict | None = None) -> None:
@@ -5468,7 +5468,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                     f"{label}: {code} already starts the keys of other records ({code}-1...); "
                                     f"choose another")
             if problems:
-                raise Invalid(f"the {rt.label.lower()} cannot have that code", problems)
+                raise Invalid(f"the {schema.mid_sentence(rt.label)} cannot have that code", problems)
         self._claim_code(rt, f, code, ref, refuse=not getattr(self, "_upgrading", False), member=member)
         if old:
             self.db.counters.delete({"_id": f"key:{old}", "n": 0})
@@ -5496,9 +5496,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if row and cf and schema.first(row["data"], cf["path"]) == code:  # its holder still holds it
                 if refuse:
                     if self._out_of_writers_reach(member, holder):  # a record they do not reach: taken, by whom not said
-                        raise Invalid(f"the {rt.label.lower()} cannot have that code", [f"{f['label']}: {code} is already taken"])
-                    raise Invalid(f"the {rt.label.lower()} cannot have that code", [
-                        f"{f['label']}: the {crt.label.lower()} {self.title(row['data'])} already has the code {code}"])
+                        raise Invalid(f"the {schema.mid_sentence(rt.label)} cannot have that code", [f"{f['label']}: {code} is already taken"])
+                    raise Invalid(f"the {schema.mid_sentence(rt.label)} cannot have that code", [
+                        f"{f['label']}: the {schema.mid_sentence(crt.label)} {self.title(row['data'])} already has the code {code}"])
                 return
         self.db.counters.update({"_id": key}, {"$set": {"holder": ref}})
 
@@ -5548,7 +5548,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                              + (f" (only: {', '.join(roles)})" if roles else "") + ": " + "; ".join(texts))
             return clashes
         hint = (rt.booking or {}).get("overbook_label") if self.may_overbook(member, rt) else ""
-        raise Invalid(f"the {rt.label.lower()} clashes with another booking"
+        raise Invalid(f"the {schema.mid_sentence(rt.label)} clashes with another booking"
                       + (f": to book it anyway, choose {hint!r} and say why" if hint else ""), texts)
 
     def _role_known(self, rid: str) -> bool:
@@ -5684,7 +5684,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return
         had = schema.first(before, n["path"]) if before else None
         if schema.first(after, n["path"]) != had:
-            raise Invalid(f"{rt.field(n['field'])['label']}: Nova gives {schema.a_an(rt.label.lower())} its number"
+            raise Invalid(f"{rt.field(n['field'])['label']}: Nova gives {schema.a_an(schema.mid_sentence(rt.label))} its number"
                           + (f" ({had}), and it is not changed" if had else ", and nobody writes it"))
         df = rt.field(n["date"]) if n["date"] else None
         if had and df and schema.number_reads_date(n["pattern"]) \
@@ -5712,12 +5712,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         df = rt.field(n["date"]) if n["date"] else None
         d = _day(schema.first(after, df["path"])) if df else None
         if d is None and schema.number_reads_date(n["pattern"]):
-            raise Invalid(f"to number {schema.a_an(rt.label.lower())}, fill in {df['label'] if df else 'its date'}")
+            raise Invalid(f"to number {schema.a_an(schema.mid_sentence(rt.label))}, fill in {df['label'] if df else 'its date'}")
         series = schema.number_series(n["pattern"], d)
         root = self.root_of(rt)  # the type that numbers: the types under it number in its series
         scope = self._number_scope(rt, after)
         if n.get("scope") and not scope:
-            raise Invalid(f"to number {schema.a_an(rt.label.lower())}, fill in {rt.field(n['scope'])['label']}")
+            raise Invalid(f"to number {schema.a_an(schema.mid_sentence(rt.label))}, fill in {rt.field(n['scope'])['label']}")
         name = f"number:{root}:{scope + ':' if scope else ''}{series}"
         if not self.db.counters.exists({"_id": name}):  # a series goes on after the numbers its records already carry
             head = series.partition("{seq}")[0]
@@ -5746,7 +5746,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         owner = (rt.workflow or {}).get("id")
         if not owner or "*" in t["from"]:
             return None
-        label = rt.label.lower()
+        label = schema.mid_sentence(rt.label)
         walked = self.db.runs.find_one({"workflow_id": owner, "record": ref, "status": "running"}, fields=["id"])
         run = self.db.runs.get(run_id) if run_id else None
         if run and run["workflow_id"] == owner and run.get("record") == ref:
@@ -5787,7 +5787,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             got = self.records.read(*run["record"].split("/", 1))
             mine = self.subject_of(got) if got else None
         if mine != about:
-            return f"this {rt.label.lower()} is about someone else than the work moving it"
+            return f"this {schema.mid_sentence(rt.label)} is about someone else than the work moving it"
         return None
 
     def state_move_waited_on(self, rt, ref: str, after: dict, new: str) -> str | None:
@@ -6126,9 +6126,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 # module's demo) may write one in any of its states
                 t = rt.transition(None, st)
                 if t is None:
-                    raise Invalid(f"a new {rt.label.lower()} starts as {lc['initial']!r}, not {st!r}")
+                    raise Invalid(f"a new {schema.mid_sentence(rt.label)} starts as {lc['initial']!r}, not {st!r}")
                 if t["by"] == "workflow" and not self._by_workflow(member, run_id):
-                    raise Denied(f"only a workflow makes {schema.a_an(rt.label.lower())} {st!r}")
+                    raise Denied(f"only a workflow makes {schema.a_an(schema.mid_sentence(rt.label))} {st!r}")
         self._check_number_kept(rt, None, data)
         if member.get("kind") != "automation":  # an import brings a record in as it was; nobody else stamps one
             self._check_stamps_kept(rt, {}, data)
@@ -6245,7 +6245,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if wf is None or not state or schema.sealed(rt, state) \
                 or state in {st["id"] for st in (wf.shape or {}).get("states", [])}:
             return None
-        said = f"{whose} is" if whose else f"this {rt.label.lower()} is"
+        said = f"{whose} is" if whose else f"this {schema.mid_sentence(rt.label)} is"
         return (f"{wf.title} has no “{rt.state_label(state)}” state, where {said} now: move it to a state "
                 f"{wf.title} has first")
 
@@ -6263,7 +6263,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         trt = self.type_for(rt, rec)
         wf = self._active_workflow(new)
         for r in self.db.runs.find({"workflow_id": old, "record": ref, "status": "running"}, fields=["id"]):
-            self.engine.stop(member, r["id"], f"this {rt.label.lower()} now follows {wf.title if wf else new}", ev)
+            self.engine.stop(member, r["id"], f"this {schema.mid_sentence(rt.label)} now follows {wf.title if wf else new}", ev)
         if getattr(self, "_upgrading", False) or self.record_workflow(trt) != new \
                 or schema.starts_workflow(trt, rec) != new:
             return ev
@@ -6370,7 +6370,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._moved_fields(rt, member, run_id, before, after)
             after = visibility.guard_write(self, member, rt, before, after)  # untouched: kept; changed: refused
             if rt.part_of and schema.first(before, rt.part_of["path"]) != schema.first(after, rt.part_of["path"]):
-                raise Invalid(f"{schema.a_an(rt.label.lower())} stays part of the record it was made in: "
+                raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} stays part of the record it was made in: "
                               f"make a new one there instead")
             moved, locked = None, False
             if rt.lifecycle:
@@ -6393,15 +6393,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                             r = schema.put(r, path, None)
                         return {k: v for k, v in r.items() if k != "meta"}
                     if strip(before) != strip(after):  # say what reopens it, not a move that only moves it on
-                        raise Invalid(f"{schema.a_an(rt.label.lower())} that is {old} is not edited. "
+                        raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} that is {old} is not edited. "
                                       f"{schema.reopened_words(rt, old)}")
                 if old != new:
                     t = rt.transition(old, new)
                     # a workflow's entry (where a run starting on the record again puts it) is no move of a person's
                     if t is None or t.get("entry") and not self._by_workflow(member, run_id) and _signature is None:
-                        raise Invalid(f"{schema.a_an(rt.label.lower())} does not move from {old!r} to {new!r}")
+                        raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} does not move from {old!r} to {new!r}")
                     if t["by"] == "workflow" and not self._by_workflow(member, run_id) and _signature is None:
-                        raise Denied(f"only a workflow moves {schema.a_an(rt.label.lower())} to {new!r}")
+                        raise Denied(f"only a workflow moves {schema.a_an(schema.mid_sentence(rt.label))} to {new!r}")
                     why = self.state_move_refusal(rt, ref, t, after, run_id) if _signature is None else None
                     if why is None and member.get("kind") != "automation" and not getattr(self, "_upgrading", False) \
                             and run_id is None:  # a workflow's own move and Nova's are not limited to some people
@@ -6432,7 +6432,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 held, now_held = self._held_time(rt, before), self._held_time(rt, after)
                 if held != now_held and not (held[4] and not held[3]) and now_held[:3] != held[:3] \
                         and not getattr(self, "_upgrading", False):
-                    raise Invalid(f"{schema.a_an(rt.label.lower())} that no longer holds its time (cancelled or over) is not "
+                    raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} that no longer holds its time (cancelled or over) is not "
                                   f"moved: book a new one")
                 over = overbook.strip() if overbook and overbook.strip() else None
                 if over and self.may_overbook(member, rt):
@@ -6601,12 +6601,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         if not self.may_write(member, rtype):
-            raise Denied(f"{member['name']} may not edit {rt.label.lower()} records, and putting one in a place is "
+            raise Denied(f"{member['name']} may not edit {schema.mid_sentence(rt.label)} records, and putting one in a place is "
                          f"editing it")
         rf = rt.field(rank) if rank else schema.rank_field(rt)
         if rank and (rf is None or not rf.get("rank")):
             raise Invalid(f"{(rf or {}).get('label') or rank} is not a field that keeps an order (rank = true), so "
-                          f"{rt.label.lower()} records are not placed by it")
+                          f"{schema.mid_sentence(rt.label)} records are not placed by it")
         if rf is None:
             raise Invalid(f"{rt.label} has no field that keeps an order (a string field with rank = true), so its "
                           f"records are not placed by hand")
@@ -6629,7 +6629,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 raise Invalid(why)
         mine = [n for n in (after, before) if n]
         if len(set(mine)) != len(mine) or any(n in (rid, ref) for n in mine):
-            raise Invalid(f"{schema.a_an(rt.label.lower())} is put between two other records, not beside itself")
+            raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} is put between two other records, not beside itself")
 
         def neighbour(n: str | None) -> str | None:  # its rank: None when it has none (not yet placed)
             if not n:
@@ -6639,13 +6639,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             nrt = self.record_type(nref.split("/", 1)[0])
             if nrt is None or not (nf := nrt.field(rf["name"])) or not nf.get("rank") or nf["path"] != rf["path"]:
                 # beside a record of the same order: one that keeps its place in the same field (kinds of a family)
-                raise Invalid(f"{nref} is not {schema.a_an(rt.label.lower())}, so {schema.a_an(rt.label.lower())} is not placed beside it")
+                raise Invalid(f"{nref} is not {schema.a_an(schema.mid_sentence(rt.label))}, so {schema.a_an(schema.mid_sentence(rt.label))} is not placed beside it")
             got = self.read_record(member, nref)  # as they may read it: a rank they may not read is none
             v = schema.first(got, rf["path"])
             return v if isinstance(v, str) and v else None
         low, high = neighbour(after), neighbour(before)
         if after and low is None:
-            raise Invalid(f"the {rt.label.lower()} it was dropped under has no place in the order yet, so there is "
+            raise Invalid(f"the {schema.mid_sentence(rt.label)} it was dropped under has no place in the order yet, so there is "
                           f"nowhere to put it after that one: drop it at the top, or reload the list")
         if low is not None and high is not None and low >= high:
             raise Invalid(f"the two {rt.plural.lower()} it was dropped between are no longer in that order (someone "
@@ -6708,7 +6708,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return None
         if bare:
             return f"fill in {', '.join(empty)}"
-        return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}, "
+        return (f"to move {schema.with_article(schema.mid_sentence(rt.label))} to {rt.state_label(t['to']).lower()}, "
                 f"fill in {', '.join(empty)}")
 
     def move_check_refusal(self, rt, ref: str, t: dict, rec: dict, *, bare: bool = False) -> str | None:
@@ -6742,7 +6742,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return schema.Sentence(" ".join(failed))
         if bare:
             return "; ".join(failed)
-        return (f"to move {schema.with_article(rt.label.lower())} to {rt.state_label(t['to']).lower()}: "
+        return (f"to move {schema.with_article(schema.mid_sentence(rt.label))} to {rt.state_label(t['to']).lower()}: "
                 f"{'; '.join(failed)}")
 
     def code_check_problems(self, rt, code: str, record: dict, today: str, before: dict | None = None) -> list[str]:
@@ -6782,7 +6782,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for n, v in said.items():
             f = rt.field(n)
             if f is None or f["path"] == rt.lifecycle["path"]:
-                raise Invalid(f"{code} writes {n!r}, which is not a field of {schema.with_article(rt.label.lower())} "
+                raise Invalid(f"{code} writes {n!r}, which is not a field of {schema.with_article(schema.mid_sentence(rt.label))} "
                               f"that a move may write")
             out[n] = v
         return out
@@ -6833,7 +6833,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         ev = self.db.events.find_one({"_id": signature}) if signature is not None else None
         sg = ((ev or {}).get("data") or {}).get("signed") or {}
         if not ev or not ev.get("signature") or ev.get("actor_kind") != "person" or sg.get("meaning") != t["sign"]:
-            raise Denied(f"moving {schema.a_an(rt.label.lower())} to {rt.state_label(t['to']).lower()} is signed "
+            raise Denied(f"moving {schema.a_an(schema.mid_sentence(rt.label))} to {rt.state_label(t['to']).lower()} is signed "
                          f"{t['sign']!r} by the person who moves it")
 
     # ------------------------------------------------------------------ signatures on any record
@@ -6964,7 +6964,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rt = self._type(ref.split("/", 1)[0])
         f = rt.field(field)
         if not f or not f.get("pin"):
-            raise Invalid(f"{schema.a_an(rt.label.lower())} has no pinned reference {field!r}")
+            raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} has no pinned reference {field!r}")
         rec = self.records.read(*ref.split("/", 1))
         if not rec:
             raise NotFound(f"there is no {ref}")
@@ -6980,7 +6980,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         bare = lambda r: {k: v for k, v in r.items() if k != "meta"}
         if bare(before) == bare(after):
             return True
-        label = rt.label.lower()
+        label = schema.mid_sentence(rt.label)
         if rt.is_final(old):
             raise Invalid(f"{schema.a_an(label)} that is {rt.state_label(old).lower()} is final: nothing changes it"
                           + (f"; make {schema.a_an(label)} that reverses it" if rt.reverses else ""))
@@ -7004,7 +7004,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return
         was = schema.ref_of(schema.first(before, r["path"])) if before else None
         now = schema.ref_of(schema.first(after, r["path"]))
-        label = rt.label.lower()
+        label = schema.mid_sentence(rt.label)
         if before is not None:
             if was != now:
                 raise Invalid(f"which {label} {schema.a_an(label)} reverses is said when it is made, and never changes")
@@ -7091,7 +7091,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             d = schema.first(r, p["path"]) if r else None
             through = self.closed_through(rt, r) if d else None
             if through and str(d)[:10] <= through:
-                raise Invalid(f"{schema.a_an(rt.label.lower())} dated {str(d)[:10]} is in a closed period (closed through "
+                raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} dated {str(d)[:10]} is in a closed period (closed through "
                               f"{through}): nothing in it is written until the period is reopened")
 
     def record_version(self, ref: str) -> int:
@@ -7124,7 +7124,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         kind = rt.signature(meaning)
         if rt.signatures:
             if not kind:
-                raise Invalid(f"{schema.a_an(rt.label.lower())} is signed as one of: "
+                raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} is signed as one of: "
                               + ", ".join(repr(g["meaning"]) for g in rt.signatures))
             if kind["roles"] and not set(kind["roles"]) & set(member["roles"]):
                 self.track.append(member, "access.denied", ref, data={"what": f"sign {meaning}"})
@@ -7132,7 +7132,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if kind["states"] and rt.lifecycle:
                 st = schema.first(rec, rt.lifecycle["path"])
                 if st not in kind["states"]:
-                    raise Invalid(f"{schema.a_an(rt.label.lower())} is signed {meaning!r} only while it is "
+                    raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} is signed {meaning!r} only while it is "
                                   f"{' or '.join(kind['states'])} (it is {st!r})")
             why = self.not_by_refusal(kind.get("not_by"), member, ref, self.records.read(rtype, rid))
             if why:
@@ -7153,7 +7153,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if moves:
                 running = self.engine.runs(record=ref, status="running", limit=1)
                 if running:
-                    raise Invalid(f"this {rt.label.lower()} is in the work {running[0]['title']!r}: its decisions are "
+                    raise Invalid(f"this {schema.mid_sentence(rt.label)} is in the work {running[0]['title']!r}: its decisions are "
                                   f"made there, and a signature here does not move it on")
                 signed_rec = schema.put(rec, rt.lifecycle["path"], kind["moves_to"])
                 t = rt.transition(schema.first(rec, rt.lifecycle["path"]), kind["moves_to"])
@@ -7721,11 +7721,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         problems.append(f"step {s.id}: requires_links {need['rel']!r}: there is no record type "
                                         f"{need['from']!r}")
                     elif not x or not ("*" in x["to"] or any(rt.is_a(t) for t in x["to"])):
-                        problems.append(f"step {s.id}: requires_links {need['rel']!r}: {schema.a_an(other.label.lower())} has no "
-                                        f"link {need['rel']!r} that may point at {schema.a_an(rt.label.lower())}")
+                        problems.append(f"step {s.id}: requires_links {need['rel']!r}: {schema.a_an(schema.mid_sentence(other.label))} has no "
+                                        f"link {need['rel']!r} that may point at {schema.a_an(schema.mid_sentence(rt.label))}")
                 elif not rt.link(need["rel"]):
                     rels = [x["rel"] for x in rt.allowed_links()]
-                    problems.append(f"step {s.id}: requires_links {need['rel']!r}: {schema.a_an(rt.label.lower())} has no such "
+                    problems.append(f"step {s.id}: requires_links {need['rel']!r}: {schema.a_an(schema.mid_sentence(rt.label))} has no such "
                                     f"link" + (f" (its links: {', '.join(rels)})" if rels else ""))
         return problems
 

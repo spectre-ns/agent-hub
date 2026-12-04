@@ -457,7 +457,7 @@ class CalendarPages:
                 f'<p class="muted">{e(a_an_label(rt.label))}.{start}</p>{"".join(rows)}'
                 f'<div class="filters"><button class="primary">Book</button>{anyway}'
                 f'<a class="btn secondary" href="/schedule" data-modal-close>Cancel</a></div></form></div>')
-        return self.layout(req, f"New {rt.label.lower()}", body, crumbs=[("/schedule", "Schedule"), (None, "Book")])
+        return self.layout(req, f"New {schema.mid_sentence(rt.label)}", body, crumbs=[("/schedule", "Schedule"), (None, "Book")])
 
     def post_booking_new(self, req):
         from .server import Rendered
@@ -573,7 +573,7 @@ class CalendarPages:
         what the member typed, and books it, or sends it on to someone first. The page says which."""
         clashes = self.hub.booking_clashes(rt, {"resourceType": rt.id, **rec})
         if clashes:
-            raise Invalid(f"the {rt.label.lower()} clashes with another booking",
+            raise Invalid(f"the {schema.mid_sentence(rt.label)} clashes with another booking",
                           [self.hub._clash_text(c, w) for c, w in clashes])
         inputs = {i["name"]: f[f"req_{i['name']}"] for i in wf.inputs if f.get(f"req_{i['name']}") not in (None, "")}
         inputs["slot"] = f"{start.isoformat(timespec='minutes')}|{who}"
@@ -628,7 +628,7 @@ class CalendarPages:
         if not self.hub.may_write(me, rtype):
             raise Denied(f"{me['name']} may not move {rt.plural.lower()}")
         if seen.get("cancelled") or not schema.is_active(rt, rec):
-            raise Invalid(f"this {rt.label.lower()} no longer holds its time (cancelled or over): book a new one")
+            raise Invalid(f"this {schema.mid_sentence(rt.label)} no longer holds its time (cancelled or over): book a new one")
         span = self.hub.booking_span(seen, self._slot())
         k = kept or {}
         at = str(k.get("at") or (span[0].isoformat(timespec="minutes") if span else ""))[:16]
@@ -656,7 +656,7 @@ class CalendarPages:
                 + f'<div class="filters"><button class="primary">Move</button>'
                   f'<a class="btn secondary" href="{e(self.record_href(f"{rtype}/{rid}"))}" data-modal-close>Cancel</a>'
                   f'</div></form></div>')
-        return self.layout(req, f"Move {a_an_label(rt.label).lower()}", body,
+        return self.layout(req, f"Move {schema.mid_sentence(a_an_label(rt.label))}", body,
                            crumbs=[("/schedule", "Schedule"), (self.record_href(f"{rtype}/{rid}"), self.hub.short_title(rec)),
                                    (None, "Move")])
 
@@ -697,7 +697,7 @@ class CalendarPages:
         """The booking held by ``new`` where it was held by ``old``, in the field the type keeps its members in."""
         held = (rt.base_map.get("with") or {}).get("fields") or []
         if not held:
-            raise Invalid(f"{schema.a_an(rt.label.lower())} keeps no members to move it to")
+            raise Invalid(f"{schema.a_an(schema.mid_sentence(rt.label))} keeps no members to move it to")
         mref = self.hub.member_ref_type()
         top = {rt.field(n)["path"].split(".")[0] for n in held}
 

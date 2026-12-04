@@ -429,7 +429,7 @@ def via_problem(type_of, rt, name: str, of: str) -> str | None:
     vt = type_of(of)
     if vt is not None and not any(x in ("*", schema.ROOT) or x == vt.id or vt.is_a(x) for x in f["target"]):
         return (f"via: {rt.label}'s {f['label'].lower()} points at {' or '.join(f['target'])}, not at a "
-                f"{vt.label.lower()} (the view is of one)")
+                f"{schema.mid_sentence(vt.label)} (the view is of one)")
     return None
 
 
@@ -1071,7 +1071,7 @@ def finish(hub, w: dict, cols: dict, groups: list[dict], labels, *, truncated: b
         xc, sc = cols["x"], cols["s"]
         dropped = sum(g["n"] for g in groups if g["_id"]["x"] is None)
         if dropped:
-            asides.append(f"{dropped} with no {xc.label.lower()} {'is' if dropped == 1 else 'are'} not drawn")
+            asides.append(f"{dropped} with no {schema.mid_sentence(xc.label)} {'is' if dropped == 1 else 'are'} not drawn")
         xs = fill({g["_id"]["x"] for g in groups}, xc.bucket)
         cells: dict = {}
         for g in groups:
@@ -1098,10 +1098,10 @@ def finish(hub, w: dict, cols: dict, groups: list[dict], labels, *, truncated: b
         for s in series or ([{"key": None, "at": {}}] if xs else []):
             vals = [value_of(fn, mc, merge(s["at"][x]) if x in s["at"] else None) for x in xs]
             name = OTHER if s.get("other") else names.get(s["key"]) if sc is not None else (
-                f"{_WORDS[fn]} of {mc.label.lower()}" if fn else "How many")
+                f"{_WORDS[fn]} of {schema.mid_sentence(mc.label)}" if fn else "How many")
             drawn.append({"name": name, "values": vals, "texts": [text_of(v, unit) for v in vals]})
         out["line"] = {"x": [bucket_label(k, xc.bucket) for k in xs], "keys": xs, "series": drawn, "unit": unit,
-                       "measure": f"{_WORDS[fn]} of {mc.label.lower()}" if fn else "How many"}
+                       "measure": f"{_WORDS[fn]} of {schema.mid_sentence(mc.label)}" if fn else "How many"}
     out["aside"] = "; ".join(asides) or None
     return out
 

@@ -627,7 +627,7 @@ def records_list(hub, member, rtype: str, fmt: str, *, text: str | None = None, 
         raise NotFound(f"there is no record type {rtype}")
     _check_format(fmt, offered(hub, rtype, "list"), a_label(rt))
     if every:
-        hub.require(member, "policy_owner", "practice:main", f"export every {rt.label.lower()} record (a bulk export)")
+        hub.require(member, "policy_owner", "practice:main", f"export every {schema.mid_sentence(rt.label)} record (a bulk export)")
     hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
     recs = hub.search_records(member, rtype, limit=None if every else limit, text=None if every else (text or None))
     recs = _framed(hub, member, recs)
@@ -745,7 +745,7 @@ def subject_file(hub, member, ref: str, fmt: str) -> Export:
     else:
         kept = [f"{r['resourceType']}/{r['id']}" for r in recs]
         title = hub.title(recs[0])
-        blocks = [("h1", title), ("note", f"The {rt.label.lower()}'s file: {len(recs)} records. {_stamp(hub, member)}")]
+        blocks = [("h1", title), ("note", f"The {schema.mid_sentence(rt.label)}'s file: {len(recs)} records. {_stamp(hub, member)}")]
         if hidden:
             blocks.append(("note", left_out_words(hidden)))
         gap = sum(1 for r in recs if visibility.withheld(r))

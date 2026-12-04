@@ -60,7 +60,7 @@ class MovesMixin:
         ``by``, a signature only a person gives, writing the record, the open step's role and its holder, and the
         workflow walking the record (``state_move_refusal``)."""
         rt = self.type_for(rt, rec)  # the moves of the workflow this record follows
-        label, to = rt.label.lower(), t["to"]
+        label, to = schema.mid_sentence(rt.label), t["to"]
         where = rt.state_label(to).lower()
         if actor.get("status") != "active":
             return f"{actor.get('name') or 'this member'} is not active"
@@ -274,7 +274,7 @@ class MovesMixin:
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
         if not rt.lifecycle:
-            raise Invalid(f"{schema.with_article(rt.label.lower())} has no states to move through")
+            raise Invalid(f"{schema.with_article(schema.mid_sentence(rt.label))} has no states to move through")
         self.require(actor, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
         values = dict(values or {})
         with self.db:
@@ -285,7 +285,7 @@ class MovesMixin:
             old = schema.first(rec, rt.lifecycle["path"])
             t = rt.transition(old, to)
             if t is None or old == to or t.get("entry"):  # a workflow's entry is where a run puts it, not a person
-                raise Invalid(f"{schema.with_article(rt.label.lower())} does not move from "
+                raise Invalid(f"{schema.with_article(schema.mid_sentence(rt.label))} does not move from "
                               f"{rt.state_label(old).lower() or 'nowhere'} "
                               f"to {rt.state_label(to).lower()}")
             extra = [k for k in values if k not in t["asks"]]
