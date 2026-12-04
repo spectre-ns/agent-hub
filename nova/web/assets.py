@@ -1396,22 +1396,35 @@ document.addEventListener("submit", (ev) => {
   });
 }, true);
 // A form posts once: a second press (or Enter) while it is being sent does nothing, and its buttons say so, so
-// pressing Start twice never starts two of anything. A submit another check stopped (nothing was sent) frees it again;
-// a page brought back with the browser's Back, or a post that only downloaded a file, frees it too.
+// pressing Start twice never starts two of anything. The button that was pressed says "Working…" (with the spinner the
+// journey's live lines use) until the answer comes, for an answer can take seconds: a button that only greys looks
+// like nothing happened. A submit another check stopped (nothing was sent) frees it again; a page brought back
+// with the browser's Back, or a post that only downloaded a file, frees it too.
 function freeForm(f) {
   delete f.dataset.sending; delete f.dataset.posted; f.removeAttribute("aria-busy");
   f.querySelectorAll("button[data-was-enabled]").forEach((b) => { b.disabled = false; b.removeAttribute("data-was-enabled"); });
+  f.querySelectorAll("button[data-idle-label]").forEach((b) => { b.innerHTML = b.dataset.idleLabel; delete b.dataset.idleLabel; });
+}
+function sayWorking(f, sub) {
+  const b = sub && sub.form === f && sub.tagName === "BUTTON" ? sub : f.querySelector("button:not([type=button])");
+  if (!b || b.dataset.idleLabel !== undefined) return;
+  b.dataset.idleLabel = b.innerHTML;
+  b.innerHTML = '<span class="jr-spin" aria-hidden="true"></span> Working…';
 }
 document.addEventListener("submit", (ev) => {
   const f = ev.target;
   if (!(f instanceof HTMLFormElement) || ev.defaultPrevented || (f.getAttribute("method") || "").toLowerCase() !== "post") return;
   if (f.dataset.sending) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
   f.dataset.sending = "1";
+  const sub = ev.submitter || null;
   setTimeout(() => {  // after the post has taken the form's values (a disabled button sends none)
     if (ev.defaultPrevented && !f.dataset.posted) { freeForm(f); return; }
     f.setAttribute("aria-busy", "true");
+    sayWorking(f, sub);
     f.querySelectorAll("button:not([type=button]):not([disabled])").forEach((b) => { b.disabled = true; b.setAttribute("data-was-enabled", ""); });
-    setTimeout(() => { if (f.isConnected) freeForm(f); }, 15000);
+    // a form sent from a dialog stays busy until its answer replaces it, however long that takes; any other may have
+    // only downloaded a file, so it is freed after a while
+    if (!f.dataset.posted) setTimeout(() => { if (f.isConnected) freeForm(f); }, 15000);
   }, 0);
 }, true);
 window.addEventListener("pageshow", (ev) => { if (ev.persisted) document.querySelectorAll("form[data-sending]").forEach(freeForm); });
@@ -3312,7 +3325,9 @@ function formModal() {
     if (btn) btn.disabled = true;
     try {
       const data = new URLSearchParams(new FormData(f, ev.submitter || undefined));
-      const res = await fetch(f.action, { method: "POST", body: data, credentials: "same-origin" });
+      const res = await fetch(f.action, { method: "POST", body: data, credentials: "same-origin", headers: { "X-Modal": "1" } });
+      const go = res.headers && res.headers.get("X-Redirect");  // done: where to go next, not sent there (the page is drawn once, by the browser)
+      if (res.ok && go) { dirty = false; const u = new URL(go, location.href); u.hash = ""; location.href = u.href; return; }
       if (res.ok && res.redirected) { dirty = false; location.href = res.url; return; }
       const text = await res.text();
       if (res.ok && text.indexOf("data-modal-stay") >= 0) {  // what to tell the caller now: shown, not reloaded away

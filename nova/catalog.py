@@ -11,6 +11,8 @@ now, not the ones its pack shipped.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import difflib
 import hashlib
 import logging
@@ -114,14 +116,55 @@ class CatalogMixin:
     # ------------------------------------------------------------------ cache
     def _defs_reset(self) -> None:
         self._defs: dict = {}
+        once = self.__dict__.get("_once")
+        if once is not None and getattr(once, "rows", None) is not None:
+            once.rows = None  # a definition changed in this very request: it reads the database from here on
         if hasattr(self, "restrictions"):
             self.restrictions.reset()
+
+    @contextlib.contextmanager
+    def definitions_read_once(self):
+        """For the length of one request, in this thread: a definition's row (a type's, a workflow's) is read from the
+        database once and kept, not once for every record, notice and menu entry a page names. A page that names
+        a hundred records asked the database for the same few rows thousands of times. Only the rows are kept, and
+        only in the thread that asked; what is parsed from them is kept as always (``_defs``, by the row's text). Each
+        request starts from the database as it is then, so a change made elsewhere is in force for the next one;
+        a change made in this request (``_defs_reset``) ends the keeping for the rest of it."""
+        once = self.__dict__.setdefault("_once", threading.local())
+        if getattr(once, "rows", None) is not None:  # already inside one
+            yield
+            return
+        once.rows = {}
+        try:
+            yield
+        finally:
+            once.rows = None
+
+    def _definition_written(self, coll: str) -> None:
+        """A definition's table was written, or a write to it put back, by the thread that is in a request: what it kept
+        of the rows is no longer so, and it reads the database from here on."""
+        once = self.__dict__.get("_once")
+        if once is not None and getattr(once, "rows", None) is not None \
+                and coll in {t for t, _ in self.KINDS.values()}:
+            once.rows = None
+
+    def _row_once(self, key: tuple, read):
+        """``read()``'s answer, kept for the request (``definitions_read_once``); a copy each time, so what a caller
+        does to it is its own."""
+        once = self.__dict__.get("_once")
+        rows = getattr(once, "rows", None) if once is not None else None
+        if rows is None:
+            return read()
+        if key not in rows:
+            rows[key] = read()
+        got = rows[key]
+        return dict(got) if isinstance(got, dict) else list(got) if isinstance(got, list) else got  # (a row's parts: nobody changes them)
 
     def _def_row(self, kind: str, did: str, version: int | None = None) -> dict | None:
         table, col, _ = DEFINITIONS[kind]
         if version is None:
-            return self.db[table].find_one({col: did, "status": "active"})
-        return self.db[table].find_one({col: did, "version": version})
+            return self._row_once(("row", kind, did), lambda: self.db[table].find_one({col: did, "status": "active"}))
+        return self._row_once(("row", kind, did, version), lambda: self.db[table].find_one({col: did, "version": version}))
 
     def _def_parse(self, kind: str, source: str, catalog=None):
         if kind == "type":  # under one of the hub's types: that type as in force (checked when it was approved)
@@ -253,8 +296,8 @@ class CatalogMixin:
 
     def _active_workflow(self, wid: str):
         """The workflow ``wid`` as its version in force reads, or None (none is in force, or it cannot be read)."""
-        wrow = self.db.workflow_versions.find_one({"workflow_id": wid, "status": "active"},
-                                                  fields=["_id", "version", "source"])
+        wrow = self._row_once(("workflow row", wid), lambda: self.db.workflow_versions.find_one(
+            {"workflow_id": wid, "status": "active"}, fields=["_id", "version", "source"]))
         if not wrow:
             return None
         key = ("own workflow", wrow["_id"], hashlib.sha256(wrow["source"].encode()).hexdigest())
@@ -426,7 +469,8 @@ class CatalogMixin:
     def record_types(self) -> dict[str, schema.RecordType]:
         table, col, _ = DEFINITIONS["type"]
         active, ever = {}, set()  # one read of every type's rows, not one per type (this runs on every record write)
-        for row in self.db[table].find({"status": {"$in": ["active", "retired"]}}):
+        rows = self._row_once(("rows", "type"), lambda: list(self.db[table].find({"status": {"$in": ["active", "retired"]}})))
+        for row in rows or []:
             ever.add(row[col])
             if row["status"] == "active":
                 active.setdefault(row[col], row)  # the first found, as find_one takes it

@@ -295,7 +295,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             if path.startswith("/api/portal/"):  # the portal's own process, with its portal-scoped token
                 from . import portal_api
                 return portal_api.handle(self, method, path, headers, body)
-            return self._dispatch(method, path, query, is_api, req, headers)
+            with self.hub.definitions_read_once():  # the same few definition rows are read once a request, not once a record
+                return self._dispatch(method, path, query, is_api, req, headers)
         except Transient:  # the database stayed busy past every retry: nothing of this transaction was saved
             msg = "Nova is busy with other work; try again in a moment."
             h = {"Retry-After": "2"}
@@ -363,6 +364,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 h = {"Location": r.to}
                 if r.cookie:
                     h["Set-Cookie"] = r.cookie
+                if method == "POST" and headers.get("x-modal") == "1":
+                    # a dialog's own post (``assets.py``, the modal's send): told where to go, not sent there. A fetch
+                    # follows a 303 and so draws the whole page for nothing, only for the browser to ask for it again.
+                    return 204, {"X-Redirect": r.to, **({"Set-Cookie": r.cookie} if r.cookie else {})}, b""
                 return 303, h, b""
             except Rendered as r:
                 h = {"Content-Type": "text/html; charset=utf-8"}
