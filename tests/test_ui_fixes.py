@@ -177,7 +177,7 @@ def test_a_wide_table_shows_where_it_scrolls_and_long_cells_wrap_at_a_cap():
         rule = CSS.split(f"td.{kind}{{", 1)[1].split("}", 1)[0]
         assert "max-width:28em" in rule and "overflow-wrap:break-word" in rule and "anywhere" not in rule
     assert "width:99%" not in CSS.split("td.col-long{", 1)[1].split("}", 1)[0]    # no column takes every spare pixel
-    assert "word-break:break-all" in CSS.split("td.url{", 1)[1].split("}", 1)[0]
+    assert "word-break:break-all" in CSS.split("table.kv table.rows td.url{", 1)[1].split("}", 1)[0]
 
 
 def _rows_table(columns, rows):

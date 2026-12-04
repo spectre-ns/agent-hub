@@ -63,7 +63,7 @@ return {addr, wide: side.classList.contains('wide'), scrolls: box.scrollWidth > 
 
 def test_an_alias_link_stays_in_its_cell_and_shows_its_words():
     html = markup.render("| Topic | Proposal |\n|---|---|\n| DEMO-1 | [[SBIR-1|SBIR-1]] |", RESOLVE)
-    assert html.count("<td>") == 2 and 'data-mention="SBIR-1|SBIR-1"' in html and ">SBIR-1</a>" in html
+    assert html.count("<td") == 2 and 'data-mention="SBIR-1|SBIR-1"' in html and ">SBIR-1</a>" in html
     assert markup._cells("| a | [[K-1|k one]] | b |") == ["a", "[[K-1|k one]]", "b"]
     assert markup._cells("| a | [[K-1]] | b |") == ["a", "[[K-1]]", "b"]
 
@@ -101,3 +101,45 @@ def test_in_a_browser_an_address_alone_wider_than_a_cell_breaks_at_the_cells_cap
     got = _measure(page(rows=ROWS + [ADDRESS]), 1440, READ)
     assert got["broken"] == [], got["broken"]
     assert 0 < got["addr"] < 560, got                               # the address breaks at the cap (32em); it does not make the table as wide as itself
+
+
+def test_a_cell_that_is_one_key_id_or_date_stays_on_one_line_and_prose_wraps_as_before():
+    md = ("| Topic | Closes | Link | Why |\n|---|---|---|---|\n"
+          "| DEMO-C01-01 | 2027-01-25 | https://topics.example/demo/doe-2027-01/c01-01 | Open-source workflow tools for science |\n"
+          "| [[SBIR-1|SBIR-1]] | DEMO-DOE-2027-01 | see below | state of the art |")
+    first, second = markup.render(md, RESOLVE).split("<tr>")[2:]
+    assert first.count("<td class='tok'>") == 2 and "<td class='url'>" in first and first.count("<td>") == 1
+    assert "<td class='tok'>" in second and second.count("<td class='tok'>") == 2 and second.count("<td>") == 2
+    assert markup.cell_class("DEMO-C01-01") == markup.cell_class("2027-01-25") == "tok"
+    assert markup.cell_class("Open-source workflow tools") == markup.cell_class("Energy") == markup.cell_class("") == ""
+    rules = assets.CSS
+    assert ".prose td.tok{white-space:nowrap}" in rules and "overflow-wrap:anywhere" in rules.split(".prose td.url{", 1)[1].split("}", 1)[0]
+    assert "table.kv table.rows td.tok{white-space:nowrap" in rules
+
+
+def test_a_table_fields_key_and_date_strings_take_the_tok_class_and_prose_does_not():
+    from test_ui_fixes import _rows_table
+    _, _, cells = _rows_table([("topic", "string"), ("closes", "string"), ("why", "text"), ("link", "string")],
+                              [{"topic": "DEMO-C01-01", "closes": "2027-01-25", "why": "state-of-the-art tools", "link": "https://a.example/x"}])
+    assert "tok" in cells[0][0].split() and "tok" in cells[0][1].split()
+    assert "tok" not in cells[0][2].split() and "url" in cells[0][3].split() and "tok" not in cells[0][3].split()
+
+
+LINES = """
+const out = {tok: [], url: 0, page: document.documentElement.scrollWidth};
+const one = (td) => { const r = document.createRange(); r.selectNodeContents(td); return r.getClientRects().length; };
+for (const td of document.querySelectorAll('.tablewrap td')) {
+  if (td.classList.contains('tok')) out.tok.push([td.textContent, one(td)]);
+  if (td.classList.contains('url')) out.url = Math.max(out.url, td.getBoundingClientRect().width);
+}
+return out;
+"""
+
+
+def test_in_a_browser_keys_and_dates_stay_on_one_line_beside_a_long_address_column():
+    url = "https://topics.example/demo/doe-2027-01/c01-01/with/a/long/path/that/goes/on/and/on/0123456789"
+    rows = [[f"DEMO-C0{i}-01", f"Topic {i} with some ordinary words in its title", "Department of Energy", "2027-01-25", "strong", "yes", "@ethan", url]
+            for i in range(1, 5)]
+    got = _measure(page(rows=rows), 1440, LINES)
+    assert len(got["tok"]) == 8 and all(lines == 1 for _, lines in got["tok"]), got["tok"]      # no key or date breaks in the middle
+    assert 0 < got["url"] <= 20 * 16 + 1 and got["page"] <= 1440, got                                # the address breaks anywhere, at its cap

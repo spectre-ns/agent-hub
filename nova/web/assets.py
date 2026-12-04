@@ -340,6 +340,10 @@ table.kv{width:auto;min-width:50%;margin:0}
 /* a page's tables: words wrap between words (a cell is as wide as its longest word needs), and one word wider than a cell (an
    address) breaks only there; padding is tight so more columns show */
 .prose th,.prose td{padding:6px;overflow-wrap:break-word;word-break:normal;hyphens:manual;max-width:32em}
+/* a cell that is one key, id or date (tok) stays on one line; a cell that is a web address (url) breaks anywhere, so it
+   gives the room it does not need to the cells beside it */
+.prose td.tok{white-space:nowrap}
+.prose td.url{overflow-wrap:anywhere;max-width:20em}
 .table-hint{margin:-10px 0 12px;font-size:12px;color:var(--subtle)}
 .page-body.wide{max-width:none}
 .page-body.wide .prose{max-width:none}
@@ -495,6 +499,7 @@ table.kv table.rows td.col-short{white-space:nowrap}
 table.kv table.rows td.col-mid{min-width:6em;max-width:28em;overflow-wrap:break-word}
 table.kv table.rows td.col-long{min-width:16em;max-width:28em;overflow-wrap:break-word}
 table.kv table.rows td.url{min-width:12em;word-break:break-all}
+table.kv table.rows td.tok{white-space:nowrap;overflow-wrap:normal}
 /* a phone: a table field's rows stack as the parts table's do (a card a row, each cell under its column's name), so a long
    text column has the whole width instead of a sliver of a table that scrolls sideways */
 @media (max-width:640px){table.kv table.rows,table.kv table.rows tbody{display:block}table.kv table.rows thead{display:none}

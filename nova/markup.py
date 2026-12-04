@@ -128,6 +128,26 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in CELL_BREAK.split(line.strip().strip("|"))]
 
 
+_TOKEN = re.compile(r"[A-Za-z0-9]+(?:[-_./:][A-Za-z0-9]+)+")      # SBIR-1, DEMO-C01-01, 2027-01-25: one short run with no space
+_ADDRESS = re.compile(r"https?://\S+")
+_LINK_ALIAS = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]+)\]\]")
+
+
+def cell_class(text: str) -> str:
+    """The class a table cell takes from what its whole text is: ``tok`` for one short token (a record key, an id, a date),
+    which stays on one line (a hyphen is a place to break, and it broke ``DEMO-`` from ``C01-01``), ``url`` for a web
+    address, which has no spaces and may break anywhere; empty for any other text, which wraps between words as before."""
+    t = _LINK_ALIAS.sub(r"\1", text.strip())                         # a link to a record reads as its words: [[SBIR-1|SBIR-1]]
+    if len(t) <= 32 and _TOKEN.fullmatch(t):
+        return "tok"
+    return "url" if _ADDRESS.fullmatch(t) else ""
+
+
+def _td(c: str, resolve) -> str:
+    kind = cell_class(c)
+    return f"<td class='{kind}'>{_inline(c, resolve)}</td>" if kind else f"<td>{_inline(c, resolve)}</td>"
+
+
 def slug(words: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-")[:60] or "section"
 
@@ -320,7 +340,7 @@ def render(text: str, resolve=None, _depth: int = 0, _nest: int = 0) -> str:
                 i += 1
             out.append("<div class='tablewrap'><table><thead><tr>" + "".join(
                 f"<th scope='col'>{_inline(c, resolve)}</th>" for c in head) + "</tr></thead><tbody>" + "".join(
-                "<tr>" + "".join(f"<td>{_inline(c, resolve)}</td>" for c in r) + "</tr>" for r in rows)
+                "<tr>" + "".join(_td(c, resolve) for c in r) + "</tr>" for r in rows)
                 + "</tbody></table></div>")
             continue
         if _ITEM.fullmatch(s):
