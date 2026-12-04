@@ -337,6 +337,13 @@ table.kv{width:auto;min-width:50%;margin:0}
 .prose pre code{background:none;padding:0}
 .prose hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 .prose table{margin:0 0 12px}
+/* a page's tables: words wrap between words (a cell is as wide as its longest word needs), and one word wider than a cell (an
+   address) breaks only there; padding is tight so more columns show */
+.prose th,.prose td{padding:6px;overflow-wrap:break-word;word-break:normal;hyphens:manual;max-width:32em}
+.table-hint{margin:-10px 0 12px;font-size:12px;color:var(--subtle)}
+.page-body.wide{max-width:none}
+.page-body.wide .prose{max-width:none}
+.page-body.wide .prose>:not(.tablewrap){max-width:760px}
 a.mention{text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px}
 .mention.missing{color:var(--danger-fg);text-decoration:underline dashed;text-underline-offset:3px;}
 h2.prose-label{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--subtle);margin:20px 0 0}
@@ -1532,7 +1539,7 @@ const MD = (() => {
     const d = Math.min(...rest.filter((r) => r.trim()).map(indent));
     return item(head, titles, toHtml(rest.map((r) => cut(r, d)).join("\n"), titles, depth + 1, nest + 1));
   }
-  const cells = (line) => line.trim().replace(/^\|+|\|+$/g, "").split("|").map((c) => c.trim());
+  const cells = (line) => line.trim().replace(/^\|+|\|+$/g, "").split(/\|(?![^\[\]\n]*\]\])/).map((c) => c.trim());  // a "|" inside [[ ]] is a link's alias bar, not a cell break
 
   // Markdown to HTML: the same subset, read the same way, as nova/markup.py. ``blocks``: the same, one
   // top-level element at a time, each with the place in the text it was read from (from, to: UTF-16 offsets), so
@@ -1638,7 +1645,7 @@ const MD = (() => {
   }
   function tableMd(tb) {
     const rows = [...tb.querySelectorAll("tr")].map((tr) => [...tr.children].map((td) =>
-      inlineMd(td).replace(/\s*\n\s*/g, " ").replace(/\|/g, "/").trim()));
+      inlineMd(td).replace(/\s*\n\s*/g, " ").replace(/\|(?![^\[\]\n]*\]\])/g, "/").trim()));  // a "|" in a cell breaks it, so is a "/": but not a link's alias bar
     if (!rows.length) return "";
     const w = Math.max(...rows.map((r) => r.length));
     const line = (r) => "| " + [...r, ...Array(w - r.length).fill("")].join(" | ") + " |";
@@ -3747,8 +3754,39 @@ function liveSections() {
   });
 }
 
+// A page's tables. One wider than the page's column takes the margin's width as well when no comment sits there (the margin
+// goes under the page), so a table of many columns shows them all; one still wider than the room scrolls, and says so.
+function wideTables() {
+  const art = document.querySelector("article.page-body");
+  if (!art) return;
+  const side = art.parentElement && art.parentElement.classList.contains("page-with-side") ? art.parentElement : null;
+  const wraps = () => [...art.querySelectorAll(".tablewrap")];
+  const more = (w) => w.scrollWidth > w.clientWidth + 1;
+  let queued = false;
+  function fit() {
+    queued = false;
+    const all = wraps();
+    if (!all.length) return;
+    art.classList.remove("wide"); if (side) side.classList.remove("wide");
+    if (all.some(more) && !(side && side.querySelector(".comments-side .thread"))) {
+      art.classList.add("wide"); if (side) side.classList.add("wide");
+    }
+    for (const w of all) {
+      const n = w.nextElementSibling, has = n && n.classList.contains("table-hint");
+      if (more(w) && !has) w.insertAdjacentHTML("afterend", '<p class="table-hint" role="note">This table is wider than the page: scroll it sideways to see the rest.</p>');
+      else if (!more(w) && has) n.remove();
+    }
+  }
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(fit); } };
+  fit();
+  window.addEventListener("resize", later);
+  if (document.fonts) document.fonts.ready.then(later);
+  new MutationObserver(later).observe(art, { childList: true, subtree: true });
+}
+
 window.PH = { MD, el, linkPicker, LINK_ASK };  // for the live editor's script, which follows
 document.addEventListener("DOMContentLoaded", () => {
+  wideTables();
   document.querySelectorAll(".avatar-menu").forEach(avatarMenu);
   const modal = formModal();
   if (document.querySelector(".board [data-moves]")) boards(modal);
@@ -4098,9 +4136,11 @@ function liveEditor(article, cfg) {
       if (ev.key === "Escape") { ev.preventDefault(); closeAsk(); }
     });
     if (cfg.title !== undefined && cfg.title !== null) {
-      titleIn = el("input", { type: "text", class: "live-title", "aria-label": "Title", maxlength: "200", value: cfg.title,
+      // a textarea of one row that grows with its words: a long title wraps and is read whole, never cut off at the edge
+      titleIn = el("textarea", { class: "live-title", rows: "1", "aria-label": "Title", maxlength: "200",
         placeholder: "Give this page a title" });
-      titleIn.addEventListener("input", () => { clearTimeout(saveTitle.t); saveTitle.t = setTimeout(saveTitle, 700); });
+      titleIn.value = cfg.title;
+      titleIn.addEventListener("input", () => { growTitle(); clearTimeout(saveTitle.t); saveTitle.t = setTimeout(saveTitle, 700); });
       titleIn.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter") { ev.preventDefault(); saveTitle(); (mode === "visual" ? surface : area).focus(); }
       });
@@ -4116,6 +4156,7 @@ function liveEditor(article, cfg) {
     wrap = el("div", { class: "live-editor", role: "region", "aria-label": "Editing the page with others" }, head, bar, ask, canvas);
     document.body.append(wrap);
     document.body.classList.add("live-editing");
+    if (titleIn) { growTitle(); window.addEventListener("resize", growTitle); if (document.fonts) document.fonts.ready.then(growTitle); }
     // markdown view
     atPicker(area, cfg.ref, (m) => {  // registered first: while its list is open, it takes the arrow keys
       const r = caretBox(area, mirror, area.selectionStart);
@@ -4965,6 +5006,11 @@ function liveEditor(article, cfg) {
   }
 
   // ---- the title, saved as it is typed (a version of the record of its own)
+  function growTitle() {
+    if (!titleIn) return;
+    titleIn.style.height = "auto";
+    titleIn.style.height = titleIn.scrollHeight + "px";
+  }
   let savedTitle = cfg.title;
   async function saveTitle() {
     clearTimeout(saveTitle.t);
@@ -5291,6 +5337,8 @@ display:flex;flex-direction:column;gap:6px}
 .live-now[hidden]{display:none}
 .live-now .av{width:20px;height:20px;font-size:10px;margin-right:-4px;box-shadow:0 0 0 2px var(--sunken)}
 .page-with-side{display:grid;grid-template-columns:minmax(0,780px) minmax(220px,300px);gap:32px;align-items:start}
+.page-with-side.wide{grid-template-columns:minmax(0,1fr);gap:16px}
+.page-with-side.wide .comments-side{position:static;max-height:none}
 .comments-side{position:sticky;top:72px;max-height:calc(100vh - 96px);overflow:auto;font-size:13px}
 .comments-side h2,.page-comments h2{font-size:14px;margin:0 0 8px}
 ul.threads{display:flex;flex-direction:column;gap:8px;margin:0 0 12px}
@@ -5333,10 +5381,11 @@ scrollbar-width:thin;background:var(--raised);border-bottom:1px solid var(--bord
 .live-page{max-width:880px;margin:0 auto;padding:32px 40px 96px;min-height:100%;display:flex;flex-direction:column}
 .live-page.code{max-width:none;padding:16px 24px 24px}
 .live-flash{max-width:880px;margin:16px auto 0}
-input.live-title,h1.live-title{display:block;width:100%;margin:0 0 16px;padding:4px 0;border:0;border-radius:0;background:transparent;
-color:var(--fg);font-size:32px;line-height:1.25;font-weight:600;box-shadow:none}
-input.live-title:focus{outline:0;box-shadow:inset 0 -2px 0 var(--brand)}
-input.live-title::placeholder{color:var(--subtlest,var(--subtle))}
+input.live-title,textarea.live-title,h1.live-title{display:block;width:100%;margin:0 0 16px;padding:4px 0;border:0;border-radius:0;background:transparent;
+color:var(--fg);font-size:32px;line-height:1.25;font-weight:600;box-shadow:none;overflow-wrap:break-word}
+textarea.live-title{box-sizing:border-box;resize:none;overflow:hidden;font-family:inherit;white-space:pre-wrap;min-height:calc(1.25em + 8px)}
+input.live-title:focus,textarea.live-title:focus{outline:0;box-shadow:inset 0 -2px 0 var(--brand)}
+input.live-title::placeholder,textarea.live-title::placeholder{color:var(--subtlest,var(--subtle))}
 .live-page.code .live-title{font-size:20px;margin-bottom:8px}
 .live-surf{position:relative;flex:1}
 .live-surf[hidden],.live-code[hidden]{display:none}
@@ -5371,7 +5420,7 @@ background:var(--c);border-radius:3px 3px 3px 0;white-space:nowrap}
   .live-ins-w{display:none}
   .live-page{padding:16px 16px 64px}
   .live-page.code{padding:8px}
-  input.live-title,h1.live-title{font-size:24px}
+  input.live-title,textarea.live-title,h1.live-title{font-size:24px}
   textarea.live-text{padding:12px;font-size:13px}
 }
 .live-menu{position:absolute;z-index:30;margin:0;padding:4px 0;min-width:200px;list-style:none;background:var(--overlay);

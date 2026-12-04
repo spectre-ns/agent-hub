@@ -24,8 +24,9 @@
 requires_core = "1.16"
 id = "sbir"
 name = "SBIR opportunities"
-version = "2"
-changes = """The SBIR batch and each SBIR proposal are now kinds of page, in the wiki's tree. The batch sits under the practice's SBIR
+version = "3"
+changes = """3: when a batch is accepted, the Proposal column of its table shows each proposal by its key ("SBIR-1", written [[SBIR-1|SBIR-1]]) and no longer by its topic and title, which widened the table. A page already accepted under version 2 keeps its links as they were.
+2: The SBIR batch and each SBIR proposal are now kinds of page, in the wiki's tree. The batch sits under the practice's SBIR
 space page ([practice.sbir] space, a wiki page found by its title or key, or made, published and owned by the lead, when it is not there)
 and is titled "SBIR topics: December 2026"; each proposal sits under the batch it was picked from. The review and the application are no
 longer wiki pages of their own: keeping a draft ("Keep it") writes it as the record's own body, marked as made of an agent's words that

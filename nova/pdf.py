@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import re
 
+from . import markup
+
 PAGE_W, PAGE_H = 595.28, 841.89          # A4, in points
 MARGIN_X, MARGIN_TOP, MARGIN_BOTTOM = 56.0, 64.0, 60.0
 BODY = 10.5
@@ -81,7 +83,7 @@ def blocks(text: str) -> list[tuple[str, str, int]]:
                 out.append(("quote", _inline(words), 0))
         elif st.startswith("|"):
             flush()
-            cells = [c.strip() for c in st.strip("|").split("|")]
+            cells = [c.strip() for c in markup.CELL_BREAK.split(st.strip("|"))]
             if not all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
                 out.append(("row", "    ".join(_inline(c) for c in cells), 0))
         else:
