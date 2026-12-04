@@ -77,7 +77,7 @@
 requires_core = "1.12"
 id = "projects"
 name = "Projects"
-version = "13"
+version = "14"
 changes = """An epic has one workflow of its own. It no longer walks the workflow its project chooses for its issues (To do,
 In progress, perhaps In review), and a breakdown is no longer asked for beside it: a new epic starts in Drafting stories,
 where the project assistant drafts its stories (from the epic's words and the page or record it was planned from, as
@@ -124,6 +124,13 @@ who is not on a project that lists its members (\u201cKim Doucette is not on WEB
 Pick someone on the project, or add them to it first.\u201d); a project that lists no one takes any person who holds
 project-member. A draft made before this version has rows with no one: it still opens and is reviewed, and the lead picks
 a person for each row before making the stories. The epic's own assignee (Who has the epic) is chosen as before.
+
+Version 14: when Nova closes an epic (projects-epic-close, projects-epic-started, projects-epic-regroup: every close made
+by projects.close-epics), the project's lead is told, as a notice on Your work: "Nova closed WEB-1: everything under it is
+done". It opens the epic, and it is not about the epic in the way a notice that the epic could not be closed is, so the hub
+does not close it when the epic is done: it stays until the lead acknowledges it. A lead who follows the epic has the one
+notice they already had take these words. Nobody who closes an epic by hand is told it, and a person who follows the epic is told
+as they were before (that it changed).
 
 Upgrading: the upgrade stops the breakdown runs under way (this version replaces projects-breakdown; their draft rows stay
 on the epics), and, once the Issue and Epic types are approved, carries each open epic to the state that matches (a
