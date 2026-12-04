@@ -205,12 +205,14 @@ class RecordWork:
         """What is said of a draft an agent wrote from words the practice did not write (``Engine._outside_marked``),
         in the words of ``config_chat._outside_words``'s rule: who wrote it, from what, and, on the task, that it is
         to be read before it is decided on. ``said``: of work that is finished (History), where only that is told."""
-        what = "the web" if (mark or {}).get("kind") == "web" else "text written outside the practice"
+        web = (mark or {}).get("kind") == "web"
+        what = "the web" if web else "text written outside the practice"
         if said:
             return f"Written by {by or 'an agent'} after reading {what}."
         who = f"{by}, an agent," if by else "An agent"
-        return (f"{who} wrote this draft after reading {what}. No person has checked it. Read it and open its "
-                f"sources before you decide.")
+        # only a draft made after reading the web has pages (sources) to open
+        return (f"{who} wrote this draft after reading {what}. No person has checked it. Read it "
+                + ("and open its sources " if web else "") + "before you decide.")
 
     def outside_callout(self, entries: dict) -> str:
         """A callout above what a step reads when an entry of it is such a draft: one for each, plain text."""

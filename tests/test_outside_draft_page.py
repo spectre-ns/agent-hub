@@ -86,8 +86,25 @@ def test_the_words_of_the_note_for_both_kinds_and_for_an_agent_with_no_name():
     assert words({"kind": "web"}, "Research agent") == NOTE
     assert words({"kind": "words"}, "Review agent") == (
         "Review agent, an agent, wrote this draft after reading text written outside the practice. No person has "
-        "checked it. Read it and open its sources before you decide.")
+        "checked it. Read it before you decide.")
     assert words({"kind": "web"}) == ("An agent wrote this draft after reading the web. No person has checked it. "
                                       "Read it and open its sources before you decide.")
     assert words({"kind": "words"}, "Review agent", said=True) == \
         "Written by Review agent after reading text written outside the practice."
+
+
+def test_a_web_agent_s_draft_says_web_only_when_the_step_gave_it_the_web(firm, internet):
+    """The kind follows the step, not the agent's standing grant: a step that names no ``internet`` brought no page,
+    so its draft is of outside words (no sources to open); one that names it is of the web."""
+    ref, run_id = drafted(firm)
+    h = firm
+    run = h.engine.run(run_id)
+    wf = h.workflow(run["workflow_id"], run["version"])[0]
+    step = next(s for s in wf.steps if (run["ctx"].get("draft") or {}).get("outside") and s.id == "draft")
+    agent = h.db.members.get(run["steps"]["draft"]["by"])
+    assert h.is_web_agent(agent) and step.internet
+    assert h.engine._outside_kind(agent, step) == "web"
+    import dataclasses
+    plain = dataclasses.replace(step, internet=[])
+    assert h.engine._outside_kind(agent, plain) == "words"
+    assert "open its sources" not in App.outside_words({"kind": "words"}, "Research agent")

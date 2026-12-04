@@ -679,7 +679,7 @@ def test_a_page_the_practice_names_that_is_missing_or_not_published_is_said_so_a
 def test_the_analyst_s_review_is_a_draft_and_nothing_is_written_until_the_lead_keeps_it(firm):
     ref = reviewed(firm)
     run = run_of(firm, ref, "sbir-batch")
-    assert run["ctx"]["review"]["by"] == AGENT and run["ctx"]["review"]["outside"]["kind"] == "web"
+    assert run["ctx"]["review"]["by"] == AGENT and run["ctx"]["review"]["outside"]["kind"] == "words"
     assert read(firm, ref).get("review_page") is None and all(r.get("fit") is None for r in read(firm, ref)["topics"])
     assert [p["title"] for p in firm.records.search("WikiPage", limit=None) if p["title"].startswith("SBIR review")] == []
     item = firm.db.items.get(item_for(firm, run, "look"))
@@ -847,7 +847,7 @@ def test_the_analyst_is_shown_the_topic_in_full_and_the_review_page_and_drafts_t
     run = run_of(firm, ref, "sbir-proposal")
     assert proposal(firm, "DEMO-C01-01")["status"] == "open"
     draft = run["ctx"]["draft"]
-    assert draft["by"] == AGENT and draft["outside"]["kind"] == "web" and "## Technical objectives" in draft["body"]
+    assert draft["by"] == AGENT and draft["outside"]["kind"] == "words" and "## Technical objectives" in draft["body"]
     assert "## Compliance checklist" in draft["body"] and "[[WIKI-" in draft["body"]
     agent = firm.member(AGENT)
     seen = {f"provider:{n}": firm.pack.providers[n](firm.engine, run, None, agent) for n in ("sbir-topic", "sbir-pages")}
