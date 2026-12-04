@@ -7,7 +7,7 @@ import pytest
 
 from nova import engine as enginemod
 from nova.hub import Invalid
-from test_projects import begin_epic, do, firm, issue, project, refused, state  # noqa: F401 - firm is a fixture
+from test_projects import begin_epic, do, firm, issue, project, refused, state, web  # noqa: F401 - firm, web are fixtures
 
 
 def finish(h, who, ref, reviewer=None):
@@ -421,3 +421,96 @@ def test_an_overlay_s_own_kind_of_epic_is_held_and_closed_as_an_epic_is(firm, mo
         "This epic can't be closed yet: 1 issue under it is still open: WEB-2."]
     assert ("Initiative", "Epic") in asked
     assert check({"resourceType": "Story", "id": "s1"}, hub, None) == []  # a kind of story is not an epic
+
+
+def follow_notices(h, ref, to):
+    """The notices that tell ``to`` that a record they follow changed (``nova/following.py``)."""
+    return [r for r in h.db.items.find({"kind": "notice", "assignee": to}) if (r.get("output") or {}).get("follows") == ref]
+
+
+def test_nova_closing_an_epic_tells_each_person_who_follows_it_that_someone_else_moved_it(firm):
+    """Ana, who has the epic (its type's ``followers``), and Kim, who follows it by choice, are told when Nova closes it:
+    the move is the workflow's, not theirs (Kim finished the last story), so each notice counts one more change."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Platform", kind="Epic")
+    story = under(firm, lee, web, epic, "Pay by card")
+    begin_epic(firm, epic, "ana")
+    firm.following.follow(kim, epic)
+    before = {who: sum(int(r.get("repeats") or 1) for r in follow_notices(firm, epic, who)) for who in ("ana", "kim")}
+    finish(firm, kim, story)
+    assert state(firm, epic) == "done" and "Closed by Nova" in history(firm, epic)[-1]
+    for who in ("ana", "kim"):
+        told = follow_notices(firm, epic, who)
+        assert len(told) == 1 and told[0]["status"] == "open", who            # one open notice, however many changes
+        assert int(told[0]["repeats"]) > before[who], who                    # and the close is counted in it
+        assert told[0]["title"].startswith(f"{firm.key_of(epic)}:")
+    last = [e for e in firm.db.events.find({"subject": epic, "action": "follow.told"}) if "kim" in e["data"]["told"]][-1]
+    assert sorted(last["data"]["told"]) == ["ana", "kim"] and str(last["actor"]).startswith("workflow:")   # Nova's move
+    assert firm.track.verify()["ok"]
+
+
+def closed_notices(h, to="lee"):
+    return [r for r in h.db.items.find({"kind": "notice", "assignee": to}) if (r.get("output") or {}).get("closed")]
+
+
+def test_when_nova_closes_an_epic_its_lead_is_told_and_the_notice_stays_on_their_work_after_the_epic_is_done(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Platform", kind="Epic")
+    story = under(firm, lee, web, epic, "Pay by card")
+    begin_epic(firm, epic, "ana")
+    assert not closed_notices(firm)
+    finish(firm, kim, story)                                     # Kim finishes the last story: Nova closes the epic
+    assert state(firm, epic) == "done"
+    (told,) = closed_notices(firm)
+    assert told["title"] == f"Nova closed {firm.key_of(epic)}: everything under it is done"
+    assert told["status"] == "open" and told["output"]["closed"] == epic and not told["output"].get("about")
+    assert firm.db.runs.get(told["run_id"])["record"] == epic    # it opens the epic, from Your work
+    assert not closed_notices(firm, "kim") and not closed_notices(firm, "ana")   # the lead is told, not everyone
+    firm.engine.close_notices_about([epic], firm.member("lee"), None, "the epic is done")   # what a completed record does
+    assert [r["status"] for r in closed_notices(firm)] == ["open"]                      # it is not about the epic: it stays
+    assert firm.track.verify()["ok"]
+
+
+def test_a_lead_who_follows_the_epic_is_told_of_its_close_once_in_the_one_follow_notice(firm):
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Platform", kind="Epic")
+    story = under(firm, lee, web, epic, "Pay by card")
+    begin_epic(firm, epic, "ana")
+    firm.following.follow(lee, epic)
+    finish(firm, kim, story)
+    both = [r for r in firm.db.items.find({"kind": "notice", "assignee": "lee"})
+            if (r.get("output") or {}).get("follows") == epic or (r.get("output") or {}).get("closed") == epic]
+    assert len(both) == 1 and both[0]["title"].startswith("Nova closed ") and both[0]["status"] == "open"
+    assert both[0]["output"]["follows"] == epic and both[0]["output"]["closed"] == epic
+
+
+def test_a_lead_who_closes_the_epic_by_hand_is_not_told_that_nova_closed_it(firm):
+    lee = firm.member("lee")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Checkout", kind="Epic")
+    never = under(firm, lee, web, epic, "Never")
+    begin_epic(firm, epic, "lee")
+    drop(firm, lee, never)                                       # nothing done under it: Nova leaves it open
+    do(firm, lee, epic, "work", "abandoned-work", reason="Nothing came of it")
+    assert state(firm, epic) == "wont-do"
+    assert not closed_notices(firm) and not notices(firm, "Nova closed")
+
+
+def test_the_notice_of_a_close_is_a_row_on_your_work_that_opens_the_epic_after_it_is_done(firm, web):
+    from test_web import call, token
+    lee, kim = firm.member("lee"), firm.member("kim")
+    proj = project(firm, lee, "WEB")
+    epic = issue(firm, lee, proj, "Platform", kind="Epic")
+    story = under(firm, lee, proj, epic, "Pay by card")
+    begin_epic(firm, epic, "ana")
+    finish(firm, kim, story)
+    assert state(firm, epic) == "done"
+    (told,) = closed_notices(firm)
+    code, page = call(web, "GET", "/", token(firm, "lee"))
+    assert code == 200
+    row = next(r for r in page.split("<tr>") if told["id"] in r)
+    assert f"Nova closed {firm.key_of(epic)}: everything under it is done" in row
+    assert f'href="/items/{told["id"]}"' in row and f'href="/records/{epic}#work"' in row

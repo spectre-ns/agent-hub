@@ -26,7 +26,7 @@
 requires_core = "1.10"
 id = "github"
 name = "GitHub"
-version = "6"
+version = "7"
 changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
 token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
@@ -90,6 +90,11 @@ work given to anyone else is left as it is. Under the stand-in the review agent'
 panel as in production. The stand-in can act out a whole review loop: "Push a commit" (a new head,
 with a pasted diff or a small one it makes, as the author or the login named; its checks start again), and a review asked
 for is done as the author (or the login named, "Asked by"), so every act is recorded with the login that did it.
+Version 7: who merged a pull request is read as GitHub gives it. GitHub's list of pull requests has no merged_by (only the
+pull request's own answer does), so the poll reads that answer once for a listed pull request that is merged and that the
+records do not yet hold with who merged it, under the same deadline and caps as its other reads; when that read fails the
+pull request stays merged without who merged it, and the poll goes on. The stand-in is read the same way: its list carries
+no merged_by, and its own answer does.
 Needs projects 10 and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]

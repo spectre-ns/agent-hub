@@ -481,3 +481,18 @@ def test_the_page_has_a_push_button_and_the_form_pushes_a_new_head(gh, ghweb):
     assert code == 303
     assert mine()["head"]["sha"] != first and mine()["check_runs"][0]["status"] == "in_progress"
     assert "pushed as ethan-b (Kim Doucette)" in str([e["data"] for e in events(gh, r"github\.stand_in\.push")])
+
+
+def test_the_stand_in_is_read_as_github_is_its_list_has_no_merged_by_and_the_pull_request_itself_has(gh):
+    on(gh)
+    settings_with(gh, stand_in=True, repo=[{"name": OPS, "project": "OPS"}])
+    stories = [story(gh, "OPS", f"Story {i}") for i in range(8)]
+    gh._lib.sync.demo_pulls(gh, OPS, [gh.key_of(s) for s in stories])
+    held = gh._lib.sync.load_stand_in(gh)[0]["pulls"]
+    merged = next(p for p in held if p.get("merged_at"))
+    assert merged["merged_by"]["login"]                                       # the pull request's own answer carries it
+    listed = gh._lib.sync._as_listed(gh, OPS, held)
+    assert all("merged_by" not in p for p in listed) and len(listed) == len(held)    # the list does not
+    rec = prs(gh)[merged["number"]]
+    assert rec["state"] == "merged" and rec["merged_by_login"] == merged["merged_by"]["login"]
+    assert "merged_by" in merged                                              # reading it did not change what is held

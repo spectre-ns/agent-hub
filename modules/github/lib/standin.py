@@ -154,6 +154,8 @@ def stand_in_pulls(repo: str = "openteams/web", keys=None, *, authors=None, revi
                 "base": {"ref": "main", "repo": {"private": False}}, "body": f"Closes {key}\n\nA canned pull request for the demo.",
                 "requested_reviewers": [{"login": reviewer}] if scenario == "review" else [], "requested_teams": [],
                 "reviews": [], "check_runs": ok, "combined_status": {"state": "success", "total_count": 0, "statuses": []}}
+        if merged:   # GitHub's list has no merged_by: the poll reads it from the pull request's own answer (sync._as_listed)
+            pull["merged_by"] = {"login": reviewer}
         pull["files"] = made_files(pull["title"], pull["head"]["ref"])   # its own change, made from what it is called
         pull.update(sizes(pull["files"]))
         if scenario == "changes":

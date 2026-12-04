@@ -103,7 +103,10 @@ after:
 1. the pull requests changed since the last poll (the newest first page only on the first poll: the history from before
    Nova was there is not fetched), sending the first page's ETag so that an unchanged poll costs nothing;
 2. for each changed one, its reviews, and the checks of its latest commit, and again the checks of open ones, since a check
-   finishing does not change a pull request's own time;
+   finishing does not change a pull request's own time; and, for a merged one the records do not yet hold with who merged
+   it, the pull request itself, because GitHub's list has no `merged_by` (only the single pull request's answer does). That
+   read counts against the same deadline and caps as the others; when it fails the pull request is kept merged, without who
+   merged it, and the poll goes on. The stand-in is read the same way (its list carries no `merged_by`, its own answer does);
 3. the records: each pull request created or updated through one path, `apply_pulls`, which the stand-in and the tests use
    as well;
 4. `github-follow`, started on each pull request that is new or whose state, review, checks, stories, head, reviewer,

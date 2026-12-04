@@ -658,6 +658,33 @@ def _tell_lead(engine, run, step, epic: dict, text: str) -> list[str]:
     return engine.alert(run, step, text, assignee=lead or None, role="project-lead", about=up)
 
 
+def _tell_closed(engine, run, epic: dict) -> list[str]:
+    """Tell an epic's project's lead (else whoever holds project-lead) that Nova closed it: ``Nova closed COMM-23:
+    everything under it is done``. The notice hangs on a home run of the epic, so it opens the epic, and it is about
+    nothing (``about``), so the hub does not close it when the epic is done: it is still on Your work to be read. A
+    lead who follows the epic has their one follow notice (``output.follows``) take these words instead of a second
+    notice. Only a close by this automation tells; a person's own close is not announced to them."""
+    from nova.engine import home_run
+    from nova.following import FOLLOW_WORKFLOW
+    hub = engine.hub
+    ref = _ref_of(epic)
+    key = (epic.get("meta") or {}).get("key") or ref
+    text = f"Nova closed {key}: everything under it is done"
+    lead = str((_project_of(hub, epic) or {}).get("lead") or "").removeprefix("member:")
+    output = {"summary": f"{text}. Open it to see it.", "closed": ref}
+    prior = hub.db.items.find_one({"kind": "notice", "assignee": lead, "output.follows": ref,
+                                   "status": {"$in": ["open", "claimed"]}}) if lead else None
+    if prior:
+        hub.db.items.set(prior["_id"], {"title": text, "output": {**prior["output"], **output}})
+        return [prior["_id"]]
+    home = home_run(hub, FOLLOW_WORKFLOW, title=f"Closed by Nova: {key}", started_by=run.get("started_by") or "hub",
+                    cause=None, record=ref, ctx={"closed": ref})
+    told = engine.alert({"id": home}, None, text, assignee=lead or None, role="project-lead")
+    for item in told:
+        hub.db.items.set(item, {"output": output})
+    return told
+
+
 def _complete_words(done: int, wont: int) -> str:
     """What an epic is closed on, in words: ``every issue under it is complete (3 done, 1 won't do)``; a count of none is
     not said."""
@@ -781,6 +808,7 @@ def close_epics(engine, run, step, params, actor):
         epic = hub.records.read(*ref.split("/", 1))
         if epic and epic.get("status") not in OPEN:
             moved.append(ref)
+            _tell_closed(engine, run, epic)
         elif why and epic:
             return _tell_lead(engine, run, step, epic, f"{_named(epic)}: everything under it is complete, but Nova "
                               f"could not close it: {why.rstrip('.')}. Close it yourself on its page.")

@@ -12,9 +12,10 @@ def sha_of(repo: str, number: int) -> str:
 
 def pull(repo: str, number: int, title: str = "A change", *, state="open", draft=False, merged=False, login="ethan-b",
          body="", branch="topic", updated="2026-12-01T10:00:00Z", reviews=None, checks="success", asked=(), size=(10, 2, 3),
-         files=None, association="MEMBER") -> dict:
+         files=None, association="MEMBER", merged_by=None) -> dict:
     """One pull request as GitHub's list gives it, with its reviews and check runs attached. ``association``: what GitHub
-    says of its author (``author_association``): MEMBER by default (the repository's own people), NONE for a stranger."""
+    says of its author (``author_association``): MEMBER by default (the repository's own people), NONE for a stranger.
+    ``merged_by``: the login of who merged it; GitHub's list never carries it, only the pull request's own answer."""
     runs = [] if checks is None else [{"name": "tests", "status": "completed" if checks != "pending" else "in_progress",
                                        "conclusion": None if checks == "pending" else checks}]
     return {"number": number, "title": title, "state": "closed" if merged else state, "draft": draft,
@@ -23,7 +24,8 @@ def pull(repo: str, number: int, title: str = "A change", *, state="open", draft
             "body": body, "requested_reviewers": [{"login": a} for a in asked], "requested_teams": [],
             "reviews": list(reviews or []), "check_runs": runs, "combined_status": {"state": "success", "statuses": []},
             "additions": size[0], "deletions": size[1], "changed_files": size[2],
-            "base": {"ref": "main", "repo": {"private": False}}, **({"files": files} if files else {})}
+            "base": {"ref": "main", "repo": {"private": False}}, **({"files": files} if files else {}),
+            **({"merged_by": {"login": merged_by}} if merged and merged_by else {})}
 
 
 def review(login: str, state: str, at="2026-12-01T11:00:00Z", association="MEMBER") -> dict:
@@ -95,7 +97,8 @@ class FakeGitHub:
     def _listed(p: dict, single: bool) -> dict:
         """What the list and the pull request endpoint give: the pull request without what GitHub serves elsewhere (its
         reviews, checks, files), and, as GitHub does, its size only from the pull request's own endpoint."""
-        gone = ("reviews", "check_runs", "combined_status", "files") + (() if single else ("additions", "deletions", "changed_files"))
+        gone = ("reviews", "check_runs", "combined_status", "files") + (
+            () if single else ("additions", "deletions", "changed_files", "merged_by"))
         return {k: v for k, v in p.items() if k not in gone}
 
     def post(self, path, body, only=None):

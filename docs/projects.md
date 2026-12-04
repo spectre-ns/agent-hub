@@ -326,7 +326,10 @@ a person is shown the sentence in the dialog when they try it (the move is not s
 
 **Closing.** `projects-epic-close` hears an issue completed (moved to Done or Won't do) and moves each epic above it that is
 In progress and settled to Done by the workflow's own edge, so its History says the workflow did it: "Closed by Nova: every issue
-under it is complete (4 done, 1 won't do)". An epic inside another closes from the inside out and stays closed when the one
+under it is complete (4 done, 1 won't do)". The project's lead is told when Nova closes an epic, as a notice on Your work ("Nova closed WEB-1: everything under it is
+done"; its About column opens the epic): it is not closed with the epic, so the lead still sees it once the epic is Done, until they
+dismiss it. A lead who follows the epic has that one notice take these words, and a lead who closes an epic by hand is told nothing.
+An epic inside another closes from the inside out and stays closed when the one
 outside it cannot be. At least one issue must be done. An overlay's own kind of epic (a type that extends Epic) is closed the same
 way. An epic that is not In progress (still being drafted or reviewed) is not closed, and what is above it waits.
 
