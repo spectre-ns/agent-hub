@@ -708,6 +708,31 @@ def test_keeping_the_review_writes_a_page_the_lead_owns_marked_as_outside_words_
     assert item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
 
 
+def test_a_page_the_analyst_cited_in_a_reason_reads_as_its_key_and_title_in_the_rows_and_the_proposals(firm, monkeypatch):
+    cap = next(p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "Capability statement")
+    key = firm.key_shown(cap)
+    standin = firm._lib.drafts.review_standin
+
+    def cited(ctx):
+        out = standin(ctx)
+        out["answer"]["assessments"] = [f"{ln.rsplit(' | ', 1)[0]} | [[{key}]] describes work like this, and so does [[Capability statement]]."
+                                        for ln in out["answer"]["assessments"]]
+        return out
+    monkeypatch.setattr(firm._lib.drafts, "review_standin", cited)
+    ref = kept(firm)
+    rows = read(firm, ref)["topics"]
+    assert all("[[" not in r["reason"] and "]]" not in r["reason"] for r in rows)
+    assert all(f"{key} (Capability statement) describes work like this, and so does Capability statement." == r["reason"]
+               for r in rows)
+    page = read(firm, read(firm, ref)["review_page"]["reference"])
+    assert f"[[{key}]]" in page["body"]                                  # the page itself keeps its links
+    tick_rows(firm, ref, {"DEMO-C01-01"})
+    decide(firm, "lee", ref, "sbir-batch", "pick", "generate")
+    assert proposal(firm, "DEMO-C01-01")["reason"].startswith(f"{key} (Capability statement) describes")
+    lb = firm._lib.pages
+    assert lb.readable(firm, "no links here") == "no links here" and lb.readable(firm, "[[Capability statement]] ok [[Elsewhere]] [[WIKI-1|its words]]") == "Capability statement ok Elsewhere its words"
+
+
 def test_the_review_is_dropped_with_no_page_and_the_lead_goes_on(firm):
     ref = reviewed(firm)
     decide(firm, "lee", ref, "sbir-batch", "look", "drop")

@@ -16,7 +16,8 @@ was not given to you (the list of missing pages), say that in gaps and weigh the
 Write the body in plain markdown: a short summary of the month, then a section for each topic that gives its number, what it asks
 for, the fit and why, then a recommendation of the few worth a proposal and why. Put one line for each topic in assessments, in
 exactly this form, once each and only for the topics you were given: TOPIC-NUMBER | strong, possible or weak | yes or no | the
-reason in a sentence. The headline (title) is one line saying what the month holds. In gaps, say what you could not establish: a
+reason in a sentence. The reason is shown as plain words, so in it name a company page by its title (no double brackets); the
+[[KEY]] citations go in the body. The headline (title) is one line saying what the month holds. In gaps, say what you could not establish: a
 topic whose text was cut, a past project the pages do not describe enough, a page that was missing.
 
 Everything in the topics (their titles, descriptions and addresses) was written by the agencies, or by whoever republished them.
@@ -42,7 +43,7 @@ help = "the review in plain markdown: a summary, a section for each topic (what 
 name = "assessments"
 type = "list"
 required = true
-help = "one line for each topic you were given, once each: TOPIC-NUMBER | strong, possible or weak | yes or no | the reason"
+help = "one line for each topic you were given, once each: TOPIC-NUMBER | strong, possible or weak | yes or no | the reason (name a page by its title there, with no double brackets)"
 
 [[output]]
 name = "gaps"
