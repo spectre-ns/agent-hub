@@ -1651,6 +1651,23 @@ def test_the_batch_is_no_editing_screen_its_topics_are_the_record_of_what_was_co
     assert [c["name"] for c in firm.record_type("SbirBatch").field("topics")["columns"]][:4] == ["topic_number", "title", "fit", "reason"]
 
 
+def test_a_page_s_history_work_and_linked_tabs_replace_its_body_and_a_sealed_one_says_so_first_and_offers_no_add_under(firm, web):
+    from test_web import call, token
+    ref = proposed(firm, ("DEMO-C01-01",), ("kim",))                       # accepted: the batch is closed, final
+    tok = token(firm, "lee")
+    page = call(web, "GET", f"/records/{ref}", tok)[1]
+    assert 'class="page-body"' in page and "Put an @person in Assignee" in page      # its own tab is the body
+    assert "final: nothing changes it." in page and "Under this" in page
+    assert page.index("final: nothing changes it.") < page.index('class="page-body"')   # said under the status, before the body
+    assert "under this one" not in page and "child-add" not in page         # a sealed page is offered no work under it
+    for tab in ("history", "work", "links"):
+        other = call(web, "GET", f"/records/{ref}?tab={tab}", tok)[1]
+        assert 'class="page-body"' not in other, tab                    # (History keeps each version's text, in its detail)
+    assert "<h2 class=\"visually-hidden\">History</h2>" in call(web, "GET", f"/records/{ref}?tab=history", tok)[1]
+    prop = ref_of("SbirProposal", proposal(firm, "DEMO-C01-01"))
+    assert 'class="page-body"' not in call(web, "GET", f"/records/{prop}?tab=history", token(firm, "kim"))[1]
+
+
 # ------------------------------------------------------------------------------------------ where a proposal is, as it is told
 def lozenges(page: str) -> list[str]:
     return re.findall(r'<span class="loz[^"]*">([^<]*)</span>', page)

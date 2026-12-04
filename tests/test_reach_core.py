@@ -177,7 +177,7 @@ def test_an_override_role_reaches_every_scope_and_a_member_without_the_data_clas
     for k in ("audit_acme", "audit_bolt", "memo", "acme", "bolt"):
         assert hub.read_record(noor, refs[k])["id"] == refs[k].split("/")[1]
     assert hub.reach(noor).filter() is None  # nothing is left out of a query
-    with pytest.raises(Denied, match="Rana Haddad may not read Audit records"):
+    with pytest.raises(Denied, match="Rana Haddad may not read audits"):
         hub.read_record(rana, refs["audit_acme"])  # in the scope, but the data class is not hers
     assert hub.reach(rana).keeps_from(refs["audit_bolt"]) and not hub.reach(rana).keeps_from(refs["audit_acme"])
 

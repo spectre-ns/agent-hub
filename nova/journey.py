@@ -106,7 +106,7 @@ class JourneyMixin:
         characters left out of the middle of very long thinking."""
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
-        self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {self.records_words(rtype)}")
         self.require_reach(viewer, ref)
         return _Journey(self, viewer, self.type_at(rt, ref), ref).build()
 
