@@ -6929,18 +6929,46 @@ def _writes(value, field):
             yield from _writes(v, field)
 
 
+def _stops_that_decide_on_a_draft(wf, pack, stops) -> set:
+    """Of ``stops`` (states of ``wf`` that are no value of its record's status), those the outside-work rule needs to be none
+    (``web_access.work_problems``): a state T, reached only by the one bare edge (no condition, nothing on it) out of a state whose
+    work is an agent's outside work, whose every piece of work is a person's alone and reads that draft
+    (``web_access.person_only``, ``decides_on_draft``). The draft's edge may not move the record, so T cannot be a status.
+    ``pack``: what the workflow's module declares as ``OUTSIDE`` (the web roles are left out: a role no one holds yet)."""
+    from nova import web_access
+    outside, work, edges = web_access.outside_of(pack), {}, wf.shape["edges"]
+    for s in wf.steps:
+        if s.at_state:
+            work.setdefault(s.at_state, []).append(s)
+    out = set()
+    for t in stops:
+        into = [e for e in edges if e["to"] == t]
+        out |= {t} if work.get(t) and into and all(
+            web_access.person_only(w) and web_access.decides_on_draft(wf, w, frozenset(), pack) for w in work[t]
+        ) and all(
+            len([x for x in edges if x["from"] == e["from"]]) == 1 and not e["when"] and not e.get("do")
+            and any(web_access.outside_kind(w, frozenset(), outside) for w in work.get(e["from"], [])) for e in into) else set()
+    return out
+
+
 def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can_be_in():
     """Rule, over every pack and module the hub ships. A type that names its own workflow fits it
     (``catalog.lifecycle_fit``: a state's words said once, no move of the workflow's written again, a state only the
     workflow leaves in ``abandoned``). Every state of that workflow is a value of the type's state field, so where a
-    record is, is on the record (the engine still lets a run keep a stop of its own; nothing shipped does). And every
+    record is, is on the record (the engine still lets a run keep a stop of its own). The one exception is where the core's
+    own outside-work rule needs it (``web_access.work_problems``): the state where a person decides on an agent's draft of
+    words from outside is no status, for the edge out of the agent's work may not move the record, so it stays a stop of the
+    run (``_stops_that_decide_on_a_draft``: reached only by that one bare edge, all its work a person's alone and reading the
+    draft); any other stop that is no status still fails. And every
     value a state field lists is one a record can come to be in: where it starts, where a move, an edge, a signature
     or ``abandoned`` puts it, or what a workflow writes; a standard's own codes aside (``STANDARD_CODES``). A pack is
     read as the hub reads it, so a custom overlay's types and workflows are read with its base's."""
-    from nova import pack as packmod, schema
+    from types import SimpleNamespace
+
+    from nova import pack as packmod, schema, web_access
     from nova.catalog import lifecycle_fit
     from nova.workflows import parse
-    types, flows = [], {}  # each type with the workflows read beside it; every workflow shipped, by id
+    types, flows, packs = [], {}, {}  # each type with the workflows read beside it; every workflow shipped, by id; what each declares as OUTSIDE
     for part in sorted(d for top in (packmod.PACKS_DIR, *packmod.OVERLAYS_DIRS, packmod.MODULES_DIR)
                        for d in top.iterdir() if d.is_dir()):
         if part.parent != packmod.MODULES_DIR:
@@ -6950,6 +6978,8 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
             type_src = {f.name: f.read_text() for f in sorted(part.glob("types/*.toml"))}
             flow_src = [f.read_text() for f in sorted(part.glob("workflows/*.toml"))]
         beside = {wf.id: wf for wf in map(parse, flow_src)}
+        declared = web_access.read_tables(packmod._code(part))[0]["OUTSIDE"] if (part / "pack.py").exists() else {}
+        packs.update({wid: SimpleNamespace(outside_read=declared, outside={}) for wid in beside})
         types += [(tid, rt, beside) for tid, rt in schema.parse_all(type_src).items()]
         flows.update(beside)
     walked = 0
@@ -6968,6 +6998,7 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
             walked += 1
             assert lifecycle_fit(rt, own) == [], tid
             run_only = [s["id"] for s in own.shape["states"] if s["id"] not in lc["states"]]
+            run_only = [s for s in run_only if s not in _stops_that_decide_on_a_draft(own, packs[own.id], run_only)]
             assert not run_only, f"{tid}: {own.id} has states its {lc['field']} cannot hold: {run_only}"
             for e in (own.shape["start"], *own.shape["edges"]):
                 reached |= set(e.get("lands") or [])
@@ -6977,6 +7008,11 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
         never = set(lc["states"]) - reached
         assert never == STANDARD_CODES.get(tid, set()), f"{tid}: nothing reaches {sorted(never)}"
     assert walked >= 20 and set(STANDARD_CODES) <= {tid for tid, _, _ in types}
+    # the exception is that narrow: in the sbir workflows only the two stops where a person reads an agent's draft qualify
+    for wid, stops in (("sbir-batch", {"to-keep", "to-keep-again"}), ("sbir-proposal", {"to-keep", "to-keep-again"})):
+        wf = flows[wid]
+        states = {st["id"] for st in wf.shape["states"]}
+        assert _stops_that_decide_on_a_draft(wf, packs[wid], states) == stops, wid
 
 
 # ------------------------------------------------------------------------------------------- the calendar

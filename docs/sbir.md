@@ -10,8 +10,8 @@ evidence are the practice's own settings. It needs core 1.14, for the keyless pu
 
 | What | Is |
 |---|---|
-| SBIR batch review (`SbirBatch`, key `SBIRB`) | One month's new topics (a table, one row a topic), who leads the review, the review's wiki page and how the month ended. Collecting topics (Pending), Being reviewed, Picking topics (Under review), Closed |
-| SBIR proposal (`SbirProposal`, key `SBIR`) | The proposal for one topic: its SME, its application page, its manager, when it was submitted and the agency's answer. Open, SME review, Management review, Submitted, then Accepted, Rejected or Withdrawn |
+| SBIR batch review (`SbirBatch`, key `SBIRB`) | One month's new topics (a table, one row a topic), who leads the review, the review's wiki page and how the month ended. Collecting topics (Pending), Waiting for the export (To load), Being reviewed (Drafting), Being redrafted, Picking topics (Under review), Closed |
+| SBIR proposal (`SbirProposal`, key `SBIR`) | The proposal for one topic: its SME, its application page, its manager, when it was submitted and the agency's answer. Open, Being redrafted, SME review, Management review, Submitted, then Accepted, Rejected or Withdrawn |
 | `sbir-monthly` | The clock opens the month's batch on the first (a lead may "check now"; a second batch in a month is refused, in words) |
 | `sbir-batch` | Collecting, the analyst's review, the lead keeping it, the lead ticking topics and picking SMEs, then generating the proposals or rejecting the batch |
 | `sbir-proposal` | The analyst's application draft, the SME keeping it, SME review, management review (send back, or submit), the agency's answer, withdrawal |
