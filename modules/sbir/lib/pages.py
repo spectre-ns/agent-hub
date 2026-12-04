@@ -7,6 +7,7 @@ page's owner, as a draft page nobody has published. A page made of an agent's wo
 import re
 
 MAX_TITLE = 200
+WIKI_LINK = re.compile(r"\[\[([^\[\]\n|]{1,200})(?:\|([^\[\]\n]{1,200}))?\]\]")
 
 
 def _lb():
@@ -72,6 +73,22 @@ def _note(agent: str, date: str, person: str, mark) -> str:
     web = " and from pages on the web" if mark.get("web") else ""
     return (f"Drafted by {agent} on {date} from the agencies' own words{web}{kept}. An agent wrote it after reading words written "
             f"outside the practice: check what it says before you rely on it.")
+
+
+def readable(hub, text: str) -> str:
+    """A reason as plain words for a table cell, which shows no links: each ``[[WIKI-11]]`` the analyst cited becomes
+    ``WIKI-11 (the page's title)`` (or the title alone, when it cited the title), ``[[WIKI-11|words]]`` its words, and a page
+    that is not found its own text without the brackets. The page itself keeps the links."""
+    def one(m):
+        target, words = " ".join(m.group(1).split()), " ".join((m.group(2) or "").split())
+        if words:
+            return words
+        page = find_page(hub, target)
+        title = " ".join(str((page or {}).get("title") or "").split())
+        if not title or title.casefold() == target.casefold():
+            return target
+        return f"{target} ({title})"
+    return WIKI_LINK.sub(one, str(text or ""))
 
 
 def _assessments(lines) -> list[dict]:
@@ -141,7 +158,7 @@ def act_file_review(engine, run, step, params, actor):
     rows = []
     for r, ident in zip(batch.get("topics") or [], ids):
         n = by_topic.get(ident.casefold())
-        rows.append({**r, **({"fit": n["fit"], "reason": n["reason"][:2000], "pursue": n["pursue"]} if n else {})})
+        rows.append({**r, **({"fit": n["fit"], "reason": readable(hub, n["reason"])[:2000], "pursue": n["pursue"]} if n else {})})
     hub.update_record(actor, ref, {**batch, "topics": rows, "review_page": {"reference": page}}, run_id=run.get("id"))
     return {"reference": page, "summary": f"Kept the review as the wiki page “{title}”: {len(notes)} topic(s) assessed, "
                                           f"{sum(1 for n in notes if n['pursue'])} recommended."}

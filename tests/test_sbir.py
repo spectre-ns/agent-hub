@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import item_for, quiet, snapshot_hub
+from conftest import item_for, openteams_demo, quiet, snapshot_hub
 from nova import keep, web_access, workflows
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid, member_ref
@@ -361,13 +361,52 @@ def test_the_stand_in_makes_invented_topics_with_no_network_and_the_batch_goes_o
     ref = opened(firm)
     b = read(firm, ref)
     numbers = [r["topic_number"] for r in b["topics"]]
-    assert numbers and all(n.startswith("DEMO-") for n in numbers) and b["topic_count"] == len(numbers) == 8
+    assert numbers and all(n.startswith("DEMO-") for n in numbers) and b["topic_count"] == len(numbers) == 10
     assert all(r["solicitation_number"].startswith("DEMO-") for r in b["topics"]) and b["snapshot"]["blob"]
     assert not b.get("fetch_error") and b["left_out"] == 0 and all(r["pursue"] is False for r in b["topics"])
     assert all(r["close_date"] > NOON.date().isoformat() for r in b["topics"])
     run = run_of(firm, ref, "sbir-batch")
     assert run["status"] == "running" and item_for(firm, run, "review")          # on to the analyst
     assert not firm.db.events.find_one({"action": "outside.called"})              # nothing was called
+
+
+def test_the_topics_table_reads_topic_title_fit_pursue_sme_why_first_and_the_agency_s_details_after(firm):
+    cols = [c["name"] for c in firm.record_type("SbirBatch").field("topics")["columns"]]
+    assert cols == ["topic_number", "title", "fit", "pursue", "sme", "reason", "agency", "branch", "program", "phase", "close_date",
+                    "link", "solicitation_number"]
+
+
+def test_the_batch_says_what_it_was_narrowed_by_and_what_it_left_out_in_words(firm):
+    settings_with(firm, agencies=["DOE", "NSF"], programs=["SBIR"], keywords=["python", "cloud"], max_topics=3)
+    b = read(firm, opened(firm))
+    assert b["narrowed_to"] == "Agencies: DOE, NSF · Programs: SBIR · Keywords: python, cloud"
+    names = {f["name"]: f["label"] for f in firm.record_type("SbirBatch").fields}
+    assert names["narrowed_to"] == "Narrowed to" and names["topic_count"] == "New topics found"
+    assert "already in an earlier batch" in names["left_out"].lower() and b["left_out"] > 0
+    order = [f["name"] for f in firm.record_type("SbirBatch").fields]
+    assert order.index("narrowed_to") < order.index("topic_count") < order.index("left_out") < order.index("topics")   # read before the wide table
+    settings_with(firm, agencies=[], programs=[], keywords=[], max_topics=30)
+    assert firm._lib.collect.narrowed_words(firm._lib.config.settings(firm)) == "Agencies: all · Programs: all · Keywords: any"
+    many = firm._lib.config.settings(firm) | {"keywords": [f"k{i}" for i in range(11)]}
+    assert firm._lib.collect.narrowed_words(many).endswith("k7 and 3 more")
+
+
+def test_the_api_writes_what_it_was_narrowed_by_too(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    sbir_gov(firm, monkeypatch, FakeSbir({"DOE": [sols[0]]}), agencies=["DOE"], keywords=["python"])
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    firm._lib.collect.collect(firm, NOON)
+    (b,) = batches(firm)
+    assert b["narrowed_to"] == "Agencies: DOE · Programs: SBIR, STTR · Keywords: python"
+
+
+def test_an_export_writes_what_it_was_narrowed_by_too(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    ref = to_load(firm, monkeypatch, agencies=["NSF"], keywords=["cloud"])
+    attach(firm, ref, json.dumps(sols).encode())
+    decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
+    assert read(firm, ref)["narrowed_to"] == "Agencies: NSF · Programs: SBIR, STTR · Keywords: cloud"
 
 
 def test_the_filters_keep_what_the_practice_follows(firm):
@@ -379,7 +418,7 @@ def test_the_filters_keep_what_the_practice_follows(firm):
 def test_a_batch_holds_at_most_max_topics_and_says_how_many_it_left_out(firm):
     settings_with(firm, max_topics=3)
     b = read(firm, opened(firm))
-    assert b["topic_count"] == 3 and b["left_out"] == 5
+    assert b["topic_count"] == 3 and b["left_out"] == 7
 
 
 def test_it_pages_through_the_public_api_one_page_a_tick_and_asks_for_open_solicitations(firm, monkeypatch):
@@ -400,7 +439,7 @@ def test_it_pages_through_the_public_api_one_page_a_tick_and_asks_for_open_solic
     assert all(c[1]["open"] == 1 and c[1]["rows"] == 1 for c in fake.calls)
     got = read(firm, ref)
     assert sorted(r["topic_number"] for r in got["topics"]) == sorted(
-        t["topic_number"] for s in sols for t in s["solicitation_topics"] if s["program"] in ("SBIR", "STTR")
+        t["topic_number"] for s in sols[:3] for t in s["solicitation_topics"] if s["program"] in ("SBIR", "STTR")
         and any(k in (t["topic_title"] + t["topic_description"]).lower() for k in KEYWORDS))
     assert got["snapshot"]["blob"] and got["fetch_failures"] == 0 and not firm.db.get_setting("sbir_collect")   # the cursor is cleared
     firm._lib.collect.collect(firm, NOON)
@@ -519,7 +558,7 @@ def test_the_lead_loads_a_json_export_and_the_batch_goes_on_as_if_it_was_collect
     attach(firm, ref, json.dumps({"solicitations": standin_solicitations(firm)}).encode())
     decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
     b = read(firm, ref)
-    assert b["topic_count"] == 8 and b["snapshot"]["blob"] and len(b["topics"]) == 8
+    assert b["topic_count"] == 10 and b["snapshot"]["blob"] and len(b["topics"]) == 10
     assert item_for(firm, run_of(firm, ref, "sbir-batch"), "review")
 
 
@@ -528,7 +567,7 @@ def test_the_lead_loads_a_csv_export_with_a_topic_on_each_row(firm, monkeypatch)
     attach(firm, ref, csv_export(standin_solicitations(firm)), name="export.csv")
     decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
     b = read(firm, ref)
-    assert b["topic_count"] == 8 and {r["agency"] for r in b["topics"]} >= {"Department of Energy", "National Science Foundation"}
+    assert b["topic_count"] == 10 and {r["agency"] for r in b["topics"]} >= {"Department of Energy", "National Science Foundation"}
     assert all(r["link"].startswith("https://") for r in b["topics"])
 
 
@@ -580,7 +619,7 @@ def test_the_export_is_read_after_the_timeout_too_and_a_page_that_comes_in_late_
     assert item_for(firm, run_of(firm, ref, "sbir-batch"), "load")
     attach(firm, ref, json.dumps(standin_solicitations(firm)).encode())
     decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
-    assert read(firm, ref)["topic_count"] == 8
+    assert read(firm, ref)["topic_count"] == 10
 
 
 def test_a_batch_closed_without_review_holds_nothing_back_from_next_month(firm, monkeypatch):
@@ -593,7 +632,7 @@ def test_a_batch_closed_without_review_holds_nothing_back_from_next_month(firm, 
     firm.engine.start(firm.member("lee"), "sbir-monthly")
     firm._lib.collect.collect(firm, datetime(2027, 1, 1, 9, 5))
     january = batches(firm)[1]
-    assert january["period"] == "2027-01" and january["topic_count"] == 8 and january["left_out"] == 0   # not dropped as held
+    assert january["period"] == "2027-01" and january["topic_count"] == 10 and january["left_out"] == 0   # not dropped as held
 
 
 def test_the_export_parser_and_filters_clean_what_a_stranger_wrote(firm):
@@ -657,7 +696,7 @@ def test_the_analyst_is_shown_the_topics_framed_and_the_companys_pages_and_reads
     agent = firm.member(AGENT)
     view = firm.engine.context(agent, item_for(firm, run, "review"))["context"]
     topics = view["provider:sbir-batch"]
-    assert topics["count"] == 8 and topics["topics"].startswith("[UNTRUSTED CONTENT FROM THE WEB") and "DEMO-C01-01" in topics["topics"]
+    assert topics["count"] == 10 and topics["topics"].startswith("[UNTRUSTED CONTENT FROM THE WEB") and "DEMO-C01-01" in topics["topics"]
     assert "Link: https://example.gov/demo/doe-2027-01/c01-01" in topics["topics"]
     pages = view["provider:sbir-pages"]
     assert [p["title"] for p in pages["pages"]] == COMPANY and pages["missing"] == []
@@ -706,6 +745,31 @@ def test_keeping_the_review_writes_a_page_the_lead_owns_marked_as_outside_words_
     framed = keep.framed_for(firm, firm.member(AGENT), page)
     assert framed["body"].startswith("[UNTRUSTED CONTENT FROM THE WEB") and keep.framed_for(firm, firm.member("lee"), page)["body"] == page["body"]
     assert item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
+
+
+def test_a_page_the_analyst_cited_in_a_reason_reads_as_its_key_and_title_in_the_rows_and_the_proposals(firm, monkeypatch):
+    cap = next(p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "Capability statement")
+    key = firm.key_shown(cap)
+    standin = firm._lib.drafts.review_standin
+
+    def cited(ctx):
+        out = standin(ctx)
+        out["answer"]["assessments"] = [f"{ln.rsplit(' | ', 1)[0]} | [[{key}]] describes work like this, and so does [[Capability statement]]."
+                                        for ln in out["answer"]["assessments"]]
+        return out
+    monkeypatch.setattr(firm._lib.drafts, "review_standin", cited)
+    ref = kept(firm)
+    rows = read(firm, ref)["topics"]
+    assert all("[[" not in r["reason"] and "]]" not in r["reason"] for r in rows)
+    assert all(f"{key} (Capability statement) describes work like this, and so does Capability statement." == r["reason"]
+               for r in rows)
+    page = read(firm, read(firm, ref)["review_page"]["reference"])
+    assert f"[[{key}]]" in page["body"]                                  # the page itself keeps its links
+    tick_rows(firm, ref, {"DEMO-C01-01"})
+    decide(firm, "lee", ref, "sbir-batch", "pick", "generate")
+    assert proposal(firm, "DEMO-C01-01")["reason"].startswith(f"{key} (Capability statement) describes")
+    lb = firm._lib.pages
+    assert lb.readable(firm, "no links here") == "no links here" and lb.readable(firm, "[[Capability statement]] ok [[Elsewhere]] [[WIKI-1|its words]]") == "Capability statement ok Elsewhere its words"
 
 
 def test_the_review_is_dropped_with_no_page_and_the_lead_goes_on(firm):
@@ -1053,6 +1117,17 @@ def test_a_workflow_that_lets_the_agent_s_draft_write_before_a_person_decides_is
 
 
 # --------------------------------------------------------------------------------------------------------- the demo
+def test_the_openteams_demo_shows_a_month_that_left_two_topics_out(monkeypatch):
+    team = openteams_demo(monkeypatch)
+    earlier, now = batches(team)
+    assert earlier["status"] == "closed" and earlier["outcome"] == "Rejected: No topic picked" and earlier["topic_count"] == 2
+    assert earlier["narrowed_to"] == now["narrowed_to"] == ("Agencies: DOE, NSF, NASA · Programs: SBIR, STTR · Keywords: open-source, "
+                                                           "python, machine learning, cloud, scientific, sensor, software, simulation")
+    assert now["topic_count"] == 8 and now["left_out"] == 2 and now["status"] == "drafting"      # the analyst has not run on it
+    assert not earlier.get("review_page") and not proposals(team)
+    assert {"DEMO-C00-01", "DEMO-C00-02"} == {r["topic_number"] for r in earlier["topics"]}
+
+
 def test_the_demo_makes_the_company_s_pages_and_a_collected_batch_and_does_nothing_without_the_stand_in(firm):
     lb = firm._lib
     settings_with(firm, stand_in=False)
@@ -1060,12 +1135,24 @@ def test_the_demo_makes_the_company_s_pages_and_a_collected_batch_and_does_nothi
     assert not batches(firm)
     settings_with(firm, stand_in=True)
     lb.demo.make(firm)
-    (b,) = batches(firm)
-    assert b["topic_count"] == 8 and all(r["topic_number"].startswith("DEMO-") for r in b["topics"])
+    earlier, b = batches(firm)
+    cf = firm._lib.config
+    assert earlier["period"] == cf.month_before(cf.month_of(firm)) and b["period"] == cf.month_of(firm)
+    # last month's batch is closed and holds the two topics the feed still offers: this month shows 8 new and 2 left out
+    assert earlier["status"] == "closed" and earlier["outcome"] == "Rejected: No topic picked" and earlier["owner"] == "lee"
+    assert [r["topic_number"] for r in earlier["topics"]] == ["DEMO-C00-01", "DEMO-C00-02"] and earlier["topic_count"] == 2
+    assert not earlier.get("review_page") and not [p for p in firm.records.search("WikiPage", limit=None) if p["title"].startswith("SBIR review")]
+    assert not proposals(firm) and run_of(firm, ref_of("SbirBatch", earlier), "sbir-batch")["status"] == "completed"
+    assert b["topic_count"] == 8 and b["left_out"] == 2 and all(r["topic_number"].startswith("DEMO-") for r in b["topics"])
+    assert not {r["topic_number"] for r in b["topics"]} & {"DEMO-C00-01", "DEMO-C00-02"}
+    assert {r["topic_number"] for r in b["topics"]} == {t["topic_number"] for s in standin_solicitations(firm)[:3] for t in s["solicitation_topics"]
+                                                          if any(k in (t["topic_title"] + t["topic_description"]).lower() for k in KEYWORDS)}
+    assert all(t["topic_number"].startswith("DEMO-") for s in standin_solicitations(firm) for t in s["solicitation_topics"])
+    assert all(s["solicitation_number"].startswith("DEMO-") for s in standin_solicitations(firm))
     titles = [p["title"] for p in firm.records.search("WikiPage", limit=None)]
     assert all(titles.count(t) == 1 for t in COMPANY) and titles.count("SBIR opportunities") == 1   # the pages the firm has are not made twice
     lb.demo.make(firm)
-    assert len(batches(firm)) == 1
+    assert len(batches(firm)) == 2
     assert all(p["status"] == "published" for p in firm.records.search("WikiPage", limit=None) if p["title"] in COMPANY)
     import re
     assert "invented" in " ".join(lb.demo.PAGES.values()).lower()

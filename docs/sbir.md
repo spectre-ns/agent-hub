@@ -34,8 +34,19 @@ each topic, `topic_title`, `topic_description`, `sbir_topic_link`, `solicitation
 `branch`, `program`, `phase` and `close_date`) to the batch and choose Load the export. An export is kept to the same
 agencies, programs and words. Anything else is refused in words, and nothing is written.
 
+Each batch says what it was narrowed by, in a read-only line written when its topics are read (by the clock, the stand-in or the
+export loader): "Agencies: DOE, NSF, NASA · Programs: SBIR, STTR · Keywords: open-source, python, …" (a list left empty reads "all",
+or "any" for words). Beside it are the topics found and those "left out (already in an earlier batch, or over the limit)". The topics
+table reads topic, title, fit, pursue, SME and why first, then the agency's details. The analyst's reasons cite a company page as
+`[[WIKI-11]]`; the table and the proposals, which show no links, read it as "WIKI-11 (the page's title)", and the kept review page
+keeps the real links.
+
 In a demo (`stand_in = true`) no call is made: the module makes invented solicitations and topics whose numbers start
-`DEMO`, through the same code the real collection uses.
+`DEMO`, through the same code the real collection uses. The stand-in's feed is ten topics: this month's eight, and two from the
+month before that the demo's earlier batch already holds, so the demo's current batch shows 8 new topics and 2 left out. That
+earlier batch (period one month back, Closed, "Rejected: No topic picked") is made the way a real one is: the lead starts the
+monthly workflow, the collection writes its topics, and the module's model-free analyst drafts a review the lead drops before
+rejecting the batch. The hosted analyst never runs on it.
 
 ## The agent only drafts
 

@@ -94,6 +94,12 @@ def month_of(hub) -> str:
     return hub.engine.now().date().isoformat()[:7]
 
 
+def month_before(period: str) -> str:
+    """``2026-01`` as ``2025-12``."""
+    year, month = (int(x) for x in str(period).split("-"))
+    return f"{year - 1}-12" if month == 1 else f"{year}-{month - 1:02d}"
+
+
 def month_words(period: str) -> str:
     """``2026-12`` as ``December 2026``."""
     import calendar

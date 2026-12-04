@@ -79,6 +79,40 @@ def _grant(hub, role: str, people: list[dict]) -> None:
         hub.authz.write([(f"role:{role}", "assignee", member_ref(m["id"])) for m in people])
 
 
+def _earlier_batch(hub, cfg: dict, lead: dict) -> None:
+    """Last month's batch, closed, holding two topics the stand-in's feed still offers, so this month's batch shows some left out.
+    Made the way a real one is: the lead starts the monthly workflow (the engine's clock set a month back while it runs), the
+    collection writes the topics the same way, the module's model-free analyst drafts a review the lead drops, and the lead
+    rejects the batch ("No topic picked"). It needs the analyst agent a practice with the module has; without one nothing is made."""
+    lb, engine = lib, hub.engine   # noqa: F821
+    analyst = next((m for m in hub.members("agent") if m.get("status") == "active" and "sbir-analyst" in (m.get("roles") or [])
+                    and hub.is_web_agent(m)), None)
+    if analyst is None:
+        return
+    then = engine.now()
+    year, month = (int(x) for x in lb.config.month_before(lb.config.month_of(hub)).split("-"))
+    was = engine._now
+    engine._now = then.replace(year=year, month=month, day=min(then.day, 28))
+    try:
+        engine.start(lead, "sbir-monthly")
+        batch = next(b for b in hub.records.search("SbirBatch", limit=None) if b.get("period") == lb.config.month_of(hub))
+        ref = f"SbirBatch/{batch['id']}"
+        lb.collect.write(hub, lb.collect.ACTOR, ref, lb.collect.build(hub, cfg, batch, lb.standin.earlier(then.date()), by_agency=False))
+
+        def item(step):
+            run = next(r for r in engine.runs(record=ref, limit=10) if r["workflow_id"] == "sbir-batch")
+            return hub.db.items.find_one({"run_id": run["id"], "step_id": step, "kind": {"$ne": "notice"},
+                                          "status": {"$in": ["open", "claimed"]}}, sort="n")["id"]
+        review = item("review")
+        engine.claim(analyst, review)
+        draft = lb.drafts.review_standin({"context": engine.context(analyst, review)["context"]})["answer"]
+        engine.complete(analyst, review, draft)
+        engine.complete(lead, item("look"), {"outcome": "drop"})
+        engine.complete(lead, item("pick"), {"outcome": "reject-all", "reason": "No topic picked"})
+    finally:
+        engine._now = was
+
+
 def make(hub) -> None:
     lb = lib   # noqa: F821
     if "sbir" not in (hub.db.get_setting("modules") or []):
@@ -118,5 +152,6 @@ def make(hub) -> None:
             page(title, body, home)
     if hub.records.search("SbirBatch", limit=1):   # a batch is made already
         return
+    _earlier_batch(hub, cfg, lead)
     hub.engine.start(lead, "sbir-monthly")
     lb.collect.collect(hub, hub.engine.now())

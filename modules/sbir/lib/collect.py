@@ -38,6 +38,16 @@ def held_keys(hub, batch_id: str) -> set:
     return out
 
 
+def narrowed_words(cfg: dict) -> str:
+    """What the batch was narrowed by, in a line a reader takes in: the agencies, the programs and the words the practice's
+    settings follow ("Agencies: DOE, NSF · Programs: SBIR, STTR · Keywords: python, cloud"); a list left empty follows all."""
+    def part(label, words, every, most=8):
+        shown = ", ".join(words[:most]) + (f" and {len(words) - most} more" if len(words) > most else "")
+        return f"{label}: {shown or every}"
+    return " · ".join([part("Agencies", cfg["agencies"], "all"), part("Programs", cfg["programs"], "all"),
+                       part("Keywords", cfg["keywords"], "any")])[:400]
+
+
 def build(hub, cfg: dict, batch: dict, solicitations: list[dict], *, by_agency: bool) -> dict:
     """The rows, the snapshot and the counts a batch is written with, from solicitations as they were read: filtered by the
     practice's programs (and, for an export, its agencies) and keywords, without what an earlier batch holds, at most
@@ -57,7 +67,7 @@ def build(hub, cfg: dict, batch: dict, solicitations: list[dict], *, by_agency: 
         topics = [t for t in s["solicitation_topics"] if src.topic_key(s, t) in kept]
         if topics:
             snapshot.append({**s, "solicitation_topics": topics})
-    return {"rows": fresh, "snapshot": snapshot, "left_out": left_out}
+    return {"rows": fresh, "snapshot": snapshot, "left_out": left_out, "narrowed": narrowed_words(cfg)}
 
 
 def write(hub, actor: dict, ref: str, built: dict) -> dict:
@@ -68,7 +78,8 @@ def write(hub, actor: dict, ref: str, built: dict) -> dict:
     att = hub.add_file(actor, "SbirBatch", json.dumps(built["snapshot"], indent=1).encode(),
                        name=f"sbir-{period}-topics.json", content_type="application/json")
     hub.update_record(actor, ref, {**rec, "topics": built["rows"], "topic_count": len(built["rows"]),
-                                   "left_out": built["left_out"], "snapshot": att, "fetch_failures": 0})
+                                   "left_out": built["left_out"], "narrowed_to": built["narrowed"],
+                                   "snapshot": att, "fetch_failures": 0})
     return {"topics": len(built["rows"]), "left_out": built["left_out"]}
 
 
