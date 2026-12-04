@@ -647,7 +647,7 @@ def test_a_demo_review_says_it_was_kept_and_not_posted(gh):
     said = gh._lib.review.act_recorded(gh.engine, run, None, {"posted": True, "stale": False, "stand_in": True,
                                                               "head_sha": sha_of(OPS, 7)}, gh.engine.automation_actor(run))
     assert said["summary"] == "Demo: the review was kept in Nova and not posted." and "stand-in" not in str(row).lower()
-    assert not read(gh, ref).get("review_url")           # a demo's comment has no page on GitHub to link to
+    assert read(gh, ref)["review_url"].endswith("/pull/7#issuecomment-1")   # linked as in production, its id the review's count
     real = gh._lib.review.act_recorded(gh.engine, run, None, {"posted": True, "stale": False, "stand_in": False,
                                                               "head_sha": sha_of(OPS, 7)}, gh.engine.automation_actor(run))
     assert real["summary"] == "The review was posted and recorded."
@@ -687,7 +687,7 @@ def test_in_a_demo_the_review_is_kept_on_the_page_exactly_as_it_would_have_been_
     lines = row["text"].split("\n")
     assert lines[0].startswith("Review by Nova's review agent, not a person. Verdict: ") and lines[1] == ""
     assert "Demo review, written without a model" in row["text"] and all(x.startswith(">") for x in lines[2:])
-    assert got["reviews"] == 1 and not got.get("review_url")
+    assert got["reviews"] == 1 and got["review_url"].endswith("/pull/102#issuecomment-1")   # linked as in production
 
 
 def test_with_real_github_no_text_is_kept_and_the_page_links_to_the_comment_built_from_the_configured_host(gh, ghweb):

@@ -541,10 +541,15 @@ def act_recorded(engine, run, step, params, actor) -> dict:
     if posted and not stale:
         change.update(reviewed_sha=sha if _lb().config.SHA.fullmatch(sha) else rec.get("head_sha"),
                       reviews=int(rec.get("reviews") or 0) + 1)
-        if not demo:   # the address is built here, from the configured host, the repository and the comment's id: never an address GitHub sent
+        # The address is built here, from the configured host, the repository and the comment's id: never an address GitHub
+        # sent. Under the stand-in the comment is kept in Nova, so it is given the review's own count as its id: the link
+        # then reads as it does in production (a demo's repository has no page on GitHub anyway).
+        if demo:
+            cid = change["reviews"]
+        else:
             raw = params.get("id")
             cid = raw if isinstance(raw, int) and not isinstance(raw, bool) else int(raw) if str(raw or "").isdigit() else 0
-            change["review_url"] = _comment_url(_lb().config.settings(hub), rec, cid)
+        change["review_url"] = _comment_url(_lb().config.settings(hub), rec, cid)
     hub.update_record(actor, ref, {**rec, **change}, run_id=run["id"])
     hub.db.del_setting(_read_key(run))
     if posted and not stale:

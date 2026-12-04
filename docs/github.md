@@ -304,7 +304,8 @@ draft, one still to do has none. The one exception it keeps on purpose, to show 
 whose pull request was closed without merging; the story's own description says so.)
 A caller may also name a story for a ninth, `stranger`: a pull request from a login the practice has not mapped and the
 repository does not know, which names that story and moves nothing (the lead is told how to link it). A comment "sent" is
-kept on the pull request and marked as not really sent, and the page says so. Nothing leaves Nova and no token is needed.
+kept on the pull request and marked as not really sent, and the page says so. The review agent's comment is also linked
+from the On GitHub panel as it is in production ("The review's comment on GitHub"), its comment id the review's own count. Nothing leaves Nova and no token is needed.
 The stand-in's held pull requests are in a setting of their own, `github_stand_in`, apart from the poll's `github_sync`: the
 poll only reads them and the page's acts and `demo_pulls` only write them, so a click on the page while a poll is following
 is never lost. A demo built when they were kept in `github_sync` is moved to the new setting the first time they are read.
