@@ -11,7 +11,7 @@ evidence are the practice's own settings. It needs core 1.14, for the keyless pu
 | What | Is |
 |---|---|
 | SBIR batch review (`SbirBatch`, key `SBIRB`) | One month's new topics (a table, one row a topic), who leads the review, the review's wiki page and how the month ended. Collecting topics (Pending), Waiting for the export (To load), Being reviewed (Drafting), Being redrafted, Picking topics (Under review), Closed |
-| SBIR proposal (`SbirProposal`, key `SBIR`) | The proposal for one topic: its SME, its application page, its manager, when it was submitted and the agency's answer. Open, Being redrafted, SME review, Management review, Submitted, then Accepted, Rejected or Withdrawn |
+| SBIR proposal (`SbirProposal`, key `SBIR`) | The proposal for one topic: its SME, its application page, its manager, when it was submitted and the agency's answer. Open, Being redrafted, SME review, Management review, Submitted, then Selected for award, Not selected or Withdrawn |
 | `sbir-monthly` | The clock opens the month's batch on the first (a lead may "check now"; a second batch in a month is refused, in words) |
 | `sbir-batch` | Collecting, the analyst's review, the lead keeping it, the lead ticking topics and picking SMEs, then generating the proposals or rejecting the batch |
 | `sbir-proposal` | The analyst's application draft, the SME keeping it, SME review, management review (send back, or submit), the agency's answer, withdrawal |
@@ -70,8 +70,11 @@ company's pages it was shown cited as `[[KEY]]`, no picture or HTML. The company
 
 The SME improves the application and sends it to management, naming the manager in the move's dialog. The manager submits it
 (saying when, and the agency's confirmation) or sends it back to the SME with a note, which the next pass of the SME's work shows;
-the SME records the agency's answer, accepted or rejected. A proposal may be withdrawn, with a reason, from the SME's decision on a
-draft, SME review, management review or while it is submitted. The SME's review is due ten days, and management's three days, before the topic closes.
+the SME records the agency's answer, selected for award or not selected (the statuses keep the ids `accepted` and `rejected`; the
+words are the agencies' own, as a portal's "accepted" means a proposal was received). The SBIR lead and each manager are told the answer on the board.
+A proposal may be withdrawn, with a reason, from the SME's decision on a
+draft, SME review, management review or while it is submitted, and the SBIR lead is told which proposal and why (the lead
+`[practice.sbir] lead` names, else each person holding `sbir-lead`; a person only, never an agent). The SME's review is due ten days, and management's three days, before the topic closes.
 
 ## Setting it up
 

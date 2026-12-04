@@ -258,7 +258,7 @@ def test_the_module_loads_and_its_workflows_lead_the_agent_s_drafts_to_a_person(
     from nova import pack as packmod
     m = packmod.load_module("sbir")
     assert {"sbir-monthly", "sbir-batch", "sbir-proposal"} == set(m.workflow_sources) and {"sbir-review", "sbir-application"} == set(m.skills)
-    assert set(m.actions) == {"sbir.open-batch", "sbir.load-export", "sbir.stop-collecting", "sbir.file-review", "sbir.file-application"}
+    assert set(m.actions) == {"sbir.open-batch", "sbir.load-export", "sbir.stop-collecting", "sbir.file-review", "sbir.file-application", "sbir.tell"}
     assert set(m.guards) == {"sbir-review", "sbir-application", "sbir.start"} and set(m.standins) == {"sbir-review", "sbir-application"}
     assert set(m.ticks) == {"sbir.collect"} and m.ticks["sbir.collect"]["every"] >= 30
     pack = SimpleNamespace(outside_read={k: "x" for k in ("sbir-batch", "sbir-topic", "sbir-pages")}, outside={}, unread={}, unread_read={},
@@ -1073,6 +1073,108 @@ def test_it_may_be_withdrawn_with_a_reason_at_every_stage(firm, stage):
     assert read(firm, pref(firm, "DEMO-N02-01"))["status"] == "open"                                # the other proposal goes on
 
 
+def notices(h, since=None):
+    """Every notice on the board, as ``(who it is for, its words)``, oldest first."""
+    rows = sorted(h.db.items.find({"kind": "notice"}), key=lambda r: str(r.get("created_at")))
+    return [(r.get("assignee") or f"role:{r.get('role')}", r["title"]) for r in rows]
+
+
+def told_about(h, ref):
+    """The notices that name the proposal's key, as ``{who: [words]}``."""
+    key = h.key_of(ref)
+    out = {}
+    for who, words in notices(h):
+        if key in words:
+            out.setdefault(who, []).append(words)
+    return out
+
+
+@pytest.mark.parametrize("stage", ["to-keep", "to-keep-again", "sme-review", "management-review", "submitted"])
+def test_the_configured_lead_is_told_which_proposal_was_withdrawn_and_why_at_every_stage(firm, stage):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    why = "The topic no longer fits our plan."
+    if stage == "to-keep":
+        decide(firm, "kim", ref, "sbir-proposal", "read", "withdraw-draft", reason=why)
+    elif stage == "to-keep-again":
+        decide(firm, "kim", ref, "sbir-proposal", "read", "redraft", changes="x")
+        run_all_local(firm, log=quiet)
+        decide(firm, "kim", ref, "sbir-proposal", "read-again", "withdraw-again", reason=why)
+    elif stage == "sme-review":
+        keep_application(firm, "DEMO-C01-01")
+        decide(firm, "kim", ref, "sbir-proposal", "sme", "withdraw-sme", reason=why)
+    elif stage == "management-review":
+        to_management(firm, "DEMO-C01-01")
+        decide(firm, "mia", ref, "sbir-proposal", "manage", "withdraw-mgmt", reason=why)
+    else:
+        to_management(firm, "DEMO-C01-01")
+        decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-21")
+        decide(firm, "kim", ref, "sbir-proposal", "answer", "withdraw-submitted", reason=why)
+    told = told_about(firm, ref)
+    title = read(firm, ref)["title"]
+    assert list(told) == ["lee"]                                   # the configured lead, and nobody else (not the managers)
+    (words,) = told["lee"]
+    assert firm.key_of(ref) in words and title in words and "withdrawn" in words and why in words
+    row = next(r for r in firm.db.items.find({"kind": "notice", "assignee": "lee"}) if r["title"] == words)
+    assert row["status"] == "open" and row["persons_only"]         # on the board still: the proposal is final, the notice is not "about" it
+
+
+def test_with_no_lead_set_each_person_holding_sbir_lead_is_told_of_a_withdrawal_and_never_an_agent(firm):
+    proposed(firm)
+    settings_with(firm, lead="")
+    firm.authz.write([("role:sbir-lead", "assignee", member_ref("pat")), ("role:sbir-lead", "assignee", member_ref(AGENT))])
+    ref = to_management(firm, "DEMO-C01-01")
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "withdraw-mgmt", reason="Not worth the effort.")
+    told = told_about(firm, ref)
+    assert sorted(told) == ["lee", "pat"] and all("Not worth the effort." in w[0] for w in told.values())
+    assert not firm.db.items.find_one({"kind": "notice", "assignee": AGENT})
+
+
+def test_a_lead_who_is_not_an_active_person_falls_back_to_the_sbir_lead_holders(firm):
+    proposed(firm)
+    settings_with(firm, lead="analyst")          # an agent is no one to tell
+    ref = pref(firm, "DEMO-C01-01")
+    decide(firm, "kim", ref, "sbir-proposal", "read", "withdraw-draft", reason="Dropped.")
+    assert list(told_about(firm, ref)) == ["lee"]
+
+
+@pytest.mark.parametrize("outcome,answer,status", [("accept", "Selected for award", "accepted"), ("reject", "Not selected", "rejected")])
+def test_the_agency_s_answer_tells_the_lead_and_every_manager_and_no_agent(firm, outcome, answer, status):
+    proposed(firm)
+    firm.authz.write([("role:sbir-manager", "assignee", member_ref(AGENT)), ("role:sbir-manager", "assignee", member_ref("pat"))])
+    firm.db.members.set("pat", {"status": "inactive"})        # an inactive manager is not told
+    ref = to_management(firm, "DEMO-C01-01", manager="mia")
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-20")
+    assert not told_about(firm, ref)                            # nothing to say before the answer
+    decide(firm, "kim", ref, "sbir-proposal", "answer", outcome, result_on="2027-02-10", result_note="Said so.")
+    assert read(firm, ref)["status"] == status
+    told = told_about(firm, ref)
+    assert sorted(told) == ["lee", "mia"]                      # the lead (who is a manager too, told once) and the other manager
+    for words in told.values():
+        assert len(words) == 1 and read(firm, ref)["title"] in words[0] and answer in words[0]
+    assert not firm.db.items.find_one({"kind": "notice", "assignee": AGENT})
+
+
+def test_the_outcome_words_are_the_agencies_and_the_ids_stay(firm):
+    rt = firm.record_type("SbirProposal")
+    assert rt.state_label("accepted") == "Selected for award" and rt.state_label("rejected") == "Not selected"
+    assert {"accepted", "rejected"} <= set(rt.lifecycle["final"])
+    src = (MODULE / "workflows" / "sbir-proposal.toml").read_text()
+    edges = {e["id"]: e for e in tomllib.loads(src)["edge"]}
+    assert edges["accept"]["label"] == "Selected for award" and edges["accept"]["to"] == "accepted"
+    assert edges["reject"]["label"] == "Not selected" and edges["reject"]["to"] == "rejected"
+    states = {s["id"]: s["label"] for s in tomllib.loads(src)["state"]}
+    assert states["accepted"] == "Selected for award" and states["rejected"] == "Not selected"
+    # the move dialog reads each automation's title before the person confirms
+    titles = {e["id"]: [d["title"] for d in e.get("do", [])] for e in edges.values()}
+    for eid in ("withdraw-draft", "withdraw-again", "withdraw-sme", "withdraw-mgmt", "withdraw-submitted"):
+        assert "Tell the SBIR lead it was withdrawn" in titles[eid]
+    for eid in ("accept", "reject"):
+        assert "Tell the SBIR lead and managers the answer" in titles[eid]
+    view = tomllib.loads((MODULE / "views" / "sbir-proposals.toml").read_text())
+    assert "Selected for award" in [w["title"] for w in view["widget"]] and "Accepted" not in [w["title"] for w in view["widget"]]
+
+
 def test_a_withdrawal_is_asked_for_its_reason(firm):
     proposed(firm)
     ref = to_management(firm, "DEMO-C01-01")
@@ -1506,6 +1608,18 @@ def test_a_decision_s_dialog_tells_what_follows_from_where_the_record_is_and_no_
     assert asked(dlg) == []
     follows = lambda o: [s.id for s in firm.engine.outcome_follows(run, firm.workflow("sbir-proposal")[0].step("manage"), o)]
     assert "send-back--to" not in follows("submitted") and "to-management--to" not in follows("send-back")
+
+
+def test_the_dialogs_of_the_answer_and_of_a_withdrawal_list_the_telling_in_the_agency_s_words(firm, web):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-20")
+    iid = item_for(firm, run_of(firm, ref, "sbir-proposal", status="running"), "answer")
+    tok = token(firm, "kim")
+    lis = lambda o: re.findall(r"<li>(.*?)</li>", call(web, "GET", f"/items/{iid}/answer?outcome={o}", tok)[1])
+    assert lis("accept") == ["Write down the answer", "Tell the SBIR lead and managers the answer", "Move to Selected for award"]
+    assert lis("reject") == ["Write down the answer", "Tell the SBIR lead and managers the answer", "Move to Not selected"]
+    assert lis("withdraw-submitted") == ["Say why it was withdrawn", "Tell the SBIR lead it was withdrawn", "Move to Withdrawn"]
 
 
 def test_the_pass_that_starts_again_after_a_send_back_is_named_for_the_send_back(firm, web):
