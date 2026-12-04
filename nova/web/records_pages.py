@@ -236,7 +236,7 @@ class RecordPages:
         rt = hub.record_type(rtype)
         if not rt or rtype in hub.member_types():
             raise NotFound(f"there is no {ref}")
-        hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
+        hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {hub.records_words(rtype)}")
         rec = hub.read_record(me, ref)  # refused when out of their reach, as opening it is
         base = f"/records/{rtype}/{urllib.parse.quote(rid)}/export?format="
         hints = {"json": "Its fields as JSON, for another system"}
@@ -263,7 +263,7 @@ class RecordPages:
         rt = hub.record_type(rtype)
         if not rt or rt.abstract or rtype in hub.member_types():
             raise NotFound(f"there is no record type {rtype}")
-        hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
+        hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {hub.records_words(rtype)}")
         n = len(hub.search_records(me, rtype, limit=SHOWN, text=text))
         qs = f"q={urllib.parse.quote(text)}&" if text else ""
         fmts = exportmod.offered(hub, rtype, "list")
@@ -2816,6 +2816,7 @@ class RecordPages:
         if editable and not editing and rt.is_a("Booking") and schema.is_active(rt, rec):  # another time, member
             edit_btn = (f'<a class="btn secondary" href="{url}/reschedule" data-modal>Move</a>' + edit_btn)
         rail: list = []
+        page_note = ""  # a page's note that it is not edited: under its status, where it is read first
         if tab == "details" and rt.graphs and not (gone and gone.get("whole")):
             main.append(self._graph_panels(me, rt, rec, ref))
         if tab == "details":
@@ -2833,16 +2834,24 @@ class RecordPages:
                 reverse = (f' <a class="btn secondary" href="/records/{e(rtype)}/new?{e(rt.reverses["field"])}='
                            f'{e(urllib.parse.quote(ref, safe=""))}" data-modal>Reverse it</a>'
                            if rt.reverses and rt.is_final(st) and self._may_create(me, rtype) else "")
-                main.append(f'<div class="flash info"><p>{e(a_an(rt.label)[0].upper() + a_an(rt.label)[1:])} that is '
-                            f'<b>{e(rt.state_label(st))}</b> is '
-                            + ("final: nothing changes it." + (" A record that reverses it corrects it." if rt.reverses
-                                                               else "")
-                               if rt.is_final(st) else "closing a period: a signed move reopens it.")
-                            + f'{reverse}</p></div>')
+                note = (f'<div class="flash info"><p>{e(a_an(rt.label)[0].upper() + a_an(rt.label)[1:])} that is '
+                        f'<b>{e(rt.state_label(st))}</b> is '
+                        + ("final: nothing changes it." + (" A record that reverses it corrects it." if rt.reverses
+                                                           else "")
+                           if rt.is_final(st) else "closing a period: a signed move reopens it.")
+                        + f'{reverse}</p></div>')
+                if is_page:
+                    page_note = note
+                else:
+                    main.append(note)
             elif locked:  # what really changes it: a move that reopens it, not one that only moves it on
                 how = schema.reopened_words(rt, st)
-                main.append(f'<div class="flash info"><p>{e(a_an(rt.label)[0].upper() + a_an(rt.label)[1:])} that is '
-                            f'<b>{e(rt.state_label(st))}</b> is not edited. {e(how)}</p></div>')
+                note = (f'<div class="flash info"><p>{e(a_an(rt.label)[0].upper() + a_an(rt.label)[1:])} that is '
+                        f'<b>{e(rt.state_label(st))}</b> is not edited. {e(how)}</p></div>')
+                if is_page:
+                    page_note = note
+                else:
+                    main.append(note)
             elif editing and not is_page:
                 inputs = self._inputs(rt, shown, me, "edit", skip=(rt.part_of["field"],) if rt.part_of else ())
                 main[2] = (f'{refused}<form method="post" action="{url}/edit" class="card stack editing" id="edit">'
@@ -2870,8 +2879,9 @@ class RecordPages:
             if rt.parent and not editing:
                 kids = hub.children(me, ref)
                 first = list(rt.doc.get("adds") or [])  # the kinds its type puts first, in its order; the rest by label
-                open_to_add = not rt.doc.get("adds_when") or schema.expr.holds(  # a closed record is offered no new work under it
-                    rt.doc["adds_when"], schema.check_context(rt, rec, hub.engine.now().date().isoformat()))
+                open_to_add = not schema.sealed(rt, st) and (  # a sealed record (final, or closing a period) is offered no new work under it
+                    not rt.doc.get("adds_when") or schema.expr.holds(  # nor a closed one
+                        rt.doc["adds_when"], schema.check_context(rt, rec, hub.engine.now().date().isoformat())))
                 kinds = sorted((t for t in hub.tree_types(rtype) if open_to_add
                                 and not hub.record_type(t).abstract and self._may_create(me, t)
                                 and any(rt.is_a(x) for x in hub.record_type(t).field(hub.record_type(t).parent)["target"])),
@@ -2954,7 +2964,7 @@ class RecordPages:
             work = (work if not editing else "") + (f'<div class="wp-inline">{panel}</div>' if panel else "") + backs
             body = refused + self._page_body(req, rt, shown if editing else lp.get("rec", rec), main, prose, st, tab,
                                              editing, url, ver, moves_html, lp.get("edit") or edit_btn, auto, sigs,
-                                             cur, may_write, live=lp, work=work)
+                                             cur, may_write, live=lp, work=work, note=page_note)
             above = [(self.record_href(f"{a['resourceType']}/{a['id']}"), hub.labelled(a, short=True)) for a in hub.ancestors(me, ref)]
             return self.layout(req, hub.short_title(rec), body, heading=not editing,
                                crumbs=part_crumbs or [("/records", "Records"), (f"/records/{rtype}", rt.plural), *above,
@@ -3065,7 +3075,7 @@ class RecordPages:
         return out
 
     def _page_body(self, req, rt, rec, main, prose, st, tab, editing, url, ver, moves_html, edit_btn, auto, sigs, cur,
-                   may_write, live=None, work: str = "") -> str:
+                   may_write, live=None, work: str = "", note: str = "") -> str:
         """A type with ``layout = "page"``: its formatted text is the page. Above it, one bar holds what it is (status,
         its other fields, version, signatures) and what can be done (the sections, moves, Edit). Edit turns the page
         itself into its editor, where it stood, with Save and Cancel in the bar."""
@@ -3113,7 +3123,9 @@ class RecordPages:
                 rest[1] = f'<article class="page-body"{live.get("article", "")}>' + self._prose_html(prose, rec) + "</article>"
                 if live.get("side"):  # its comments beside it
                     rest[1] = f'<div class="page-with-side">{rest[1]}{live["side"]}</div>'
-            return bar + live.get("banner", "") + work + "".join(rest) + live.get("after", "")
+            else:  # the other tabs (history, work, linked) are read in place of the text, not under it
+                rest[1] = ""
+            return bar + note + live.get("banner", "") + work + "".join(rest) + live.get("after", "")
         fields = self._editable(rt)
         title_f = next((f for f in fields if f["name"] == "title"), None)
         texts = [f for f in fields if f["type"] == "markdown"]

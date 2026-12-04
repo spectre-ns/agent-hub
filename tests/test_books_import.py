@@ -166,7 +166,7 @@ def test_a_quickbooks_chart_is_mapped_by_the_agent_confirmed_signed_and_its_acco
                                                  "4010", "5010", "5020", "5030"]
     assert rows["Office Expenses:Software"]["name"] == "Software"
     # only a bookkeeper, manager or partner confirms it, signed; the office admin does not read the books at all
-    with _no("may not read BooksImport records"):
+    with _no("may not read books imports"):
         firm.move_record(firm.member("sophie"), ref, "importing", signature=CONFIRM)
     rec = _confirm(firm, ref)
     assert (rec["status"], rec["accounts_made"], rec["confirmed_by"]) == ("imported", 12, "colleen")

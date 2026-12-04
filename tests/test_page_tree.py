@@ -208,6 +208,22 @@ def test_a_link_is_shown_only_to_a_reader_of_its_target_in_the_text_and_the_link
     assert [r["target"] for r in got] == ["Haul-out schedule"]
 
 
+def test_the_link_box_lists_a_title_that_starts_with_the_words_before_other_titles_and_before_a_body(pages):
+    from nova.web.server import App
+    h, ids = pages
+    app, una = App(h, dev=True), h.member("una")
+    home = {"reference": ids["home"]}
+    # made after it, so the order they were found in (newest first) is the reverse of the one they are offered in
+    h.create_record(una, "Bulletin", {"title": "Crane day notes", "parent": home, "body": "Nothing yet for the haul-out schedule."})
+    h.create_record(una, "Bulletin", {"title": "Review of the haul-out schedule", "parent": home, "body": "Dates."})
+    got = app.api_link_suggest({"me": h.member("bo"), "query": {"type": "Notice", "q": "haul-out sch"}})["records"]
+    assert [r["words"] for r in got] == ["Haul-out schedule", "Review of the haul-out schedule", "Crane day notes"]
+    # the record the words name exactly (its key) is first, whatever the titles say
+    key = h.records.read(*ids["sched"].split("/"))["meta"]["key"]
+    got = app.api_link_suggest({"me": h.member("bo"), "query": {"type": "Notice", "q": key.lower()}})["records"]
+    assert got[0]["words"] == "Haul-out schedule" and got[0]["target"] == key
+
+
 def test_a_search_and_a_count_on_the_base_take_in_only_the_kinds_the_reader_may_read(pages):
     h, ids = pages
     bo, portal = h.member("bo"), h.member("dock-portal")

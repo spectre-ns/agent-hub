@@ -74,6 +74,7 @@ CORPUS = [
     "- [ ] to do\n- [x] done\n- plain",
     "> [!note]\n> A note with **weight**.\n\n> [!warning]\n> Careful.\n\n> [!tip]\n> A tip.\n\n> A plain quote.",
     "| Task | Who |\n| --- | --- |\n| Backups | jo |\n| Fridge | noor |",
+    "| Topic | Proposal |\n| --- | --- |\n| DEMO-1 | [[SBIR-1|SBIR-1]] |\n| DEMO-2 | [[WikiPage/abc|the page]] and [[Onboarding]] |",
     "```\nssh nas\n  ls -la\n\nlast line\n```",
     "See [[Onboarding]] and [[WikiPage/abc|the page]] and [a link](https://example.org/x) and @dr-amara.",
     "Line one\nline two of the same paragraph.\n\n---\n\nAfter the rule.",

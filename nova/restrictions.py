@@ -395,7 +395,7 @@ class Restrictions:
         rtype, _, rid = (ref or "").partition("/")
         if not rid:
             raise Invalid("name the record as Type/id")
-        hub.require(member, "reader", f"data_class:{hub.class_of(rtype)}", f"read {rtype} records")
+        hub.require(member, "reader", f"data_class:{hub.class_of(rtype)}", f"read {hub.records_words(rtype)}")
         if not self.may_override(member):
             hub.track.append(member, "access.denied", ref, data={"relation": "break_glass",
                                                                  "what": "open restricted information"})

@@ -1453,7 +1453,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                      f"The {name} module waits for a second policy owner",
                                      f"{actor.get('name') or actor['id']} reviewed the {name} module, version "
                                      f"{m.version}. A policy owner who did not review it puts it into force (or "
-                                     f"leaves it) on its page under Modules.", f"/modules/{m.id}")
+                                     f"leaves it) on its page under Modules.", f"/modules/{m.id}", waits=f"module:{m.id}")
         return {"module": m.id, "version": m.version, "digest": m.digest}
 
     def module_code_reviewers(self, mid: str, digest: str) -> list[str]:
@@ -1543,6 +1543,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                          signed={"module": m.id, "version": m.version,
                                                  "meaning": f"I install the {m.practice.get('name', m.id)} module",
                                                  "pack_py_sha256": m.module_sha256})
+                self._settle_approval(f"module:{m.id}")
                 self._install_part(actor, m, m.id, root)
                 self._defs_reset()
                 self._install_definitions(actor, m, m.id, root)
@@ -1821,6 +1822,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         proposed = []
         try:
             with self.db:
+                self._settle_approval(f"module:{new.id}")
                 root = self.track.append(actor, "module.upgraded", f"module:{new.id}",
                                          data={"module": new.id, "version": new.version,
                                                "pack_py_sha256": new.module_sha256, "digest": new.digest,
@@ -2624,9 +2626,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def _role_name(self, rid: str) -> str:
         return self.role(rid)["name"] if self._role_known(rid) else rid
 
-    def _tell_approvers(self, actor: dict, cause: int, exclude: set, title: str, summary: str, href: str) -> list[str]:
+    def _tell_approvers(self, actor: dict, cause: int, exclude: set, title: str, summary: str, href: str,
+                        waits: str = "") -> list[str]:
         """A notice, on their work, to each active policy owner who may approve what is waiting: never the one who
-        asked (``actor``) nor anyone in ``exclude`` (the member it is for, others who asked, reviewers)."""
+        asked (``actor``) nor anyone in ``exclude`` (the member it is for, others who asked, reviewers). ``waits``
+        names what waits (``profile:<agent>``, ``agent:<agent>``, ``roles:<member>``, ``module:<id>``): every notice of
+        it is closed, for every approver, when it is approved, declined, withdrawn or replaced (``_settle_approval``)."""
         from .engine import _item_doc, _new_id, home_run
         who = [m for m in self.members("person") if m["status"] == "active" and m["id"] != actor.get("id")
                and m["id"] not in exclude and self.is_policy_owner(m)]
@@ -2640,11 +2645,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.db.items.insert(_item_doc(
                 self, id=item_id, run_id=run_id, step_id="look", kind="notice", role=None, assignee=m["id"],
                 persons_only=1, status="open", cause=cause, title=title,
-                output={"summary": summary, "where": href}))
+                output={"summary": summary, "where": href, **({"waits": waits} if waits else {})}))
             items.append(item_id)
         self.track.append(actor, "approval.owners_told", "practice:main", cause=cause,
                           data={"told": [m["id"] for m in who], "items": items})
         return items
+
+    def _settle_approval(self, waits: str) -> None:
+        """What waited for a policy owner's approval has been decided (or replaced): its notices are answered, whoever
+        got them and whoever decided, so none stays on anyone's work as to do."""
+        self.db.items.update({"kind": "notice", "status": {"$in": ["open", "claimed"]}, "output.waits": waits},
+                             {"$set": {"status": "done", "updated_at": utcnow()}}, many=True)
 
     def waiting_approvals(self, actor: dict) -> list[dict]:
         """What waits for a second policy owner that ``actor`` may approve: role changes, agents' profiles and
@@ -2893,6 +2904,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         with self.db:
             if raised:
                 req = self._request_for(actor, mid, roles=sorted(wanted))
+                self._settle_approval(f"roles:{mid}")  # a new request replaces the one that waited
                 seq = self.track.append(actor, "member.roles_requested", member_ref(mid),
                                         data={"roles": sorted(wanted), "needs_approval": sorted(raised),
                                               **({} if admin else {"by_policy_owners": True})})
@@ -2901,7 +2913,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                      f"{actor.get('name') or actor['id']} asked that {target['name']} hold "
                                      f"{', '.join(self._role_name(r) for r in sorted(wanted)) or 'no roles'}. A "
                                      f"second policy owner approves it, or declines it, on {target['name']}'s page "
-                                     f"in the team.", f"/team/{mid}")
+                                     f"in the team.", f"/team/{mid}", waits=f"roles:{mid}")
                 if not admin:
                     return self.member(mid)
                 wanted -= raised  # the rest applies now
@@ -2924,6 +2936,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             raise Invalid(f"{target['name']} is switched off")
         with self.db:
             self.db.del_setting(f"role_request:{mid}")
+            self._settle_approval(f"roles:{mid}")
             self._apply_roles(actor, mid, set(target["roles"]), set(req["roles"]), approved_from=req["by"])
         return self.member(mid)
 
@@ -2933,6 +2946,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         with self.db:
             if self.role_request(mid):
                 self.db.del_setting(f"role_request:{mid}")
+                self._settle_approval(f"roles:{mid}")
                 self.track.append(actor, "member.roles_withdrawn", member_ref(mid))
 
     def _apply_roles(self, actor: dict, mid: str, before: set, after: set, approved_from: str | None = None) -> None:
@@ -3545,6 +3559,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 return self._reduce_profile(actor, target, base, profile, note)
             for old in self.db.agent_profile_versions.find({"agent_id": mid, "status": "proposed"}):
                 self.db.agent_profile_versions.set(old["_id"], {"status": "withdrawn"})
+                self._settle_approval(f"profile:{mid}")
                 self.track.append(actor, "agent.profile_withdrawn", member_ref(mid),
                                   data={"version": old["version"], "reason": "a newer proposal replaces it"})
             version = (self.db.agent_profile_versions.max("version", {"agent_id": mid}) or 0) + 1
@@ -3561,7 +3576,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                  f"{target['name']}'s profile (its models, highest risk, skills and whether it may change "
                                  f"records directly). A policy owner "
                                  f"other than whoever proposed it approves it on {target['name']}'s page in the "
-                                 f"team.", f"/team/{mid}")
+                                 f"team.", f"/team/{mid}", waits=f"profile:{mid}")
         return {"agent_id": mid, "version": version, "profile": profile, "status": "proposed"}
 
     def _reduce_profile(self, actor: dict, target: dict, base: dict, profile: dict, note: str) -> dict:
@@ -3570,6 +3585,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         mid = target["id"]
         for old in self.db.agent_profile_versions.find({"agent_id": mid, "status": "proposed"}):
             self.db.agent_profile_versions.set(old["_id"], {"status": "withdrawn"})
+            self._settle_approval(f"profile:{mid}")
             self.track.append(actor, "agent.profile_withdrawn", member_ref(mid),
                               data={"version": old["version"], "reason": "the profile was reduced since"})
         self.db.agent_profile_versions.update({"agent_id": mid, "status": "active"}, {"$set": {"status": "retired"}},
@@ -3618,6 +3634,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if n != 1:
                 raise Invalid(f"version {row['version']} is no longer proposed")
             self.db.members.set(mid, {"profile": profile})
+            self._settle_approval(f"profile:{mid}")
             self._list_hosted(actor, mid, profile, row)
             self.track.append(actor, "agent.profile_approved", member_ref(mid),
                               data={"version": row["version"], "source_sha256": digest, "asked_by": row["author"]},
@@ -3655,6 +3672,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if row["author"] != actor["id"] and not self.is_policy_owner(actor):
                 raise Denied("only its author or a policy owner may withdraw a proposed profile")
             self.db.agent_profile_versions.set(row["_id"], {"status": "withdrawn"})
+            self._settle_approval(f"profile:{mid}")
             self.track.append(actor, "agent.profile_withdrawn", member_ref(mid),
                               data={"version": row["version"], "reason": reason})
 
@@ -3751,6 +3769,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     raise Invalid(f"{self._member_name(old['author'])} has proposed this already and it waits for "
                                   f"approval: they withdraw it, or a policy owner declines it, before another is made")
                 self.db.agent_source_versions.set(old["_id"], {"status": "withdrawn"})
+                self._settle_approval(f"agent:{aid}")
                 self.track.append(actor, "agent.source_withdrawn", member_ref(aid),
                                   data={"version": old["version"], "reason": "a newer proposal replaces it"})
             version = (self.db.agent_source_versions.max("version", {"agent_id": aid}) or 0) + 1
@@ -3769,7 +3788,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                  f"{actor.get('name') or actor['id']} proposed {fields['name']}, an agent that answers "
                                  f"from {len(fields['sources'])} chosen source(s). A policy owner other than whoever "
                                  f"proposed it reads its instructions and its whole source list, and approves it.",
-                                 f"/agents/{aid}")
+                                 f"/agents/{aid}", waits=f"agent:{aid}")
         return {k: v for k, v in row.items() if k != "_id"}
 
     def _member_name(self, mid: str) -> str:
@@ -3822,6 +3841,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                                                "approved_at": utcnow()}})
             if n != 1:
                 raise Invalid(f"version {row['version']} is no longer proposed")
+            self._settle_approval(f"agent:{aid}")
             self.track.append(actor, "agent.source_approved", member_ref(aid),
                               data={"version": row["version"], "source_sha256": digest, "asked_by": row["author"],
                                     "new": base is None, "sources": [sources.source_id(x) for x in row["sources"]]},
@@ -3838,6 +3858,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if row["author"] != actor["id"] and not (actor.get("kind") == "person" and self.is_policy_owner(actor)):
                 raise Denied("only its author or a policy owner may withdraw a proposed agent")
             self.db.agent_source_versions.set(row["_id"], {"status": "withdrawn"})
+            self._settle_approval(f"agent:{aid}")
             self.track.append(actor, "agent.source_withdrawn", member_ref(aid),
                               data={"version": row["version"], "reason": reason,
                                     "by": "its author" if row["author"] == actor["id"] else "a policy owner"})
@@ -4013,7 +4034,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """The record as the member may see it: without the fields of a data class they may not read (``raw``: the
         whole record, for what is computed over it and never shown, like a signature's hash)."""
         rtype, rid = ref.split("/", 1)
-        self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {self.records_words(rtype)}")
         rec = self.records.read(rtype, rid)
         if not rec:
             raise NotFound(f"there is no {ref}")
@@ -4061,6 +4082,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self._refuse_reach(member, f"{rt.id}/", rt.id, scope, f"add {schema.mid_sentence(rt.label)} records",
                                f"add {schema.with_article(schema.mid_sentence(rt.label))} to {schema.with_article(self._scope_label(rt.id))} "
                                f"they are not a member of.")
+
+    def records_words(self, rtype: str) -> str:
+        """What a refusal calls a type's records: its plural as the rest of the UI says it ("SBIR proposals"), never
+        the class name ("SbirProposal"). The type's id when it is not known."""
+        rt = self.record_type_for_reading(rtype)
+        return schema.mid_sentence(rt.plural) if rt is not None else rtype
 
     def _label_of(self, rtype: str) -> str:
         rt = self.record_type_for_reading(rtype)
@@ -4193,9 +4220,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if checked and rtype:
             dc = self.class_or_none(rtype)
             if dc:
-                self.require(member, "reader", f"data_class:{dc}", f"read {rtype} records")
+                self.require(member, "reader", f"data_class:{dc}", f"read {self.records_words(rtype)}")
         if field and rtype and visibility.hides_path(self, member, rtype, field):
-            raise Denied(f"{member.get('name', '')} may not search {rtype} records by {field}")
+            raise Denied(f"{member.get('name', '')} may not search {self.records_words(rtype)} by {field}")
         kin = self.family(rtype) if rtype else None
         if checked and kin:
             kin = self._readable_kin(member, rtype, kin)
@@ -4379,7 +4406,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         content-addressed: the same bytes added twice are one file."""
         rt = self._type(rtype)
         if member.get("kind") != "automation":
-            self.require_writer(member, rt, f"attach files to {rtype} records")
+            self.require_writer(member, rt, f"attach files to {self.records_words(rtype)}")
         if not data:
             raise Invalid("the file is empty")
         if len(data) > self.MAX_FILE:
@@ -4401,7 +4428,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         is a view of the record, on the track like opening it. An agent answered off the premises reads no file
         (:meth:`answers_off_premises`)."""
         rtype, _, rid = ref.partition("/")
-        self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {self.records_words(rtype)}")
         self.require_reach(member, ref)  # before the file is looked up: out of reach is refused as the record is
         if self.answers_off_premises(member):
             self.track.append(member, "access.denied", ref, data={
@@ -4551,7 +4578,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def record_history(self, member: dict, ref: str) -> list[dict]:
         rtype, rid = ref.split("/", 1)
-        self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require(member, "reader", f"data_class:{self.class_of(rtype)}", f"read {self.records_words(rtype)}")
         self.require_reach(member, ref)
         self.note_view(member, ref, how="history")
         rows = self.db.record_versions.find({"type": rtype, "id": rid}, sort=[("version", DESC)])
@@ -4685,7 +4712,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rtype, rid = ref.split("/", 1)
         rt = self._type(rtype)
         if member.get("kind") != "automation":
-            self.require_writer(member, rt, f"link {rtype} records", run_id=run_id)
+            self.require_writer(member, rt, f"link {self.records_words(rtype)}", run_id=run_id)
         # both ends are in the member's reach, and one that is missing is refused as one out of reach is: a link
         # or an unlink must not tell which records exist (nor what is linked to them)
         self.reached_record(member, ref, f"{'link' if make else 'unlink'} this {self._label_of(rtype)}")
@@ -6166,7 +6193,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         import made it, from that row of its file (``importer``); its event says so."""
         rt = self._creatable(rtype)
         if member.get("kind") != "automation":
-            self.require_writer(member, rt, f"write {rtype} records", run_id=run_id)
+            self.require_writer(member, rt, f"write {self.records_words(rtype)}", run_id=run_id)
         data = schema.exact(rt, dict(data))  # its decimals exact, at their places
         data = schema.with_references_held(rt, data)  # its references held as {reference}, whoever wrote them
         data = self._fill_from_files(rt, None, data, self._file_words(rt, data))
@@ -6398,7 +6425,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             raise Invalid(f"{rt.label} is abstract: its records are kept as they are, and change only by moving each "
                           f"to a type under it")
         if member.get("kind") != "automation" and _signature is None:
-            self.require_writer(member, rt, f"write {rtype} records", run_id=run_id)
+            self.require_writer(member, rt, f"write {self.records_words(rtype)}", run_id=run_id)
         words = self._file_words(rt, data)  # a file's words, read before the transaction
         with self.db:  # read, check and write as one step: a change made in between is never lost or skipped
             before = self.records.read(rtype, rid)
@@ -6514,7 +6541,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if authors:
                 for a in authors:
                     if a != member.get("id") and not self.may_write(self.member(a), rtype):
-                        raise Denied(f"{a} may not write {rtype} records")
+                        raise Denied(f"{a} may not write {self.records_words(rtype)}")
             if ((locked or self._by_workflow(member, run_id) and not (comment and comment.strip()))
                     and not moved and _signature is None and not named and not clashes
                     and {k: v for k, v in after.items() if k != "meta"} == {k: v for k, v in before.items() if k != "meta"}):
@@ -7194,7 +7221,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.track.append(member, "access.denied", ref, data={"what": f"sign {meaning}", "why": why})
                 raise Denied(f"signing {meaning!r}: {why}")
         else:
-            self.require(member, "writer", f"data_class:{rt.data_class}", f"sign {rtype} records")
+            self.require(member, "writer", f"data_class:{rt.data_class}", f"sign {self.records_words(rtype)}")
         if any(s["by"] == member["id"] and s["meaning"] == meaning and s["current"]
                for s in self.signatures(member, ref)):
             raise Invalid(f"you have already signed this version as {meaning!r}")

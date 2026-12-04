@@ -968,7 +968,7 @@ def test_the_proposals_keys_are_written_back_into_the_body_s_table_and_the_batch
     head = next(ln for ln in lines if ln.startswith("| Topic |"))
     assert head.endswith("| Assignee | Proposal |")
     row = lambda n: next(ln for ln in lines if ln.startswith(f"| {n} |"))
-    assert row("DEMO-C01-01").endswith(f"| @kim | [[{one}]] |") and row("DEMO-N02-01").endswith(f"| @ana | [[{two}]] |")
+    assert row("DEMO-C01-01").endswith(f"| @kim | [[{one}|{one}]] |") and row("DEMO-N02-01").endswith(f"| @ana | [[{two}|{two}]] |")
     assert row("DEMO-C01-03").rstrip().endswith("|  |  |")                          # a topic not pursued has no proposal
     # nothing else on the page changed, and the batch is as it was: its lead, its title, its place and its mark as made of an agent's words
     assert page["owner"] == before["owner"] == "lee" and page["status"] == "closed" and page["title"] == before["title"]
@@ -994,7 +994,7 @@ def test_a_closed_batch_is_sealed_with_its_body_and_a_live_session_on_it_ends(fi
     ended_for(live, lee, ref, st)                                             # the open session ends with the seal
     assert refused(lambda: firm.update_record(lee, ref, {"body": "Changed after closing."}), Exception)
     assert "Changed after closing." not in read(firm, ref)["body"]
-    assert f"[[{firm.key_of(pref(firm, 'DEMO-C01-01'))}]]" in read(firm, ref)["body"]
+    assert f"[[{firm.key_of(pref(firm, 'DEMO-C01-01'))}|{firm.key_of(pref(firm, 'DEMO-C01-01'))}]]" in read(firm, ref)["body"]
 
 
 def test_typing_an_at_in_the_assignee_cell_tells_the_person_and_accept_reads_what_is_still_being_typed(firm):
@@ -1685,6 +1685,23 @@ def test_the_batch_is_no_editing_screen_its_topics_are_the_record_of_what_was_co
     page = call(web, "GET", f"/records/{ref}", tok)[1]
     assert "Pursue" not in page and all(r["topic_number"] in page for r in rows)     # the topics are still read there
     assert [c["name"] for c in firm.record_type("SbirBatch").field("topics")["columns"]][:4] == ["topic_number", "title", "fit", "reason"]
+
+
+def test_a_page_s_history_work_and_linked_tabs_replace_its_body_and_a_sealed_one_says_so_first_and_offers_no_add_under(firm, web):
+    from test_web import call, token
+    ref = proposed(firm, ("DEMO-C01-01",), ("kim",))                       # accepted: the batch is closed, final
+    tok = token(firm, "lee")
+    page = call(web, "GET", f"/records/{ref}", tok)[1]
+    assert 'class="page-body"' in page and "Put an @person in Assignee" in page      # its own tab is the body
+    assert "final: nothing changes it." in page and "Under this" in page
+    assert page.index("final: nothing changes it.") < page.index('class="page-body"')   # said under the status, before the body
+    assert "under this one" not in page and "child-add" not in page         # a sealed page is offered no work under it
+    for tab in ("history", "work", "links"):
+        other = call(web, "GET", f"/records/{ref}?tab={tab}", tok)[1]
+        assert 'class="page-body"' not in other, tab                    # (History keeps each version's text, in its detail)
+    assert "<h2 class=\"visually-hidden\">History</h2>" in call(web, "GET", f"/records/{ref}?tab=history", tok)[1]
+    prop = ref_of("SbirProposal", proposal(firm, "DEMO-C01-01"))
+    assert 'class="page-body"' not in call(web, "GET", f"/records/{prop}?tab=history", token(firm, "kim"))[1]
 
 
 # ------------------------------------------------------------------------------------------ where a proposal is, as it is told

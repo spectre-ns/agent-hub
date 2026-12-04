@@ -547,7 +547,7 @@ def record(hub, member, ref: str, fmt: str) -> Export:
     if rt is None or rtype in hub.member_types():
         raise NotFound(f"there is no {ref}")
     _check_format(fmt, offered(hub, rtype, "record"), f"{a_label(rt)}")
-    hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
+    hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {hub.records_words(rtype)}")
     rec = hub.read_record(member, ref)  # without the fields they may not read; refused when out of their reach
     rec = _framed(hub, member, [rec])[0]
     base = f"{rtype}-{rid}"
@@ -587,7 +587,7 @@ def trace(hub, member, ref: str, graph: str, way: str) -> Export:
     rt = hub.record_type_for_reading(rtype)
     if rt is None or rtype in hub.member_types():
         raise NotFound(f"there is no {ref}")
-    hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
+    hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {hub.records_words(rtype)}")
     hub.read_record(member, ref)  # refused when it is out of their reach, as opening it is
     group = next((g for g in rt.graph_groups if any(graph in (f["path"], f["name"]) for f in g["fields"])), None)
     if group is None or way not in ("down", "up"):
@@ -628,7 +628,7 @@ def records_list(hub, member, rtype: str, fmt: str, *, text: str | None = None, 
     _check_format(fmt, offered(hub, rtype, "list"), a_label(rt))
     if every:
         hub.require(member, "policy_owner", "practice:main", f"export every {schema.mid_sentence(rt.label)} record (a bulk export)")
-    hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
+    hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {hub.records_words(rtype)}")
     recs = hub.search_records(member, rtype, limit=None if every else limit, text=None if every else (text or None))
     recs = _framed(hub, member, recs)
     # a bulk export says how many it left out for want of reach (a list's own page says nothing of them)
@@ -662,7 +662,7 @@ def gather(hub, member, ref: str) -> tuple[list[dict], int]:
     rtype, _, rid = ref.partition("/")
     if rtype not in hub.subject_types():
         raise Invalid(f"{rtype} is not what the practice's work is about; export one record instead")
-    hub.require(member, "reader", f"data_class:{hub.class_of(rtype)}", f"read {rtype} records")
+    hub.require(member, "reader", f"data_class:{hub.class_of(rtype)}", f"read {hub.records_words(rtype)}")
     subject = hub.read_record(member, ref)  # refused when out of their reach, as opening it is
     members = hub.member_types()
     got: dict[str, dict] = {ref: subject}
