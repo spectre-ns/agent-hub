@@ -17,6 +17,7 @@ that the work is at a step kept from them and who holds it.
 from __future__ import annotations
 
 import html
+import re
 import urllib.parse
 
 from .. import schema
@@ -24,6 +25,12 @@ from .. import visibility
 from ..visibility import Viewer
 
 e = html.escape
+
+
+def names_an_agent(name: str) -> bool:
+    """Whether a member's own name already says it is an agent (the word "agent" on its own, any case), so a line
+    naming it need not add ", an agent,"."""
+    return re.search(r"\bagent\b", name or "", re.I) is not None
 
 
 class RecordWork:
@@ -223,7 +230,7 @@ class RecordWork:
         what = "the web" if web else "text written outside the practice"
         if said:
             return f"Written by {by or 'an agent'} after reading {what}."
-        who = f"{by}, an agent," if by else "An agent"
+        who = ("An agent" if not by else by if names_an_agent(by) else f"{by}, an agent,")
         # only a draft made after reading the web has pages (sources) to open
         return (f"{who} wrote this draft after reading {what}. No person has checked it. Read it "
                 + ("and open its sources " if web else "") + "before you decide.")
