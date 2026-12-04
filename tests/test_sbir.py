@@ -370,6 +370,45 @@ def test_the_stand_in_makes_invented_topics_with_no_network_and_the_batch_goes_o
     assert not firm.db.events.find_one({"action": "outside.called"})              # nothing was called
 
 
+def test_the_topics_table_reads_topic_title_fit_pursue_sme_why_first_and_the_agency_s_details_after(firm):
+    cols = [c["name"] for c in firm.record_type("SbirBatch").field("topics")["columns"]]
+    assert cols == ["topic_number", "title", "fit", "pursue", "sme", "reason", "agency", "branch", "program", "phase", "close_date",
+                    "link", "solicitation_number"]
+
+
+def test_the_batch_says_what_it_was_narrowed_by_and_what_it_left_out_in_words(firm):
+    settings_with(firm, agencies=["DOE", "NSF"], programs=["SBIR"], keywords=["python", "cloud"], max_topics=3)
+    b = read(firm, opened(firm))
+    assert b["narrowed_to"] == "Agencies: DOE, NSF · Programs: SBIR · Keywords: python, cloud"
+    names = {f["name"]: f["label"] for f in firm.record_type("SbirBatch").fields}
+    assert names["narrowed_to"] == "Narrowed to" and names["topic_count"] == "New topics found"
+    assert "already in an earlier batch" in names["left_out"].lower() and b["left_out"] > 0
+    order = [f["name"] for f in firm.record_type("SbirBatch").fields]
+    assert order.index("narrowed_to") < order.index("topic_count") < order.index("left_out") < order.index("topics")   # read before the wide table
+    settings_with(firm, agencies=[], programs=[], keywords=[], max_topics=30)
+    assert firm._lib.collect.narrowed_words(firm._lib.config.settings(firm)) == "Agencies: all · Programs: all · Keywords: any"
+    many = firm._lib.config.settings(firm) | {"keywords": [f"k{i}" for i in range(11)]}
+    assert firm._lib.collect.narrowed_words(many).endswith("k7 and 3 more")
+
+
+def test_the_api_writes_what_it_was_narrowed_by_too(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    sbir_gov(firm, monkeypatch, FakeSbir({"DOE": [sols[0]]}), agencies=["DOE"], keywords=["python"])
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    firm._lib.collect.collect(firm, NOON)
+    (b,) = batches(firm)
+    assert b["narrowed_to"] == "Agencies: DOE · Programs: SBIR, STTR · Keywords: python"
+
+
+def test_an_export_writes_what_it_was_narrowed_by_too(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    ref = to_load(firm, monkeypatch, agencies=["NSF"], keywords=["cloud"])
+    attach(firm, ref, json.dumps(sols).encode())
+    decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
+    assert read(firm, ref)["narrowed_to"] == "Agencies: NSF · Programs: SBIR, STTR · Keywords: cloud"
+
+
 def test_the_filters_keep_what_the_practice_follows(firm):
     settings_with(firm, programs=["STTR"], keywords=[])
     ref = opened(firm)
@@ -400,7 +439,7 @@ def test_it_pages_through_the_public_api_one_page_a_tick_and_asks_for_open_solic
     assert all(c[1]["open"] == 1 and c[1]["rows"] == 1 for c in fake.calls)
     got = read(firm, ref)
     assert sorted(r["topic_number"] for r in got["topics"]) == sorted(
-        t["topic_number"] for s in sols for t in s["solicitation_topics"] if s["program"] in ("SBIR", "STTR")
+        t["topic_number"] for s in sols[:3] for t in s["solicitation_topics"] if s["program"] in ("SBIR", "STTR")
         and any(k in (t["topic_title"] + t["topic_description"]).lower() for k in KEYWORDS))
     assert got["snapshot"]["blob"] and got["fetch_failures"] == 0 and not firm.db.get_setting("sbir_collect")   # the cursor is cleared
     firm._lib.collect.collect(firm, NOON)

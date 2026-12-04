@@ -35,6 +35,29 @@ type = "choice"
 choices = ["pending", "to-load", "drafting", "redrafting", "under-review", "closed"]
 
 [[field]]
+name = "narrowed_to"
+label = "Narrowed to"
+type = "string"
+by = "workflow"
+max_length = 400
+help = "the agencies, programs and words the practice follows, as they were applied when the topics were read: a topic outside them is not in the table"
+
+[[field]]
+name = "topic_count"
+label = "New topics found"
+type = "number"
+min = 0
+by = "workflow"
+
+[[field]]
+name = "left_out"
+label = "Left out (already in an earlier batch, or over the limit)"
+type = "number"
+min = 0
+by = "workflow"
+help = "topics that matched but were left out: an earlier batch already held them, or the batch was full"
+
+[[field]]
 name = "topics"
 label = "New topics"
 type = "table"
@@ -55,10 +78,31 @@ by = "workflow"
 max_length = 300
 
 [[field.column]]
-name = "solicitation_number"
-label = "Solicitation"
+name = "fit"
+label = "Fit"
+type = "choice"
+choices = ["strong", "possible", "weak"]
 by = "workflow"
-max_length = 80
+help = "the analyst's assessment of the topic against the company's capability and past performance, once its review is kept"
+
+[[field.column]]
+name = "pursue"
+label = "Pursue"
+type = "boolean"
+help = "tick the topics to write a proposal for; the analyst's recommendation is ticked when its review is kept"
+
+[[field.column]]
+name = "sme"
+label = "SME"
+type = "member"
+roles = ["sbir-sme"]
+help = "who answers for the proposal and keeps its application"
+
+[[field.column]]
+name = "reason"
+label = "Why"
+type = "text"
+by = "workflow"
 
 [[field.column]]
 name = "agency"
@@ -98,46 +142,10 @@ max_length = 400
 help = "the address the agency gave for the topic"
 
 [[field.column]]
-name = "fit"
-label = "Fit"
-type = "choice"
-choices = ["strong", "possible", "weak"]
+name = "solicitation_number"
+label = "Solicitation"
 by = "workflow"
-help = "the analyst's assessment of the topic against the company's capability and past performance, once its review is kept"
-
-[[field.column]]
-name = "reason"
-label = "Why"
-type = "text"
-by = "workflow"
-
-[[field.column]]
-name = "pursue"
-label = "Pursue"
-type = "boolean"
-help = "tick the topics to write a proposal for; the analyst's recommendation is ticked when its review is kept"
-
-[[field.column]]
-name = "sme"
-label = "SME"
-type = "member"
-roles = ["sbir-sme"]
-help = "who answers for the proposal and keeps its application"
-
-[[field]]
-name = "topic_count"
-label = "New topics found"
-type = "number"
-min = 0
-by = "workflow"
-
-[[field]]
-name = "left_out"
-label = "Left out"
-type = "number"
-min = 0
-by = "workflow"
-help = "topics that matched but were left out: an earlier batch already held them, or the batch was full"
+max_length = 80
 
 [[field]]
 name = "fetch_failures"
