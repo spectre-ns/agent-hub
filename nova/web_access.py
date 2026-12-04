@@ -1133,6 +1133,26 @@ def plain_words(text: str) -> str:
     return " ".join(text.replace("![", "[").replace("<", "").replace(">", "").split())
 
 
+DECLINE_START = "I can't answer this"
+DECLINE_END = "A person should look."
+MAX_WHY = 300   # characters of the reason in a decline
+_PLAIN_ONLY = re.compile(r"[^\w\s.,;:'\"?%&+=-]")   # what is left of a reason: words and plain punctuation
+
+
+def decline_words(why: str) -> str:
+    """The line a web agent writes in a thread when it cannot answer: a fixed sentence, then at most ``MAX_WHY``
+    characters of its reason as plain words, with no link, picture, tag, bracket, slash or address in them, so that it
+    passes :func:`comment_problems` by how it is made, whatever the reason quotes (a long list of failed links, a
+    ``[text](target)``, a ``!![x]``). If the checks still find anything, only the fixed sentence is written."""
+    plain = _ANY_ADDRESS.sub("an address", str(why or ""))   # an address is named as one before its punctuation goes
+    plain = " ".join(_ANY_ADDRESS.sub("an address", _PLAIN_ONLY.sub(" ", plain)).split())  # ...and again after
+    if len(plain) > MAX_WHY:
+        plain = plain[:MAX_WHY].rsplit(" ", 1)[0].rstrip(" .,;:") + " ..."
+    plain = plain.strip().rstrip(".")
+    line = f"{DECLINE_START}: {plain}. {DECLINE_END}" if plain else f"{DECLINE_START}. {DECLINE_END}"
+    return line if not comment_problems(line, "") else f"{DECLINE_START}. {DECLINE_END}"
+
+
 def comment_problems(body: str, known: str) -> list[str]:
     """Why a web agent's answer in a thread is refused, each in words it can be fed back; none when it may be saved:
     empty or too long, a picture, raw HTML, or an address (or link target) that ``known`` (the record's text and the

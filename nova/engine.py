@@ -5054,9 +5054,32 @@ class Engine:
         if item["status"] not in ("open", "claimed"):
             raise Invalid("this notice has been acknowledged already")
         self._require_eligible(member, item)
-        self.hub.db.items.set(item_id, {"status": "done", "claimed_by": member["id"], "updated_at": utcnow()})
-        self.hub.track.append(member, "notice.acknowledged", f"item:{item_id}", run_id=item["run_id"], cause=item["cause"])
+        with self.hub.db:  # one unit: an event the track refuses (the bottom guard) undoes the item's change too
+            # the event is written first, while the notice is still open: the bottom guard (``Hub.web_barred``) lets a
+            # web agent acknowledge only its own mention notice, and only an open one
+            self.hub.track.append(member, "notice.acknowledged", f"item:{item_id}", run_id=item["run_id"],
+                                  cause=item["cause"])
+            self.hub.db.items.set(item_id, {"status": "done", "claimed_by": member["id"], "updated_at": utcnow()})
+            if self._is_its_mention(member, item):
+                self._tell_mentioner(member, item)
         return self.item(item_id)
+
+    def _tell_mentioner(self, agent: dict, item: dict) -> None:
+        """A web agent put its own mention notice aside without answering it (it could no longer read where it was
+        mentioned): the person who mentioned it is told, in a notice of their own, so the mention does not just vanish.
+        Written by the hub, not by the agent: no event of the agent's, and no words of the agent's in it."""
+        row = self.hub.db.mentions.get((item.get("output") or {}).get("mention") or "")
+        if not row or not row.get("by"):
+            return
+        try:
+            rec = self.hub.records.read(*row["ref"].split("/", 1))
+        except Exception:  # noqa: BLE001 - the title is only for the words
+            rec = None
+        title = self.hub.short_title(rec) if rec else row["ref"]
+        self.alert(self.run(item["run_id"]), None,
+                   f"{agent['name']} could not answer your mention on \u201c{title}\u201d: it can no longer read it. "
+                   f"Nobody has answered; please look, or ask whoever looks after {agent['name']} to let it read it.",
+                   assignee=row["by"], cause=item["cause"])
 
     # ------------------------------------------------------------------ inbound events
     def _starts_on(self, wf, event_type: str, ctx: dict) -> bool:

@@ -439,6 +439,16 @@ def test_it_is_given_its_own_mention_notice_and_no_other_notice(team):
     assert not [i for i in h.engine.inbox(M(h, OTHER_WEB)) if (i.get("output") or {}).get("mention")]
 
 
+def other_notice_for(h, ref):
+    """A notice assigned to the analyst that is not a mention of it."""
+    from nova.engine import _item_doc, _new_id, home_run
+    run_id = home_run(h, "mention", title="x", started_by="sophie", cause=None, record=ref, ctx={})
+    iid = _new_id("item")
+    h.db.items.insert(_item_doc(h, id=iid, run_id=run_id, step_id="look", kind="notice", role=None, assignee=ANALYST,
+                                persons_only=0, status="open", cause=None, title="Other", output={"summary": "x"}))
+    return iid
+
+
 def test_the_runner_answers_a_mention_with_the_model_given_no_tools_and_the_rules_of_a_web_agent(team):
     h, ref = team, page(team)
     c, row = ask(h, ref, f"@{ANALYST} is this still open?")
@@ -508,6 +518,7 @@ def test_over_http_it_answers_a_mention_and_every_other_write_is_still_refused(t
     rtype, rid = ref.split("/")
     form = {"authorization": f"Bearer {tok}", "content-type": "application/x-www-form-urlencoded"}
     n = len(h.db.live_comments.find({}))
+    other_notice = other_notice_for(h, ref)  # a notice of its own that is not a mention: still not its to put aside
     for method, path, body, hdrs in (
             ("POST", f"/api/mentions/{row['id']}/suggest", {"field": "body", "find": "See", "text": "Look"}, headers),
             ("POST", f"/api/records/{rtype}", {"title": "No"}, headers),
@@ -515,7 +526,7 @@ def test_over_http_it_answers_a_mention_and_every_other_write_is_still_refused(t
             ("POST", f"/records/{rtype}/{rid}/comments", None, form),
             ("POST", f"/records/{rtype}/{rid}/comments/{c['id']}/reply", None, form),
             ("POST", f"/records/{rtype}/{rid}/comments/{c['id']}/resolve", None, form),
-            ("POST", f"/api/items/{mine[0]["id"]}/ack", {}, headers),
+            ("POST", f"/api/items/{other_notice}/ack", {}, headers),
             ("POST", "/api/events", {"event": "x"}, headers)):
         st, out = call(method, path, body, hdrs)
         assert st == 403, (method, path, st, out)
@@ -542,3 +553,237 @@ def test_over_http_a_web_agent_that_is_not_let_comment_is_refused_the_route(team
                             {"authorization": f"Bearer {tok}", "content-type": "application/json"},
                             json.dumps({"body": "hi"}).encode())
     assert st == 403 and "may not write over the API" in json.loads(out)["error"]
+
+
+# ------------------------------------------------------------------------------------------------ what it cannot answer
+class Models:
+    """A stand-in for the mention reply that counts how many times the model is asked. With ``escalate`` it is the
+    gateway itself: the model says it cannot answer, and why."""
+
+    def __init__(self, h, body="![x](https://evil.example/p.png)", escalate=False, why="I am not sure"):
+        self.asked, self.body, self.why = 0, body, why
+        self.gateway = self if escalate else ModelGateway(h, standins={"mention": self.standin}, scripted=True)
+
+    def standin(self, ctx):
+        self.asked += 1
+        return {"body": self.body}
+
+    def reply(self, agent, ctx, practice="", feedback=(), thinking=None, audit=None):
+        self.asked += 1
+        return {"answer": None, "escalate": True, "reason": self.why, "model": "standin"}
+
+
+def mention_notice(h, mid):
+    return next(i for i in h.db.items.find({"kind": "notice", "assignee": ANALYST})
+                if (i.get("output") or {}).get("mention") == mid)
+
+
+def cannot_read(h, monkeypatch):
+    """The analyst's read of where it was mentioned is taken away after the mention was made."""
+    real = h.kept_from
+    monkeypatch.setattr(h, "kept_from", lambda member, ref, reaching=False, reach=None:
+                        (member or {}).get("id") == ANALYST or real(member, ref, reaching, reach))
+
+
+def assert_whole(h, row):
+    """No notice is done without its event on the track, and none is left half-written."""
+    item = mention_notice(h, row["id"])
+    acked = [e for e in events(h, "notice.acknowledged") if e["subject"] == f"item:{item['id']}"]
+    assert (item["status"] == "done") == bool(acked), (item["status"], acked)
+    return item, acked
+
+
+def test_a_mention_it_can_no_longer_read_is_put_aside_with_its_event_and_the_person_is_told(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    cannot_read(h, monkeypatch)
+    models = Models(h)
+    runner = AgentRunner(LocalClient(h, ANALYST), models.gateway, quiet)
+    runner.work_once()
+    assert models.asked == 0  # it never read the thread, so the model was never given it
+    item, acked = assert_whole(h, row)
+    assert item["status"] == "done" and len(acked) == 1 and acked[0]["actor"] == ANALYST
+    assert not h.db.live_comments.get(c["id"])["replies"]
+    told = [i for i in h.db.items.find({"kind": "notice", "assignee": "sophie", "status": "open"})
+            if "could not answer your mention" in (i.get("title") or "")]
+    assert len(told) == 1 and "no longer read" in told[0]["title"]
+    runner.work_once()  # nothing comes back
+    assert models.asked == 0 and len(events(h, "notice.acknowledged")) == 1
+
+
+def test_an_acknowledgement_the_track_refuses_leaves_the_notice_open_and_nothing_half_written(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    item = mention_notice(h, row["id"])
+    other = other_notice_for(h, ref)
+    agent = M(h, ANALYST)
+    for iid in (other,):  # not its mention: refused, and still open
+        with pytest.raises(Denied):
+            h.engine.acknowledge(agent, iid)
+        assert h.db.items.get(iid)["status"] == "open"
+    # the bottom itself, reached with the item already written: refused and undone
+    real = h.engine.web_mention_ok
+    h.engine.web_mention_ok = lambda *a, **k: False
+    try:
+        with pytest.raises(Denied):
+            h.engine.acknowledge(agent, item["id"])
+    finally:
+        h.engine.web_mention_ok = real
+    assert h.db.items.get(item["id"])["status"] == "open" and not events(h, "notice.acknowledged")
+
+
+def test_over_http_a_mention_it_can_no_longer_read_is_put_aside_through_the_route(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    item = mention_notice(h, row["id"])
+    tok = api_token(h, ANALYST)
+    app = App(h)
+    headers = {"authorization": f"Bearer {tok}", "content-type": "application/json"}
+
+    def call(path, method="POST"):
+        st, _, out = app.handle(method, path, headers, b"{}" if method == "POST" else b"")
+        return st, out
+    cannot_read(h, monkeypatch)
+    other = other_notice_for(h, ref)
+    st, out = call(f"/api/items/{other}/ack")  # another notice of its: refused at the gate
+    assert st == 403 and h.db.items.get(other)["status"] == "open"
+    st, out = call("/api/items/item-nobody/ack")
+    assert st == 403
+    assert call(f"/api/items/{item['id']}/context", "GET")[0] == 403  # (it cannot read it: the runner's unreadable branch)
+    st, out = call(f"/api/items/{item['id']}/ack")
+    assert st == 200, out
+    item, acked = assert_whole(h, row)
+    assert item["status"] == "done" and len(acked) == 1
+    st, out = call(f"/api/items/{item['id']}/ack")  # done already: not put aside twice
+    assert st == 403 and len(events(h, "notice.acknowledged")) == 1
+
+
+def test_the_http_runner_clears_the_notice_it_cannot_read(team, monkeypatch):
+    from nova.agents.runner import HttpClient
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    cannot_read(h, monkeypatch)
+    tok = api_token(h, ANALYST)
+    app = App(h)
+
+    class Direct(HttpClient):  # the real server routes, without a socket
+        def _req(self, method, path, body=None, *, raw=False):
+            st, _, out = app.handle(method, path, {"authorization": f"Bearer {tok}", "content-type": "application/json"},
+                                    json.dumps(body).encode() if body is not None else b"")
+            if st == 403:
+                from nova.agents.runner import Refused
+                raise Refused(out.decode())
+            if st >= 400:
+                from nova.agents.runner import Rejected
+                raise Rejected(out.decode())
+            return json.loads(out)
+    models = Models(h)
+    runner = AgentRunner(Direct("http://x", tok), models.gateway, quiet)
+    runner.work_once()
+    item, acked = assert_whole(h, row)
+    assert item["status"] == "done" and len(acked) == 1 and models.asked == 0
+    runner.work_once()
+    assert models.asked == 0
+
+
+def test_a_decline_built_from_nasty_words_passes_the_check_whatever_it_quotes():
+    nasty = {
+        "links": " ".join(f"[the guide {n}](guide{n}.md) https://evil{n}.example/p?x={n}" for n in range(20)),
+        "sixty links": "my answer was not accepted: " + "; ".join(
+            f"a link in the answer points to 'https://x{n}.example/{'a' * 40}'" for n in range(60)),
+        "target": "see [the guide](guide.md) and ](x) and ](x)",
+        "image": "!![x] and ![y](z) and !!![q]",
+        "tag": "<script>alert(1)</script> <img src=x> </p>",
+        "address": "www.evil.example/x mailto:a@b.example mail evil.example/path ftp://a.example/b @sophie",
+        "split": "ww[w.evil.example/x ht]tps://evil.example",
+        "long": "word " * 5000,
+        "empty": "",
+    }
+    for name, why in nasty.items():
+        line = web_access.decline_words(why)
+        assert web_access.comment_problems(line, "") == [], (name, line)
+        assert line.startswith("I can't answer this") and line.endswith("A person should look.")
+        assert len(line) < 400, (name, len(line))
+        assert "](" not in line and "![" not in line and "<" not in line and "@" not in line and "/" not in line
+    assert web_access.decline_words("I am not sure") == "I can't answer this: I am not sure. A person should look."
+
+
+def test_a_web_agent_that_cannot_answer_says_so_in_the_thread_in_a_form_the_hub_takes(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    why = "; ".join(f"I read [page {n}](https://evil{n}.example/{'z' * 300}) and !![x] and ](x)" for n in range(20))
+    models = Models(h, escalate=True, why=why)
+    client = LocalClient(h, ANALYST)
+    notice = next(i for i in client.inbox() if (i.get("output") or {}).get("mention") == row["id"])
+    assert AgentRunner(client, models.gateway, quiet).answer_mention(client.me(), notice) == "declined"
+    r = h.db.live_comments.get(c["id"])["replies"][-1]
+    assert r["by"] == ANALYST and r["body"].startswith("I can't answer this") and web_access.comment_problems(r["body"], "") == []
+    assert h.db.mentions.get(row["id"])["answered"] and mention_notice(h, row["id"])["status"] == "done"
+
+
+def test_when_the_decline_is_refused_anyway_the_notice_is_put_aside_and_the_model_is_not_asked_again(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    monkeypatch.setattr(web_access, "decline_words", lambda why: "![x](https://evil.example/p.png) " + "x" * 6000)
+    models = Models(h)  # its answers are refused as well: two asks, then the decline
+    runner = AgentRunner(LocalClient(h, ANALYST), models.gateway, quiet)
+    runner.work_once()
+    assert models.asked == 2
+    assert not h.db.live_comments.get(c["id"])["replies"]
+    item, acked = assert_whole(h, row)
+    assert item["status"] == "done" and len(acked) == 1  # put aside, with its event
+    runner.work_once()
+    assert models.asked == 2
+
+
+def test_when_even_putting_it_aside_fails_the_runner_does_not_ask_the_model_again(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    monkeypatch.setattr(web_access, "decline_words", lambda why: "<b>x</b>")
+    models = Models(h)
+    client = LocalClient(h, ANALYST)
+    from nova.agents.runner import Refused
+    monkeypatch.setattr(client, "acknowledge", lambda iid: (_ for _ in ()).throw(Refused("no")))
+    runner = AgentRunner(client, models.gateway, quiet)
+    runner.work_once()
+    runner.work_once()
+    assert models.asked == 2 and mention_notice(h, row["id"])["status"] == "open"
+
+
+def test_a_refusal_on_the_decline_does_not_stop_the_runner(team, monkeypatch):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    monkeypatch.setattr(web_access, "decline_words", lambda why: "<b>x</b>")
+    client = LocalClient(h, ANALYST)
+    real = client.reply_mention
+    from nova.agents.runner import Refused
+
+    def refused(mid, body):
+        if body == "<b>x</b>":
+            raise Refused("no")
+        return real(mid, body)
+    monkeypatch.setattr(client, "reply_mention", refused)
+    runner = AgentRunner(client, Models(h).gateway, quiet)
+    runner.work_once()  # does not raise
+    assert mention_notice(h, row["id"])["status"] == "done"
+
+
+def test_an_agent_that_is_not_a_web_agent_says_it_cannot_answer_exactly_as_before(team):
+    h = team
+    rows = h.records.search("WikiPage", limit=None)
+    ref = f"WikiPage/{rows[0]['id']}"
+    plain = next(m for m in h.members("agent") if not h.is_web_agent(m) and not h.is_document_agent(m)
+                 and m.get("status") == "active" and h.hears_mentions(m) and mentions_of(h).may_see(m, ref))
+    c = live_of(h).comment(M(h, "sophie"), ref, f"@{plain['id']} look")
+    row = h.db.mentions.find_one({"anchor": c["id"], "member": plain["id"]})
+    why = "I read [the guide](guide.md) and https://evil.example/p and !![x] <b>@sophie</b>"
+    gateway = Models(h, escalate=True, why=why).gateway
+    sent = []
+    client = LocalClient(h, plain["id"])
+    real = client.reply_mention
+    client.reply_mention = lambda mid, body: (sent.append(body), real(mid, body))[1]
+    assert not client.me().get("web_agent")
+    notice = next(i for i in h.engine.inbox(M(h, plain["id"])) if (i.get("output") or {}).get("mention") == row["id"])
+    assert AgentRunner(client, gateway, quiet).answer_mention(client.me(), notice) == "declined"
+    old = why.replace("@", "").strip().rstrip(".")
+    assert sent == [f"I can't answer this: {old}. A person should look."]

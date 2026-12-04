@@ -82,7 +82,8 @@ class LocalClient:
     def me(self):
         m = self._me()
         return {**m, "practice": self.hub.practice.get("name", "the practice"),
-                "hosted_models": self.hub.hosted_models(m["id"])}
+                "hosted_models": self.hub.hosted_models(m["id"]),
+                **({"web_agent": True} if self.hub.is_web_agent(m) else {})}
 
     def inbox(self):
         return self._call(self.hub.engine.inbox, self._me())
@@ -249,6 +250,7 @@ class _Sent:
 class AgentRunner:
     def __init__(self, client, gateway: ModelGateway, log=print):
         self.client, self.gateway, self.log = client, gateway, log
+        self.set_aside: set = set()  # mention notices of a web agent that could be neither answered nor cleared: not tried again
 
     def work_once(self) -> int:
         """Do every item in the inbox once. Returns how many items were handled."""
@@ -263,6 +265,8 @@ class AgentRunner:
                 if item["kind"] == "notice":
                     if not (item.get("output") or {}).get("mention"):
                         continue  # other notices are for people
+                    if item["id"] in self.set_aside:
+                        continue
                     self.answer_mention(me, item)
                 else:
                     self.handle(me, item)
@@ -284,6 +288,8 @@ class AgentRunner:
                 self.client.acknowledge(iid)
             except (Refused, Rejected) as exc2:
                 self.log(f"[{me['id']}] could not put the notice aside: {exc2}")
+                if me.get("web_agent"):
+                    self.set_aside.add(iid)
             return "unreadable"
         mid, feedback, why = ctx["mention"]["id"], [], "I am not sure"
         for attempt in (1, 2):
@@ -306,8 +312,24 @@ class AgentRunner:
                 feedback = exc.problems or [str(exc)]
                 why = "my answer was not accepted: " + "; ".join(feedback)
                 self.log(f"[{me['id']}] reply refused (attempt {attempt}): {'; '.join(feedback)}")
-        # says why, naming nobody and holding no address, picture or tag: never refused for what it quotes
-        why = web_access.plain_words(why.replace("@", "")).strip().rstrip(".")
+        if me.get("web_agent"):
+            # what a web agent writes in a thread is held to ``web_access.comment_problems``, so its decline is a fixed
+            # sentence and a short plain reason (``web_access.decline_words``): never refused for what it quotes. If it
+            # is refused all the same, the notice is put aside, so the model is not asked again for it, ever.
+            line = web_access.decline_words(why.replace("@", ""))
+            try:
+                self.client.reply_mention(mid, line)
+            except (Refused, Rejected) as exc:
+                self.log(f"[{me['id']}] could not say it cannot answer mention {mid} ({exc}); notice put aside")
+                self.set_aside.add(iid)
+                try:
+                    self.client.acknowledge(iid)
+                except (Refused, Rejected) as exc2:
+                    self.log(f"[{me['id']}] could not put the notice aside: {exc2}")
+            else:
+                self.log(f"[{me['id']}] could not answer mention {mid}: {why}")
+            return "declined"
+        why = why.replace("@", "").strip().rstrip(".")  # says why, naming nobody: never refused for a name in it
         self.client.reply_mention(mid, f"I can't answer this: {why}. A person should look.")
         self.log(f"[{me['id']}] could not answer mention {mid}: {why}")
         return "declined"
