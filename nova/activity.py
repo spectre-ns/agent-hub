@@ -46,7 +46,7 @@ class ActivityMixin:
         refused; ``message_id`` that message's outbox number, and ``message_why`` why it failed or was refused, for a
         viewer who may read the message. A run whose workflow version cannot be read gives no moves."""
         rtype = ref.split("/", 1)[0]
-        self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {self.records_words(rtype)}")
         self.require_reach(viewer, ref)
         view = visibility.Viewer(self, viewer)
         runs = self.db.runs.find({"record": ref})

@@ -15,6 +15,7 @@ HEADING = "Assign the topics"
 HOW = "Put an @person in Assignee for each topic to pursue, then accept the batch."
 TITLE_CELL = 90          # characters of a title in the table: the topic's page and the batch have the whole of it
 INVISIBLE = "​ "
+CELL_BREAK = re.compile(r"\|(?![^\[\]\n]*\]\])")   # a "|" that is not the alias bar of a [[link|words]]: the page's own cut of a row
 
 
 def _lb():
@@ -43,7 +44,7 @@ def _cells(line: str) -> list[str]:
     s = line.strip()
     s = s[1:] if s.startswith("|") else s
     s = s[:-1] if s.endswith("|") else s
-    return [c.strip().strip(INVISIBLE).strip() for c in s.split("|")]
+    return [c.strip().strip(INVISIBLE).strip() for c in CELL_BREAK.split(s)]
 
 
 def _name(text: str) -> str:
@@ -162,8 +163,14 @@ PROPOSAL_FIELDS = ("topic_number", "title", "solicitation_number", "agency", "br
                    "fit", "reason")
 
 
+def link(key: str) -> str:
+    """The Proposal cell's link: ``[[SBIR-1|SBIR-1]]``, the proposal shown by its key (its title is the page's own and is long: the cell
+    would widen the table and wrap), the key as the words of the link."""
+    return f"[[{key}|{key}]]" if key else ""
+
+
 def write_back(body: str, keys: dict[str, str]) -> str:
-    """The page's text with a Proposal column in its topics table: ``[[SBIR-1]]`` in the row of each topic that became a
+    """The page's text with a Proposal column in its topics table: ``[[SBIR-1|SBIR-1]]`` in the row of each topic that became a
     proposal (``keys``: the topic as the row names it, casefolded, to the proposal's key). Nothing else on the page changes."""
     found = find_table(body)
     if found is None:
@@ -179,10 +186,10 @@ def write_back(body: str, keys: dict[str, str]) -> str:
         cells += [""] * (len(head) - len(cells))
         key = keys.get(_name(cells[t]))
         if col is None:
-            lines[k] = "| " + " | ".join(cells + [f"[[{key}]]" if key else ""]) + " |"
+            lines[k] = "| " + " | ".join(cells + [link(key)]) + " |"
         elif key:
             cells += [""] * (col + 1 - len(cells))
-            cells[col] = f"[[{key}]]"
+            cells[col] = link(key)
             lines[k] = "| " + " | ".join(cells) + " |"
     return "\n".join(lines) + ("\n" if body.endswith("\n") else "")
 

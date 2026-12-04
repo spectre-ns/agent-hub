@@ -815,7 +815,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                f'stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>'
                + self._practice_menu(me, mark) +
                f'<form class="search" action="/{e(self.main["path"])}" method="get"><input name="q" type="search" '
-               f'placeholder="Search {e(self.main["plural"].lower())}" aria-label="Search {e(self.main["plural"].lower())}"></form>'
+               f'placeholder="Search records or open a key" aria-label="Search records or open a key"></form>'
                f'<span class="spacer"></span>'
                + "".join(f'<a class="btn quick" href="/start/{e(wf.id)}" data-modal>{e(wf.title)}</a>'
                          for wf in self.quick_starts(me)[:3])
@@ -2195,7 +2195,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                ("Created", self._at(item["created_at"])), ("Updated", self._at(item["updated_at"]))]
         details = ('<aside class="details"><h3>Details</h3><dl>'
                    + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in dl) + "</dl></aside>")
-        note = f'<div class="note card">Note: {e(item["note"])}</div>' if item.get("note") else ""
+        note = (f'<div class="note card">{"" if item["note"].startswith("Note from ") else "Note: "}{e(item["note"])}</div>'
+                if item.get("note") else "")  # (a move's Note says who wrote it)
         actions = ""
         main = [note, self._pass_strip(me, run), self._blocked_html(item)]
         if error is not None:
@@ -3938,7 +3939,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if found:
             raise Redirect(self._key_href(found))
         if not self.hub.may_read(me, st):
-            raise Denied(f"{me['name']} may not read {label} records")
+            raise Denied(f"{me['name']} may not read {self.hub.records_words(st)}")
         q = req["query"].get("q", "").lower()
         subs = self.hub.search_records(me, st, limit=SHOWN + 1, text=q or None)  # in the store: none is missed
         more = len(subs) > SHOWN

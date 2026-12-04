@@ -84,8 +84,10 @@ class JourneyMixin:
                      "at", "again"}
                   | {"kind": "fold", "what": "step" | "change" | "not-needed", "count", "classes", "titles"}
             move  = {"how": "edge" | "hand" | "auto", "label", "edge", "to", "to_label", "status": "done" | "going" |
-                     "failed" | "fell-back", "at", "by", "values", "unread", "signed", "comment", "steps",
-                     "not_needed", "hidden", "not_taken", "then"}
+                     "failed" | "fell-back", "at", "by", "note" ({"by", "text", "at"}: the Note given with the answer that took it), "values", "unread",
+                     "signed", "comment", "steps",
+                     "not_needed", "hidden", "not_taken", "then", "place"}
+                     (``place``: for a move that did not end its stage, how many of the stage's lines happened before it)
             step  = {"title", "status": "queued" | "running" | "done" | "failed" | "held", "lands", "at", "ms",
                      "error", "said", "retried", "message", "message_id", "message_why", "started"}
 
@@ -106,7 +108,7 @@ class JourneyMixin:
         characters left out of the middle of very long thinking."""
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
-        self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {self.records_words(rtype)}")
         self.require_reach(viewer, ref)
         return _Journey(self, viewer, self.type_at(rt, ref), ref).build()
 
@@ -162,7 +164,7 @@ class _Journey:
                 {"run_id": {"$in": [r["id"] for r in self.runs]}, "action": {"$in": _STEP_ACTIONS}},
                 sort=[("seq", ASC)],
                 fields=["seq", "at", "actor", "actor_kind", "action", "cause", "run_id", "signature", "data.step",
-                        "data.output.outcome", "data.error", "data.state", "data.reason", "data.why",
+                        "data.output.outcome", "data.output.comment", "data.error", "data.state", "data.reason", "data.why",
                         "data.approved_by", "data.attested", "data.failed", "data.ms", "data.how", "data.note",
                         "data.attempt", "data.problems"])
         self.by_seq = {e["seq"]: e for e in self.events}
@@ -189,8 +191,9 @@ class _Journey:
         prev = None
         for n, st in enumerate(stages):
             st["key"] = f"s{n}"
-            st["lines"] = self.fold([line for _, line in sorted(st.pop("_lines"), key=lambda x: x[0])])
+            st["lines"] = self.fold([{**line, "_seq": seq} for seq, line in sorted(st.pop("_lines"), key=lambda x: x[0])])
             st.pop("_from", None)
+            self.order_moves(st)
             for m in st["moves"]:
                 self.finish(m)
             st["by"] = self.brought(prev, st)
@@ -325,6 +328,7 @@ class _Journey:
             others = [labels[x] for x in out_of.get(frm, []) if x != edge["id"]] if frm else []
             out.append({
                 "how": "edge", "label": self.edge_words(wf, edge, landed) if seen else None,
+                "note": self.note_of(wf, going) if seen and not withheld and not named else None,
                 "edge": edge["id"] if seen else None,
                 "to": (landed[0] if landed else None) or edge.get("to"), "status": status,
                 "at": going["at"] if going else None,
@@ -341,6 +345,18 @@ class _Journey:
                 # nothing of its own ran: only the step that moves the record along it
                 "_plain": not any(state_of(s) in ("done", "failed", "pending", *_GOING) for s in own + fails)})
         return out
+
+    def note_of(self, wf, going: dict | None) -> dict | None:
+        """The Note on the answer that chose an edge (the optional Note of a dialog, the answer's ``comment``): who
+        wrote it and what it says, told under the move. Not a comment on the record, and not the same as the one a
+        move by hand carries (``comment``)."""
+        if not going or going["action"] not in ("item.completed", "gate.decided"):
+            return None
+        text = (((going.get("data") or {}).get("output") or {}).get("comment"))
+        sid = (going.get("data") or {}).get("step")
+        if not isinstance(text, str) or not text.strip() or not self.view.step_visible(wf, sid)[0]:
+            return None
+        return {"by": self.who(going["actor"], going.get("actor_kind")), "text": text.strip(), "at": going["at"]}
 
     # ------------------------------------------------------------------ where the record went, in order
     def boundaries(self, insts: list[dict]) -> list[dict]:
@@ -475,6 +491,8 @@ class _Journey:
             m.setdefault("unread", False)
             m.setdefault("signed", None)
             m.setdefault("comment", None)
+            m.setdefault("note", None)
+            m["_exit"] = True
             stages[n]["moves"].append(m)
             made[b["seq"]] = m
         for inst in sorted(insts, key=lambda i: i["_seq"]):
@@ -522,6 +540,21 @@ class _Journey:
 
     def run(self, run_id: str) -> dict:
         return next(r for r in self.runs if r["id"] == run_id)
+
+    @staticmethod
+    def order_moves(st: dict) -> None:
+        """Say where in the stage's lines each move that did not end the stage happened (``place``: how many of the
+        lines came before it; None for the move that ended it, which is the stage's last word): the move that started
+        the stage's next pass (a send-back's) happened before the work done in it, whatever order the lists are kept in.
+        A line is placed by the event it began with."""
+        lines = st["lines"]
+        for m in st["moves"]:
+            m["place"] = None
+            if m.pop("_exit", False) or not m.get("_seq"):
+                continue
+            m["place"] = next((i for i, ln in enumerate(lines) if ln.get("_seq", 0) > m["_seq"]), None)
+        for ln in lines:
+            ln.pop("_seq", None)
 
     # ------------------------------------------------------------------ lines
     def place_lines(self, stages: list[dict], bounds: list[dict]) -> None:

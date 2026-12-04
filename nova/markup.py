@@ -121,8 +121,11 @@ def _inline(s: str, resolve, in_link: bool = False) -> str:
     return "".join(out)
 
 
+CELL_BREAK = re.compile(r"\|(?![^\[\]\n]*\]\])")  # a "|" that is not the alias bar of a link: [[SBIR-1|words]] stays in its cell
+
+
 def _cells(line: str) -> list[str]:
-    return [c.strip() for c in line.strip().strip("|").split("|")]
+    return [c.strip() for c in CELL_BREAK.split(line.strip().strip("|"))]
 
 
 def slug(words: str) -> str:

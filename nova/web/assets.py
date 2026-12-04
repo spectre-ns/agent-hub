@@ -337,6 +337,13 @@ table.kv{width:auto;min-width:50%;margin:0}
 .prose pre code{background:none;padding:0}
 .prose hr{border:0;border-top:1px solid var(--border);margin:20px 0}
 .prose table{margin:0 0 12px}
+/* a page's tables: words wrap between words (a cell is as wide as its longest word needs), and one word wider than a cell (an
+   address) breaks only there; padding is tight so more columns show */
+.prose th,.prose td{padding:6px;overflow-wrap:break-word;word-break:normal;hyphens:manual;max-width:32em}
+.table-hint{margin:-10px 0 12px;font-size:12px;color:var(--subtle)}
+.page-body.wide{max-width:none}
+.page-body.wide .prose{max-width:none}
+.page-body.wide .prose>:not(.tablewrap){max-width:760px}
 a.mention{text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px}
 .mention.missing{color:var(--danger-fg);text-decoration:underline dashed;text-underline-offset:3px;}
 h2.prose-label{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--subtle);margin:20px 0 0}
@@ -1532,7 +1539,7 @@ const MD = (() => {
     const d = Math.min(...rest.filter((r) => r.trim()).map(indent));
     return item(head, titles, toHtml(rest.map((r) => cut(r, d)).join("\n"), titles, depth + 1, nest + 1));
   }
-  const cells = (line) => line.trim().replace(/^\|+|\|+$/g, "").split("|").map((c) => c.trim());
+  const cells = (line) => line.trim().replace(/^\|+|\|+$/g, "").split(/\|(?![^\[\]\n]*\]\])/).map((c) => c.trim());  // a "|" inside [[ ]] is a link's alias bar, not a cell break
 
   // Markdown to HTML: the same subset, read the same way, as nova/markup.py. ``blocks``: the same, one
   // top-level element at a time, each with the place in the text it was read from (from, to: UTF-16 offsets), so
@@ -1638,7 +1645,7 @@ const MD = (() => {
   }
   function tableMd(tb) {
     const rows = [...tb.querySelectorAll("tr")].map((tr) => [...tr.children].map((td) =>
-      inlineMd(td).replace(/\s*\n\s*/g, " ").replace(/\|/g, "/").trim()));
+      inlineMd(td).replace(/\s*\n\s*/g, " ").replace(/\|(?![^\[\]\n]*\]\])/g, "/").trim()));  // a "|" in a cell breaks it, so is a "/": but not a link's alias bar
     if (!rows.length) return "";
     const w = Math.max(...rows.map((r) => r.length));
     const line = (r) => "| " + [...r, ...Array(w - r.length).fill("")].join(" | ") + " |";
@@ -1696,7 +1703,12 @@ const MD = (() => {
 // ``opts`` (the chat's message box uses it to attach a record or page, where the box is a textarea and the words
 // asked about are those after an @): ``query()`` the words to look for (null: none, close), ``params()`` more for the
 // address (&chat=...), ``take(row)`` what to do with the row picked (instead of the box and done), ``first`` the first
-// row is chosen as it opens, ``up`` the list opens above the box and ``plain`` the box is not made a combobox.
+// row is chosen as it opens (so Enter picks it), ``settle`` Enter pressed before the list has caught up with the
+// words waits for it and picks its first row (only when nothing at all is offered does ``done`` get the words as
+// typed), ``up`` the list opens above the box and ``plain`` the box is not made a combobox.
+// The rows are in this order: the one the words name exactly (its key), the titles that start with the words, the
+// titles that have them elsewhere, then the rest (found by key or number, or by words in the body), each in the
+// order they were found.
 let linkN = 0;
 const LINK_ASK = "Page title, or a record's key or number";
 function linkPicker(input, type, listId, words, done, opts) {
@@ -1706,7 +1718,7 @@ function linkPicker(input, type, listId, words, done, opts) {
   const say = el("p", { class: "visually-hidden", "aria-live": "polite" });
   input.after(menu, say);
   if (getComputedStyle(input.parentNode).position === "static") input.parentNode.style.position = "relative";
-  let on = false, idx = -1, rows = [], asked = 0;
+  let on = false, idx = -1, rows = [], asked = 0, timer = 0, running = null;
   function close() { menu.hidden = true; idx = -1; rows = []; input.removeAttribute("aria-activedescendant"); if (!opts.plain) input.setAttribute("aria-expanded", "false"); }
   const pages = (q) => {
     const list = listId ? document.getElementById(listId) : null, low = q.toLowerCase();
@@ -1724,7 +1736,11 @@ function linkPicker(input, type, listId, words, done, opts) {
     } catch (_) { /* the pages are still offered */ }
     if (n !== asked || !on) return;
     const own = pages(q), seen = new Set(own.map((r) => r.target));
-    rows = own.concat((got.records || []).filter((r) => !seen.has(r.target)));
+    const low = q.toLowerCase();
+    const rank = (r) => { const w = String(r.words || "").toLowerCase();
+      return String(r.target || "").toLowerCase() === low ? 0 : w.startsWith(low) ? 1 : w.includes(low) ? 2 : 3; };
+    rows = own.concat((got.records || []).filter((r) => !seen.has(r.target))).map((r, i) => [rank(r), i, r])
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
     if (!rows.length) { close(); return; }
     idx = opts.first ? 0 : -1; draw();
   }
@@ -1753,9 +1769,16 @@ function linkPicker(input, type, listId, words, done, opts) {
   if (opts.plain) { input.setAttribute("aria-haspopup", "listbox"); }
   else { input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false"); }
   input.setAttribute("aria-controls", id);
-  input.addEventListener("input", () => { clearTimeout(look.t); look.t = setTimeout(look, 150); });
+  const run = () => { timer = 0; const p = look(); running = p; p.then(() => { if (running === p) running = null; }); return p; };
+  input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 150); });
   input.addEventListener("blur", () => setTimeout(close, 150));
   input.addEventListener("keydown", (ev) => {
+    if (opts.settle && ev.key === "Enter" && on && (timer || running)) {  // the list is still catching up with what was typed
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      const p = timer ? (clearTimeout(timer), run()) : running;
+      p.then(() => { if (rows.length && !menu.hidden) { if (idx < 0) idx = 0; pick(); } else done(); });
+      return;
+    }
     if (menu.hidden) return;
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       idx = ev.key === "ArrowDown" ? (idx + 1) % rows.length : (idx <= 0 ? rows.length - 1 : idx - 1); draw();
@@ -1764,7 +1787,41 @@ function linkPicker(input, type, listId, words, done, opts) {
     else return;
     ev.preventDefault(); ev.stopImmediatePropagation();
   }, true);
-  return { open(yes) { on = yes; asked++; close(); } };  // the box asks for a page or record only while yes
+  return { open(yes) { on = yes; asked++; clearTimeout(timer); timer = 0; running = null; close(); } };  // the box asks for a page or record only while yes
+}
+
+// A link to a page or record put in at the caret. It is given to the browser without ``contenteditable="false"``:
+// Chrome puts a block of its own around an inline element that says so, and the link came out as a paragraph under
+// the sentence; ``freezeMentions`` makes it whole afterwards (the editor does that to each link it draws).
+function mentionHtml(src, shown) {
+  return `<span class="mention" data-mention="${MD.esc(src)}">${MD.esc(shown || src)}</span>&nbsp;`;
+}
+function freezeMentions(surface) {
+  surface.querySelectorAll("[data-mention]:not([contenteditable])").forEach((m) => m.setAttribute("contenteditable", "false"));
+}
+
+// A triple click selects a paragraph, and the browser ends the selection at the start of the next block; typing over
+// it then joins the next block to what was typed. The selection is cut back to the end of the block it began in.
+const BLOCKS = /^(P|H[1-6]|LI|TD|TH|PRE|BLOCKQUOTE|UL|OL|TABLE|ASIDE|HR)$/;
+function clampTripleClick(surface) {
+  surface.addEventListener("mouseup", (ev) => {
+    if (ev.detail !== 3) return;
+    const s = getSelection();
+    if (!s.rangeCount || s.isCollapsed) return;
+    const r = s.getRangeAt(0);
+    if (!surface.contains(r.startContainer)) return;
+    let blk = r.startContainer.nodeType === 1 && r.startOffset < r.startContainer.childNodes.length
+      ? r.startContainer.childNodes[r.startOffset] : r.startContainer;
+    while (blk && blk !== surface && !(blk.nodeType === 1 && /^(P|H[1-6]|LI|TD|TH|PRE)$/.test(blk.tagName))) blk = blk.parentNode;
+    if (!blk || blk === surface) return;
+    const cut = [...blk.childNodes].findIndex((c) => c.nodeType === 1 && BLOCKS.test(c.tagName));  // a list inside an item is not part of it
+    const end = document.createRange();
+    end.setStart(blk, cut < 0 ? blk.childNodes.length : cut); end.collapse(true);
+    if (r.compareBoundaryPoints(Range.START_TO_END, end) > 0) {  // the range's end is after it (START_TO_END: its end against ``end``)
+      r.setEnd(end.startContainer, end.startOffset);
+      s.removeAllRanges(); s.addRange(r);
+    }
+  });
 }
 
 function mdEditor(area) {
@@ -1855,10 +1912,12 @@ function mdEditor(area) {
     } else {
       const src = v.replace(/[\[\]\n|]/g, "").slice(0, 200);
       closeAsk();
-      cmd("insertHTML", `<span class="mention" contenteditable="false" data-mention="${MD.esc(src)}">${MD.esc(titles[src] || src)}</span>&nbsp;`);
+      cmd("insertHTML", mentionHtml(src, titles[src]));
+      freezeMentions(surface);
     }
   };
-  const linking = linkPicker(askInput, area.dataset.type || "", titlesList ? titlesList.id : "", titles, finishAsk);
+  const linking = linkPicker(askInput, area.dataset.type || "", titlesList ? titlesList.id : "", titles, finishAsk,
+    { first: true, settle: true });
   askGo.addEventListener("click", finishAsk);
   askCancel.addEventListener("click", closeAsk);
   askInput.addEventListener("keydown", (ev) => {
@@ -1943,6 +2002,7 @@ function mdEditor(area) {
     }
     later();
   });
+  clampTripleClick(surface);
   surface.addEventListener("keydown", (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") { ev.preventDefault(); openAsk("link"); }
     if (ev.key === "[" && /\[$/.test(textBefore())) { ev.preventDefault(); document.execCommand("delete"); openAsk("mention"); }
@@ -3747,8 +3807,39 @@ function liveSections() {
   });
 }
 
-window.PH = { MD, el, linkPicker, LINK_ASK };  // for the live editor's script, which follows
+// A page's tables. One wider than the page's column takes the margin's width as well when no comment sits there (the margin
+// goes under the page), so a table of many columns shows them all; one still wider than the room scrolls, and says so.
+function wideTables() {
+  const art = document.querySelector("article.page-body");
+  if (!art) return;
+  const side = art.parentElement && art.parentElement.classList.contains("page-with-side") ? art.parentElement : null;
+  const wraps = () => [...art.querySelectorAll(".tablewrap")];
+  const more = (w) => w.scrollWidth > w.clientWidth + 1;
+  let queued = false;
+  function fit() {
+    queued = false;
+    const all = wraps();
+    if (!all.length) return;
+    art.classList.remove("wide"); if (side) side.classList.remove("wide");
+    if (all.some(more) && !(side && side.querySelector(".comments-side .thread"))) {
+      art.classList.add("wide"); if (side) side.classList.add("wide");
+    }
+    for (const w of all) {
+      const n = w.nextElementSibling, has = n && n.classList.contains("table-hint");
+      if (more(w) && !has) w.insertAdjacentHTML("afterend", '<p class="table-hint" role="note">This table is wider than the page: scroll it sideways to see the rest.</p>');
+      else if (!more(w) && has) n.remove();
+    }
+  }
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(fit); } };
+  fit();
+  window.addEventListener("resize", later);
+  if (document.fonts) document.fonts.ready.then(later);
+  new MutationObserver(later).observe(art, { childList: true, subtree: true });
+}
+
+window.PH = { MD, el, linkPicker, LINK_ASK, mentionHtml, freezeMentions, clampTripleClick };  // for the live editor's script, which follows
 document.addEventListener("DOMContentLoaded", () => {
+  wideTables();
   document.querySelectorAll(".avatar-menu").forEach(avatarMenu);
   const modal = formModal();
   if (document.querySelector(".board [data-moves]")) boards(modal);
@@ -3781,7 +3872,7 @@ document.addEventListener("DOMContentLoaded", () => {
 LIVE_JS = r"""
 (function () {
 "use strict";
-const { MD, el, linkPicker, LINK_ASK } = window.PH || {};
+const { MD, el, linkPicker, LINK_ASK, mentionHtml, freezeMentions, clampTripleClick } = window.PH || {};
 if (!MD) return;
 
 // ---- operations (nova/ot.py)
@@ -4092,15 +4183,18 @@ function liveEditor(article, cfg) {
     ask = el("div", { class: "md-ask live-ask", hidden: true }, askLabel, askIn,
       el("button", { type: "button", class: "btn primary", onclick: () => finishAsk() }, "Add"),
       el("button", { type: "button", class: "btn subtle", onclick: () => closeAsk() }, "Cancel"), askHint);
-    linking = linkPicker(askIn, String(cfg.ref || "").split("/")[0], "live-titles", titles, () => finishAsk());
+    linking = linkPicker(askIn, String(cfg.ref || "").split("/")[0], "live-titles", titles, () => finishAsk(),
+      { first: true, settle: true });
     askIn.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") { ev.preventDefault(); finishAsk(); }
       if (ev.key === "Escape") { ev.preventDefault(); closeAsk(); }
     });
     if (cfg.title !== undefined && cfg.title !== null) {
-      titleIn = el("input", { type: "text", class: "live-title", "aria-label": "Title", maxlength: "200", value: cfg.title,
+      // a textarea of one row that grows with its words: a long title wraps and is read whole, never cut off at the edge
+      titleIn = el("textarea", { class: "live-title", rows: "1", "aria-label": "Title", maxlength: "200",
         placeholder: "Give this page a title" });
-      titleIn.addEventListener("input", () => { clearTimeout(saveTitle.t); saveTitle.t = setTimeout(saveTitle, 700); });
+      titleIn.value = cfg.title;
+      titleIn.addEventListener("input", () => { growTitle(); clearTimeout(saveTitle.t); saveTitle.t = setTimeout(saveTitle, 700); });
       titleIn.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter") { ev.preventDefault(); saveTitle(); (mode === "visual" ? surface : area).focus(); }
       });
@@ -4116,6 +4210,7 @@ function liveEditor(article, cfg) {
     wrap = el("div", { class: "live-editor", role: "region", "aria-label": "Editing the page with others" }, head, bar, ask, canvas);
     document.body.append(wrap);
     document.body.classList.add("live-editing");
+    if (titleIn) { growTitle(); window.addEventListener("resize", growTitle); if (document.fonts) document.fonts.ready.then(growTitle); }
     // markdown view
     atPicker(area, cfg.ref, (m) => {  // registered first: while its list is open, it takes the arrow keys
       const r = caretBox(area, mirror, area.selectionStart);
@@ -4143,6 +4238,7 @@ function liveEditor(article, cfg) {
       insertFrom(ev.dataTransfer);
     });
     surface.addEventListener("click", onVClick);
+    clampTripleClick(surface);
     document.addEventListener("selectionchange", () => {
       if (!editing || mode !== "visual" || !surface.contains(getSelection().anchorNode)) return;
       refreshBar(); sendCaretSoon();
@@ -4688,7 +4784,7 @@ function liveEditor(article, cfg) {
     } else {
       const src = v.replace(/[\[\]\n|]/g, "").slice(0, 200);
       closeAsk();
-      cmd("insertHTML", `<span class="mention" contenteditable="false" data-mention="${MD.esc(src)}">${MD.esc(titles[src] || src)}</span>&nbsp;`);
+      cmd("insertHTML", mentionHtml(src, titles[src]));
     }
   }
 
@@ -4965,6 +5061,11 @@ function liveEditor(article, cfg) {
   }
 
   // ---- the title, saved as it is typed (a version of the record of its own)
+  function growTitle() {
+    if (!titleIn) return;
+    titleIn.style.height = "auto";
+    titleIn.style.height = titleIn.scrollHeight + "px";
+  }
   let savedTitle = cfg.title;
   async function saveTitle() {
     clearTimeout(saveTitle.t);
@@ -5291,6 +5392,8 @@ display:flex;flex-direction:column;gap:6px}
 .live-now[hidden]{display:none}
 .live-now .av{width:20px;height:20px;font-size:10px;margin-right:-4px;box-shadow:0 0 0 2px var(--sunken)}
 .page-with-side{display:grid;grid-template-columns:minmax(0,780px) minmax(220px,300px);gap:32px;align-items:start}
+.page-with-side.wide{grid-template-columns:minmax(0,1fr);gap:16px}
+.page-with-side.wide .comments-side{position:static;max-height:none}
 .comments-side{position:sticky;top:72px;max-height:calc(100vh - 96px);overflow:auto;font-size:13px}
 .comments-side h2,.page-comments h2{font-size:14px;margin:0 0 8px}
 ul.threads{display:flex;flex-direction:column;gap:8px;margin:0 0 12px}
@@ -5333,10 +5436,11 @@ scrollbar-width:thin;background:var(--raised);border-bottom:1px solid var(--bord
 .live-page{max-width:880px;margin:0 auto;padding:32px 40px 96px;min-height:100%;display:flex;flex-direction:column}
 .live-page.code{max-width:none;padding:16px 24px 24px}
 .live-flash{max-width:880px;margin:16px auto 0}
-input.live-title,h1.live-title{display:block;width:100%;margin:0 0 16px;padding:4px 0;border:0;border-radius:0;background:transparent;
-color:var(--fg);font-size:32px;line-height:1.25;font-weight:600;box-shadow:none}
-input.live-title:focus{outline:0;box-shadow:inset 0 -2px 0 var(--brand)}
-input.live-title::placeholder{color:var(--subtlest,var(--subtle))}
+input.live-title,textarea.live-title,h1.live-title{display:block;width:100%;margin:0 0 16px;padding:4px 0;border:0;border-radius:0;background:transparent;
+color:var(--fg);font-size:32px;line-height:1.25;font-weight:600;box-shadow:none;overflow-wrap:break-word}
+textarea.live-title{box-sizing:border-box;resize:none;overflow:hidden;font-family:inherit;white-space:pre-wrap;min-height:calc(1.25em + 8px)}
+input.live-title:focus,textarea.live-title:focus{outline:0;box-shadow:inset 0 -2px 0 var(--brand)}
+input.live-title::placeholder,textarea.live-title::placeholder{color:var(--subtlest,var(--subtle))}
 .live-page.code .live-title{font-size:20px;margin-bottom:8px}
 .live-surf{position:relative;flex:1}
 .live-surf[hidden],.live-code[hidden]{display:none}
@@ -5371,7 +5475,7 @@ background:var(--c);border-radius:3px 3px 3px 0;white-space:nowrap}
   .live-ins-w{display:none}
   .live-page{padding:16px 16px 64px}
   .live-page.code{padding:8px}
-  input.live-title,h1.live-title{font-size:24px}
+  input.live-title,textarea.live-title,h1.live-title{font-size:24px}
   textarea.live-text{padding:12px;font-size:13px}
 }
 .live-menu{position:absolute;z-index:30;margin:0;padding:4px 0;min-width:200px;list-style:none;background:var(--overlay);
@@ -6316,7 +6420,7 @@ ol.jr-stages li.jr-line{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:cent
 .jr-move-head{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
 .jr-rail{color:var(--subtlest)}.jr-arrow{color:var(--subtlest)}
 .jr-tag{font-size:12px;line-height:16px;color:var(--subtle);border:1px solid var(--line);border-radius:3px;padding:0 4px}
-.jr-wrote{margin:4px 0 0}.jr-move ul.ra-list{margin:6px 0 0 4px}
+.jr-wrote,.jr-handnote{margin:4px 0 0}.jr-move ul.ra-list{margin:6px 0 0 4px}
 .jr-fold{margin:4px 0 0}.jr-fold>summary{cursor:pointer;color:var(--subtle);font-size:13px}
 .jr-fold ul{margin:4px 0 0 20px;padding:0;color:var(--subtle);font-size:13px;list-style:disc}
 ol.jr-stages .jr-fold li{padding:1px 0}

@@ -83,7 +83,7 @@ proposal. The batch then closes, and a closed batch is sealed: its page, and any
 Accepting is refused, in words naming the row, when no topic is assigned, an assignee is not an active member who holds `sbir-sme` (a
 mention of nobody included), a row names a topic that is not in the batch (a row with no assignee is ignored), or a topic is assigned
 twice (two rows, or two people in a cell). After the proposals open, their keys are written back into the table as a "Proposal" column
-(`[[SBIR-1]]`), so the page links to every proposal and each proposal links to its batch. The batch keeps its lead, title, place and mark
+(`[[SBIR-1|SBIR-1]]`, shown by its key), so the page links to every proposal and each proposal links to its batch. The batch keeps its lead, title, place and mark
 otherwise, and the write is one more version in its History.
 
 ## The agent only drafts

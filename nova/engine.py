@@ -3168,6 +3168,31 @@ class Engine:
                 "assignee": route.get("assignee"), "started_at": utcnow(), "taken_at": None, "done_at": None,
                 "by": None, "outcome": None, "due_at": route.get("due_at"), "escalated": 0, "item": item_id, **more}
 
+    def hand_note(self, cause) -> str:
+        """The Note on the move that handed work on, for the item of whoever it goes to: "Note from <name>: <words>".
+        The move is the answer (a task's, a decision's) this work's ``cause`` leads back to, through the run's own
+        automations and the next pass a send-back starts; the Note is the answer's ``comment`` (the optional Note of a
+        dialog, of every module). Empty when that answer carried none. It is not a comment on the record: comments are
+        written where a workflow says so (``record.comment``)."""
+        hub = self.hub
+        for _ in range(60):
+            ev = hub.db.events.find_one({"seq": cause}, fields=["seq", "action", "actor", "cause", "data.output.comment"]) \
+                if isinstance(cause, int) else None
+            if ev is None:
+                return ""
+            if ev["action"] in ("item.completed", "gate.decided"):
+                text = ((ev.get("data") or {}).get("output") or {}).get("comment")
+                text = text.strip() if isinstance(text, str) else ""
+                if not text:
+                    return ""
+                try:
+                    who = hub.member(ev["actor"])["name"]
+                except Exception:  # noqa: BLE001 - a member gone since: the id still says who
+                    who = str(ev["actor"])
+                return f"Note from {who}: {text[:2000]}"
+            cause = ev.get("cause")
+        return ""
+
     def _new_item(self, run: dict, step, cause: int, *, parent: dict, person: str | None = None) -> str:
         """A child item of the run's item (``parent``): a step people work beside another, or once per person."""
         item_id = _new_id("item")
@@ -3176,7 +3201,7 @@ class Engine:
             self.hub, id=item_id, run_id=run["id"], step_id=step.id, kind=step.kind,
             title=run["title"], step_title=step.title, status="open", cause=cause,
             parent_id=parent["id"], step_started_at=utcnow(),
-            history=[self._entry(step, route, item_id)], **route))
+            history=[self._entry(step, route, item_id)], note=self.hand_note(cause), **route))
         self.hub.db.items.update({"_id": parent["id"]}, {"$push": {"children": item_id, "wave": item_id},
                                                          "$set": {"updated_at": utcnow()}})
         if not route["assignee"] and (not route["role"] or not self.hub.active_holders(
@@ -3196,7 +3221,8 @@ class Engine:
                                                      "status": {"$in": list(OPEN_WORK)}}, fields=["_id"])]
         hub.db.items.set(parent["id"], {
             "step_id": step.id, "kind": step.kind, "step_title": step.title, "status": "open", "claimed_by": None,
-            "note": "", "cause": cause, "escalated": 0, "escalate_next": None, "step_started_at": utcnow(),
+            "note": self.hand_note(cause), "cause": cause, "escalated": 0, "escalate_next": None,
+            "step_started_at": utcnow(),
             "waiting": "", "wave": kids, "history": (parent.get("history") or []) + [self._entry(step, route, parent["id"])],
             "updated_at": utcnow(), **route})
         if not route["assignee"] and (not route["role"] or not hub.active_holders(
