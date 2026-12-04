@@ -1352,3 +1352,87 @@ def test_a_proposal_s_analyst_is_given_the_whole_review_page_even_when_its_topic
     review = next(p for p in got["pages"] if p.get("review"))
     assert "THE LAST SECTION" in review["text"]
     assert all("THE LAST SECTION" not in p["text"] for p in got["pages"] if not p.get("review")) and len(got["pages"]) == 5
+
+
+# ---- the batch's edit form: a table of rows the workflow writes, whose Pursue and SME the lead fills in
+
+@pytest.fixture
+def web(firm):
+    import threading
+    from http.server import ThreadingHTTPServer
+    from nova.web.server import App, make_handler
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(firm, dev=False)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+def _grid(page):
+    import re
+    return re.search(r'<fieldset class="grid" data-grid="topics".*?</fieldset>', page, re.S).group(0)
+
+
+def test_the_batch_s_edit_form_names_each_topic_offers_no_blank_rows_and_ticks_pursue(firm, web):
+    import re
+    from test_web import call, token
+    ref = kept(firm)
+    rows = read(firm, ref)["topics"]
+    tok = token(firm, "lee")
+    page = _grid(call(web, "GET", f"/records/{ref}?tab=details&edit=1", tok)[1])
+    # each row says which topic it is (its number and its title), and there is a row for each topic and no blank ones
+    body = page.split("<tbody>")[1]
+    assert len(re.findall(r"<tr>", body)) == len(rows) >= 3
+    for r in rows:
+        assert f"<td class='grid-label'>{r['topic_number']}</td>" in page and r["title"].replace("&", "&amp;") in page.replace("&#x27;", "'")
+    assert re.findall(r"<th scope='col'>([^<]*)", page)[:3] == ["Topic", "Title", "Pursue"]
+    assert "data-grid-add" not in page and "Add a row" not in page and "dropped" not in page
+    # Pursue is a tick, never a Yes/No drop-down (the SME is still a drop-down)
+    assert page.count('type="checkbox"') == len(rows) and page.count("<select") == len(rows)
+    assert 'value="Yes"' not in page and ">Yes</option>" not in page
+    # the help reads as sentences, and under the grid
+    assert re.search(r'<small class="help">[A-Z][^<]*\.</small>', page) and "the review · " not in page
+
+
+def test_saving_the_batch_form_keeps_what_the_workflow_wrote_and_saves_a_box_unticked_as_no(firm, web):
+    from test_web import call, token
+    ref = kept(firm)
+    before = read(firm, ref)["topics"]
+    tok = token(firm, "lee")
+    first, second = before[0]["topic_number"], before[1]["topic_number"]
+
+    def save(ticked, blank=False):
+        rec = read(firm, ref)
+        form = {"_version": str(rec["meta"]["versionId"]), "topics": "rows"}
+        for i, r in enumerate(rec["topics"]):
+            form[f"topics.{i}.pursue"] = "" if blank else ["false", "true"] if r["topic_number"] in ticked else ["false"]
+            form[f"topics.{i}.sme"] = "kim" if r["topic_number"] in ticked else ""
+        # a list in a form: every value is sent under the name
+        import urllib.parse
+        from test_web import opener
+        data = urllib.parse.urlencode(form, doseq=True).encode()
+        req = urllib.request.Request(web + f"/records/{ref}/edit", data=data, method="POST", headers={
+            "Authorization": f"Bearer {tok}", "Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            return opener.open(req).status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    import urllib.error, urllib.request  # noqa: E401
+    assert save({first, second}) in (200, 302, 303)
+    now = read(firm, ref)["topics"]
+    assert len(now) == len(before)
+    for old, new in zip(before, now):
+        assert {k: v for k, v in new.items() if k not in ("pursue", "sme")} == {k: v for k, v in old.items() if k not in ("pursue", "sme")}
+    assert [r["topic_number"] for r in now if r["pursue"] is True] == [first, second]
+    assert {r["topic_number"]: str(r.get("sme")).removeprefix("member:") for r in now if r["pursue"]} == {first: "kim", second: "kim"}
+    # untick one, and everything is unticked: each saves as no, the rows are all still there with their words
+    assert save({first}) in (200, 302, 303)
+    now = read(firm, ref)["topics"]
+    assert [r["pursue"] for r in now][:2] == [True, False] and all(r["pursue"] is False for r in now[1:])
+    assert save(set()) in (200, 302, 303)
+    now = read(firm, ref)["topics"]
+    assert len(now) == len(before) and all(r["pursue"] is False and not r.get("sme") for r in now)
+    assert [r["title"] for r in now] == [r["title"] for r in before]
+    # a row sent with nothing in its cells is no reason to drop the topic: the workflow's columns stay
+    assert save(set(), blank=True) in (200, 302, 303)
+    assert [r["title"] for r in read(firm, ref)["topics"]] == [r["title"] for r in before]
