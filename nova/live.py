@@ -26,7 +26,7 @@ import secrets
 import threading
 import time
 
-from . import ot, schema, visibility
+from . import keep, ot, schema, visibility
 from .hub import Conflict, Denied, Invalid, NotFound
 from .store import DuplicateKey, utcnow
 
@@ -141,10 +141,21 @@ class Live:
         except NotFound:
             return mid
 
+    def _framed(self, member: dict, ref: str, rec: dict | None = None) -> bool:
+        """Whether the words of this record are framed for this member: an agent, and a record marked as kept from
+        an answer written after outside words were read (``keep.framed_for``). A person: no, and no read to say so."""
+        if member.get("kind") != "agent":
+            return False
+        rec = rec or self.hub.records.read(*ref.split("/", 1))
+        return bool(rec) and keep.is_framed_for(member, rec)
+
     def _may_edit(self, member: dict, rt, rec) -> str | None:
         """Why this member may not edit now, or None."""
         if member.get("kind") not in ("person", "agent"):
             return "only people and agents edit"
+        if self._framed(member, f"{rt.id}/{rec['id']}", rec):  # it would be editing a view it is given framed
+            return ("it holds words an agent wrote after reading the web, which an agent is given framed as content "
+                    "to read: a person edits it")
         if not self.hub.may_write(member, rt.id):
             return f"you may read {rt.plural.lower()} but not change them"
         st = self._locked_state(rt, rec)
@@ -158,13 +169,23 @@ class Live:
                  "end": p.get("end"), "since": p.get("joined")}
                 for mid, p in sorted((s.get("members") or {}).items(), key=lambda kv: kv[1].get("joined", 0))]
 
-    def _state(self, s: dict | None, *, mode: str, rec: dict | None = None, f: dict | None = None) -> dict:
+    def _state(self, s: dict | None, *, mode: str, rec: dict | None = None, f: dict | None = None,
+               viewer: dict | None = None) -> dict:
+        """The state as ``viewer`` is given it: for an agent and a record kept from words written after outside ones
+        were read, the text is framed and the mode is watch (an agent never edits a framed view)."""
         if s is None:
-            return {"mode": mode, "active": False, "seq": 0, "text": self._text(rec, f) if rec else "",
-                    "version": self._version(rec) if rec else "", "members": [], "pv": 0}
-        return {"mode": mode, "active": True, "session": s["_id"], "seq": s["seq"], "text": s["text"],
-                "version": s["base_version"], "members": self._members(s), "pv": s.get("pv", 0),
-                "dirty": s["text"] != s["base_text"], "contributors": list(s.get("contributors") or [])}
+            out = {"mode": mode, "active": False, "seq": 0, "text": self._text(rec, f) if rec else "",
+                   "version": self._version(rec) if rec else "", "members": [], "pv": 0}
+        else:
+            out = {"mode": mode, "active": True, "session": s["_id"], "seq": s["seq"], "text": s["text"],
+                   "version": s["base_version"], "members": self._members(s), "pv": s.get("pv", 0),
+                   "dirty": s["text"] != s["base_text"], "contributors": list(s.get("contributors") or [])}
+        ref = s["ref"] if s else (f"{rec['resourceType']}/{rec['id']}" if rec else None)
+        if viewer is not None and ref and self._framed(viewer, ref, rec):
+            rec = rec or self._record(ref)
+            out["text"] = keep.framed_words(viewer, rec, out["text"])
+            out["mode"] = "watch"
+        return out
 
     def session(self, ref: str, field: str) -> dict | None:
         return self.db.live_sessions.get(self.sid(ref, field))
@@ -191,7 +212,7 @@ class Live:
             why = self._may_edit(member, rt, rec)
             s = self.db.live_sessions.get(sid)
             if why:
-                out = self._state(s, mode="watch", rec=rec, f=f)
+                out = self._state(s, mode="watch", rec=rec, f=f, viewer=member)
                 out["why"] = why
                 return out
             now = self.clock()
@@ -207,7 +228,8 @@ class Live:
             else:
                 s = self._sync_outside(s, rt, f) or s
                 if s.get("ended"):
-                    return {**self._state(None, mode="watch", rec=self._record(ref), f=f), "why": s["ended"]}
+                    return {**self._state(None, mode="watch", rec=self._record(ref), f=f, viewer=member),
+                            "why": s["ended"]}
             first = member["id"] not in (s.get("members") or {})
             self.db.live_sessions.update({"_id": sid}, {
                 "$set": {f"members.{member['id']}": {"name": member["name"], "joined": now, "seen": now,
@@ -224,7 +246,7 @@ class Live:
         rt, f = self._field(ref, field, member)
         self.hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {self.hub.records_words(rt.id)}")
         s = self.session(ref, field)
-        return self._state(s, mode="watch", rec=None if s else self._record(ref), f=f)
+        return self._state(s, mode="watch", rec=None if s else self._record(ref), f=f, viewer=member)
 
     def leave(self, member: dict, ref: str, field: str) -> dict:
         """Out of the session (the tab closed, or the editor left the page). The last one out saves."""
@@ -361,17 +383,20 @@ class Live:
         cond = self._cond(sid)
         deadline = self.clock() + max(0.0, min(wait, POLL_WAIT + 5))
         touched = False
+        framed = self._framed(member, ref)  # an agent on a kept-outside page: the text, framed, never the raw changes
         while True:
             s = self.db.live_sessions.get(sid)
             if s is None:
                 gone = self.db.live_ended.get(sid)
-                return {"ended": (gone or {}).get("reason") or "the session ended", "seq": since,
-                        "text": (gone or {}).get("text")}
+                text = (gone or {}).get("text")
+                if framed and text:
+                    text = keep.framed_words(member, self._record(ref), text)
+                return {"ended": (gone or {}).get("reason") or "the session ended", "seq": since, "text": text}
             if not touched and member["id"] in (s.get("members") or {}):
                 self.db.live_sessions.update({"_id": sid}, {"$set": {f"members.{member['id']}.seen": self.clock()}})
                 touched = True
-            if since > s["seq"]:
-                return {"reset": True, **self._state(s, mode="edit")}
+            if since > s["seq"] or (framed and s["seq"] != since):
+                return {"reset": True, **self._state(s, mode="edit", viewer=member)}
             if s["seq"] > since or s.get("pv", 0) != pv:
                 break
             left = deadline - self.clock()
@@ -752,16 +777,17 @@ class Live:
         if not row:
             raise NotFound(f"{ref} has no version {version}")
         cur = self._record(ref)
-        keep = {rt.lifecycle["path"].split(".")[0]} if rt.lifecycle else set()
-        keep |= {f["path"].split(".")[0] for f in rt.fields if f.get("by") in ("workflow", "move")}  # not by hand
-        keep |= visibility.hidden_keys(self.hub, member, rtype, write=True)  # a field they may not write stays
+        held = {rt.lifecycle["path"].split(".")[0]} if rt.lifecycle else set()
+        held |= {f["path"].split(".")[0] for f in rt.fields if f.get("by") in ("workflow", "move")}  # not by hand
+        held |= visibility.hidden_keys(self.hub, member, rtype, write=True)  # a field they may not write stays
         old = row["data"]
-        data = {k: v for k, v in old.items() if k not in ("resourceType", "id", "meta") and k not in keep}
+        data = {k: v for k, v in old.items() if k not in ("resourceType", "id", "meta") and k not in held}
         for k in cur:  # a field the old version did not have is cleared
-            if k not in old and k not in ("resourceType", "id", "meta") and k not in keep:
+            if k not in old and k not in ("resourceType", "id", "meta") and k not in held:
                 data[k] = None
-        return self.hub.update_record(member, ref, data, expected_version=self._version(cur),
-                                      comment=f"Restored version {int(version)}")
+        out = self.hub.update_record(member, ref, data, expected_version=self._version(cur),
+                                     comment=f"Restored version {int(version)}")
+        return keep.framed_for(self.hub, member, out) if isinstance(out, dict) else out
 
 
 def word_diff(a: str, b: str) -> list[tuple[str, str]]:

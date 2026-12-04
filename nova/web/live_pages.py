@@ -15,7 +15,7 @@ import html
 import json
 import urllib.parse
 
-from .. import schema
+from .. import keep, schema
 from ..hub import Denied, Invalid, NotFound
 from ..live import live_fields, live_of, names, word_diff
 from .. import markup
@@ -563,7 +563,7 @@ class LivePages:
         rt = hub.record_type(rtype)
         if not rt:
             raise NotFound(f"there is no record type {rtype}")
-        versions = hub.record_history(me, ref)
+        versions = keep.framed_history(hub, me, ref, hub.record_history(me, ref))  # an agent: framed
         if not versions:
             raise NotFound(f"{ref} has no versions")
         by_n = {v["version"]: v for v in versions}

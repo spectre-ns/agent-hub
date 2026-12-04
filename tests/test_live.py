@@ -194,3 +194,103 @@ def test_restore_makes_a_new_version_and_a_word_diff_shows_the_change(live):
     live.join(sam, ref, "body")
     with pytest.raises(Invalid):
         live.restore(sam, ref, v1)
+
+
+# ------------------------------------------------------------------ an agent is given a kept-outside page framed
+def _outside_page(hub, title="On-call guide"):
+    """A wiki page marked as made of an agent's words written after it read the web, and an agent that may read it."""
+    from nova import keep
+    from nova.hub import member_ref
+    ref, rec = _page(hub, title)
+    keep.mark_kept(hub, ref, by="researcher", outside=True)
+    agent = "scribe-agent"
+    hub.authz.write([("role:wiki-editor", "assignee", member_ref(agent))])  # it may write: only the frame stops it
+    hub.db.members.update({"_id": agent}, {"$set": {"profile.direct_writes": True}})  # an approved profile
+    assert hub.may_write(M(hub, agent), "WikiPage")
+    return ref, rec, M(hub, agent)
+
+
+FRAME = "[UNTRUSTED CONTENT FROM THE WEB"
+
+
+def test_an_agent_watching_joining_and_polling_a_kept_outside_page_is_given_the_text_framed_and_never_edits(live):
+    hub = live.hub
+    ref, rec, scribe = _outside_page(hub)
+    jo = M(hub, "jo")
+    raw = rec["body"]
+    for state in (live.watch(scribe, ref, "body"), live.join(scribe, ref, "body")):  # nothing in a session yet
+        assert state["mode"] == "watch" and state["text"].startswith(FRAME) and raw in state["text"]
+    assert live.join(scribe, ref, "body")["why"] and live.session(ref, "body") is None  # it never started one
+    # a person joins and types: the agent watching is given the whole framed text, never the person's raw changes
+    live.join(jo, ref, "body")
+    live.submit(jo, ref, "body", "jo-1-aaaa", 0, ins(raw, 0, "HOSTILE words from outside. "))
+    st = live.watch(scribe, ref, "body")
+    assert st["mode"] == "watch" and st["text"].startswith(FRAME) and "HOSTILE words" in st["text"]
+    got = live.poll(scribe, ref, "body", 0, wait=0)
+    assert got["reset"] and got["mode"] == "watch" and got["text"].startswith(FRAME) and "ops" not in got
+    assert live.poll(scribe, ref, "body", got["seq"], wait=0)["ops"] == []   # nothing new: nothing sent
+    j = live.join(scribe, ref, "body")
+    assert j["mode"] == "watch" and j["text"].startswith(FRAME) and scribe["id"] not in [m["id"] for m in j["members"]]
+    # the session that ended: its last text is framed for the agent, as it is for the person's own poll
+    live.leave(jo, ref, "body")
+    ended = live.poll(scribe, ref, "body", 1, wait=0)
+    assert ended["ended"] and ended["text"].startswith(FRAME)
+
+
+def test_an_agent_cannot_save_through_live_on_a_kept_outside_page(live):
+    hub = live.hub
+    ref, rec, scribe = _outside_page(hub)
+    jo = M(hub, "jo")
+    live.join(jo, ref, "body")
+    with pytest.raises(Denied):
+        live.submit(scribe, ref, "body", "agent-1-aaaa", 0, ins(rec["body"], 0, "Injected. "))
+    assert live.session(ref, "body")["text"] == rec["body"]
+    assert live.done(scribe, ref, "body")["left"] is True    # it was never in: nothing of its is saved
+    live.leave(jo, ref, "body")
+    assert hub.records.read(*ref.split("/"))["body"] == rec["body"]
+    # a session the agent joined before the page was marked is cut off at its next change
+    ref2, rec2 = _page(hub, "Backups")
+    from nova import keep
+    s2 = live.join(M(hub, "jo"), ref2, "body")
+    keep.mark_kept(hub, ref2, by="researcher", outside=True)
+    with pytest.raises(Denied):
+        live.submit(scribe, ref2, "body", "agent-2-aaaa", 0, ins(s2["text"], 0, "x"))
+
+
+def test_a_person_and_a_page_that_is_not_kept_are_unchanged_by_the_frame(live):
+    from nova import keep
+    hub = live.hub
+    ref, rec, scribe = _outside_page(hub)
+    jo = M(hub, "jo")
+    st = live.watch(jo, ref, "body")
+    assert st["text"] == rec["body"] and FRAME not in st["text"]
+    j = live.join(jo, ref, "body")
+    assert j["mode"] == "edit" and j["text"] == rec["body"]
+    live.submit(jo, ref, "body", "jo-1-bbbb", 0, ins(rec["body"], 0, "Raw. "))
+    got = live.poll(jo, ref, "body", 0, wait=0)
+    assert [o["cid"] for o in got["ops"]] == ["jo-1-bbbb"] and "reset" not in got
+    live.leave(jo, ref, "body")
+    # not marked (or kept from an agent that read nothing outside): the agent watches, joins and edits as before
+    ref2, rec2 = _page(hub, "Backups")
+    keep.mark_kept(hub, ref2, by="scribe-agent", outside=False)
+    for ref_, rec_ in ((ref2, rec2), _page(hub, "Booking rules")):
+        a = live.join(scribe, ref_, "body")
+        assert a["mode"] == "edit" and a["text"] == rec_["body"] and "why" not in a
+        live.submit(scribe, ref_, "body", f"agent-{ref_[-4:]}-aa", 0, ins(rec_["body"], 0, "Agent edit. "))
+        assert live.watch(scribe, ref_, "body")["text"] == "Agent edit. " + rec_["body"]
+        live.leave(scribe, ref_, "body")
+
+
+def test_every_history_caller_an_agent_can_reach_frames_and_a_person_is_given_the_versions_as_written(live):
+    from nova import keep
+    hub = live.hub
+    ref, rec, scribe = _outside_page(hub)
+    jo = M(hub, "jo")
+    hub.update_record(jo, ref, {"body": "A second version, written by a person."})
+    # the hub's own history is raw (a person's), so the callers frame: the ones the pages and the api use
+    rows = hub.record_history(scribe, ref)
+    assert not any(FRAME in v["data"]["body"] for v in rows)
+    framed = keep.framed_history(hub, scribe, ref, rows)
+    assert len(framed) == 2 and all(v["data"]["body"].startswith(FRAME) for v in framed)
+    assert keep.framed_history(hub, jo, ref, hub.record_history(jo, ref)) == hub.record_history(jo, ref)
+    # restore returns the record to an agent framed, to a person as it is (and only the page's writers may restore)

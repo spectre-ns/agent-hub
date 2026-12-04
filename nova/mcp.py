@@ -1001,8 +1001,10 @@ def read_resource(hub, sid: str, member: dict, uri: str) -> dict:
     if not rec or not hub.reachable([rec]) or not lc.get("in_use"):  # out of their reach: not found, as a key is
         raise RpcError(-32002, "Resource not found", {"uri": uri})
     hub.note_view(member, f"{tid}/{rid}", how=f"mcp {sid}/resource")
+    rec = keep.framed_for(hub, member, rec)  # an agent's kept words, from after it read outside ones: content
     if schema.first(rec, lc["path"]) != lc["in_use"]:  # being revised: the version in force is the one to follow
-        kept = next((v["data"] for v in hub.record_history(member, f"{tid}/{rid}")
+        kept = next((v["data"] for v in keep.framed_history(hub, member, f"{tid}/{rid}",
+                                                             hub.record_history(member, f"{tid}/{rid}"))
                      if schema.first(v["data"], lc["path"]) == lc["in_use"]), None)
         if kept is None:
             raise RpcError(-32002, "Resource not found", {"uri": uri})

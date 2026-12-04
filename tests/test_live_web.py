@@ -64,6 +64,34 @@ def test_two_people_edit_at_once_over_http(wiki):
     assert hub.records.read("WikiPage", p["id"])["body"] == "A. " + a["text"] + " Z."
 
 
+def test_an_agent_with_a_token_is_given_a_kept_outside_page_framed_by_the_editor_s_calls_and_the_version_pages(wiki):
+    from nova import keep
+    hub, srv = wiki
+    p = _page(hub, "Backups")
+    ref, url = f"WikiPage/{p['id']}", f"/records/WikiPage/{p['id']}"
+    base, agent = f"/api/live/{ref}/body", "scribe-agent"
+    hub.authz.write([("role:wiki-editor", "assignee", member_ref(agent))])  # it may write: only the frame stops it
+    hub.db.members.update({"_id": agent}, {"$set": {"profile.direct_writes": True}})  # an approved profile
+    hub.update_record(M(hub, "jo"), ref, {"body": p["body"].replace("every night", "twice a day")})
+    keep.mark_kept(hub, ref, by="researcher", outside=True)
+    at, jo = token(hub, agent), token(hub, "jo")
+    frame = "[UNTRUSTED CONTENT FROM THE WEB"
+    state = json.loads(call(srv, "GET", base + "/state", at)[1])
+    joined = json.loads(call(srv, "POST", base + "/join", at, body={})[1])
+    polled = json.loads(call(srv, "GET", base + "/poll?since=0&wait=0", at)[1])
+    assert state["text"].startswith(frame) and joined["text"].startswith(frame) and joined["mode"] == "watch"
+    assert "ops" not in polled
+    n = len(p["body"].encode("utf-16-le")) // 2
+    code, out = call(srv, "POST", base + "/ops", at, body={"cid": "ag-h-000001", "base": 0, "op": ["Hi. ", n]})
+    assert code == 403 and "framed" in out
+    assert hub.records.read("WikiPage", p["id"])["body"].startswith(p["body"][:10])
+    vs = sorted(v["version"] for v in hub.db.record_versions.find({"type": "WikiPage", "id": p["id"]}))
+    cmp_url = f"{url}/compare?a={vs[0]}&b={vs[-1]}"
+    seen = call(srv, "GET", cmp_url, at)[1]
+    assert frame in seen
+    assert frame not in call(srv, "GET", cmp_url, jo)[1] and json.loads(call(srv, "POST", base + "/join", jo, body={})[1])["mode"] == "edit"
+
+
 def test_a_comment_is_made_on_words_and_resolved(wiki):
     hub, srv = wiki
     p = _page(hub, "On-call guide")

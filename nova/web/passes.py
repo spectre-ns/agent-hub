@@ -18,7 +18,7 @@ from __future__ import annotations
 import difflib
 import html
 
-from .. import decimals, schema
+from .. import decimals, keep, schema
 from ..visibility import Viewer
 
 e = html.escape
@@ -178,7 +178,8 @@ class PassPages:
         if not lc.get("in_use") or schema.first(rec, lc["path"]) == lc["in_use"]:
             return ""
         try:
-            versions = self.hub.record_history(me, ref)  # newest first
+            versions = keep.framed_history(self.hub, me, ref, self.hub.record_history(me, ref))  # newest first; framed for an agent
+            rec = keep.framed_for(self.hub, me, rec)  # and the record, so what is compared is framed alike
         except Exception:  # noqa: BLE001
             return ""
         base, label = None, ""

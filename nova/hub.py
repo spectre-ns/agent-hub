@@ -4736,7 +4736,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return self._own_digest(d)
         for v in self.record_history(member, ref):
             if schema.first(v["data"], lc["path"]) == lc["in_use"]:
-                return None if said(v["data"]) == said(rec) else v
+                if said(v["data"]) == said(rec):
+                    return None
+                from . import keep  # an agent is given the version in use framed, as it is given the record
+                return keep.framed_history(self, member, ref, [v])[0]
         return None
 
     def hand_links(self, member: dict, ref: str) -> dict[str, list[str]]:

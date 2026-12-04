@@ -423,6 +423,11 @@ def framed_all(hub, member: dict, recs: list[dict]) -> list[dict]:
     return [framed_for(hub, member, r) for r in recs]
 
 
+def is_framed_for(member: dict, rec: dict) -> bool:
+    """Whether ``rec``'s words are framed for ``member`` (an agent, and the record is marked outside)."""
+    return _outside_mark(member, (rec.get("meta") or {}).get("kept")) is not None
+
+
 def framed_words(member: dict, rec: dict, text: str) -> str:
     """Words taken out of ``rec`` (the passage a mention quotes), framed as ``framed_for`` frames its text, for an
     agent and a record marked outside; as they are otherwise."""

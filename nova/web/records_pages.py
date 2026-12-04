@@ -16,7 +16,7 @@ import urllib.parse
 from .. import markup
 from .. import pack as packmod
 from .. import export as exportmod
-from .. import listing, schema, visibility
+from .. import keep, listing, schema, visibility
 from ..schema import a_an  # noqa: F401  (said here too: pages and web modules import it from this module)
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
 from .. import clock, decimals
@@ -3429,7 +3429,7 @@ class RecordPages:
         """Its history nested by stage (``JourneyPages._journey_html`` over ``Hub.record_journey``): where it has
         been, the work done in each stage and by whom, and each move with what it ran; what the member may not read
         is one quiet line. Each version, in detail, is folded below."""
-        versions = self.hub.record_history(me, ref)
+        versions = keep.framed_history(self.hub, me, ref, self.hub.record_history(me, ref))  # an agent: framed
         url = e(self.record_href(ref)) if rt.part_of else f"/records/{e(ref)}"
         out = self._journey_html(me, rt, ref, url)
         out += (f'<details class="tl-versions"><summary>Each version, in detail</summary>'
