@@ -3790,8 +3790,8 @@ class Engine:
             raise Denied(f"{member['name']} may not take '{self.what(item)}': {why}")
 
     def claim(self, member: dict, item_id: str, *, cause: int | None = None) -> dict:
-        """``member`` takes the item. ``cause``: the track event that made them take it (an automation that does so for
-        them, such as a follow of a pull request, names its own); else the event that made the item."""
+        """``member`` takes the item. ``cause``: the track event that made them take it (a workflow that takes it
+        for them names its own); else the event that made the item."""
         from .hub import Invalid
         with self.hub.db:
             item = self.item(item_id)
