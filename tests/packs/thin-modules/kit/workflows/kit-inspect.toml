@@ -1,0 +1,36 @@
+id = "kit-inspect"
+title = "Inspect a widget"
+record = "Widget"
+summary = "A worker inspects a widget and says what they found."
+
+[trigger]
+starters = ["kit-desk", "kit-lead", "kit-online"]
+
+[start]
+to = "inspecting"
+
+[[state]]
+id = "inspecting"
+label = "Being inspected"
+tone = "active"
+
+[[state.work]]
+id = "inspect"
+title = "Inspect the widget"
+kind = "task"
+role = "kit-worker"
+persons_only = true
+[[state.work.fields]]
+name = "finding"
+type = "text"
+required = true
+
+[[edge]]
+id = "inspected"
+from = "inspecting"
+to = "inspected"
+
+[[state]]
+id = "inspected"
+label = "Inspected"
+tone = "done"

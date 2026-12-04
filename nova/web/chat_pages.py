@@ -204,7 +204,8 @@ class ChatPages:
 
     def _skill_titles(self, member: dict) -> list[str]:
         pack = self.hub.pack
-        return [(pack.skills[s].title if pack and s in pack.skills else s.replace("-", " ").replace("_", " ").capitalize())
+        known = pack.all_skills() if pack else {}
+        return [(known[s].title if s in known else s.replace("-", " ").replace("_", " ").capitalize())
                 for s in (member.get("profile") or {}).get("skills") or []]
 
     def _agent_facts(self, me: dict, member: dict) -> dict:

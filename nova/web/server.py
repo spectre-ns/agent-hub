@@ -3083,7 +3083,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                         f'<td><a href="/workflows/{e(wf.id)}/edit">Edit</a></td></tr>')
         skills = "".join(f'<details class="card"><summary><b>{e(s.title)}</b> <code>{e(s.id)}</code></summary>'
                          f'<pre class="wrap">{e(s.instructions)}</pre>{self._values({f["name"]: f["type"] for f in s.output})}'
-                         f'</details>' for s in (self.hub.pack.skills.values() if self.hub.pack else []))
+                         f'</details>' for s in (self.hub.pack.all_skills().values() if self.hub.pack else []))
         body = (f'<p class="muted">How this practice works, written down. Anyone may propose a change; a policy owner who '
                 f'did not write it approves it, and every approval is signed.</p><table class="list"><tr><th>Workflow</th>'
                 f'<th>Version</th><th>Steps</th><th>Agent steps</th><th>Started by</th><th></th></tr>{"".join(rows)}</table>'
@@ -3098,7 +3098,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                 f'<textarea name="source" rows="28" class="code" spellcheck="false">{e(source)}</textarea></label>'
                 f'<label>What changes, and why<input name="note" value="{e(note)}" required></label>'
                 f'<small>Actions available to automations: {e(actions)}. Roles: '
-                f'{e(", ".join(r["id"] for r in self.hub.pack.roles))}.</small><button>Propose</button></form>')
+                f'{e(", ".join(sorted(self.hub.pack.role_ids())))}.</small><button>Propose</button></form>')
 
     def _actions(self):
         from ..engine import CORE_ACTIONS
@@ -3108,12 +3108,12 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         from ..engine import CORE_PROVIDERS
         pack = self.hub.pack
         return {
-            "roles": [{"id": r["id"], "name": r.get("name", r["id"])} for r in (pack.roles if pack else [])],
+            "roles": [{"id": r["id"], "name": r.get("name", r["id"])} for p in (pack.all_parts() if pack else []) for r in p.roles],
             "skills": {s.id: {"id": s.id, "title": s.title, "output": [f["name"] for f in s.output]}
-                       for s in (pack.skills.values() if pack else [])},
+                       for s in (pack.all_skills().values() if pack else [])},
             "actions": sorted(self._actions()),
             "providers": sorted(set(CORE_PROVIDERS) | set(pack.providers if pack else {})),
-            "data_classes": [{"id": d["id"], "name": d.get("name", d["id"])} for d in (pack.data_classes if pack else [])],
+            "data_classes": [{"id": d["id"], "name": d.get("name", d["id"])} for d in (pack.all_data_classes() if pack else [])],
             "subject": self.main["type"], "subject_label": self.main["label"],
             "blocks": {b["block"].id: {"id": b["block"].id, "title": b["block"].title, "runtime": b["block"].runtime,
                                        "kind": b["block"].step_kind, "capability": b["block"].capability,
