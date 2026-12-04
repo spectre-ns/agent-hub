@@ -115,6 +115,9 @@ def test_a_cell_that_is_one_key_id_or_date_stays_on_one_line_and_prose_wraps_as_
     rules = assets.CSS
     assert ".prose td.tok{white-space:nowrap}" in rules and "overflow-wrap:anywhere" in rules.split(".prose td.url{", 1)[1].split("}", 1)[0]
     assert "table.kv table.rows td.tok{white-space:nowrap" in rules
+    # a page-layout record (the SBIR batch) shows its table fields in .page-meta, not table.kv: the same widths there
+    for kind in ("col-short", "col-mid", "col-long", "url", "tok"):
+        assert f".page-meta table.rows td.{kind},table.kv table.rows td.{kind}{{" in rules
 
 
 def test_a_table_fields_key_and_date_strings_take_the_tok_class_and_prose_does_not():
