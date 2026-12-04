@@ -323,16 +323,17 @@ the file in ``field`` it is about, when it is about a file rather than the field
             raise Denied(web_access.barred_words(member, "answer a mention", why))
         if suggest is not None:
             raise Denied(web_access.barred_words(member, "suggest a change: it may only comment", why))
-        if row.get("answered"):
-            raise Invalid("this mention was answered already")
         if (self.hub.db.members.get(row["by"]) or {}).get("kind") != "person":
             raise Denied(web_access.barred_words(member, "answer anyone but a person who mentioned it", why))
         body = str(body or "").strip()
         problems = web_access.comment_problems(body, self._known_words(member, row))
         if problems:
             raise Invalid("; ".join(problems), problems)
-        with self.answering(member, row):
-            return self._reply(member, row, body, None)
+        with self.db:  # one answer per mention: the check and the write are one transaction (the second waits, then sees it)
+            if self.get(mid).get("answered"):
+                raise Invalid("this mention was answered already")
+            with self.answering(member, row):
+                return self._reply(member, row, body, None)
 
     @contextmanager
     def answering(self, member: dict, row: dict):
@@ -371,17 +372,18 @@ the file in ``field`` it is about, when it is about a file rather than the field
     def _reply(self, member: dict, row: dict, body: str, suggest: dict | None) -> dict:
         from .live import live_of
         live, ref, anchor, body = live_of(self.hub), row["ref"], row["anchor"], str(body or "")
-        if not anchor.startswith("c-"):  # mentioned in the text itself: the answer starts a thread on that passage
-            line = next((ln for ln in row["quote"].splitlines() if f"@{member['id']}" in ln), row["quote"])[:500]
-            c = live.comment(member, ref, body or "Suggested a change.", quote=line, field=row["field"])
-            self.answered(member, ref, anchor)
-            if suggest is None:
-                return c
-            anchor = c["id"]
-        if suggest is not None:
-            return live.suggest(member, ref, anchor, str(suggest.get("field") or row["field"] or ""),
-                                str(suggest.get("find") or ""), str(suggest.get("text") or ""), body)
-        return live.reply(member, ref, anchor, body)
+        with self.db:  # the thread and the mark that it is answered stand or fall together
+            if not anchor.startswith("c-"):  # mentioned in the text itself: the answer starts a thread on that passage
+                line = next((ln for ln in row["quote"].splitlines() if f"@{member['id']}" in ln), row["quote"])[:500]
+                c = live.comment(member, ref, body or "Suggested a change.", quote=line, field=row["field"])
+                self.answered(member, ref, anchor)
+                if suggest is None:
+                    return c
+                anchor = c["id"]
+            if suggest is not None:
+                return live.suggest(member, ref, anchor, str(suggest.get("field") or row["field"] or ""),
+                                    str(suggest.get("find") or ""), str(suggest.get("text") or ""), body)
+            return live.reply(member, ref, anchor, body)
 
     def answered(self, member: dict, ref: str, anchor: str, cause: int | None = None) -> None:
         """``member`` answered in the thread at ``anchor``: its open mentions there are done."""

@@ -552,7 +552,7 @@ class Held:
     WEB_ROUTES = Hub.WEB_ROUTES
     WEB_COMMENT_ROUTES = Hub.WEB_COMMENT_ROUTES
     web_comments = lambda self, m: False  # noqa: E731 - the pack lets no web agent comment
-    mentions_answered_by = lambda self, actor, subject: False  # noqa: E731
+    mentions_answered_by = lambda self, actor, subject, action="": False  # noqa: E731
 
     def __init__(self, ok: bool):
         self.engine = SimpleNamespace(web_work_ok=lambda item, member: ok, web_mention_ok=lambda item, member: False)

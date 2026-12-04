@@ -623,7 +623,9 @@ class Live:
         if suggestion:
             r["suggestion"] = suggestion
         with self.db:
-            self.db.live_comments.update({"_id": cid}, {"$push": {"replies": r}, "$set": {"resolved": False}})
+            # a person's reply reopens the thread; a web agent's leaves it as it was (it may not reopen what a person closed)
+            self.db.live_comments.update({"_id": cid}, {"$push": {"replies": r},
+                                                         **({} if r.get("outside") else {"$set": {"resolved": False}})})
             seq = self.hub.track.append(member, "comment.replied", ref,
                                         data={"comment": cid, "reply": r["id"], "agent": r["agent"]})
             if suggestion:
