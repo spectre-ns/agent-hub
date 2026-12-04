@@ -12,7 +12,7 @@ from nova.web.server import App
 from test_source_agents import _get
 from test_wiki_research import GUIDE, OTHER, a_page, ask, firm, internet, pack_dir  # noqa: F401  (fixtures)
 
-NOTE = ("Research agent, an agent, wrote this draft after reading the web. No person has checked it. Read it and "
+NOTE = ("Research agent wrote this draft after reading the web. No person has checked it. Read it and "
         "open its sources before you decide.")
 
 
@@ -85,8 +85,14 @@ def test_the_words_of_the_note_for_both_kinds_and_for_an_agent_with_no_name():
     words = App.outside_words
     assert words({"kind": "web"}, "Research agent") == NOTE
     assert words({"kind": "words"}, "Review agent") == (
-        "Review agent, an agent, wrote this draft after reading text written outside the practice. No person has "
+        "Review agent wrote this draft after reading text written outside the practice. No person has "
         "checked it. Read it before you decide.")
+    # a name that does not say "agent" keeps the apposition; one that does (or "Agent Smith") is said as it is
+    assert words({"kind": "words"}, "Ravi") == (
+        "Ravi, an agent, wrote this draft after reading text written outside the practice. No person has "
+        "checked it. Read it before you decide.")
+    assert words({"kind": "words"}, "Agentic helper").startswith("Agentic helper, an agent, wrote")
+    assert words({"kind": "words"}, "Agent Smith").startswith("Agent Smith wrote")
     assert words({"kind": "web"}) == ("An agent wrote this draft after reading the web. No person has checked it. "
                                       "Read it and open its sources before you decide.")
     assert words({"kind": "words"}, "Review agent", said=True) == \
