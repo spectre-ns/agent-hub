@@ -3898,6 +3898,7 @@ class Engine:
         agent is written all the same (``listed`` false): what left the premises is said whatever it was. Returns
         the event's number."""
         from .hub import Denied, Invalid
+        from .models import THINKING_LEVELS
         item = self.item(item_id)
         if member.get("kind") != "agent" or self.holder(item) != member["id"]:
             raise Denied("only the agent working on an item says what its model was sent")
@@ -3928,7 +3929,7 @@ class Engine:
                  "usage": {k: count(usage[k]) for k in self.USAGE_KEYS if k in usage}}
         if data.get("error"):
             entry["error"] = said(data["error"], 300)
-        if data.get("thinking") in ("low", "medium", "high"):  # the level its profile asked for (``thinking``)
+        if data.get("thinking") in THINKING_LEVELS:  # the level its profile asked for (``thinking``)
             entry["thinking"] = data["thinking"]
         return self.hub.track.append(member, "item.model_used", f"item:{item_id}", run_id=item.get("run_id"),
                                      cause=item.get("cause"), data=entry)
