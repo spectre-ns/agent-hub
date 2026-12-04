@@ -2,8 +2,9 @@ id = "sbir-batch"
 title = "Review a month's SBIR topics"
 summary = """A month's batch of new SBIR topics, from collected to closed. The clock collects the topics (or, when SBIR.gov does not
 answer, the lead attaches the month's export and loads it); the analyst agent drafts a review of them against what the company
-has done; the lead reads it and keeps it as a wiki page, has it redrafted once, or drops it; then the lead ticks the topics to
-pursue, picks an SME for each, and generates a proposal for each; or rejects the whole batch. The batch's status is where this
+has done; the lead reads it and keeps it as a wiki page, has it redrafted once, or drops it; then the lead assigns the topics to pursue
+on that page (an @person in each topic's Assignee, in the wiki editor) and accepts the batch, which makes a proposal for each assigned
+topic; or rejects the whole batch. The batch's status is where this
 work is. The agent only drafts: its words are text a stranger wrote, so nothing is written, made or moved before the lead decides."""
 record = "SbirBatch"
 
@@ -173,8 +174,8 @@ context = ["review"]
 due = "3d"
 escalate_to = "sbir-manager"
 instructions = """Read the review: an agent wrote it after reading the agencies' words, and no person has checked it. Keep it to
-write it as a wiki page (a draft in your name; the topics' fit and your pick of topics to pursue are filled from it, and you can
-change both), or ask for another draft (once) and say what to change, or drop it to go on without a page."""
+write it as a wiki page (a draft in your name; its table lists every topic with the analyst's fit and recommendation, and you
+assign the topics on it next), or ask for another draft (once) and say what to change, or drop it to go on without a page."""
 [[state.work.fields]]
 name = "changes"
 label = "What to change"
@@ -295,25 +296,25 @@ label = "Drop it"
 from = "to-keep-again"
 to = "under-review"
 
-# ------------------------------------------------------------------------------------------------ the lead picks
+# ------------------------------------------------------------------------------------------------ the lead assigns
 [[state]]
 id = "under-review"
-label = "Picking topics"
+label = "Assigning topics"
 tone = "active"
 
 [[state.work]]
-id = "pick"
-title = "Tick the topics to pursue, pick an SME for each, then generate the proposals"
+id = "assign"
+title = "Assign the topics on the review page, then accept the batch"
 kind = "task"
 role = "sbir-lead"
 persons_only = true
 assign_to = "{{record.owner}}"
-skill = "sbir-review"   # for its guard: a topic ticked, and an SME who holds the role for each
+skill = "sbir-review"   # for its guard: at least one topic assigned on the page, each to an SME, none twice
 due = "7d"
 escalate_to = "sbir-manager"
-instructions = """On this batch's page, tick Pursue on the topics worth a proposal and pick an SME for each (the analyst's
-recommendations are ticked if you kept its review). Then Generate: each ticked topic becomes a proposal of its own, with its SME,
-and the analyst drafts its application. Or reject the whole batch and say why."""
+instructions = """Open the review page and, in its table, type an @person in Assignee for each topic worth a proposal (an SME). Then
+Accept the batch: each assigned topic becomes a proposal of its own, with that person as its SME, and the analyst drafts its
+application. Or reject the whole batch and say why."""
 [[state.work.fields]]
 name = "reason"
 label = "Why none is pursued"
@@ -325,34 +326,18 @@ name = "comment"
 label = "Note"
 type = "text"
 
+# the page is read as it stands when the lead accepts: each row whose Assignee holds an @person becomes a proposal, and the
+# proposals' keys are written back into the page's table
 [[edge]]
-id = "generate"
-label = "Generate proposals"
+id = "accept"
+label = "Accept the batch"
 from = "under-review"
 to = "closed"
 
 [[edge.do]]
 id = "make"
-title = "Make a proposal for each topic ticked"
-action = "record.create"
-for_each = "{{record.topics}}"
-where = "each.pursue == true"
-[edge.do.params]
-type = "SbirProposal"
-[edge.do.params.data]
-batch = { reference = "{{run.record}}" }
-topic_number = "{{each.topic_number}}"
-title = "{{each.title}}"
-solicitation_number = "{{each.solicitation_number}}"
-agency = "{{each.agency}}"
-branch = "{{each.branch}}"
-program = "{{each.program}}"
-phase = "{{each.phase}}"
-close_date = "{{each.close_date}}"
-link = "{{each.link}}"
-fit = "{{each.fit}}"
-reason = "{{each.reason}}"
-sme = "{{each.sme}}"
+title = "Make a proposal for each topic assigned on the review page"
+action = "sbir.accept-batch"
 
 [[edge.do]]
 id = "made-said"
@@ -361,7 +346,7 @@ action = "record.update"
 [edge.do.params]
 ref = "{{run.record}}"
 [edge.do.params.set]
-outcome = "Proposals made for the topics the lead ticked."
+outcome = "Proposals made for the topics assigned on the review page."
 
 [[edge]]
 id = "reject-all"
@@ -376,7 +361,7 @@ action = "record.update"
 [edge.do.params]
 ref = "{{run.record}}"
 [edge.do.params.set]
-outcome = "Rejected: {{pick.reason}}"
+outcome = "Rejected: {{assign.reason}}"
 
 [[state]]
 id = "closed"

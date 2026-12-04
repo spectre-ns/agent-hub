@@ -160,21 +160,35 @@ def kept(h):
     return ref
 
 
-def tick_rows(h, ref, numbers, sme="kim"):
-    """The lead ticks Pursue and picks an SME on the batch's page, as a person (their grants, not the workflow's)."""
-    rec = read(h, ref)
-    rows = [{**r, "pursue": r["topic_number"] in numbers, "sme": sme if r["topic_number"] in numbers else None} for r in rec["topics"]]
-    h.update_record(h.member("lee"), ref, {**rec, "topics": rows})
+def page_ref(h, ref):
+    from nova import schema
+    return schema.ref_of(read(h, ref)["review_page"])
+
+
+def assign_on_page(h, ref, who, by="lee"):
+    """The lead types an @person in the Assignee of each topic in ``who`` ({topic: member}) on the review page, and the page is saved
+    (as the editor saves it): the page's table is changed and nothing else on it."""
+    pref_ = page_ref(h, ref)
+    lines = read(h, pref_)["body"].splitlines()
+    for i, ln in enumerate(lines):
+        cells = [c.strip() for c in ln.strip().strip("|").split(" | ")] if ln.startswith("| ") else []
+        if len(cells) == 7 and cells[0] in who:
+            cells[6] = f"@{who[cells[0]]}"
+            lines[i] = "| " + " | ".join(cells) + " |"
+    h.update_record(h.member(by), pref_, {"body": "\n".join(lines)})
+    return pref_
+
+
+def accept(h, ref, who="lee"):
+    return decide(h, who, ref, "sbir-batch", "assign", "accept")
 
 
 def proposed(h, numbers=("DEMO-C01-01", "DEMO-N02-01"), smes=("kim", "ana")):
-    """A batch kept, two topics picked and generated, the analyst's applications waiting for the SMEs: the batch's ref."""
+    """A batch kept, two topics assigned on its review page and the batch accepted, the analyst's applications waiting for the
+    SMEs: the batch's ref."""
     ref = kept(h)
-    rec = read(h, ref)
-    rows = [{**r, "pursue": r["topic_number"] in numbers,
-             "sme": dict(zip(numbers, smes)).get(r["topic_number"])} for r in rec["topics"]]
-    h.update_record(h.member("lee"), ref, {**rec, "topics": rows})
-    decide(h, "lee", ref, "sbir-batch", "pick", "generate")
+    assign_on_page(h, ref, dict(zip(numbers, smes)))
+    accept(h, ref)
     run_all_local(h, log=quiet)
     return ref
 
@@ -258,7 +272,7 @@ def test_the_module_loads_and_its_workflows_lead_the_agent_s_drafts_to_a_person(
     from nova import pack as packmod
     m = packmod.load_module("sbir")
     assert {"sbir-monthly", "sbir-batch", "sbir-proposal"} == set(m.workflow_sources) and {"sbir-review", "sbir-application"} == set(m.skills)
-    assert set(m.actions) == {"sbir.open-batch", "sbir.load-export", "sbir.stop-collecting", "sbir.file-review", "sbir.file-application", "sbir.tell"}
+    assert set(m.actions) == {"sbir.open-batch", "sbir.load-export", "sbir.stop-collecting", "sbir.file-review", "sbir.file-application", "sbir.accept-batch", "sbir.tell"}
     assert set(m.guards) == {"sbir-review", "sbir-application", "sbir.start"} and set(m.standins) == {"sbir-review", "sbir-application"}
     assert set(m.ticks) == {"sbir.collect"} and m.ticks["sbir.collect"]["every"] >= 30
     pack = SimpleNamespace(outside_read={k: "x" for k in ("sbir-batch", "sbir-topic", "sbir-pages")}, outside={}, unread={}, unread_read={},
@@ -277,7 +291,7 @@ def test_its_class_is_read_by_people_s_roles_and_never_by_the_role_an_agent_hold
     readers = sorted(r for r, g in doc["grants"].items() if "sbir" in g.get("read", []) + g.get("write", []))
     assert readers == ["sbir-lead", "sbir-manager", "sbir-sme"]
     assert doc["grants"]["sbir-analyst"] == {"read": ["wiki"]}   # the company's own pages, and nothing of a batch or a proposal
-    assert doc["module"]["requires"] == ["wiki"] and doc["module"]["requires_core"] in ("1.13", "1.14")
+    assert doc["module"]["requires"] == ["wiki"] and doc["module"]["requires_core"] in ("1.13", "1.14", "1.15")
     assert {r["id"] for r in doc["roles"]} == {"sbir-lead", "sbir-manager", "sbir-sme", "sbir-analyst"}
 
 
@@ -368,16 +382,16 @@ def test_the_stand_in_makes_invented_topics_with_no_network_and_the_batch_goes_o
     numbers = [r["topic_number"] for r in b["topics"]]
     assert numbers and all(n.startswith("DEMO-") for n in numbers) and b["topic_count"] == len(numbers) == 10
     assert all(r["solicitation_number"].startswith("DEMO-") for r in b["topics"]) and b["snapshot"]["blob"]
-    assert not b.get("fetch_error") and b["left_out"] == 0 and all(r["pursue"] is False for r in b["topics"])
+    assert not b.get("fetch_error") and b["left_out"] == 0 and not any("pursue" in r for r in b["topics"])
     assert all(r["close_date"] > NOON.date().isoformat() for r in b["topics"])
     run = run_of(firm, ref, "sbir-batch")
     assert run["status"] == "running" and item_for(firm, run, "review")          # on to the analyst
     assert not firm.db.events.find_one({"action": "outside.called"})              # nothing was called
 
 
-def test_the_topics_table_reads_topic_title_fit_pursue_sme_why_first_and_the_agency_s_details_after(firm):
+def test_the_topics_table_reads_topic_title_fit_why_first_and_the_agency_s_details_after_and_holds_no_assignment(firm):
     cols = [c["name"] for c in firm.record_type("SbirBatch").field("topics")["columns"]]
-    assert cols == ["topic_number", "title", "fit", "pursue", "sme", "reason", "agency", "branch", "program", "phase", "close_date",
+    assert cols == ["topic_number", "title", "fit", "reason", "agency", "branch", "program", "phase", "close_date",
                     "link", "solicitation_number"]
 
 
@@ -741,15 +755,29 @@ def test_keeping_the_review_writes_a_page_the_lead_owns_marked_as_outside_words_
     assert schema.ref_of(page["parent"]) == ref_of("WikiPage", parent)
     assert page["meta"]["kept"]["outside"] is True and page["meta"]["kept"]["by"] == "SBIR analyst"
     assert "Drafted by SBIR analyst" in page["body"] and "kept by Lee Marsh" in page["body"] and "check what it says" in page["body"]
-    assert "## Assessments" in page["body"] and "DEMO-C01-01" in page["body"]
     assert b["status"] == "under-review"
-    fits = {r["topic_number"]: (r["fit"], r["pursue"]) for r in b["topics"]}
-    assert fits["DEMO-C01-01"] == ("strong", True) and fits["DEMO-N02-02"] == ("possible", False) and fits["DEMO-C01-03"] == ("weak", False)
-    assert all(r["reason"] for r in b["topics"])
+    fits = {r["topic_number"]: r["fit"] for r in b["topics"]}
+    assert fits["DEMO-C01-01"] == "strong" and fits["DEMO-N02-02"] == "possible" and fits["DEMO-C01-03"] == "weak"
+    assert all(r["reason"] and "pursue" not in r and "sme" not in r for r in b["topics"])
+    # the page's table: a row for each topic of the batch, the analyst's fit and recommendation, and an empty Assignee
+    lines = page["body"].splitlines()
+    head = next(i for i, ln in enumerate(lines) if ln.startswith("| Topic |"))
+    assert lines[head] == "| Topic | Title | Agency | Closes | Fit | Recommended | Assignee |"
+    assert "## Assign the topics" in page["body"] and "Put an @person in Assignee for each topic to pursue, then accept the batch." in lines[head - 2]
+    table = [ln for ln in lines[head + 2:] if ln.startswith("|")]
+    assert len(table) == len(b["topics"]) >= 3
+    rows = {c[0]: c for c in ([x.strip() for x in ln.strip("|").split(" | ")] for ln in (t.rstrip() for t in table))}
+    for r in b["topics"]:
+        cells = rows[r["topic_number"]]
+        assert cells[1].startswith(r["title"][:40]) and cells[2] == r["agency"] and cells[3] == r["close_date"] and cells[4] == r["fit"]
+    assert rows["DEMO-C01-01"][5] == "yes" and rows["DEMO-N02-02"][5] == "no"
+    assert all(ln.rstrip().endswith("|  |") for ln in table)                                   # Assignee is empty
+    assert "## Why, topic by topic" in page["body"] and "**DEMO-C01-01** (strong, recommended)" in page["body"]
+    assert "## Assessments" not in page["body"]
     # any agent that reads the page later is given it framed as content to read, whatever has been done to the note
     framed = keep.framed_for(firm, firm.member(AGENT), page)
     assert framed["body"].startswith("[UNTRUSTED CONTENT FROM THE WEB") and keep.framed_for(firm, firm.member("lee"), page)["body"] == page["body"]
-    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "assign")
 
 
 def test_a_page_the_analyst_cited_in_a_reason_reads_as_its_key_and_title_in_the_rows_and_the_proposals(firm, monkeypatch):
@@ -770,8 +798,8 @@ def test_a_page_the_analyst_cited_in_a_reason_reads_as_its_key_and_title_in_the_
                for r in rows)
     page = read(firm, read(firm, ref)["review_page"]["reference"])
     assert f"[[{key}]]" in page["body"]                                  # the page itself keeps its links
-    tick_rows(firm, ref, {"DEMO-C01-01"})
-    decide(firm, "lee", ref, "sbir-batch", "pick", "generate")
+    assign_on_page(firm, ref, {"DEMO-C01-01": "kim"})
+    accept(firm, ref)
     assert proposal(firm, "DEMO-C01-01")["reason"].startswith(f"{key} (Capability statement) describes")
     lb = firm._lib.pages
     assert lb.readable(firm, "no links here") == "no links here" and lb.readable(firm, "[[Capability statement]] ok [[Elsewhere]] [[WIKI-1|its words]]") == "Capability statement ok Elsewhere its words"
@@ -783,7 +811,9 @@ def test_the_review_is_dropped_with_no_page_and_the_lead_goes_on(firm):
     b = read(firm, ref)
     assert b["status"] == "under-review" and not b.get("review_page") and all(r.get("fit") is None for r in b["topics"])
     assert not [p for p in firm.records.search("WikiPage", limit=None) if p["title"].startswith("SBIR review")]
-    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "assign")
+    # with no page there is nowhere to assign the topics: accepting is refused, in words; the batch may be rejected
+    assert "no review page to assign the topics on" in refused(lambda: accept(firm, ref))[0]
 
 
 def test_the_lead_asks_for_one_more_draft_and_the_analyst_is_not_shown_the_first(firm):
@@ -858,24 +888,43 @@ def test_keeping_is_refused_once_the_batch_has_its_page_and_the_decisions_have_t
     decide(firm, "lee", ref, "sbir-batch", "look", "drop")
 
 
-# -------------------------------------------------------------------------------------------- the lead picks topics
-def test_generate_is_refused_with_nothing_ticked_or_a_ticked_topic_with_no_sme_or_one_who_is_not_one(firm):
+# ------------------------------------------------------------------------------------- the lead assigns topics on the page
+def test_accepting_is_refused_in_words_when_nothing_is_assigned_or_an_assignee_is_not_an_sme_or_a_row_is_not_a_topic_or_a_topic_twice(firm):
     ref = kept(firm)
-    rows = read(firm, ref)["topics"]
-    firm.update_record(firm.member("lee"), ref, {**read(firm, ref), "topics": [{**r, "pursue": False} for r in rows]})
-    assert "Tick Pursue on at least one topic" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "pick", "generate"))[0]
-    firm.update_record(firm.member("lee"), ref, {**read(firm, ref), "topics": [{**r, "pursue": r["topic_number"] == "DEMO-C01-01"} for r in rows]})
-    assert "Pick an SME for DEMO-C01-01" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "pick", "generate"))[0]
-    rec = read(firm, ref)
-    firm.update_record(firm.member("lee"), ref, {**rec, "topics": [{**r, "sme": "pat" if r["pursue"] else None} for r in rec["topics"]]})
-    assert "does not hold the SBIR subject-matter expert role" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "pick", "generate"))[0]
+    say = lambda: refused(lambda: accept(firm, ref))
+    assert "No topic is assigned yet" in say()[0] and "put an @person in Assignee" in say()[0]
+    assign_on_page(firm, ref, {"DEMO-C01-01": "pat"})                      # a member who holds nothing
+    assert say() == ["@pat (for DEMO-C01-01) does not hold the SBIR subject-matter expert role: assign someone who does."]
+    assign_on_page(firm, ref, {"DEMO-C01-01": "nobody-here"})
+    assert say() == ["@nobody-here (for DEMO-C01-01) is not an active member of the practice: assign a person who is."]
+    pg = page_ref(firm, ref)
+    body = read(firm, pg)["body"]
+    clean = re.sub(r" @(pat|nobody-here) \|", "  |", body)
+    firm.update_record(firm.member("lee"), pg, {"body": clean})
+    # a row naming a topic that is not in the batch (a typo in its Topic) with an assignee
+    typo = clean.replace("| DEMO-C01-01 |", "| DEMO-C01-99 |", 1).replace("DEMO-C99-99  |", "")
+    typo = "\n".join(ln.rstrip()[:-1].rstrip() + " @kim |" if ln.startswith("| DEMO-C01-99") else ln for ln in typo.splitlines())
+    firm.update_record(firm.member("lee"), pg, {"body": typo})
+    assert say() == ["The review page has a row for 'DEMO-C01-99', which is not one of this batch's topics. Correct its Topic, or take out its Assignee."]
+    # one topic assigned twice (two rows, or two people in one cell)
+    firm.update_record(firm.member("lee"), pg, {"body": clean})
+    assign_on_page(firm, ref, {"DEMO-C01-01": "kim"})
+    dup = read(firm, pg)["body"]
+    row = next(ln for ln in dup.splitlines() if ln.startswith("| DEMO-C01-01 |"))
+    firm.update_record(firm.member("lee"), pg, {"body": dup.replace(row, row + "\n" + row.replace("@kim", "@ana"))})
+    assert say() == ["DEMO-C01-01 is assigned twice on the review page: keep one row for it."]
+    firm.update_record(firm.member("lee"), pg, {"body": dup.replace("@kim", "@kim @ana")})
+    assert "DEMO-C01-01 has more than one person in Assignee (@kim, @ana)" in say()[0]
+    # no table at all
+    firm.update_record(firm.member("lee"), pg, {"body": "A page with no table."})
+    assert "no topics table" in say()[0]
     assert not proposals(firm) and read(firm, ref)["status"] == "under-review"
 
 
-def test_generate_makes_a_proposal_for_each_ticked_topic_with_its_sme_and_the_batch_closes(firm):
+def test_accept_makes_a_proposal_for_each_assigned_topic_with_its_sme_and_the_batch_closes(firm):
     ref = proposed(firm, ("DEMO-C01-01", "DEMO-N02-01"), ("kim", "ana"))
     b = read(firm, ref)
-    assert b["status"] == "closed" and b["outcome"] == "Proposals made for the topics the lead ticked."
+    assert b["status"] == "closed" and b["outcome"] == "Proposals made for the topics assigned on the review page."
     one, two = proposal(firm, "DEMO-C01-01"), proposal(firm, "DEMO-N02-01")
     assert len(proposals(firm)) == 2 and one["sme"] == "kim" and two["sme"] == "ana"
     from nova import schema
@@ -886,19 +935,87 @@ def test_generate_makes_a_proposal_for_each_ticked_topic_with_its_sme_and_the_ba
     assert read(firm, ref_of("SbirProposal", one))["reason"]
     assert run_of(firm, ref, "sbir-batch")["status"] == "completed"
     assert refused(lambda: firm.update_record(firm.member("lee"), ref, {**b, "topics": []}), Exception)   # a closed batch changes no more
+    # each proposal's own workflow started on create, and its application is filed under the review page
+    run = run_of(firm, ref_of("SbirProposal", one), "sbir-proposal")
+    assert run["status"] == "running" and run["ctx"]["draft"]["by"] == AGENT                  # the analyst drafted it on create
+    keep_application(firm, "DEMO-C01-01")
+    kept_page = page_of(firm, proposal(firm, "DEMO-C01-01"), "application_page")
+    assert schema.ref_of(kept_page["parent"]) == page_ref(firm, ref)
+
+
+def test_accept_reads_the_page_as_it_stands_and_leaves_out_the_rows_with_no_assignee(firm):
+    ref = kept(firm)
+    assign_on_page(firm, ref, {"DEMO-C01-01": "kim"})
+    assign_on_page(firm, ref, {"DEMO-N02-01": "ana"})             # saved after the first: both are on the page when accepted
+    accept(firm, ref)
+    assert [p["topic_number"] for p in proposals(firm)] == ["DEMO-C01-01", "DEMO-N02-01"]
+
+
+def test_the_proposals_keys_are_written_back_into_the_page_s_table_and_the_page_keeps_its_owner_status_and_marks(firm):
+    ref = kept(firm)
+    pg = assign_on_page(firm, ref, {"DEMO-C01-01": "kim", "DEMO-N02-01": "ana"})
+    before = read(firm, pg)
+    accept(firm, ref)
+    page = read(firm, pg)
+    one, two = (firm.key_of(pref(firm, n)) for n in ("DEMO-C01-01", "DEMO-N02-01"))
+    lines = page["body"].splitlines()
+    head = next(ln for ln in lines if ln.startswith("| Topic |"))
+    assert head.endswith("| Assignee | Proposal |")
+    row = lambda n: next(ln for ln in lines if ln.startswith(f"| {n} |"))
+    assert row("DEMO-C01-01").endswith(f"| @kim | [[{one}]] |") and row("DEMO-N02-01").endswith(f"| @ana | [[{two}]] |")
+    assert row("DEMO-C01-03").rstrip().endswith("|  |  |")                          # a topic not pursued has no proposal
+    # nothing else on the page changed, and the page is as it was: its owner, its status and its marks as made of an agent's words
+    assert page["owner"] == before["owner"] == "lee" and page["status"] == before["status"] == "draft"
+    assert page["meta"]["kept"] == before["meta"]["kept"] and page["title"] == before["title"] and page["parent"] == before["parent"]
+    assert [ln for ln in lines if not ln.startswith("|")] == [ln for ln in before["body"].splitlines() if not ln.startswith("|")]
+    # the page links to each proposal, and each proposal names its batch; the write is one more version, in the History
+    assert proposal(firm, "DEMO-C01-01")["batch"] and int(page["meta"]["versionId"]) == int(before["meta"]["versionId"]) + 1
+    last = firm.db.record_versions.find_one({"type": "WikiPage", "id": pg.split("/")[1]}, sort=[("version", -1)])
+    assert f"Proposals opened for the assigned topics: {one}, {two}" in str(last)
+
+
+def test_a_published_review_page_stays_published_when_the_proposals_are_written_into_it(firm):
+    ref = kept(firm)
+    pg = assign_on_page(firm, ref, {"DEMO-C01-01": "kim"})
+    firm.move_record(firm.member("lee"), pg, "published")
+    accept(firm, ref)
+    page = read(firm, pg)
+    assert page["status"] == "published" and f"[[{firm.key_of(pref(firm, 'DEMO-C01-01'))}]]" in page["body"] and page["owner"] == "lee"
+    assert page["meta"]["kept"]["outside"] is True
+
+
+def test_typing_an_at_in_the_assignee_cell_tells_the_person_and_accept_reads_what_is_still_being_typed(firm):
+    from nova.live import live_of
+    ref = kept(firm)
+    pg = page_ref(firm, ref)
+    live, lee = live_of(firm), firm.member("lee")
+    st = live.join(lee, pg, "body")
+    text = st["text"]
+    row = next(ln for ln in text.splitlines() if ln.startswith("| DEMO-C01-01 |"))
+    typed = text.replace(row, row.rstrip()[:-1].rstrip() + " @kim |")
+    from nova import ot
+    live.submit(lee, pg, "body", "lee-type-1", st["seq"], ot.diff(text, typed))
+    assert "@kim" not in read(firm, pg)["body"]                              # typed, not yet saved by the editor
+    assert not firm.db.mentions.find({"member": "kim"})
+    accept(firm, ref)                                                         # the page as it stands, not as last saved
+    assert proposal(firm, "DEMO-C01-01")["sme"] == "kim"
+    note = firm.db.mentions.find({"member": "kim", "ref": pg})
+    assert len(note) == 1 and "@kim" in note[0]["around"]                    # "You were mentioned" reached Kim, once
+    item = firm.db.items.get(note[0]["item"])
+    assert item["assignee"] == "kim" and item["kind"] == "notice" and "mentioned you" in item["title"]
 
 
 def test_reject_all_closes_the_batch_with_the_reason_and_makes_nothing(firm):
     ref = kept(firm)
-    assert refused(lambda: decide(firm, "lee", ref, "sbir-batch", "pick", "reject-all"))      # a reason is asked
-    decide(firm, "lee", ref, "sbir-batch", "pick", "reject-all", reason="None of it is our work this year.")
+    assert refused(lambda: decide(firm, "lee", ref, "sbir-batch", "assign", "reject-all"))      # a reason is asked
+    decide(firm, "lee", ref, "sbir-batch", "assign", "reject-all", reason="None of it is our work this year.")
     b = read(firm, ref)
     assert b["status"] == "closed" and b["outcome"] == "Rejected: None of it is our work this year." and not proposals(firm)
 
 
-def test_only_the_batch_s_lead_picks(firm):
+def test_only_the_batch_s_lead_assigns(firm):
     ref = kept(firm)
-    item = item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
+    item = item_for(firm, run_of(firm, ref, "sbir-batch"), "assign")
     assert firm.db.items.get(item)["assignee"] == "lee"
     assert refused(lambda: firm.engine.complete(firm.member("kim"), item, {"outcome": "reject-all", "reason": "x"}), Denied)
 
@@ -955,6 +1072,17 @@ def test_the_application_is_dropped_for_an_outline_the_sme_writes_in(firm):
     assert prop["status"] == "sme-review" and page["owner"] == "kim" and "## Technical objectives" in page["body"]
     assert "meta" not in page or not (page.get("meta") or {}).get("kept")                  # the SME's own words: not marked
     assert "Analyst" not in page["body"] and "no draft kept" in page["body"]
+
+
+def test_the_open_proposals_count_includes_a_proposal_being_redrafted(firm):
+    from nova import views as viewmod
+    proposed(firm)
+    view = firm.view("sbir-proposals")
+    assert firm.check_view(view) == []
+    count = lambda: {w["title"]: w for w in viewmod.compute(firm, firm.member("lee"), view)}["Open proposals"]["total"]
+    assert count() == 2
+    decide(firm, "kim", pref(firm, "DEMO-C01-01"), "sbir-proposal", "read", "redraft", changes="Say more.")
+    assert proposal(firm, "DEMO-C01-01")["status"] == "redrafting" and count() == 2          # still open while it is redrafted
 
 
 def test_the_sme_asks_for_one_more_draft_and_keeps_or_drops_it(firm):
@@ -1023,27 +1151,47 @@ def test_the_agency_s_answer_may_be_a_rejection(firm):
     assert p["status"] == "rejected" and p["result_note"] == "Not selected." and p["manager"] == "lee"
 
 
-def test_management_sends_it_back_with_a_note_and_the_next_pass_starts_in_sme_review(firm):
+def comments_on(h, ref):
+    return sorted(h.db.live_comments.find({"ref": ref}), key=lambda c: c["at"])
+
+
+def test_management_sends_it_back_with_a_note_that_is_a_comment_and_the_next_pass_starts_in_sme_review(firm):
     proposed(firm)
     ref = to_management(firm, "DEMO-C01-01")
     first = run_of(firm, ref, "sbir-proposal")
     assert refused(lambda: decide(firm, "mia", ref, "sbir-proposal", "manage", "send-back"))      # say what to change
+    assert not comments_on(firm, ref)
     decide(firm, "mia", ref, "sbir-proposal", "manage", "send-back", note="The work plan has no test step; add one.")
     p = read(firm, ref)
-    assert p["status"] == "sme-review" and p["sent_back_note"] == "The work plan has no test step; add one." and p["manager"] == "mia"
+    assert p["status"] == "sme-review" and p["manager"] == "mia" and "sent_back_note" not in p       # no field: a comment
+    assert "sent_back_note" not in [f["name"] for f in firm.record_type("SbirProposal").fields]
+    (c,) = comments_on(firm, ref)
+    assert c["by"] == "mia" and c["body"] == "Sent back to the SME: The work plan has no test step; add one." and c["agent"] is False
+    assert len(firm.db.events.find({"action": "comment.added", "subject": ref})) == 1                  # once for the send-back
     assert firm.db.runs.get(first["id"])["status"] == "completed"                                   # the loop ended that pass
     second = run_of(firm, ref, "sbir-proposal", status="running")
     assert second["id"] != first["id"] and second["ctx"]["run"]["previous"] == first["id"]       # the next pass, linked to the one that ended
     sme = firm.db.items.get(item_for(firm, second, "sme"))
     assert sme["assignee"] == "kim" and not firm.db.items.find_one({"run_id": second["id"], "step_id": "draft"})   # in SME review, not drafting again
-    # the SME fixes it and sends it again, and management submits
-    assert read(firm, ref)["sent_back_note"]
+    assert "comments on the proposal" in firm.workflow("sbir-proposal")[0].step("sme").instructions
+    # the SME fixes it and sends it again; the note stays on the thread (nothing is cleared)
     decide(firm, "kim", ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": "mia"})
-    assert not read(firm, ref)["sent_back_note"]                                      # answered: it no longer shows
+    assert len(comments_on(firm, ref)) == 1
     decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-21")
     assert read(firm, ref)["status"] == "submitted"
     note = " ".join(str(e) for e in firm.record_timeline(firm.member("lee"), ref))
     assert "sent back" in note.lower() or "send back" in note.lower() or "Sent back" in note
+
+
+def test_two_send_back_cycles_leave_two_comments_in_order_each_by_the_manager_who_sent_it(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "send-back", note="First: add a test step.")
+    decide(firm, "kim", ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": "lee"})
+    decide(firm, "lee", ref, "sbir-proposal", "manage", "send-back", note="Second: cite the past project.")
+    got = [(c["by"], c["body"]) for c in comments_on(firm, ref)]
+    assert got == [("mia", "Sent back to the SME: First: add a test step."), ("lee", "Sent back to the SME: Second: cite the past project.")]
+    assert read(firm, ref)["manager"] == "lee" and read(firm, ref)["status"] == "sme-review"
 
 
 @pytest.mark.parametrize("stage", ["to-keep", "to-keep-again", "sme-review", "management-review", "submitted"])
@@ -1463,7 +1611,7 @@ def test_a_proposal_s_analyst_is_given_the_whole_review_page_even_when_its_topic
     assert all("THE LAST SECTION" not in p["text"] for p in got["pages"] if not p.get("review")) and len(got["pages"]) == 5
 
 
-# ---- the batch's edit form: a table of rows the workflow writes, whose Pursue and SME the lead fills in
+# ---- the batch's record page: what was collected, read only (the topics are assigned on the review page)
 
 @pytest.fixture
 def web(firm):
@@ -1481,70 +1629,16 @@ def _grid(page):
     return re.search(r'<fieldset class="grid" data-grid="topics".*?</fieldset>', page, re.S).group(0)
 
 
-def test_the_batch_s_edit_form_names_each_topic_offers_no_blank_rows_and_ticks_pursue(firm, web):
-    import re
+def test_the_batch_is_no_editing_screen_its_topics_are_the_record_of_what_was_collected(firm, web):
     from test_web import call, token
     ref = kept(firm)
     rows = read(firm, ref)["topics"]
     tok = token(firm, "lee")
-    page = _grid(call(web, "GET", f"/records/{ref}?tab=details&edit=1", tok)[1])
-    # each row says which topic it is (its number and its title), and there is a row for each topic and no blank ones
-    body = page.split("<tbody>")[1]
-    assert len(re.findall(r"<tr>", body)) == len(rows) >= 3
-    for r in rows:
-        assert f"<td class='grid-label'>{r['topic_number']}</td>" in page and r["title"].replace("&", "&amp;") in page.replace("&#x27;", "'")
-    assert re.findall(r"<th scope='col'>([^<]*)", page)[:3] == ["Topic", "Title", "Pursue"]
-    assert "data-grid-add" not in page and "Add a row" not in page and "dropped" not in page
-    # Pursue is a tick, never a Yes/No drop-down (the SME is still a drop-down)
-    assert page.count('type="checkbox"') == len(rows) and page.count("<select") == len(rows)
-    assert 'value="Yes"' not in page and ">Yes</option>" not in page
-    # the help reads as sentences, and under the grid
-    assert re.search(r'<small class="help">[A-Z][^<]*\.</small>', page) and "the review · " not in page
-
-
-def test_saving_the_batch_form_keeps_what_the_workflow_wrote_and_saves_a_box_unticked_as_no(firm, web):
-    from test_web import call, token
-    ref = kept(firm)
-    before = read(firm, ref)["topics"]
-    tok = token(firm, "lee")
-    first, second = before[0]["topic_number"], before[1]["topic_number"]
-
-    def save(ticked, blank=False):
-        rec = read(firm, ref)
-        form = {"_version": str(rec["meta"]["versionId"]), "topics": "rows"}
-        for i, r in enumerate(rec["topics"]):
-            form[f"topics.{i}.pursue"] = "" if blank else ["false", "true"] if r["topic_number"] in ticked else ["false"]
-            form[f"topics.{i}.sme"] = "kim" if r["topic_number"] in ticked else ""
-        # a list in a form: every value is sent under the name
-        import urllib.parse
-        from test_web import opener
-        data = urllib.parse.urlencode(form, doseq=True).encode()
-        req = urllib.request.Request(web + f"/records/{ref}/edit", data=data, method="POST", headers={
-            "Authorization": f"Bearer {tok}", "Content-Type": "application/x-www-form-urlencoded"})
-        try:
-            return opener.open(req).status
-        except urllib.error.HTTPError as exc:
-            return exc.code
-
-    import urllib.error, urllib.request  # noqa: E401
-    assert save({first, second}) in (200, 302, 303)
-    now = read(firm, ref)["topics"]
-    assert len(now) == len(before)
-    for old, new in zip(before, now):
-        assert {k: v for k, v in new.items() if k not in ("pursue", "sme")} == {k: v for k, v in old.items() if k not in ("pursue", "sme")}
-    assert [r["topic_number"] for r in now if r["pursue"] is True] == [first, second]
-    assert {r["topic_number"]: str(r.get("sme")).removeprefix("member:") for r in now if r["pursue"]} == {first: "kim", second: "kim"}
-    # untick one, and everything is unticked: each saves as no, the rows are all still there with their words
-    assert save({first}) in (200, 302, 303)
-    now = read(firm, ref)["topics"]
-    assert [r["pursue"] for r in now][:2] == [True, False] and all(r["pursue"] is False for r in now[1:])
-    assert save(set()) in (200, 302, 303)
-    now = read(firm, ref)["topics"]
-    assert len(now) == len(before) and all(r["pursue"] is False and not r.get("sme") for r in now)
-    assert [r["title"] for r in now] == [r["title"] for r in before]
-    # a row sent with nothing in its cells is no reason to drop the topic: the workflow's columns stay
-    assert save(set(), blank=True) in (200, 302, 303)
-    assert [r["title"] for r in read(firm, ref)["topics"]] == [r["title"] for r in before]
+    code, edit = call(web, "GET", f"/records/{ref}?tab=details&edit=1", tok)
+    assert 'data-grid="topics"' not in edit and "Pursue" not in edit                # no grid to tick or pick in
+    page = call(web, "GET", f"/records/{ref}", tok)[1]
+    assert "Pursue" not in page and all(r["topic_number"] in page for r in rows)     # the topics are still read there
+    assert [c["name"] for c in firm.record_type("SbirBatch").field("topics")["columns"]][:4] == ["topic_number", "title", "fit", "reason"]
 
 
 # ------------------------------------------------------------------------------------------ where a proposal is, as it is told
@@ -1584,8 +1678,8 @@ def test_the_batch_status_is_told_the_same_way(firm, web):
     assert lozenges(call(web, "GET", f"/records/{ref}", token(firm, "lee"))[1])[0] == "To keep or drop"
     assert status_of_work(web, firm, "lee", ref) == ["To keep or drop"]
     decide(firm, "lee", ref, "sbir-batch", "look", "keep")
-    assert lozenges(call(web, "GET", f"/records/{ref}", token(firm, "lee"))[1])[0] == "Picking topics"
-    assert status_of_work(web, firm, "lee", ref) == ["Picking topics"]
+    assert lozenges(call(web, "GET", f"/records/{ref}", token(firm, "lee"))[1])[0] == "Assigning topics"
+    assert status_of_work(web, firm, "lee", ref) == ["Assigning topics"]
 
 
 def test_a_decision_s_dialog_tells_what_follows_from_where_the_record_is_and_no_further_back(firm, web):
@@ -1601,7 +1695,7 @@ def test_a_decision_s_dialog_tells_what_follows_from_where_the_record_is_and_no_
     asked = lambda dlg: re.findall(r"Who does [^<*]*", dlg)
     code, dlg = call(web, "GET", f"/items/{iid}/answer?outcome=send-back", tok)
     assert code == 200
-    assert re.findall(r"<li>(.*?)</li>", dlg) == ["Write the note on the proposal", "Move to SME review",
+    assert re.findall(r"<li>(.*?)</li>", dlg) == ["Write the note as a comment on the proposal", "Write who sent it back", "Move to SME review",
                                                   "Improve the application, then send it to management"]
     assert asked(dlg) == []                                  # the SME is given it (assign_to), management picks no one
     code, dlg = call(web, "GET", f"/items/{iid}/answer?outcome=submitted", tok)

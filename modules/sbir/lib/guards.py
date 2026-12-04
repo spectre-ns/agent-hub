@@ -16,7 +16,7 @@ IMAGE = re.compile(r"!\[")
 
 # the steps of the workflows that name the skills (their ids are the module's own)
 AGENT_REVIEW = ("review", "redo")
-DECISIONS = {"look": "keep", "look-again": "keep-again", "load": "loaded", "pick": "generate"}
+DECISIONS = {"look": "keep", "look-again": "keep-again", "load": "loaded", "assign": "accept"}
 AGENT_APPLICATION = ("draft", "redo")
 KEEPS = {"read": "keep", "read-again": "keep-again"}
 
@@ -176,8 +176,8 @@ def application_draft(values, ctx, hub) -> list[str]:
 # ----------------------------------------------------------------------------------------- a person's decision
 def decision(values, ctx, hub) -> list[str]:
     """The person's answer on a draft or a batch: what must hold before it is taken, in words (the edge they chose is
-    ``outcome``): the export is readable and holds new topics (``loaded``), a review is kept once (``keep``), and a generate
-    has a topic ticked and an SME who holds the role for each ticked topic."""
+    ``outcome``): the export is readable and holds new topics (``loaded``), a review is kept once (``keep``), and accepting
+    the batch has the topics assigned on its review page (``lib/assign.py``: at least one, each to an SME, none twice)."""
     step, outcome = _step(ctx), str(values.get("outcome") or "")
     if hub is None or DECISIONS.get(step) != outcome:
         return []
@@ -192,18 +192,7 @@ def decision(values, ctx, hub) -> list[str]:
         return []
     if outcome in ("keep", "keep-again"):
         return ["The review is already kept as a wiki page: choose Drop it."] if batch.get("review_page") else []
-    ticked = [r for r in batch.get("topics") or [] if r.get("pursue") is True]
-    if not ticked:
-        return ["Tick Pursue on at least one topic (on this batch's page) before you generate proposals, or choose Reject all."]
-    holders = {m["id"] for m in hub.active_holders("sbir-sme")}
-    out = []
-    for r in ticked:
-        who = str(r.get("sme") or "").removeprefix("member:")
-        if not who:
-            out.append(f"Pick an SME for {r.get('topic_number')} (on this batch's page).")
-        elif who not in holders:
-            out.append(f"The SME picked for {r.get('topic_number')} does not hold the SBIR subject-matter expert role: pick another.")
-    return out
+    return _lb().assign.problems(hub, batch)[1]   # accept: a topic assigned on the review page, each to a subject-matter expert
 
 
 def keep_application(values, ctx, hub) -> list[str]:

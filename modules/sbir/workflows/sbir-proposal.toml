@@ -3,7 +3,7 @@ title = "Take an SBIR proposal to the agency's answer"
 summary = """A proposal for one SBIR topic, from picked to the agency's answer. The analyst agent drafts the application from the topic,
 the month's review and the company's own pages; the SME reads it and keeps it as a wiki page (or has it redrafted once, or drops
 it for an outline to write in); the SME reviews and improves it and sends it to management; a manager (picked when it is sent)
-submits it or sends it back to the SME with a note; the SME records the agency's answer, selected for award or not selected. It may be
+submits it or sends it back to the SME with a note (a comment on the proposal, one for each time it is sent back); the SME records the agency's answer, selected for award or not selected. It may be
 withdrawn, with a reason, at any of those stages. The proposal's status is where this work is. The agent only drafts: its words are
 text a stranger wrote, so nothing is written or moved before the SME decides."""
 record = "SbirProposal"
@@ -285,7 +285,7 @@ assign_to = "{{record.sme}}"
 due = "{{record.close_date}} - 10d"
 escalate_to = "sbir-manager"
 instructions = """Improve the application page until you would put your name to it, then send it to management: you pick the
-manager. If management sent it back, their note is on the proposal (Sent back because). Or withdraw the proposal, with a reason."""
+manager. If management sent it back, their notes are in the comments on the proposal (the latest is the last). Or withdraw the proposal, with a reason."""
 [[state.work.fields]]
 name = "reason"
 label = "Why it is withdrawn"
@@ -302,15 +302,6 @@ id = "to-management"
 label = "Send to management"
 from = "sme-review"
 to = "management-review"
-
-[[edge.do]]
-id = "note-answered"
-title = "Clear management's note: the SME has answered it"
-action = "record.update"
-[edge.do.params]
-ref = "{{run.record}}"
-[edge.do.params.set]
-sent_back_note = ""
 
 [[edge]]
 id = "withdraw-sme"
@@ -369,7 +360,7 @@ label = "What to change"
 type = "text"
 required = true
 outcomes = ["send-back"]
-help = "written on the proposal for the SME"
+help = "added as a comment on the proposal for the SME"
 [[state.work.fields]]
 name = "reason"
 label = "Why it is withdrawn"
@@ -403,12 +394,19 @@ to = "sme-review"
 
 [[edge.do]]
 id = "sent-back-said"
-title = "Write the note on the proposal"
+title = "Write the note as a comment on the proposal"
+action = "record.comment"
+[edge.do.params]
+by = "{{manage.by}}"
+body = "Sent back to the SME: {{manage.note}}"
+
+[[edge.do]]
+id = "sent-back-by"
+title = "Write who sent it back"
 action = "record.update"
 [edge.do.params]
 ref = "{{run.record}}"
 [edge.do.params.set]
-sent_back_note = "{{manage.note}}"
 manager = "{{manage.by}}"
 
 [[edge]]
