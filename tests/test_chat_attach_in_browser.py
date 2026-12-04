@@ -52,7 +52,8 @@ const chips = () => [...document.querySelectorAll(".cp-say .chat-attached:not(.s
     // [[ does the same, and a row picked with the pointer
     typeIn(box.value + "and [[call");
     await until(() => !menu().hidden, "the picker again");
-    [...menu().querySelectorAll("li")][1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    // the list puts the title that starts with the words first, so the row is found by its words
+    [...menu().querySelectorAll("li")].find((li) => /^Call back/.test(li.textContent)).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
     await wait(50);
     out.second = { chips: chips(), text: box.value };
     // the same record again is not a second chip
