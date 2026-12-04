@@ -248,9 +248,11 @@ class _Sent:
 
 # ------------------------------------------------------------------------------------------------------ runner
 class AgentRunner:
-    def __init__(self, client, gateway: ModelGateway, log=print):
+    def __init__(self, client, gateway: ModelGateway, log=print, set_aside: set | None = None):
         self.client, self.gateway, self.log = client, gateway, log
-        self.set_aside: set = set()  # mention notices of a web agent that could be neither answered nor cleared: not tried again
+        # mention notices of a web agent that could be neither answered nor cleared: not tried again. ``run_all_local``
+        # passes one set per (hub, agent), so it outlives the runner that is made anew every round.
+        self.set_aside: set = set() if set_aside is None else set_aside
 
     def work_once(self) -> int:
         """Do every item in the inbox once. Returns how many items were handled."""
@@ -267,7 +269,11 @@ class AgentRunner:
                         continue  # other notices are for people
                     if item["id"] in self.set_aside:
                         continue
-                    self.answer_mention(me, item)
+                    try:
+                        self.answer_mention(me, item)
+                    except Refused as exc:  # a reply this record denies it; agent-wide failures show in ``me()`` next round
+                        self.log(f"[{me['id']}] skipped {item['id']}: {exc}")
+                        continue
                 else:
                     self.handle(me, item)
                 handled += 1
@@ -308,6 +314,13 @@ class AgentRunner:
                 self.client.reply_mention(mid, body)
                 self.log(f"[{me['id']}] answered mention {mid}. {out.get('reason', '')}")
                 return "answered"
+            except Refused as exc:
+                if not me.get("web_agent"):
+                    raise  # ``work_once`` skips this notice
+                # its read or reach on the record was withdrawn while the model worked: as for an unreadable record
+                self.log(f"[{me['id']}] reply to mention {mid} refused ({exc})")
+                why = "I could no longer answer here"
+                break
             except Rejected as exc:
                 feedback = exc.problems or [str(exc)]
                 why = "my answer was not accepted: " + "; ".join(feedback)
@@ -507,11 +520,13 @@ def run_all_local(hub, gateway: ModelGateway | None = None, *, rounds: int = 5, 
     total = 0
     for _ in range(rounds):
         n = 0
+        aside = hub.__dict__.setdefault("_runner_set_aside", {})  # lives and dies with the hub
         for m in hub.members("agent"):
             if m["status"] != "active":
                 continue
             try:
-                n += AgentRunner(LocalClient(hub, m["id"]), gateway, log).work_once()
+                n += AgentRunner(LocalClient(hub, m["id"]), gateway, log,
+                                  aside.setdefault(m["id"], set())).work_once()
             except Refused:
                 continue
         total += n
