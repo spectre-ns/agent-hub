@@ -275,7 +275,7 @@ class MovesMixin:
         rt = self._type(rtype)
         if not rt.lifecycle:
             raise Invalid(f"{schema.with_article(schema.mid_sentence(rt.label))} has no states to move through")
-        self.require(actor, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
+        self.require(actor, "reader", f"data_class:{rt.data_class}", f"read {self.records_words(rtype)}")
         values = dict(values or {})
         with self.db:
             rec = self.records.read(rtype, rid)
@@ -495,7 +495,7 @@ class MovesMixin:
         tells the same history nested by stage (``Hub.record_journey``)."""
         rtype, _, rid = ref.partition("/")
         rt = self._type(rtype)
-        self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {rtype} records")
+        self.require(viewer, "reader", f"data_class:{self.class_of(rtype)}", f"read {self.records_words(rtype)}")
         view = visibility.Viewer(self, viewer)
         names: dict = {}
         who = lambda mid: self._who(names, mid)

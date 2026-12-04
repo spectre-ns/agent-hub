@@ -171,6 +171,11 @@ def test_an_agent_cannot_sign(hub, server):
     assert code == 403 and "person" in json.loads(body)["error"]
 
 
+def test_the_top_search_box_says_what_it_does_without_a_pack_s_nouns(hub, server):
+    page = follow(server, "/", token(hub, "jo", by="jo"))[1]
+    assert 'placeholder="Search records or open a key"' in page and "Search clients" not in page
+
+
 def test_front_desk_does_not_see_the_draft_note(hub, server):
     AgentRunner(HttpClient(server, token(hub, "scribe-agent", by="dr-amara")), hub.models, quiet).work_once()
     run = visit_run(hub)

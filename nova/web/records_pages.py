@@ -236,7 +236,7 @@ class RecordPages:
         rt = hub.record_type(rtype)
         if not rt or rtype in hub.member_types():
             raise NotFound(f"there is no {ref}")
-        hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
+        hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {hub.records_words(rtype)}")
         rec = hub.read_record(me, ref)  # refused when out of their reach, as opening it is
         base = f"/records/{rtype}/{urllib.parse.quote(rid)}/export?format="
         hints = {"json": "Its fields as JSON, for another system"}
@@ -263,7 +263,7 @@ class RecordPages:
         rt = hub.record_type(rtype)
         if not rt or rt.abstract or rtype in hub.member_types():
             raise NotFound(f"there is no record type {rtype}")
-        hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {rtype} records")
+        hub.require(me, "reader", f"data_class:{rt.data_class}", f"read {hub.records_words(rtype)}")
         n = len(hub.search_records(me, rtype, limit=SHOWN, text=text))
         qs = f"q={urllib.parse.quote(text)}&" if text else ""
         fmts = exportmod.offered(hub, rtype, "list")
