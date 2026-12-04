@@ -530,7 +530,8 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
     def api_me(self, req):
         me = req["me"]
         return {**me, "practice": self.hub.practice.get("name"), "pack": self.hub.pack.id if self.hub.pack else None,
-                "hosted_models": self.hub.hosted_models(me["id"])}
+                "hosted_models": self.hub.hosted_models(me["id"]),
+                **({"web_agent": True} if self.hub.is_web_agent(me) else {})}
 
     def api_inbox(self, req):
         return {"items": self.hub.engine.inbox(req["me"], include_ineligible=req["query"].get("all") == "1")}

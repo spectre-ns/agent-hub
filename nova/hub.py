@@ -2444,15 +2444,24 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     WEB_ROUTES = re.compile(r"/api/items/[\w-]+/(claim|complete|release|thinking|model|internet)")
     WEB_COMMENT_ROUTES = re.compile(r"/api/mentions/mn-[0-9a-f]+/reply")  # not /suggest: it only comments
+    WEB_ACK_ROUTE = re.compile(r"/api/items/([\w-]+)/ack")  # only its own mention notice (``web_route_ok`` checks it)
 
     def web_route_ok(self, member: dict, method: str, path: str) -> bool:
         """Whether an agent that only answers may make this call over the HTTP API: an agent with internet access, the
         calls of a step it holds (the hub still decides each one); never a document agent, and never a decision, a
         take-over or an acknowledgement. An agent the pack lets comment (``web_comments``) may also answer a mention
-        (``/api/mentions/<id>/reply``; the hub checks it is its own, and open)."""
-        return (self.is_web_agent(member) and not self.is_document_agent(member) and method == "POST"
-                and (self.WEB_ROUTES.fullmatch(path) is not None
-                     or (self.WEB_COMMENT_ROUTES.fullmatch(path) is not None and self.web_comments(member))))
+        (``/api/mentions/<id>/reply``; the hub checks it is its own, and open) and acknowledge its own open mention
+        notice (``/api/items/<id>/ack``; checked here, and again by the bottom guard)."""
+        if not (self.is_web_agent(member) and not self.is_document_agent(member) and method == "POST"):
+            return False
+        if self.WEB_ROUTES.fullmatch(path) is not None:
+            return True
+        if not self.web_comments(member):
+            return False
+        if self.WEB_COMMENT_ROUTES.fullmatch(path) is not None:
+            return True
+        ack = self.WEB_ACK_ROUTE.fullmatch(path)  # putting aside its own mention notice, which it can no longer read
+        return bool(ack and self.engine.web_mention_ok(ack.group(1), member))
 
     def web_barred(self, actor: dict, action: str, subject: str = "", run_id: str | None = None) -> None:
         """The bottom of the isolation, called by ``Track.append`` before any event: whatever route reached a write
@@ -2474,8 +2483,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 return
             if action in web_access.MENTION_ACTIONS and self.mentions_answered_by(actor, subject):
                 return
-            if action == "item.model_used" and on_item and self.engine.web_mention_ok(subject[5:], actor):
-                return  # what its model was sent while it answers its mention notice (said whatever it was)
+            if action in ("item.model_used", "notice.acknowledged") and on_item and self.engine.web_mention_ok(
+                    subject[5:], actor):
+                return  # what its model was sent while it answers its mention notice (said whatever it was), and
+                # its putting that notice aside when it can no longer read where it was mentioned
         elif web and action in web_access.ALLOWED_ACTIONS:  # a document agent as well: what it was before
             return
         elif not web and (action in sources.ALLOWED or not doc):
