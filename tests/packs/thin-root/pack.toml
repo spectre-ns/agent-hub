@@ -1,0 +1,87 @@
+# A thin root: only the practice itself (its words, people, portal, calendar and the subjects its work is about). Its
+# trade (types, roles, data classes, grants, workflows, code) is the module it requires, kit. Invented, and neutral.
+# tests/test_thin_root.py loads it with the module found in tests/packs/thin-modules.
+
+[practice]
+requires_core = "1"
+id = "marina"
+kind = "marina"
+name = "Marina Kit Shop"
+timezone = "America/Halifax"
+requires = ["kit"]
+escalation_role = "kit-lead"
+message_class = "kit-notes"
+free_text_class = "kit-notes"
+
+[[subjects]]
+type = "Widget"
+label = "Widget"
+plural = "Widgets"
+path = "widgets"
+registered_event = "widget.registered"
+register_label = "Register a widget"
+search_hint = "name or serial"
+
+# The root grants on the module's roles and data classes too: the desk reads the shop's messages.
+[grants.kit-desk]
+read = ["kit-notes"]
+
+[record_labels]
+Widget = "Widget"
+
+[portal]
+member = "kit-portal"
+title = "Marina Kit Shop: widgets"
+welcome = "Ask the shop to inspect your widget."
+privacy = "What you give here is used only to arrange the inspection of your widget."
+contact_line = "For anything else, call the shop."
+
+[portal.identity]
+identifier_label = "Serial"
+identifier_help = "As on the tag."
+
+[portal.code]
+channel = "sms"
+
+[portal.kinds.inspect]
+label = "Ask for an inspection"
+description = "Ask the shop to inspect a widget."
+mode = "request"
+slot = "none"
+workflow = "kit-inspect"
+
+[calendar]
+provider_role = "kit-worker"
+slot_minutes = 30
+lookahead_days = 5
+max_slots = 8
+hours = { mon = ["08:00", "16:00"], tue = ["08:00", "16:00"] }
+
+[[members]]
+id = "lee"
+name = "Lee Fraser"
+roles = ["kit-lead"]
+owner = true
+
+[[members]]
+id = "kai"
+name = "Kai Murray"
+roles = ["kit-lead"]
+owner = true
+
+[[members]]
+id = "wren"
+name = "Wren Doucet"
+roles = ["kit-worker"]
+
+[[members]]
+id = "dale"
+name = "Dale Hines"
+roles = ["kit-desk"]
+
+[[members]]
+id = "kit-portal"
+kind = "service"
+name = "Widget holders' portal"
+sponsor = "lee"
+roles = ["kit-online"]

@@ -200,15 +200,19 @@ class Pack:
         return next((sd for sd in self.subjects if sd["type"] == t), None)
 
     def facts(self, rec: dict, today=None, is_a=None) -> dict | None:
-        """The headline facts on a subject's page, when the pack's code says (``facts``); else None, and the core
-        shows the type's ``fact = true`` fields. ``today`` (the practice's date) and ``is_a`` (the hub's) go to a
-        ``facts`` that takes them."""
-        fn = getattr(self.module, "facts", None) if self.module else None
-        if fn:
-            try:
-                return fn(rec, **taken(fn, today=today, is_a=is_a))
-            except Exception:  # cosmetic, like summaries
-                pass
+        """The headline facts on a subject's page, when a module's or the practice's code says (``facts``); else
+        None, and the core shows the type's ``fact = true`` fields. A module answers for the subject types it
+        defines and the practice for the rest, so the first answer wins. ``today`` (the practice's date) and
+        ``is_a`` (the hub's) go to a ``facts`` that takes them."""
+        for part in [*self.modules, self]:
+            fn = getattr(part.module, "facts", None) if part.module else None
+            if fn:
+                try:
+                    found = fn(rec, **taken(fn, today=today, is_a=is_a))
+                    if found is not None:
+                        return found
+                except Exception:  # cosmetic, like summaries
+                    pass
         return None
 
     def summarize(self, rec: dict, is_a=None) -> str | None:

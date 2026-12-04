@@ -487,9 +487,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         cfg = self._pack_config(p)
         new_grants = {tuple(t) for t in self._grant_tuples(p)}
         # what access the practice's roles hold now, not what a pack object in memory (or on disk) says they should:
-        # a grant the reviewed pack no longer gives is taken away whatever put it there
-        roles = {f"role:{r}#assignee" for r in [EVERYONE, *(x["id"] for x in p.roles),
-                                                 *(x["id"] for x in (self.pack.roles if self.pack else []))]}
+        # a grant the reviewed pack no longer gives is taken away whatever put it there. A role the pack grants to is
+        # one of them too, whoever defines it: a root over a module gives (and later drops) grants on its module's roles
+        roles = {f"role:{r}#assignee" for r in [EVERYONE, *(x["id"] for x in p.roles), *p.grants,
+                                                 *(x["id"] for x in (self.pack.roles if self.pack else [])),
+                                                 *(self.pack.grants if self.pack else [])]}
         old_grants = {tuple(t) for t in self.authz.read() if t[2] in roles and (
             (t[0].startswith("data_class:") and t[1] in ("reader", "writer")) or
             (t[0] == "practice:main" and t[1] in ("policy_owner", "member_admin", "break_glass")))}

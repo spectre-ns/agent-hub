@@ -549,7 +549,7 @@ class _Ctx:
 
     def skill_title(self, sid) -> str:
         pack = self.hub.pack
-        sk = pack.skills.get(sid) if pack else None
+        sk = pack.all_skills().get(sid) if pack else None
         return sk.title if sk else self.app.human(sid or "")
 
     def agents(self, w) -> list[dict]:

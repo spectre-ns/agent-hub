@@ -83,8 +83,9 @@ def vocabulary() -> dict[str, str]:
     places = [(d, "practice") for top in ("packs", "overlays") for d in sorted((ROOT / top).iterdir())
               if (d / "pack.toml").exists()]
     places += [(d, "module") for d in sorted((ROOT / "modules").iterdir()) if (d / "module.toml").exists()]
+    # thin-root is a loader fixture: the module it requires is found only by tests/test_thin_root.py
     places += [(d, "practice") for d in sorted((Path(__file__).parent / "packs").iterdir())
-               if (d / "pack.toml").exists() and str(d) != NEUTRAL]
+               if (d / "pack.toml").exists() and str(d) != NEUTRAL and d.name != "thin-root"]
     for d, kind in places:
         for part in _load(d, kind):
             for w, why in _words_of(part).items():

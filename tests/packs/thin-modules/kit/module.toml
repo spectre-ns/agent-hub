@@ -1,0 +1,62 @@
+# A domain module for a thin root (tests/packs/thin-root): the whole of a small trade's work, with no practice of its
+# own: who it is about (a Widget), the roles, data classes and grants that go with it, and one workflow. The root
+# only names these. Invented, and neutral on purpose; tests/test_thin_root.py walks them.
+
+[module]
+requires_core = "1"
+id = "kit"
+name = "Widget kit"
+version = "1"
+summary = "Widgets, and the inspection of one."
+requires = []
+
+[[roles]]
+id = "kit-lead"
+name = "Kit lead"
+description = "Runs the work on widgets and hears what is stuck."
+
+[[roles]]
+id = "kit-worker"
+name = "Kit worker"
+description = "Inspects widgets."
+
+[[roles]]
+id = "kit-desk"
+name = "Kit desk"
+description = "Registers widgets and starts their inspection."
+
+[[roles]]
+id = "kit-online"
+name = "Kit online"
+description = "The widget holders' portal: it files what they ask for. A service."
+
+[[data_classes]]
+id = "widgets"
+name = "Widgets"
+record_types = ["Widget"]
+
+[[data_classes]]
+id = "kit-notes"
+name = "Kit messages"
+record_types = []
+
+[grants.kit-lead]
+read = ["widgets", "kit-notes"]
+write = ["widgets", "kit-notes"]
+policy_owner = true
+member_admin = true
+
+[grants.kit-worker]
+read = ["widgets"]
+write = ["widgets"]
+
+[grants.kit-desk]
+read = ["widgets"]
+write = ["widgets"]
+
+[grants.kit-online]
+write = ["widgets"]
+
+[[events]]
+id = "widget.registered"
+label = "Widget registered"
