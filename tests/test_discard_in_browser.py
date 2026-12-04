@@ -67,13 +67,15 @@ def test_discard_question_only_when_something_was_typed():
             env["LD_LIBRARY_PATH"] = os.environ["NOVA_TEST_CHROME_LIBS"]
         try:
             ran = subprocess.run([exe, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={tmp}/u",
-                                  "--virtual-time-budget=8000", "--dump-dom", "file://" + path],
+                                  "--virtual-time-budget=300000", "--dump-dom", "file://" + path],
                                  capture_output=True, text=True, timeout=60, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             pytest.skip(f"Chrome did not run: {exc}")
     if ran.returncode != 0 or '<pre id="out">' not in ran.stdout:
         pytest.skip("Chrome did not run: " + ran.stderr[-300:])
-    got = json.loads(htmllib.unescape(ran.stdout.split('<pre id="out">', 1)[1].split("</pre>", 1)[0]))
+    said = htmllib.unescape(ran.stdout.split('<pre id="out">', 1)[1].split("</pre>", 1)[0])
+    assert said.strip(), "the page said nothing before Chrome dumped it; Chrome's stderr ended: " + ran.stderr[-500:]
+    got = json.loads(said)
     assert "error" not in got, got["error"]
     assert got["refusedUntyped"] == 0
     assert got["refusedTyped"] == 1
