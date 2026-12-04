@@ -3141,7 +3141,7 @@ function formModal() {
     dlg.classList.toggle("wide", !!body.querySelector("[data-wide]"));  // a broad map or a table's grid: room for it
     const here = body.querySelector(".lc-node.current");  // a long map opens where the record is
     if (here && here.scrollIntoView) here.scrollIntoView({ block: "center" });
-    dirty = !!refused && !clean;  // a refused form still holds what was typed
+    dirty = false;  // what is shown now is the base: a refusal is not a change; only typing since then is
     body.querySelectorAll("textarea.markdown[id]").forEach(mdEditor);
     formTabs(body);
     kindFields(body);
