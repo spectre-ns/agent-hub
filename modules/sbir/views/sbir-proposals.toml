@@ -1,6 +1,6 @@
 id = "sbir-proposals"
 title = "SBIR proposals"
-summary = "The proposals picked from the month's batches, by status: drafted, in SME review, in management review, submitted, and the agency's answer (selected for award or not selected)."
+summary = "The proposals picked from the month's batches, by status: drafting, being redrafted, in SME review, in management review, submitted, the agency's answer (selected for award or not selected), or withdrawn."
 roles = ["sbir-lead", "sbir-manager", "sbir-sme"]
 
 [[widget]]

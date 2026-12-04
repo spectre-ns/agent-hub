@@ -13,6 +13,7 @@ import logging
 import re
 import urllib.parse
 
+from .. import markup
 from .. import pack as packmod
 from .. import export as exportmod
 from .. import listing, schema, visibility
@@ -698,7 +699,7 @@ class RecordPages:
         with nothing in any row, which would only take room to show a dash. A text column with words, or a string with
         a long value in these rows (a title), is given room to wrap at its spaces (``col-long``); the rest are
         ``col-mid``. A cell whose whole value is a web address is marked ``url``, so it may break anywhere (it has no
-        spaces to wrap at). Each cell carries its column's label (``data-label``) for a phone, where a row is stacked."""
+        spaces to wrap at), and one whose whole value is a short key, id or date is marked ``tok``, so it stays on one line. Each cell carries its column's label (``data-label``) for a phone, where a row is stacked."""
         if not isinstance(rows, list):
             return self._plain_html(rows)
         cols = f["columns"]
@@ -716,8 +717,11 @@ class RecordPages:
         def cls(c, row=None):
             names = (["num"] if c["type"] in ("number", "decimal") else []) + [kinds[c["name"]]]
             vals = self._cell_values(c, row) if row is not None else []
-            if len(vals) == 1 and isinstance(vals[0], str) and self._ADDRESS.fullmatch(vals[0].strip()):
-                names.append("url")
+            if len(vals) == 1 and isinstance(vals[0], str):
+                if self._ADDRESS.fullmatch(vals[0].strip()):
+                    names.append("url")
+                elif c["type"] not in self._SHORT_COLUMNS and markup.cell_class(vals[0]) == "tok":
+                    names.append("tok")                   # a key, an id or a date in a string: one line, never ``DEMO-`` over ``C01-01``
             return f' class="{" ".join(names)}"'
         head = "".join(f"<th{cls(c)} scope='col'>{e(c['label'])}"
                        + (f" <span class='unit'>({e(c['unit'])})</span>" if c.get("unit") else "") + "</th>"
