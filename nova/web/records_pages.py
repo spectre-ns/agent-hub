@@ -683,25 +683,48 @@ class RecordPages:
 
     # a table column's room: a date, a number, a yes or no stays as narrow as its words; a text column takes what is left
     _SHORT_COLUMNS = ("number", "decimal", "boolean", "date", "datetime", "choice")
+    # a string longer than this in a column (a title, a sentence) makes it a column that wraps at its spaces, not a short one
+    _LONG_STRING = 40
+    _ADDRESS = re.compile(r"https?://\S+")
+
+    @staticmethod
+    def _cell_values(c, row) -> list:
+        """What a table row holds in column ``c``, as ``_value_html`` reads it: its values with the empty ones left out."""
+        return [v for v in schema.get(row, schema.locate(row, c["path"], c.get("with"))) if v not in (None, "", [], {})]
 
     def _table_html(self, f, rows) -> str:
-        """A table field's rows as a table: a column's values right-aligned when they are numbers, a short column
-        (a date, a yes or no) no wider than its words and a long text column given the room (``col-short``,
-        ``col-long``). Each cell carries its column's label (``data-label``) for a phone, where a row is stacked."""
+        """A table field's rows as a table: a column's values right-aligned when they are numbers, and each column given
+        room by what it holds. A date or a yes or no is no wider than its words (``col-short``), and so is a text column
+        with nothing in any row, which would only take room to show a dash. A text column with words, or a string with
+        a long value in these rows (a title), is given room to wrap at its spaces (``col-long``); the rest are
+        ``col-mid``. A cell whose whole value is a web address is marked ``url``, so it may break anywhere (it has no
+        spaces to wrap at). Each cell carries its column's label (``data-label``) for a phone, where a row is stacked."""
         if not isinstance(rows, list):
             return self._plain_html(rows)
         cols = f["columns"]
+        rows = [row for row in rows if isinstance(row, dict)]
 
-        def cls(c):
-            kinds = ["num"] if c["type"] in ("number", "decimal") else []
-            kinds.append("col-short" if c["type"] in self._SHORT_COLUMNS else "col-long" if c["type"] == "text" else "col-mid")
-            return f' class="{" ".join(kinds)}"'
+        def kind(c):
+            if c["type"] in self._SHORT_COLUMNS:
+                return "col-short"
+            vals = [v for row in rows for v in self._cell_values(c, row)]
+            if c["type"] == "text":
+                return "col-long" if vals else "col-short"
+            return "col-long" if any(isinstance(v, str) and len(v) > self._LONG_STRING for v in vals) else "col-mid"
+        kinds = {c["name"]: kind(c) for c in cols}
+
+        def cls(c, row=None):
+            names = (["num"] if c["type"] in ("number", "decimal") else []) + [kinds[c["name"]]]
+            vals = self._cell_values(c, row) if row is not None else []
+            if len(vals) == 1 and isinstance(vals[0], str) and self._ADDRESS.fullmatch(vals[0].strip()):
+                names.append("url")
+            return f' class="{" ".join(names)}"'
         head = "".join(f"<th{cls(c)} scope='col'>{e(c['label'])}"
                        + (f" <span class='unit'>({e(c['unit'])})</span>" if c.get("unit") else "") + "</th>"
                        for c in cols)
-        body = "".join("<tr>" + "".join(f"<td{cls(c)} data-label=\"{e(c['label'])}\">{self._value_html({**c, 'unit': None}, row)}</td>"
+        body = "".join("<tr>" + "".join(f"<td{cls(c, row)} data-label=\"{e(c['label'])}\">{self._value_html({**c, 'unit': None}, row)}</td>"
                                         for c in cols)
-                       + "</tr>" for row in rows if isinstance(row, dict))
+                       + "</tr>" for row in rows)
         return (f'<div class="tablewrap"><table class="rows"><thead><tr>{head}</tr></thead><tbody>{body}</tbody>'
                 f'</table></div>')
 
