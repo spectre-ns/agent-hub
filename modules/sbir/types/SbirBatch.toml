@@ -32,7 +32,7 @@ help = "who keeps the review and picks the topics: taken from the practice's set
 [[field]]
 name = "status"
 type = "choice"
-choices = ["pending", "drafting", "under-review", "closed"]
+choices = ["pending", "to-load", "drafting", "redrafting", "under-review", "closed"]
 
 [[field]]
 name = "topics"
@@ -189,13 +189,20 @@ field = "status"
 initial = "pending"
 final = ["closed"]
 # a batch's moves are its workflow's edges; a run stopped leaves the batch where it is
-abandoned = { pending = "pending", drafting = "drafting", "under-review" = "under-review" }
+abandoned = { pending = "pending", "to-load" = "to-load", drafting = "drafting", redrafting = "redrafting", "under-review" = "under-review" }
 
-# The review's later states (to-keep, redrafting, to-keep-again) are stops only the run knows: the batch stays in Being reviewed
-# (drafting) while the analyst drafts again and the lead reads. The edges out of them are made by the workflow, from where the
-# batch is: Being reviewed. (Collecting topics, the pending state, is only while the topics are read or an export is waited for.)
+# Every stop of the batch's workflow is a status but one kind: the two where the lead reads an agent's draft (to-keep, to-keep-again).
+# Those must not be a status (web_access.work_problems: the edge out of the agent's work may not move the record), so the batch
+# stays in Being reviewed (drafting) or Being redrafted (redrafting) while the lead reads, and the edges out of them are made by the
+# workflow from where the batch is.
 [[lifecycle.transition]]
 from = ["drafting"]
+to = "redrafting"
+by = "workflow"
+label = "Another draft asked for"
+
+[[lifecycle.transition]]
+from = ["drafting", "redrafting"]
 to = "under-review"
 by = "workflow"
 label = "Review kept or dropped"

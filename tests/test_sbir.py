@@ -260,8 +260,8 @@ def test_the_module_loads_and_its_workflows_lead_the_agent_s_drafts_to_a_person(
                            internet={"agents": ["x"], "mcp": []})
     for wid in ("sbir-batch", "sbir-proposal"):
         wf = workflows.parse((MODULE / "workflows" / f"{wid}.toml").read_text())
-        life = {"sbir-batch": {"pending", "drafting", "under-review", "closed"},
-                "sbir-proposal": {"open", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"}}[wid]
+        life = {"sbir-batch": {"pending", "to-load", "drafting", "redrafting", "under-review", "closed"},
+                "sbir-proposal": {"open", "redrafting", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"}}[wid]
         assert web_access.work_problems(wf, frozenset({"sbir-analyst"}), pack, frozenset(life)) == [], wid
         # a step that reads a stranger's words is outside work whoever holds the role: an agent that is not a web agent is barred
         assert web_access.has_outside_work(wf, frozenset({"sbir-analyst"}), pack)
@@ -469,6 +469,7 @@ def test_three_failed_reads_in_a_row_say_so_on_the_batch_and_ask_the_lead_for_th
     assert len(fake.calls) == 3                                                         # it stopped asking
     run = run_of(firm, ref, "sbir-batch")
     assert run["status"] == "running" and item_for(firm, run, "load")                 # the wait ended: to-load, for the lead
+    assert read(firm, ref)["status"] == "to-load"                                       # and the batch says so
     assert firm.db.items.get(item_for(firm, run, "load"))["assignee"] == "lee"
 
 
@@ -644,7 +645,7 @@ def test_the_batch_s_status_is_true_while_it_is_collected_drafted_and_read(firm,
     labels = {s["id"]: s["label"] for s in firm.workflow("sbir-batch")[0].shape["states"]}
     assert labels["pending"] == "Collecting topics" and labels["drafting"] == "Being reviewed"
     decide(firm, "lee", ref, "sbir-batch", "look", "redraft", changes="x")
-    assert read(firm, ref)["status"] == "drafting"                          # still being reviewed, not collecting
+    assert read(firm, ref)["status"] == "redrafting" and labels["redrafting"] == "Being redrafted"
     run_all_local(firm, log=quiet)
     decide(firm, "lee", ref, "sbir-batch", "look-again", "keep-again")
     assert read(firm, ref)["status"] == "under-review"
@@ -721,7 +722,7 @@ def test_the_lead_asks_for_one_more_draft_and_the_analyst_is_not_shown_the_first
     first = run_of(firm, ref, "sbir-batch")["ctx"]["review"]
     assert refused(lambda: decide(firm, "lee", ref, "sbir-batch", "look", "redraft"))      # say what to change
     decide(firm, "lee", ref, "sbir-batch", "look", "redraft", changes="Shorter, and lead with the open-source topics.")
-    assert read(firm, ref)["status"] == "drafting" and not read(firm, ref).get("review_page")
+    assert read(firm, ref)["status"] == "redrafting" and not read(firm, ref).get("review_page")
     run = run_of(firm, ref, "sbir-batch")
     seen = firm.engine.context(firm.member(AGENT), item_for(firm, run, "redo"))["context"]
     assert seen["look.changes"] == "Shorter, and lead with the open-source topics." and "review" not in seen
@@ -892,7 +893,7 @@ def test_the_sme_asks_for_one_more_draft_and_keeps_or_drops_it(firm):
     ref = pref(firm, "DEMO-C01-01")
     first = run_of(firm, ref, "sbir-proposal")["ctx"]["draft"]
     decide(firm, "kim", ref, "sbir-proposal", "read", "redraft", changes="Say more about the test plan.")
-    assert read(firm, ref)["status"] == "open"
+    assert read(firm, ref)["status"] == "redrafting"
     run = run_of(firm, ref, "sbir-proposal")
     seen = firm.engine.context(firm.member(AGENT), item_for(firm, run, "redo"))["context"]
     assert seen["read.changes"] == "Say more about the test plan." and "draft" not in seen and first["body"] not in json.dumps(seen, default=str)
@@ -1248,3 +1249,19 @@ def test_removing_an_agency_mid_collection_starts_the_cursor_again_and_is_no_fai
     firm._lib.collect.collect(firm, NOON)
     got = read(firm, ref)
     assert not got.get("fetch_failures") and got["topic_count"] == 3 and [c[1].get("agency") for c in fake.calls] == ["DOE", "DOE"]
+
+
+def test_a_proposal_s_analyst_is_given_the_whole_review_page_even_when_its_topic_is_the_last_section(firm):
+    ref = proposed(firm)
+    from nova import schema
+    page_ref = schema.ref_of(read(firm, ref)["review_page"])
+    page = read(firm, page_ref)
+    nova = {"id": "x", "kind": "automation", "name": "Nova", "status": "active"}
+    last = "## DEMO-S03-01\n\nFit: strong. THE LAST SECTION: the assessment of this proposal's own topic."
+    firm.update_record(nova, page_ref, {**page, "body": page["body"] + "\n\n" + ("A long paragraph of the review. " * 40 + "\n\n") * 8 + last})
+    assert len(read(firm, page_ref)["body"]) > 7000
+    prop = pref(firm, "DEMO-C01-01")
+    got = firm.pack.providers["sbir-pages"](firm.engine, run_of(firm, prop, "sbir-proposal"), None, firm.member(AGENT))
+    review = next(p for p in got["pages"] if p.get("review"))
+    assert "THE LAST SECTION" in review["text"]
+    assert all("THE LAST SECTION" not in p["text"] for p in got["pages"] if not p.get("review")) and len(got["pages"]) == 5

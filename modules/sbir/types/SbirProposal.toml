@@ -103,7 +103,7 @@ help = "the wiki page the application was kept as"
 [[field]]
 name = "status"
 type = "choice"
-choices = ["open", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"]
+choices = ["open", "redrafting", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"]
 
 [[field]]
 name = "sent_back_note"
@@ -150,18 +150,25 @@ show = true
 field = "status"
 initial = "open"
 final = ["accepted", "rejected", "withdrawn"]
-abandoned = { open = "open", "sme-review" = "sme-review", "management-review" = "management-review", submitted = "submitted" }
+abandoned = { open = "open", redrafting = "redrafting", "sme-review" = "sme-review", "management-review" = "management-review", submitted = "submitted" }
 
-# The draft's states (to-keep and the rest) are stops only the run knows: the proposal stays Open while the analyst drafts and
-# the SME reads. The edges out of them are made by the workflow, from where the proposal is: Open.
+# Every stop of the proposal's workflow is a status but the two where the SME reads an agent's draft (to-keep, to-keep-again), which
+# must not be one (web_access.work_problems: the edge out of the agent's work may not move the record). The proposal stays Open or
+# Being redrafted while the SME reads, and the edges out of those stops are made by the workflow from where it is.
 [[lifecycle.transition]]
 from = ["open"]
+to = "redrafting"
+by = "workflow"
+label = "Another draft asked for"
+
+[[lifecycle.transition]]
+from = ["open", "redrafting"]
 to = "sme-review"
 by = "workflow"
 label = "Application kept or dropped"
 
 [[lifecycle.transition]]
-from = ["open"]
+from = ["open", "redrafting"]
 to = "withdrawn"
 by = "workflow"
 label = "Withdraw the proposal"
