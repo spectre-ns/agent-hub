@@ -1,5 +1,6 @@
 # A wiki page. A page with no parent is the home page of a space; the pages under it are the space's tree.
 id = "WikiPage"
+extends = "Page"       # the core's page: it shares one tree and one set of title links with the other kinds of page
 key = "WIKI"
 label = "Wiki page"
 plural = "Wiki pages"

@@ -3127,6 +3127,13 @@ class RecordPages:
                    if others else "")
                 + f'<div class="page-text">{"".join(self._input(f, rec, me) for f in texts)}</div></form>')
 
+    def _sits_under(self, rt, parent: dict) -> bool:
+        """Whether a record of the type ``rt`` may sit under ``parent`` (a record): its parent field points at the
+        parent's type or a type above it (in a tree of several kinds, one kind need not take every other)."""
+        prt = self.hub.record_type(parent.get("resourceType") or "")
+        f = rt.field(rt.parent) if rt is not None and rt.parent else None
+        return bool(f and prt is not None and any(prt.is_a(x) for x in f["target"]))
+
     def navigator(self, me, rtype: str, ref: str | None = None) -> str:
         """A tree type's second navigation column: its spaces, then the open space's pages as a tree."""
         nav = self.hub.navigator(me, rtype, ref)
@@ -3167,7 +3174,8 @@ class RecordPages:
                    f'+ Add under {e(hub.title(top))}</a>' if self._may_create(me, rtype) else "")
             add += "".join(f'<a class="btn subtle add" href="/records/{e(t)}/new?parent={e(urllib.parse.quote(nav["top"]))}"'
                            f' data-modal>+ New {e(hub.record_type(t).label)}</a>'
-                           for t in hub.tree_types(rtype)[1:] if self._may_create(me, t))
+                           for t in hub.tree_types(rtype)[1:] if self._may_create(me, t)
+                           and self._sits_under(hub.record_type(t), top))
             pages = (f'<div class="sec">{e(hub.title(top))}</div>{add}'
                      + (f'<ul class="pagetree">{inner}</ul>' if inner else '<p class="muted">No pages under it yet.</p>'))
         return (f'<nav class="subnav" aria-label="{e(label)} and pages"><details class="spaces" '

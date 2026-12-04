@@ -459,6 +459,9 @@ class LivePages:
             both = lambda ref: self.chat.attachable(person, agent, offer, ref) is None
         rt = hub.record_type(str(req["query"].get("type") or ""))
         kin = set(hub.family(hub.root_of(rt))) if rt else set()
+        # a page in a tree of kinds (a core base such as Page): the pages of the other kinds are linked by title too,
+        # as ``Hub.mention_ref`` resolves them, so they are offered by title, and only to a reader who may read them
+        kinds = set(hub.family(schema.tree_base(rt).id)) - kin if rt and schema.tree_base(rt) else set()
         if len(q) < 2:
             return {"records": []}
         out, seen, shown = [], set(), []
@@ -470,6 +473,10 @@ class LivePages:
             if ref in seen or rrt is None or (t in kin and not target) or not hub.may_read(me, t) \
                     or not hub.reachable([rec]) or (both is not None and not both(ref)):
                 return
+            if t in kinds and not target:  # named by its title, when that title names it (its own kind's comes first)
+                title = hub.title(rec, seen=True)
+                if hub.mention_ref(rt, title) == ref:
+                    target = title
             seen.add(ref)
             shown.append(rec)
             key = (rec.get("meta") or {}).get("key") or ""

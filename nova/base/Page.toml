@@ -1,0 +1,34 @@
+# Core base type: a page of formatted text that sits in a tree of pages. Every type under it shares one tree and one
+# navigator, links to the others by title ([[Title]]), and is laid out as a page. Each type keeps its own data class,
+# lifecycle, key and workflow; a reader sees a kind of page only if they may read its data class.
+id = "Page"
+label = "Page"
+abstract = true
+summary = "A page of formatted text, in a tree of pages."
+title = "{title}"
+parent = "parent"      # the types under this base share one tree, each through its own parent field
+layout = "page"        # a type under it is laid out as a page unless it says "record"
+
+[[field]]
+name = "title"
+label = "Title"
+type = "string"
+required = true
+
+[[field]]
+name = "body"
+label = "Page"
+type = "markdown"
+
+[[field]]
+name = "parent"
+label = "Under"
+type = "reference"
+target = ["Page"]
+help = "the page this one sits under"
+
+[[field]]
+name = "owner"
+label = "Owner"
+type = "member"
+help = "who keeps the page"

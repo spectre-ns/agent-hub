@@ -10,7 +10,7 @@
 #  wiki-sop module files a page as one. The page check is written as states and edges.
 
 [module]
-requires_core = "1.12"
+requires_core = "1.16"
 id = "wiki"
 name = "Wiki"
 # 5: each record is keyed in its type, as an issue is in its project (WIKI...): WIKI-12 is the 12th, and work on
@@ -25,8 +25,11 @@ name = "Wiki"
 #  keeping it is its owner. It needs a core that knows [keep] (1.6).
 # 11: a draft page is published by its owner, or by a wiki owner (for a page whose owner has left): no other wiki editor
 #  publishes it. A person who makes a page starts as its owner. It needs a core that knows a move's only_by (1.12).
-version = "11"
-changes = """A draft page is published only by its owner, or by a holder of the Wiki owner role (for a page whose owner has left): another person who writes in the wiki is refused, in words that say who may, and is not offered Publish. A person who makes a page starts as its owner. Before, anyone who could write in the wiki published any draft, including one kept from an agent's answer that the keeper had not checked."""
+# 12: a wiki page is a kind of the core's page (Page). Kinds of page from other modules sit in the same tree and are
+#  linked by title ([[Title]]), seen only by whoever may read their kind. A wiki page, its tree and its Spaces column
+#  are as they were. It needs a core that has Page (1.16).
+version = "12"
+changes = """A wiki page is now a kind of the core's page. Nothing about your pages changes: their titles, text, places in the tree, owners, statuses, links and checks stay as they were. Another module's kind of page can now sit in the wiki's tree and be linked by its title, as a wiki page is; a person sees it only if they may read that kind of page."""
 summary = "Pages of formatted text in spaces and trees, linked to records and work, checked for being out of date."
 shortcuts = ["WikiPage"]
 

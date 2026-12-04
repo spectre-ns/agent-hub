@@ -23,7 +23,7 @@ from datetime import date, datetime
 from . import schema
 from . import decimals
 
-CORE_CONTRACT = "1.15"  # 1.1: a decimal field (exact text) and a table field (an array of rows); 1.2: a type under
+CORE_CONTRACT = "1.16"  # 1.1: a decimal field (exact text) and a table field (an array of rows); 1.2: a type under
 # another of the pack's (its extends names that type, its core the base at the root) and abstract types; 1.3: a key
 # from a scope record (``key = { from }``, a field marked ``key_code``) and a workflow chosen by a scope record
 # (``workflow = { id, from }``); 1.4: a move that names code working out what it writes (``writes``), a trigger's
@@ -59,6 +59,7 @@ CORE_CONTRACT = "1.15"  # 1.1: a decimal field (exact text) and a table field (a
 # medium, high or max);
 # 1.14: ``Hub.outside(..., public=True)``, a keyless, read only client for a public JSON service;
 # 1.15: the workflow action ``record.comment`` (a comment appended to a record's thread, by the person who made the move)
+# 1.16: a core base type Page; types under a base that names a parent share one tree
 NAMESPACE = "ca.nova.core"
 
 # a base field's type, as Avro (datetimes and dates are ISO text: a booking keeps its local time as written)

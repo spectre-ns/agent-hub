@@ -20,7 +20,7 @@ def test_every_file_the_core_reads_from_beside_its_code_is_installed_with_it():
     pyproject.toml declares it as package data. Without its base types the hub cannot be set up."""
     declared = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     files = [p for p in (ROOT / "nova").rglob("*") if p.is_file() and p.suffix not in (".py", ".pyc")]
-    assert {p.name for p in files} >= {"Booking.toml", "Restriction.toml", "Subject.toml"}
+    assert {p.name for p in files} >= {"Booking.toml", "Page.toml", "Restriction.toml", "Subject.toml"}
     for p in files:
         package = ".".join(p.parent.relative_to(ROOT).parts)
         assert any(fnmatch.fnmatch(p.name, pat) for pat in declared.get(package, [])), \

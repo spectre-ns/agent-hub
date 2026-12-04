@@ -1,0 +1,230 @@
+"""Types under the core's ``Page`` share one tree, whatever their data class: the tree, a record's children and
+ancestors, the navigator, ``[[Title]]`` links, searches and counts run across the kinds, and a reader who lacks a kind's
+data class finds that kind nowhere (no row, no gap, no count, no link).
+
+Two kinds of page on the neutral practice (a boatyard): a Notice, in the berths class, and a Bulletin, in the yard-work
+class. Bo reads both; the berth holders' portal reads yard work only."""
+
+import pytest
+
+from conftest import snapshot_hub
+from nova.hub import Denied
+from test_core_is_neutral import NEUTRAL
+
+NOTICE = '''
+id = "Notice"
+extends = "Page"
+key = "NTC"
+data_class = "berths"
+label = "Notice"
+plural = "Notices"
+[navigator]
+tops = "Notebooks"
+hide = ["archived"]
+[[field]]
+name = "parent"
+label = "Under"
+type = "reference"
+target = ["Notice"]
+rel = "parent"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["draft", "archived"]
+[lifecycle]
+field = "status"
+initial = "draft"
+[[lifecycle.transition]]
+from = ["draft"]
+to = "archived"
+[[lifecycle.transition]]
+from = ["archived"]
+to = "draft"
+'''
+BULLETIN = '''
+id = "Bulletin"
+extends = "Page"
+key = "BUL"
+data_class = "yardwork"
+label = "Bulletin"
+plural = "Bulletins"
+[navigator]
+hide = ["old"]
+[[field]]
+name = "parent"
+label = "Under"
+type = "reference"
+target = ["Notice", "Bulletin"]
+rel = "up"
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "old"]
+[lifecycle]
+field = "status"
+initial = "open"
+[[lifecycle.transition]]
+from = ["open"]
+to = "old"
+'''
+
+
+def _build(h):
+    h.install(NEUTRAL)
+    una, finn = h.member("una"), h.member("finn")
+    for src in (NOTICE, BULLETIN):
+        tid = "Notice" if src is NOTICE else "Bulletin"
+        h.approve(finn, "type", tid, h.propose("type", una, src, "pages")["version"])
+    ref = lambda r: {"reference": f"{r['resourceType']}/{r['id']}"}  # noqa: E731
+    mk = lambda t, title, up=None, body="", **more: h.create_record(  # noqa: E731
+        una, t, {"title": title, "body": body, **({"parent": ref(up)} if up else {}), **more})
+    out = {}
+    home = mk("Notice", "Handbook")
+    rules = mk("Notice", "Mooring rules", home, "See [[Haul-out schedule]] and [[Crane day]].")
+    gone = mk("Notice", "Old rules", home)
+    h.move_record(una, f"Notice/{gone['id']}", "archived")
+    crane_n = mk("Notice", "Crane day", home)
+    sched = mk("Bulletin", "Haul-out schedule", home, "Read [[Mooring rules]] and [[Crane day]] and [[Tide table 0]].")
+    crane_b = mk("Bulletin", "Crane day", sched)
+    past = mk("Bulletin", "Past bulletin", sched)
+    h.move_record(una, f"Bulletin/{past['id']}", "old")
+    for n, r in (("home", home), ("rules", rules), ("gone", gone), ("crane_n", crane_n), ("sched", sched),
+                 ("crane_b", crane_b), ("past", past)):
+        out[n] = f"{r['resourceType']}/{r['id']}"
+    # two pages of another kind with one title, made in turn: the oldest is found, though its ref sorts after
+    for i in range(12):
+        first, second = mk("Bulletin", f"Tide table {i}", home), mk("Bulletin", f"Tide table {i}", home)
+        if first["id"] > second["id"]:
+            out["tide"] = [f"Bulletin/{first['id']}", f"Bulletin/{second['id']}", f"Tide table {i}"]
+            break
+    assert "tide" in out
+    return out
+
+
+@pytest.fixture
+def pages(monkeypatch):
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    return snapshot_hub("pagetree", NEUTRAL, _build, result=True)
+
+
+def titles(rows):
+    return [(d, r["title"]) for d, r in rows]
+
+
+def test_the_types_under_page_share_one_tree_whatever_their_class(pages):
+    h, ids = pages
+    assert h.tree_types("Notice") == ["Notice", "Bulletin"] and h.tree_types("Bulletin") == ["Bulletin", "Notice"]
+    assert h.class_of("Notice") == "berths" and h.class_of("Bulletin") == "yardwork"
+    assert h.record_type("Notice").layout == "page" and h.record_type("Bulletin").layout == "page"
+    bo = h.member("bo")
+    want = [(0, "Handbook"), (1, "Crane day"), (1, "Haul-out schedule"), (2, "Crane day"), (2, "Past bulletin"),
+            (1, "Mooring rules"), (1, "Old rules")]
+    got = [t for t in titles(h.tree(bo, "Notice")) if not t[1].startswith("Tide table")]
+    assert got == want
+    assert titles(h.tree(bo, "Bulletin")) == titles(h.tree(bo, "Notice"))      # opened from either
+    assert [r["title"] for r in h.children(bo, ids["home"]) if not r["title"].startswith("Tide table")] == \
+        ["Crane day", "Haul-out schedule", "Mooring rules", "Old rules"]
+    assert [r["title"] for r in h.children(bo, ids["sched"])] == ["Crane day", "Past bulletin"]
+    assert [r["title"] for r in h.ancestors(bo, ids["crane_b"])] == ["Handbook", "Haul-out schedule"]
+
+
+def test_a_reader_who_lacks_a_kind_s_class_sees_that_kind_nowhere(pages):
+    h, ids = pages
+    portal = h.member("dock-portal")
+    assert h.may_read(portal, "Bulletin") and not h.may_read(portal, "Notice")
+    # the tree: only the bulletins, the top one where its parent would be; nothing says a notice is there
+    got = titles(h.tree(portal, "Bulletin"))
+    assert (0, "Haul-out schedule") in got and (1, "Crane day") in got and not any("rules" in t for _, t in got)
+    assert h.tree(portal, "Notice") == [] and h.children(portal, ids["home"]) == []
+    assert [r["title"] for r in h.children(portal, ids["sched"])] == ["Crane day", "Past bulletin"]
+    assert [r["title"] for r in h.ancestors(portal, ids["crane_b"])] == ["Haul-out schedule"]  # the way up ends there
+    assert h.ancestors(portal, ids["rules"]) == []
+    # the navigator: the tops are the notices', which they may not read, so there is none
+    assert h.navigator(portal, "Bulletin", ids["crane_b"]) is None and h.navigator(portal, "Notice") is None
+    # a key names nothing for them, as a key nothing has does
+    notice_key = h.key_of(ids["home"])
+    assert h.find_key(portal, notice_key) is None and h.find_key(h.member("bo"), notice_key)["ref"] == ids["home"]
+    # what links to a page is listed on it only if they may read the page that links: the notice names the schedule
+    assert {"rel": "mentions", "ref": ids["rules"]} in h.linked(h.member("bo"), ids["sched"])
+    assert ids["rules"] not in [x["ref"] for x in h.linked(portal, ids["sched"])]
+
+
+def test_the_navigator_takes_its_tops_from_the_one_type_that_gives_them_and_each_kind_hides_its_own_states(pages):
+    h, ids = pages
+    bo = h.member("bo")
+    for opened_from in ("Notice", "Bulletin"):
+        nav = h.navigator(bo, opened_from, ids["crane_b"])
+        assert nav["label"] == "Notebooks" and nav["type"] == "Notice"
+        assert [r["title"] for r in nav["tops"]] == ["Handbook"]
+        under = [r["title"] for _, r in nav["tree"]]
+        assert "Old rules" not in under and "Past bulletin" not in under          # each hid its own archived or old
+        assert "Mooring rules" in under and "Haul-out schedule" in under
+    # an open page that is in a hidden state, and those above it, are kept
+    nav = h.navigator(bo, "Bulletin", ids["past"])
+    assert "Past bulletin" in [r["title"] for _, r in nav["tree"]]
+    nav = h.navigator(bo, "Notice", ids["gone"])
+    assert "Old rules" in [r["title"] for _, r in nav["tree"]]
+    # the hide of one kind is not applied to another: a notice called archived by the bulletin's list stays
+    assert "old" not in h.record_type("Notice").navigator["hide"]
+
+
+def test_a_title_link_finds_a_page_of_any_kind_its_own_kind_first_then_the_oldest(pages):
+    h, ids = pages
+    bulletin, notice = h.record_type("Bulletin"), h.record_type("Notice")
+    assert h.mention_ref(notice, "Haul-out schedule") == ids["sched"]          # another kind's
+    assert h.mention_ref(bulletin, "Mooring rules") == ids["rules"]
+    assert h.mention_ref(bulletin, "Crane day") == ids["crane_b"]              # its own kind first
+    assert h.mention_ref(notice, "Crane day") == ids["crane_n"]
+    older, newer, title = ids["tide"]
+    assert h.mention_ref(notice, title) == older and older > newer             # not by the ref: by when it was made
+    assert h.mention_ref(bulletin, title) == older
+    # the links made from the text
+    assert ("mentions", ids["sched"]) in h.mention_links(notice, h.records.read(*ids["rules"].split("/")))
+    # a type outside the base is not in it: a link to a page by title finds only pages
+    assert h.mention_ref(None, "Mooring rules") is None
+
+
+def test_a_link_is_shown_only_to_a_reader_of_its_target_in_the_text_and_the_link_box(pages):
+    from nova.web.server import App
+    h, ids = pages
+    app = App(h, dev=True)
+    bo, portal = h.member("bo"), h.member("dock-portal")
+    sched = h.records.read(*ids["sched"].split("/"))
+    seen = app.markdown_html(sched["body"], sched, bo)
+    assert f'href="/records/{ids["rules"]}"' in seen.replace("%2F", "/") or "Mooring rules</a>" in seen
+    cut = app.markdown_html(sched["body"], sched, portal)
+    assert "Mooring rules" in cut and "mention missing" in cut and ids["rules"].split("/")[1] not in cut
+    # a link to a kind they may read is a link
+    assert ids["crane_b"].split("/")[1] in cut
+    # the link box: the notice is offered to Bo by its title, and to the portal not at all
+    got = app.api_link_suggest({"me": bo, "query": {"type": "Bulletin", "q": "mooring"}})["records"]
+    assert [r["target"] for r in got if "Mooring" in r["words"]] == ["Mooring rules"]
+    assert app.api_link_suggest({"me": portal, "query": {"type": "Bulletin", "q": "mooring"}})["records"] == []
+    assert app.api_link_suggest({"me": portal, "query": {"type": "Bulletin", "q": "handbook"}})["records"] == []
+    # and the bulletin is offered, by its title, to a notice's text
+    got = app.api_link_suggest({"me": bo, "query": {"type": "Notice", "q": "haul-out"}})["records"]
+    assert [(r["target"], r["words"]) for r in got] == [("Haul-out schedule", "Haul-out schedule")]
+    got = app.api_link_suggest({"me": portal, "query": {"type": "Notice", "q": "haul-out"}})["records"]
+    assert [r["target"] for r in got] == ["Haul-out schedule"]
+
+
+def test_a_search_and_a_count_on_the_base_take_in_only_the_kinds_the_reader_may_read(pages):
+    h, ids = pages
+    bo, portal = h.member("bo"), h.member("dock-portal")
+    kinds = lambda who, **kw: {r["resourceType"] for r in h.search_records(who, "Page", limit=None, **kw)}  # noqa: E731
+    assert kinds(bo) == {"Notice", "Bulletin"} and kinds(portal) == {"Bulletin"}
+    assert h.count_records(bo, "Page") == len(h.search_records(bo, "Page", limit=None))
+    assert h.count_records(portal, "Page") == len(h.search_records(portal, "Page", limit=None)) \
+        == h.count_records(portal, "Bulletin") < h.count_records(bo, "Page")
+    assert [r["title"] for r in h.search_records(bo, "Page", text="old rules")] == ["Old rules"]
+    assert h.search_records(portal, "Page", text="old rules") == [] and h.search_records(portal, "Page", text="Handbook") == []
+    # a family's own search is as it was: a type the reader may not read is refused, as before
+    with pytest.raises(Denied):
+        h.search_records(portal, "Notice")
+    assert h.count_records(portal, "Page") != h.count_records(bo, "Page")
+
+
+def test_a_reader_with_no_kind_at_all_finds_nothing_on_the_base(pages):
+    h, _ = pages
+    nobody = {"id": "stranger", "name": "Stranger", "kind": "person", "status": "active", "roles": []}
+    assert h.search_records(nobody, "Page") == [] and h.count_records(nobody, "Page") == 0
