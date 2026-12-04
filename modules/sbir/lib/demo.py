@@ -1,6 +1,6 @@
-"""The module's demo: the company's own sample pages (a capability statement and three past-performance pages, general terms and
-invented projects for invented clients, no real agency, contract or award number) and a month's batch collected from the
-stand-in. Made only where the practice says ``stand_in = true`` in ``[practice.sbir]`` (nothing is read from SBIR.gov then),
+"""The module's demo: the SBIR space page, the company's own sample pages under it (a capability statement and three
+past-performance pages, general terms and invented projects for invented clients, no real agency, contract or award number) and
+two batches under the space: last month's, closed (SBIRB-1), and this month's, collected from the stand-in (SBIRB-2). Made only where the practice says ``stand_in = true`` in ``[practice.sbir]`` (nothing is read from SBIR.gov then),
 and only for what a practice has: it reaches its people by role and returns when it cannot."""
 
 from nova.hub import member_ref
@@ -80,10 +80,10 @@ def _grant(hub, role: str, people: list[dict]) -> None:
 
 
 def _earlier_batch(hub, cfg: dict, lead: dict) -> None:
-    """Last month's batch, closed, holding two topics the stand-in's feed still offers, so this month's batch shows some left out.
+    """Last month's batch (SBIRB-1), closed, holding two topics the stand-in's feed still offers, so this month's batch shows some left out.
     Made the way a real one is: the lead starts the monthly workflow (the engine's clock set a month back while it runs), the
-    collection writes the topics the same way, the module's model-free analyst drafts a review the lead drops, and the lead
-    rejects the batch ("No topic picked"). It needs the analyst agent a practice with the module has; without one nothing is made."""
+    collection writes the topics the same way, the module's model-free analyst drafts a review the lead drops (the batch's page then
+    holds the topics table alone), and the lead rejects the batch ("No topic picked"). It needs the analyst agent a practice with the module has; without one nothing is made."""
     lb, engine = lib, hub.engine   # noqa: F821
     analyst = next((m for m in hub.members("agent") if m.get("status") == "active" and "sbir-analyst" in (m.get("roles") or [])
                     and hub.is_web_agent(m)), None)
@@ -142,10 +142,7 @@ def make(hub) -> None:
         pages[title] = hub.create_record(me, "WikiPage", data)
         return pages[title]
 
-    home = None
-    if cfg["parent_page"]:
-        home = page(cfg["parent_page"], "The company's SBIR and STTR work: each month's review of new topics, and the proposals "
-                                        "picked from it. The pages under it are made as the work goes on.\n\nSample text for a demo.")
+    home = lb.pages.ensure_space(hub, me, cfg, lead["id"])   # the practice's SBIR space: each month's batch goes under it
     who = " ".join(str((hub.practice or {}).get("name") or "").split()) or "We"
     for title, body in pages_as(who).items():
         if title in cfg["company_pages"]:

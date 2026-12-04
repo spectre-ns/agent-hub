@@ -1,19 +1,43 @@
-# One month's batch of new SBIR and STTR topics. The batch is made by the monthly workflow (sbir-monthly), filled by the
-# clock's collection (or from an export a person attaches), reviewed by the analyst agent and the lead, and closed once the
-# lead has assigned the topics to pursue on the review page (an @person in each topic's Assignee; each is a proposal of its own)
-# and accepted the batch, or rejected it. Its status is where the
-# batch's own workflow, sbir-batch, has it. Every word a solicitation says in it is written by a stranger: people read it,
-# an agent is only ever shown it through the module's provider.
+# One month's batch of new SBIR and STTR topics, a page in the wiki tree under the practice's SBIR space ([practice.sbir] space).
+# The batch is made by the monthly workflow (sbir-monthly), filled by the clock's collection (or from an export a person
+# attaches), reviewed by the analyst agent and the lead, and closed once the lead has assigned the topics to pursue on the
+# batch's own page (an @person in each topic's Assignee; each is a proposal of its own) and accepted the batch, or rejected it.
+# Its status is where the batch's own workflow, sbir-batch, has it. Every word a solicitation says in it is written by a
+# stranger: people read it, an agent is only ever shown it through the module's provider. Its class is sbir, so a reader who
+# may not read SBIR sees it nowhere in the tree.
 id = "SbirBatch"
+extends = "Page"        # a page in the wiki tree, with its own class, key, statuses and workflow
 key = "SBIRB"
 label = "SBIR batch"
 plural = "SBIR batches"
 data_class = "sbir"
 flag = "status"
 order = 50
-title = "SBIR batch {period}"
+title = "{title}"
 workflow = { id = "sbir-batch" }
-summary = "A month's new SBIR topics, reviewed against what the company has done, and the topics assigned to pursue on the review page."
+summary = "A month's new SBIR topics: the analyst's review and the topics table, where the lead assigns each topic."
+
+[[field]]
+name = "title"
+by = "workflow"
+max_length = 200
+help = "SBIR topics: December 2026, written when the batch is made"
+
+[[field]]
+name = "parent"
+label = "Under"
+type = "reference"
+target = ["WikiPage"]
+rel = "parent"
+by = "workflow"
+help = "the practice's SBIR space page ([practice.sbir] space)"
+
+[[field]]
+name = "body"
+label = "Review"
+type = "markdown"
+live = true
+help = "the review as the lead kept it, with the table where each topic to pursue gets an @person in Assignee"
 
 [[field]]
 name = "period"
@@ -64,7 +88,8 @@ label = "New topics"
 type = "table"
 by = "workflow"
 max_rows = 200
-help = "what was collected this month, as a record: the topics are assigned on the review page, in its table, not here. The hub and the review write every cell"
+show = "record.body == null or record.body == ''"
+help = "what was collected this month, as a record: the topics are assigned in the table on this page once the review is kept or dropped, not here. The hub and the review write every cell. Shown only until the page holds its own table"
 
 [[field.column]]
 name = "topic_number"
@@ -163,16 +188,6 @@ label = "What was read"
 type = "attachment"
 by = "workflow"
 help = "the solicitations and topics kept, as they were read, so the month can be checked later"
-
-[[field]]
-name = "review_page"
-label = "Review page"
-type = "reference"
-target = ["WikiPage"]
-rel = "review"
-back = "SBIR batch it reviews"
-by = "workflow"
-help = "the wiki page the lead kept the analyst's review as"
 
 [[field]]
 name = "outcome"

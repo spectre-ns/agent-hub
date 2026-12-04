@@ -274,8 +274,9 @@ def collect(hub, now) -> dict:
 
 # ------------------------------------------------------------------------------------------------ opening the month
 def act_open_batch(engine, run, step, params, actor):
-    """``sbir.open-batch``: the monthly workflow's one automation. Makes this month's batch (owner: the lead the practice's
-    settings name, when they hold the lead role; else whoever started the run, when that is a lead; else a lead), and does
+    """``sbir.open-batch``: the monthly workflow's one automation. Makes this month's batch ("SBIR topics: December 2026", owner:
+    the lead the practice's settings name, when they hold the lead role; else whoever started the run, when that is a lead; else a
+    lead) under the practice's SBIR space page (found by its title or key, or made published when it is not there), and does
     nothing when the month already has one. The batch's own workflow starts with it, and the clock's collection fills it."""
     hub, cf = engine.hub, _lb().config
     cfg = cf.settings(hub)
@@ -290,7 +291,9 @@ def act_open_batch(engine, run, step, params, actor):
     if owner is None:
         raise ValueError("no one holds the SBIR lead role, so there is no one to review the month's topics: give someone the "
                          "role (and name them as lead in [practice.sbir])")
-    made = hub.create_record(actor, "SbirBatch", {"period": period, "owner": owner}, run_id=run.get("id"))
+    space = _lb().pages.ensure_space(hub, actor, cfg, owner)
+    made = hub.create_record(actor, "SbirBatch", {"title": f"SBIR topics: {cf.month_words(period)}", "period": period, "owner": owner,
+                                                  "parent": {"reference": f"WikiPage/{space['id']}"}}, run_id=run.get("id"))
     ref = f"SbirBatch/{made['id']}"
     return {"reference": ref, "made": True, "summary": f"Opened the batch for {cf.month_words(period)}."}
 

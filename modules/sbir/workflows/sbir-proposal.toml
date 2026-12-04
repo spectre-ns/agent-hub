@@ -1,7 +1,7 @@
 id = "sbir-proposal"
 title = "Take an SBIR proposal to the agency's answer"
 summary = """A proposal for one SBIR topic, from picked to the agency's answer. The analyst agent drafts the application from the topic,
-the month's review and the company's own pages; the SME reads it and keeps it as a wiki page (or has it redrafted once, or drops
+the month's review and the company's own pages; the SME reads it and keeps it (written on the proposal's own page; or has it redrafted once, or drops
 it for an outline to write in); the SME reviews and improves it and sends it to management; a manager (picked when it is sent)
 submits it or sends it back to the SME with a note (a comment on the proposal, one for each time it is sent back); the SME records the agency's answer, selected for award or not selected. It may be
 withdrawn, with a reason, at any of those stages. The proposal's status is where this work is. The agent only drafts: its words are
@@ -28,7 +28,7 @@ to = "sme-review"
 # ------------------------------------------------------------------------------------------------ the analyst's draft
 [[state]]
 id = "open"
-label = "Drafting the application"
+label = "Drafting"
 tone = "active"
 
 [[state.work]]
@@ -43,8 +43,8 @@ context = ["provider:sbir-topic", "provider:sbir-pages"]
 due = "2h"
 escalate_to = "sbir-manager"
 people_role = "sbir-sme"
-instructions = """Draft the application page for the topic, from the topic, the month's review and the company's pages. You only
-draft: the proposal's SME reads your draft and keeps it as a wiki page, asks for another, or drops it."""
+instructions = """Draft the application for the topic, from the topic, the month's review and the company's pages. You only
+draft: the proposal's SME reads your draft and keeps it, asks for another, or drops it."""
 
 [[edge]]
 id = "drafted"
@@ -65,12 +65,12 @@ kind = "task"
 role = "sbir-sme"
 persons_only = true
 assign_to = "{{record.sme}}"
-skill = "sbir-application"   # for its guard: keeping is refused once the proposal has its page
+skill = "sbir-application"   # for its guard: keeping is refused once the proposal's body is kept
 context = ["draft"]
 due = "3d"
 escalate_to = "sbir-manager"
 instructions = """Read the draft: an agent wrote it after reading the agency's words, and no person has checked it. Keep it to
-write it as a wiki page you own (a draft you edit and publish as any page), or ask for another draft (once) and say what to change,
+write it on this page (you edit it there, with others, as any page), or ask for another draft (once) and say what to change,
 or drop it to get an outline to write in yourself. Or withdraw the proposal."""
 [[state.work.fields]]
 name = "changes"
@@ -92,14 +92,14 @@ type = "text"
 
 [[edge]]
 id = "keep"
-label = "Keep it as a wiki page"
+label = "Keep it"
 from = "to-keep"
 to = "sme-review"
 
 [[edge.do]]
 id = "file"
-title = "Write the application as a wiki page"
-action = "sbir.file-application"
+title = "Write the application on this page"
+action = "sbir.keep-application"
 [edge.do.params]
 title = "{{draft.title}}"
 body = "{{draft.body}}"
@@ -124,8 +124,8 @@ to = "sme-review"
 
 [[edge.do]]
 id = "outline"
-title = "Make an outline page to write in"
-action = "sbir.file-application"
+title = "Write an outline on this page to write in"
+action = "sbir.keep-application"
 [edge.do.params]
 blank = true
 person = "{{read.by_name}}"
@@ -197,7 +197,7 @@ skill = "sbir-application"
 context = ["redo"]
 due = "3d"
 escalate_to = "sbir-manager"
-instructions = """The second draft: keep it to write it as a wiki page, or drop it to get an outline to write in. There is no
+instructions = """The second draft: keep it to write it on this page, or drop it to get an outline to write in. There is no
 third. Or withdraw the proposal."""
 [[state.work.fields]]
 name = "reason"
@@ -212,14 +212,14 @@ type = "text"
 
 [[edge]]
 id = "keep-again"
-label = "Keep it as a wiki page"
+label = "Keep it"
 from = "to-keep-again"
 to = "sme-review"
 
 [[edge.do]]
 id = "file-again"
-title = "Write the application as a wiki page"
-action = "sbir.file-application"
+title = "Write the application on this page"
+action = "sbir.keep-application"
 [edge.do.params]
 title = "{{redo.title}}"
 body = "{{redo.body}}"
@@ -238,8 +238,8 @@ to = "sme-review"
 
 [[edge.do]]
 id = "outline-again"
-title = "Make an outline page to write in"
-action = "sbir.file-application"
+title = "Write an outline on this page to write in"
+action = "sbir.keep-application"
 [edge.do.params]
 blank = true
 person = "{{read-again.by_name}}"
@@ -284,7 +284,7 @@ persons_only = true
 assign_to = "{{record.sme}}"
 due = "{{record.close_date}} - 10d"
 escalate_to = "sbir-manager"
-instructions = """Improve the application page until you would put your name to it, then send it to management: you pick the
+instructions = """Improve the application on this page until you would put your name to it, then send it to management: you pick the
 manager. If management sent it back, their notes are in the comments on the proposal (the latest is the last). Or withdraw the proposal, with a reason."""
 [[state.work.fields]]
 name = "reason"
@@ -340,7 +340,7 @@ role = "sbir-manager"
 persons_only = true
 due = "{{record.close_date}} - 3d"
 escalate_to = "sbir-lead"
-instructions = """Read the application page. Submit it to the agency (then say when and the confirmation the agency's portal gave),
+instructions = """Read the application on this page. Submit it to the agency (then say when and the confirmation the agency's portal gave),
 or send it back to the SME with a note saying what to change, or withdraw the proposal, with a reason."""
 [[state.work.fields]]
 name = "submitted_on"

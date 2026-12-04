@@ -4,7 +4,7 @@ person picks from it, taken through SME and management review to the agency's an
 any one practice: which agencies, programs and words, who leads, and which pages are the company's are the practice's settings
 (``[practice.sbir]``).
 
-What it holds: ``ACTIONS`` (open the month's batch, read an export, keep a review or an application as a wiki page, accept a batch (one proposal for each topic the lead assigned on the review page), tell the lead and the managers of a withdrawal or the agency's answer),
+What it holds: ``ACTIONS`` (open the month's batch, read an export, keep a review or an application as the record's own body, accept a batch (one proposal for each topic the lead assigned on its page), tell the lead and the managers of a withdrawal or the agency's answer),
 ``PROVIDERS`` (what the analyst is shown: the topics, framed as words from outside, and the company's pages), ``GUARDS`` (the hard
 rules on its drafts and on a person's decisions on them, and the monthly start's own words), ``STANDINS`` (the model-free analyst),
 ``TICKS`` (the collection, every 60 seconds, one page at a time) and ``demo``.
@@ -31,7 +31,7 @@ def summarize(rec: dict) -> str:
 
 ACTIONS = {"sbir.open-batch": _act("collect", "act_open_batch"), "sbir.load-export": _act("collect", "act_load_export"),
            "sbir.stop-collecting": _act("collect", "act_stop_collecting"),
-           "sbir.file-review": _act("pages", "act_file_review"), "sbir.file-application": _act("pages", "act_file_application"),
+           "sbir.keep-review": _act("pages", "act_keep_review"), "sbir.keep-application": _act("pages", "act_keep_application"),
            "sbir.accept-batch": _act("assign", "act_accept_batch"), "sbir.tell": _act("tell", "act_tell")}
 
 
@@ -55,7 +55,7 @@ PROVIDERS = {"sbir-batch": _provide_batch, "sbir-topic": _provide_topic, "sbir-p
 # the kept review, itself made of words from outside. Written as a literal table: it is read with ast, never run.
 OUTSIDE = {"sbir-batch": "the titles and descriptions of SBIR and STTR topics, written by the agencies and whoever republished them",
            "sbir-topic": "the title and description of one SBIR or STTR topic and its solicitation, written by the agency",
-           "sbir-pages": "the company's own wiki pages and the kept review of a month's topics, made of words from outside"}
+           "sbir-pages": "the company's own wiki pages and the batch's kept review of a month's topics, made of words from outside"}
 
 
 # ------------------------------------------------------------------------------------------------------------ guards

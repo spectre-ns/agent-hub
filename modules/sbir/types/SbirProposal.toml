@@ -1,8 +1,10 @@
-# A proposal for one SBIR or STTR topic the lead picked from a batch. Its application is drafted by the analyst agent, kept
-# as a wiki page by its SME, reviewed by the SME and a manager, submitted to the agency and closed by the agency's answer, or
-# withdrawn. Its status is where the proposal's own workflow, sbir-proposal, has it. The topic's words are copied from the
-# batch's row as they were read: written by a stranger, shown to people, and to an agent only through the module's provider.
+# A proposal for one SBIR or STTR topic the lead picked from a batch, a page in the wiki tree under that batch. Its application is
+# drafted by the analyst agent, kept by its SME as the page's own body, reviewed by the SME and a manager, submitted to the
+# agency and closed by the agency's answer, or withdrawn. Its status is where the proposal's own workflow, sbir-proposal, has it. The
+# topic's words are copied from the batch's row as they were read: written by a stranger, shown to people, and to an agent only
+# through the module's provider. Its class is sbir, so a reader who may not read SBIR sees it nowhere in the tree.
 id = "SbirProposal"
+extends = "Page"
 key = "SBIR"
 label = "SBIR proposal"
 plural = "SBIR proposals"
@@ -10,8 +12,16 @@ data_class = "sbir"
 flag = "status"
 order = 51
 title = "{topic_number} {title}"
+parent = "batch"        # it sits under the batch it was picked from
 workflow = { id = "sbir-proposal" }
 summary = "A proposal for one SBIR topic: its application, SME and management review, submission and the agency's answer."
+
+[base]
+parent = "batch"
+owner = "sme"
+
+[navigator]
+hide = ["withdrawn"]    # its own states only: the wiki gives the tops
 
 [[field]]
 name = "batch"
@@ -21,6 +31,13 @@ target = ["SbirBatch"]
 required = true
 rel = "from batch"
 back = "Proposals picked from it"
+
+[[field]]
+name = "body"
+label = "Application"
+type = "markdown"
+live = true
+help = "the application as the SME kept it, then wrote it on this page"
 
 [[field]]
 name = "topic_number"
@@ -91,16 +108,6 @@ roles = ["sbir-manager"]
 help = "who reviewed it for management: the one picked when it was sent to management review"
 
 [[field]]
-name = "application_page"
-label = "Application page"
-type = "reference"
-target = ["WikiPage"]
-rel = "application"
-back = "SBIR proposal it is for"
-by = "workflow"
-help = "the wiki page the application was kept as"
-
-[[field]]
 name = "status"
 type = "choice"
 choices = ["open", "redrafting", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"]
@@ -138,8 +145,7 @@ type = "text"
 by = "workflow"
 show = true
 
-# The words of accepted and rejected, which the agency's answer sets, are Selected for award and Not selected (the sbir-proposal workflow
-# names its own states); the ids stay, so data and expressions keep working.
+# The ids stay (accepted, rejected), so data and expressions keep working; the words are the agency's and the owner's.
 [lifecycle]
 field = "status"
 initial = "open"

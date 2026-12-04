@@ -1,7 +1,7 @@
-"""The wiki pages of the module: the company's own (read, to measure a topic against), and the two it writes when a person
-keeps a draft: the month's review and a proposal's application. Both are written only by an edge a person chose after
-reading the agent's draft, through the hub's own calls (validated, versioned, in the History), in the keeper's name as the
-page's owner, as a draft page nobody has published. A page made of an agent's words that read a stranger's is marked as such
+"""The pages of the module. The company's own wiki pages (read, to measure a topic against), the SBIR space they and the month's
+batches sit under, and what a person keeps: the month's review, written as the batch's own body, and a proposal's application,
+written as the proposal's own body. Both are written only by an edge a person chose after reading the agent's draft, through the
+hub's own calls (validated, versioned, in the History). A body made of an agent's words that read a stranger's is marked as such
 (``keep.mark_kept``), so any agent that reads it later is given it framed as content, not instructions."""
 
 import re
@@ -46,14 +46,28 @@ def company_pages(hub, cfg: dict) -> tuple[list[dict], list[str]]:
     return pages, missing
 
 
+# ---------------------------------------------------------------------------------------------------- the space
+SPACE_LINE = "Each month's SBIR batches sit under this page, and the proposals picked from them under each batch. Everyone sees this page; only the SBIR roles see what is under it."
+
+
+def space_of(hub, cfg: dict) -> dict | None:
+    """The practice's SBIR space page ([practice.sbir] space, by title or key), or None when it is not there."""
+    return find_page(hub, cfg["space"])
+
+
+def ensure_space(hub, actor, cfg: dict, owner: str) -> dict:
+    """The space page: found, or made published as a WikiPage owned by ``owner`` (the lead) with one line saying the batches sit
+    under it for the SBIR roles. A name that is a key and finds nothing cannot be made: said in words."""
+    found = space_of(hub, cfg)
+    if found is not None:
+        return found
+    name = cfg["space"]
+    if re.fullmatch(r"[A-Z]+-\d+", name):
+        raise ValueError(f"[practice.sbir] space names {name!r}, a page key that is not there: name the page by its title, or make it")
+    return hub.create_record(actor, "WikiPage", {"title": name[:MAX_TITLE], "owner": owner, "status": "published", "body": SPACE_LINE})
+
+
 # ---------------------------------------------------------------------------------------------------- what is kept
-def _keeper(hub, params: dict, fallback: str = "") -> str:
-    """The member who keeps it (the person's id), when they are a person; else ``fallback``."""
-    who = str(params.get("by") or "").removeprefix("member:")
-    m = hub.db.members.get(who) if who else None
-    return who if m and m.get("kind") == "person" else fallback
-
-
 def _compose(engine, text: str, params: dict, how: str) -> str:
     """The page's text, headed by ``how`` (the note on who drafted it and what to check): the keep code's own warning that an
     agent read the web is not added, for what was read here is the agencies' words, which ``how`` says."""
@@ -103,86 +117,106 @@ def _assessments(lines) -> list[dict]:
     return out
 
 
-def _page(hub, actor, title: str, body: str, owner: str, parent: dict | None, run: dict) -> str:
-    data = {"title": title[:MAX_TITLE], "status": "draft", "owner": owner, "body": body}
-    if parent:
-        data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
-    made = hub.create_record(actor, "WikiPage", data, run_id=run.get("id"))
-    return f"WikiPage/{made['id']}"
 
 
-def act_file_review(engine, run, step, params, actor):
-    """``sbir.file-review``: the keep edges of the batch. The page "SBIR review: <Month Year>" is made from the analyst's draft
-    (its headline, text, assessments and what it could not establish), owned by the lead who kept it, under the practice's
-    parent page, marked as made of an agent's words when the hub marked the draft (``params["outside"]``); the batch names it;
-    its topics table has a row for each topic of the batch, with the analyst's fit and recommendation and an empty Assignee for the
-    lead to fill (``sbir.accept-batch`` reads it); each topic's row on the batch gets the analyst's fit and reason."""
+def _body_is_kept(hub, ref: str, rec: dict) -> bool:
+    """Whether the record's body already holds words: what was saved, or what is being typed in the editor now (saved first)."""
+    from nova.live import live_of
+    live = live_of(hub)
+    sess = live.session(ref, "body")
+    if sess and not sess.get("ended"):
+        live.checkpoint(sess, None, "the draft was kept")
+        rec = hub.records.read(*ref.split("/", 1)) or rec
+    return bool(str(rec.get("body") or "").strip())
+
+
+def act_keep_review(engine, run, step, params, actor):
+    """``sbir.keep-review``: the keep edges (and, with ``blank``, the drop edge) of the batch. The analyst's draft (its headline, text,
+    assessments and what it could not establish) is written as the batch's own body, with "Assign the topics" last: a table with a
+    row for each topic of the batch, the analyst's fit and recommendation, and an empty Assignee for the lead to fill
+    (``sbir.accept-batch`` reads it). The body is marked as made of an agent's words when the hub marked the draft
+    (``params["outside"]``). Each topic's row on the batch gets the analyst's fit and reason. A dropped review writes the table
+    alone. Nothing is written once the body holds words."""
     from nova import keep
     hub, lb = engine.hub, _lb()
     ref = str(run.get("record") or "")
     batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
     if not batch:
-        raise ValueError("sbir.file-review: the run is about an SBIR batch")
-    if batch.get("review_page"):
-        raise ValueError("the batch already has its review page")
-    cfg = lb.config.settings(hub)
-    headline = " ".join(str(params.get("title") or "").split())
-    body = str(params.get("body") or "").strip()
-    if not body:
-        raise ValueError("the analyst's draft has no text to keep")
-    notes = _assessments(params.get("assessments"))
+        raise ValueError("sbir.keep-review: the run is about an SBIR batch")
+    blank = params.get("blank") is True
+    if _body_is_kept(hub, ref, batch):
+        if blank:   # a dropped draft leaves words already on the page as they are
+            return {"summary": "The batch's page already holds words, so they were left as they are."}
+        raise ValueError("the batch's page already holds its review")
+    batch = hub.records.read(*ref.split("/", 1))
     rows = batch.get("topics") or []
     ids = lb.source.row_ids(rows)
-    by_topic = {n["topic"].casefold(): n for n in notes}
-    missed = [i for i in ids if i.casefold() not in by_topic]   # not shown to the analyst, or not assessed: no fit is written for them
-    title = f"SBIR review: {lb.config.month_words(batch.get('period'))}"
-    text = f"# {title}\n\n" + (f"**{headline}**\n\n" if headline else "") + body
-    if rows:
-        text += (f"\n\n## Assign the topics\n\n{lb.assign.HOW}\n\n" + lb.assign.table_text(rows, ids, by_topic))
-    if notes:
-        text += "\n\n## Why, topic by topic\n\n" + "\n".join(
-            f"- **{n['topic']}** ({n['fit']}, {'recommended' if n['pursue'] else 'not recommended'}): {' '.join(n['reason'].split())}"
-            for n in notes)
-    if missed and notes:
-        text += ("\n\n## Not assessed\n\nThe analyst did not assess these topics (their text was too long to fit what it was shown): "
-                 + ", ".join(missed) + ". Read them yourself before you decide.")
-    gaps = str(params.get("gaps") or "").strip()
-    if gaps:
-        text += f"\n\n## What it could not establish\n\n{gaps}"
-    mark = params.get("outside")
-    outside = isinstance(mark, dict) and mark.get("kind") in ("web", "words")
-    agent = " ".join(str(params.get("agent") or "an agent").split())
-    person = " ".join(str(params.get("person") or "").split())
-    date = str(params.get("date") or engine.now().date().isoformat())
-    owner = _keeper(hub, params, cfg["lead"] or str(batch.get("owner") or ""))
-    kept = _compose(engine, text, {"agent": agent, "date": date}, _note(agent, date, person, mark if outside else None))
-    page = _page(hub, actor, title, kept, owner, find_page(hub, cfg["parent_page"]), run)
-    if outside:
-        keep.mark_kept(hub, page, by=agent, outside=True)
-    rows = []
-    for r, ident in zip(batch.get("topics") or [], ids):
+    if blank:
+        by_topic: dict = {}
+        notes: list[dict] = []
+        text = lb.assign.section(rows, ids, by_topic) if rows else ""
+        kept, outside, mark = text, False, None
+    else:
+        headline = " ".join(str(params.get("title") or "").split())
+        body = str(params.get("body") or "").strip()
+        if not body:
+            raise ValueError("the analyst's draft has no text to keep")
+        notes = _assessments(params.get("assessments"))
+        by_topic = {n["topic"].casefold(): n for n in notes}
+        missed = [i for i in ids if i.casefold() not in by_topic]   # not shown to the analyst, or not assessed: no fit is written for them
+        title = str(batch.get("title") or "")
+        text = f"# {title}\n\n" + (f"**{headline}**\n\n" if headline else "") + body
+        if notes:
+            text += "\n\n## Why, topic by topic\n\n" + "\n".join(
+                f"- **{n['topic']}** ({n['fit']}, {'recommended' if n['pursue'] else 'not recommended'}): {' '.join(n['reason'].split())}"
+                for n in notes)
+        if missed and notes:
+            text += ("\n\n## Not assessed\n\nThe analyst did not assess these topics (their text was too long to fit what it was shown): "
+                     + ", ".join(missed) + ". Read them yourself before you decide.")
+        gaps = str(params.get("gaps") or "").strip()
+        if gaps:
+            text += f"\n\n## What it could not establish\n\n{gaps}"
+        if rows:
+            text += "\n\n" + lb.assign.section(rows, ids, by_topic)
+        mark = params.get("outside")
+        outside = isinstance(mark, dict) and mark.get("kind") in ("web", "words")
+        agent = " ".join(str(params.get("agent") or "an agent").split())
+        person = " ".join(str(params.get("person") or "").split())
+        date = str(params.get("date") or engine.now().date().isoformat())
+        kept = _compose(engine, text, {"agent": agent, "date": date}, _note(agent, date, person, mark if outside else None))
+    filled = []
+    for r, ident in zip(rows, ids):
         n = by_topic.get(ident.casefold())
-        rows.append({**r, **({"fit": n["fit"], "reason": readable(hub, n["reason"])[:2000]} if n else {})})
-    hub.update_record(actor, ref, {**batch, "topics": rows, "review_page": {"reference": page}}, run_id=run.get("id"))
-    return {"reference": page, "summary": f"Kept the review as the wiki page “{title}”: {len(notes)} topic(s) assessed, "
-                                          f"{sum(1 for n in notes if n['pursue'])} recommended."}
+        filled.append({**r, **({"fit": n["fit"], "reason": readable(hub, n["reason"])[:2000]} if n else {})})
+    hub.update_record(actor, ref, {**batch, "topics": filled, "body": kept}, run_id=run.get("id"))
+    if outside:
+        keep.mark_kept(hub, ref, by=agent, outside=True)
+    if blank:
+        return {"summary": "Wrote the topics table on the batch's page, to assign the topics from."}
+    return {"summary": f"Kept the review on the batch's page: {len(notes)} topic(s) assessed, {sum(1 for n in notes if n['pursue'])} recommended."}
 
 
-def act_file_application(engine, run, step, params, actor):
-    """``sbir.file-application``: the keep edges (and, with ``blank``, the drop edges) of a proposal. The page "SBIR application:
-    <topic number> <title>" is made from the analyst's draft, or an outline to write in when ``blank``, owned by the SME, under
-    the batch's review page (else the practice's parent page), marked as made of an agent's words when the hub marked the draft."""
+OUTLINE = ("## Technical objectives\n\n## Approach and work plan\n\n## Relevant capability and past performance\n\n"
+           "## Team\n\n## Compliance checklist\n\n## Open questions\n")
+
+
+def act_keep_application(engine, run, step, params, actor):
+    """``sbir.keep-application``: the keep edges (and, with ``blank``, the drop edges) of a proposal. The analyst's draft, or an
+    outline to write in when ``blank``, is written as the proposal's own body, marked as made of an agent's words when the hub
+    marked the draft. Nothing is written once the body holds words."""
     from nova import keep
     hub, lb = engine.hub, _lb()
     ref = str(run.get("record") or "")
     prop = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirProposal/") else None
     if not prop:
-        raise ValueError("sbir.file-application: the run is about an SBIR proposal")
-    if prop.get("application_page"):
-        raise ValueError("the proposal already has its application page")
-    cfg = lb.config.settings(hub)
-    title = f"SBIR application: {prop.get('topic_number', '')} {prop.get('title', '')}".strip()[:MAX_TITLE]
+        raise ValueError("sbir.keep-application: the run is about an SBIR proposal")
     blank = params.get("blank") is True
+    if _body_is_kept(hub, ref, prop):
+        if blank:   # a dropped draft leaves words already on the page as they are
+            return {"summary": "The proposal's page already holds words, so they were left as they are."}
+        raise ValueError("the proposal's page already holds its application")
+    prop = hub.records.read(*ref.split("/", 1))
+    title = f"{prop.get('topic_number', '')} {prop.get('title', '')}".strip()[:MAX_TITLE]
     body = str(params.get("body") or "").strip()
     if not blank and not body:
         raise ValueError("the analyst's draft has no text to keep")
@@ -191,28 +225,14 @@ def act_file_application(engine, run, step, params, actor):
     agent = " ".join(str(params.get("agent") or "an agent").split())
     person = " ".join(str(params.get("person") or "").split())
     date = str(params.get("date") or engine.now().date().isoformat())
-    owner = _keeper(hub, params, str(prop.get("sme") or ""))
     if blank:
-        text = (f"# {title}\n\n## Technical objectives\n\n## Approach and work plan\n\n## Relevant capability and past performance\n\n"
-                f"## Team\n\n## Compliance checklist\n\n## Open questions\n")
         how = f"Started by {person or 'the SME'} on {date}, with no draft kept."
-        kept = _compose(engine, text, {"agent": "the SME", "date": date}, how)
+        kept = _compose(engine, f"# {title}\n\n{OUTLINE}", {"agent": "the SME", "date": date}, how)
     else:
         gaps = str(params.get("gaps") or "").strip()
         text = f"# {title}\n\n{body}" + (f"\n\n## What it could not establish\n\n{gaps}" if gaps else "")
         kept = _compose(engine, text, {"agent": agent, "date": date}, _note(agent, date, person, mark if outside else None))
-    review = schema_ref(prop, hub)
-    page = _page(hub, actor, title, kept, owner, review or find_page(hub, cfg["parent_page"]), run)
+    hub.update_record(actor, ref, {**prop, "body": kept}, run_id=run.get("id"))
     if outside:
-        keep.mark_kept(hub, page, by=agent, outside=True)
-    hub.update_record(actor, ref, {**prop, "application_page": {"reference": page}}, run_id=run.get("id"))
-    return {"reference": page, "summary": f"{'Made an outline to write the application in' if blank else 'Kept the application'} as the wiki page “{title}”."}
-
-
-def schema_ref(prop: dict, hub) -> dict | None:
-    """The batch's review page, the page an application sits under, when the batch has one."""
-    from nova import schema
-    batch = schema.ref_of(prop.get("batch"))
-    b = hub.records.read(*batch.split("/", 1)) if batch and "/" in batch else None
-    page = schema.ref_of((b or {}).get("review_page"))
-    return hub.records.read(*page.split("/", 1)) if page and "/" in page else None
+        keep.mark_kept(hub, ref, by=agent, outside=True)
+    return {"summary": "Made an outline on the proposal's page to write the application in." if blank else "Kept the application on the proposal's page."}

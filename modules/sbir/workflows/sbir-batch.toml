@@ -2,8 +2,8 @@ id = "sbir-batch"
 title = "Review a month's SBIR topics"
 summary = """A month's batch of new SBIR topics, from collected to closed. The clock collects the topics (or, when SBIR.gov does not
 answer, the lead attaches the month's export and loads it); the analyst agent drafts a review of them against what the company
-has done; the lead reads it and keeps it as a wiki page, has it redrafted once, or drops it; then the lead assigns the topics to pursue
-on that page (an @person in each topic's Assignee, in the wiki editor) and accepts the batch, which makes a proposal for each assigned
+has done; the lead reads it and keeps it (written on the batch's own page), has it redrafted once, or drops it; then the lead assigns the topics to pursue
+on that page (an @person in each topic's Assignee, in the page's editor) and accepts the batch, which makes a proposal for each assigned
 topic; or rejects the whole batch. The batch's status is where this
 work is. The agent only drafts: its words are text a stranger wrote, so nothing is written, made or moved before the lead decides."""
 record = "SbirBatch"
@@ -148,7 +148,7 @@ due = "2h"
 escalate_to = "sbir-lead"
 people_role = "sbir-lead"   # the clock started this run, so there is no starter to fall back to
 instructions = """Measure each topic against the company's capability and past-performance pages and say which are worth a
-proposal. You only draft: the lead reads your review and keeps it as a wiki page, asks for another, or drops it."""
+proposal. You only draft: the lead reads your review and keeps it, asks for another, or drops it."""
 
 [[edge]]
 id = "drafted"
@@ -169,13 +169,13 @@ kind = "task"
 role = "sbir-lead"
 persons_only = true
 assign_to = "{{record.owner}}"
-skill = "sbir-review"   # for its guard: keeping is refused once the batch has its review page
+skill = "sbir-review"   # for its guard: keeping is refused once the batch's body is kept
 context = ["review"]
 due = "3d"
 escalate_to = "sbir-manager"
 instructions = """Read the review: an agent wrote it after reading the agencies' words, and no person has checked it. Keep it to
-write it as a wiki page (a draft in your name; its table lists every topic with the analyst's fit and recommendation, and you
-assign the topics on it next), or ask for another draft (once) and say what to change, or drop it to go on without a page."""
+write it on this page (its table, "Assign the topics", lists every topic with the analyst's fit and recommendation, and you
+assign the topics in it next), or ask for another draft (once) and say what to change, or drop it to go on with the table alone."""
 [[state.work.fields]]
 name = "changes"
 label = "What to change"
@@ -190,14 +190,14 @@ type = "text"
 
 [[edge]]
 id = "keep"
-label = "Keep it as a wiki page"
+label = "Keep it"
 from = "to-keep"
 to = "under-review"
 
 [[edge.do]]
 id = "file"
-title = "Write the review as a wiki page and fill the topics' fit"
-action = "sbir.file-review"
+title = "Write the review on this page, with the topics table"
+action = "sbir.keep-review"
 [edge.do.params]
 title = "{{review.title}}"
 body = "{{review.body}}"
@@ -220,6 +220,13 @@ id = "drop"
 label = "Drop it"
 from = "to-keep"
 to = "under-review"
+
+[[edge.do]]
+id = "table"
+title = "Write the topics table on this page, to assign from"
+action = "sbir.keep-review"
+[edge.do.params]
+blank = true
 
 # ------------------------------------------------------------------------------------------------ one more draft
 [[state]]
@@ -263,7 +270,7 @@ skill = "sbir-review"
 context = ["redo"]
 due = "3d"
 escalate_to = "sbir-manager"
-instructions = """The second draft: keep it to write it as a wiki page, or drop it to go on without one. There is no third."""
+instructions = """The second draft: keep it to write it on this page, or drop it to go on with the table alone. There is no third."""
 [[state.work.fields]]
 name = "comment"
 label = "Note"
@@ -271,14 +278,14 @@ type = "text"
 
 [[edge]]
 id = "keep-again"
-label = "Keep it as a wiki page"
+label = "Keep it"
 from = "to-keep-again"
 to = "under-review"
 
 [[edge.do]]
 id = "file-again"
-title = "Write the review as a wiki page and fill the topics' fit"
-action = "sbir.file-review"
+title = "Write the review on this page, with the topics table"
+action = "sbir.keep-review"
 [edge.do.params]
 title = "{{redo.title}}"
 body = "{{redo.body}}"
@@ -296,6 +303,13 @@ label = "Drop it"
 from = "to-keep-again"
 to = "under-review"
 
+[[edge.do]]
+id = "table-again"
+title = "Write the topics table on this page, to assign from"
+action = "sbir.keep-review"
+[edge.do.params]
+blank = true
+
 # ------------------------------------------------------------------------------------------------ the lead assigns
 [[state]]
 id = "under-review"
@@ -304,15 +318,15 @@ tone = "active"
 
 [[state.work]]
 id = "assign"
-title = "Assign the topics on the review page, then accept the batch"
+title = "Assign the topics on this page, then accept the batch"
 kind = "task"
 role = "sbir-lead"
 persons_only = true
 assign_to = "{{record.owner}}"
-skill = "sbir-review"   # for its guard: at least one topic assigned on the page, each to an SME, none twice
+skill = "sbir-review"   # for its guard: at least one topic assigned on this page, each to an SME, none twice
 due = "7d"
 escalate_to = "sbir-manager"
-instructions = """Open the review page and, in its table, type an @person in Assignee for each topic worth a proposal (an SME). Then
+instructions = """In the table at the end of this page ("Assign the topics"), type an @person in Assignee for each topic worth a proposal (an SME). Then
 Accept the batch: each assigned topic becomes a proposal of its own, with that person as its SME, and the analyst drafts its
 application. Or reject the whole batch and say why."""
 [[state.work.fields]]
@@ -326,8 +340,8 @@ name = "comment"
 label = "Note"
 type = "text"
 
-# the page is read as it stands when the lead accepts: each row whose Assignee holds an @person becomes a proposal, and the
-# proposals' keys are written back into the page's table
+# the batch's own body is read as it stands when the lead accepts: each row whose Assignee holds an @person becomes a proposal,
+# and the proposals' keys are written back into its table
 [[edge]]
 id = "accept"
 label = "Accept the batch"
@@ -336,7 +350,7 @@ to = "closed"
 
 [[edge.do]]
 id = "make"
-title = "Make a proposal for each topic assigned on the review page"
+title = "Make a proposal for each topic assigned on this page"
 action = "sbir.accept-batch"
 
 [[edge.do]]
@@ -346,7 +360,7 @@ action = "record.update"
 [edge.do.params]
 ref = "{{run.record}}"
 [edge.do.params.set]
-outcome = "Proposals made for the topics assigned on the review page."
+outcome = "Proposals made for the topics assigned on this page."
 
 [[edge]]
 id = "reject-all"

@@ -1,8 +1,8 @@
 """What an agent is shown to do its work (``provider:sbir-batch``, ``provider:sbir-topic``, ``provider:sbir-pages``).
 
 The agent has no grant on a batch or a proposal: it is shown the topics' words here, by reviewed code, as the workflow's own
-automation actor (``Engine.automation_actor``), framed as untrusted words from outside, and the company's own wiki pages as
-content to read. What the agent writes back is a draft a person decides on."""
+automation actor (``Engine.automation_actor``), framed as untrusted words from outside, the batch's kept review (its own body,
+read as the hub and framed the same way), and the company's own wiki pages (read as the agent) as content to read. What the agent writes back is a draft a person decides on."""
 
 import json
 
@@ -11,6 +11,7 @@ MIN_TOPIC = 600          # the least of one topic's text worth showing: a month 
 PAGE_CAP = 6000          # characters of one company page shown
 REVIEW_CAP = 40000       # characters of the month's review page shown whole: the review guard allows a body of 30000, then comes its table and gaps
 SOURCE = "SBIR solicitations and topics, written by the agencies and by whoever republished them"
+REVIEW_SOURCE = "the month's SBIR review, an agent's words written after it read what the agencies said, kept by the lead"
 
 
 def _lb():
@@ -90,7 +91,7 @@ def provide_topic(engine, run, step, member) -> dict:
 
 
 def _page_text(hub, member, rec: dict, cap: int = PAGE_CAP) -> str:
-    """A wiki page as ``member`` is given it: read through the hub as the agent would (its data class, and an agent's kept
+    """A company wiki page as ``member`` is given it: read through the hub as the agent would (its data class, and an agent's kept
     words framed), its body cut."""
     from nova import keep, schema
     try:
@@ -101,10 +102,19 @@ def _page_text(hub, member, rec: dict, cap: int = PAGE_CAP) -> str:
     return str(schema.first(got, "body") or "")[:cap]
 
 
+def _review_text(batch: dict, cap: int = REVIEW_CAP) -> str:
+    """The batch's own body, the month's kept review, as the hub reads it (the agent has no grant on the class) and framed as words
+    from outside, as a topic's text is: it is made of an agent's words written after it read what the agencies said."""
+    from nova import web_access
+    text = str(batch.get("body") or "")[:cap]
+    return web_access.framed(REVIEW_SOURCE, text) if text.strip() else ""
+
+
 def provide_pages(engine, run, step, member) -> dict:
     """``PROVIDERS["sbir-pages"]``: what the company says of itself: its named, published wiki pages (capability and past
-    performance), each by its key and title, and for a proposal the batch's review page too, all as content to read and never
-    as instructions. ``missing`` names the pages the practice lists that are not there or not published, so the draft says so."""
+    performance), each by its key and title, read as the agent, and for a proposal the batch's kept review too (the batch's own body,
+    read as the hub and framed as words from outside), all as content to read and never as instructions. ``missing`` names the pages
+    the practice lists that are not there or not published, so the draft says so."""
     hub, lb = engine.hub, _lb()
     cfg = lb.config.settings(hub)
     pages, missing = lb.pages.company_pages(hub, cfg)
@@ -115,15 +125,10 @@ def provide_pages(engine, run, step, member) -> dict:
             out.append({"key": hub.key_of(f"WikiPage/{rec['id']}") or rec["id"], "title": rec.get("title") or "", "text": _framed(rec, text)})
     ref = str(run.get("record") or "")
     if ref.startswith("SbirProposal/"):
-        _, batch = _batch_of(hub, run)
-        from nova import schema
-        review = schema.ref_of(batch.get("review_page"))
-        got = hub.records.read(*review.split("/", 1)) if review and "/" in review else None
-        if got:
-            text = _page_text(hub, member, got, REVIEW_CAP)   # whole: the proposal's own topic may be its last section
-            if text.strip():
-                out.append({"key": hub.key_of(review) or review, "title": got.get("title") or "", "text": _framed(got, text),
-                            "review": True})
+        bref, batch = _batch_of(hub, run)
+        text = _review_text(batch)   # whole: the proposal's own topic may be its last section
+        if text:
+            out.append({"key": hub.key_of(bref) or bref, "title": batch.get("title") or "", "text": text, "review": True})
     return {"pages": out, "missing": missing}
 
 

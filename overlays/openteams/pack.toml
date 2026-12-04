@@ -398,8 +398,8 @@ profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["gi
 # not answer (it has refused automated reads) the lead attaches the month's export (JSON or CSV) to the batch.
 #
 # agencies: the agencies asked of the API (and kept from an export); programs: SBIR and/or STTR; keywords: a topic must name one;
-# max_topics: the most a batch holds; lead: who keeps each month's review and picks the topics; parent_page: the wiki page review
-# and application pages go under; company_pages: the published wiki pages (by title or key) the analyst measures a topic against.
+# max_topics: the most a batch holds; lead: who keeps each month's review and picks the topics; space: the wiki page each month's batch
+# goes under (its proposals go under the batch; the company's pages go under it too); company_pages: the published wiki pages (by title or key) the analyst measures a topic against.
 # The pages named here are made by the demo, with sample text in general terms about invented projects for invented clients.
 [practice.sbir]
 stand_in = true
@@ -409,7 +409,7 @@ programs = ["SBIR", "STTR"]
 keywords = ["open-source", "python", "machine learning", "cloud", "scientific", "sensor", "software", "simulation"]
 max_topics = 30
 lead = "priya"
-parent_page = "SBIR opportunities"
+space = "SBIR opportunities"
 company_pages = [
   "Capability statement",
   "Past performance: Open-source data platform",

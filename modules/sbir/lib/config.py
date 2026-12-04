@@ -10,7 +10,7 @@ The practice's table, as an overlay sets it::
     keywords = ["open-source", "python", "machine learning"]   # a topic must name one of them; empty: every topic
     max_topics = 30                                   # the most a batch holds
     lead = "priya"                                    # the member who leads each month's review (a person who holds sbir-lead)
-    parent_page = "SBIR opportunities"                # the wiki page (title or key) review pages go under; empty: top level
+    space = "SBIR opportunities"                      # the wiki page (title or key) each month's batch goes under; made, published, when not there
     company_pages = ["Capability statement", "Past performance: ..."]   # the published wiki pages (titles or keys) the review measures against
 
 Nothing here reads the network or the database beyond ``hub.practice``."""
@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 DEFAULT_API = "https://api.www.sbir.gov/public/api"
 MAX_TOPICS = 200            # the topics table holds at most this many rows
 DEFAULT_TOPICS = 30
+SPACE = "SBIR opportunities"   # the wiki page the batches sit under, when the practice names none
 PAGE_ROWS = 25              # solicitations asked for at a time (the API allows up to 50)
 MIN_ROWS = 5
 MAX_PAGES = 40              # pages read for one agency: a loop that never ends is no month's work
@@ -85,7 +86,7 @@ def settings(hub) -> dict:
     lead = str(raw.get("lead") or "").strip()
     return {"api": api, "stand_in": raw.get("stand_in") is True, "agencies": _words(raw, "agencies"),
             "programs": [p.upper() for p in _words(raw, "programs")], "keywords": _words(raw, "keywords"),
-            "max_topics": most, "lead": lead, "parent_page": str(raw.get("parent_page") or "").strip(),
+            "max_topics": most, "lead": lead, "space": " ".join(str(raw.get("space") or SPACE).split()),
             "company_pages": _words(raw, "company_pages")}
 
 

@@ -174,10 +174,18 @@ def application_draft(values, ctx, hub) -> list[str]:
 
 
 # ----------------------------------------------------------------------------------------- a person's decision
+def _kept(hub, rec: dict) -> bool:
+    """Whether the record's own body already holds words (kept, or being typed in the editor now)."""
+    from nova.live import live_of
+    s = live_of(hub).session(f"{rec['resourceType']}/{rec['id']}", "body")
+    typed = s["text"] if s and not s.get("ended") and isinstance(s.get("text"), str) else ""
+    return bool((typed or str(rec.get("body") or "")).strip())
+
+
 def decision(values, ctx, hub) -> list[str]:
     """The person's answer on a draft or a batch: what must hold before it is taken, in words (the edge they chose is
     ``outcome``): the export is readable and holds new topics (``loaded``), a review is kept once (``keep``), and accepting
-    the batch has the topics assigned on its review page (``lib/assign.py``: at least one, each to an SME, none twice)."""
+    the batch has the topics assigned on its page (``lib/assign.py``: at least one, each to an SME, none twice)."""
     step, outcome = _step(ctx), str(values.get("outcome") or "")
     if hub is None or DECISIONS.get(step) != outcome:
         return []
@@ -191,16 +199,16 @@ def decision(values, ctx, hub) -> list[str]:
             return [str(exc)]
         return []
     if outcome in ("keep", "keep-again"):
-        return ["The review is already kept as a wiki page: choose Drop it."] if batch.get("review_page") else []
+        return ["The review is already kept on this page: choose Drop it."] if _kept(hub, batch) else []
     return _lb().assign.problems(hub, batch)[1]   # accept: a topic assigned on the review page, each to a subject-matter expert
 
 
 def keep_application(values, ctx, hub) -> list[str]:
-    """Keeping the application is refused once the proposal has its page."""
+    """Keeping the application is refused once the proposal's body is kept."""
     if hub is None or KEEPS.get(_step(ctx)) != values.get("outcome"):
         return []
     _, prop = _record(hub, ctx, "SbirProposal")
-    return ["The application is already kept as a wiki page: choose Drop it."] if prop and prop.get("application_page") else []
+    return ["The application is already kept on this page: choose Drop it."] if prop and _kept(hub, prop) else []
 
 
 def guard_review(values, ctx, hub=None):

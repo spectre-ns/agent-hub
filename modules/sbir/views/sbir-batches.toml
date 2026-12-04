@@ -1,6 +1,6 @@
 id = "sbir-batches"
 title = "SBIR batches"
-summary = "The month's batches of new SBIR topics: where each is, how many topics it found, and the review page it was kept as."
+summary = "The month's batches of new SBIR topics: where each is, how many topics it found, and the page in the wiki tree where its review and topics table are."
 roles = ["sbir-lead", "sbir-manager", "sbir-sme"]
 
 [[widget]]
@@ -8,7 +8,7 @@ kind = "board"
 title = "Batches by status"
 type = "SbirBatch"
 group_by = "status"
-columns = ["period", "owner", "topic_count", "review_page"]
+columns = ["title", "owner", "topic_count", "parent"]
 grid = { x = 0, y = 0, w = 12, h = 5 }
 
 [[widget]]

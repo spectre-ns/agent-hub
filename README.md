@@ -500,8 +500,9 @@ policy owner reviews a module's code and another installs it (`nova module revie
 - **sbir**: SBIR and STTR opportunities. Once a month a batch of the new topics of SBIR.gov's open solicitations is collected
   (a page at a time by the clock, or from an export the lead attaches when the API does not answer; a stand-in serves demos),
   and an analyst agent drafts a review of them against the company's own wiki pages (a capability statement and
-  past-performance pages). The lead keeps the review as a wiki page, types an @person (the SME) in the Assignee of each topic worth pursuing in its
-  table, and accepts the batch; each assigned topic becomes a proposal: the analyst drafts its application, the SME keeps it, and it goes through SME review,
+  past-performance pages). The batch and each proposal are kinds of page, in the wiki's tree (the batches under the practice's "SBIR opportunities" page, seen
+  only by the SBIR roles). The lead keeps the review as the batch's own page, types an @person (the SME) in the Assignee of each topic worth pursuing in its
+  table, and accepts the batch; each assigned topic becomes a proposal page under the batch: the analyst drafts its application, the SME keeps it on that page, and it goes through SME review,
   management review (send back with a note, kept as a comment, or submit) and the agency's answer, or is withdrawn. The agent only drafts, and no agent reads a
   batch or a proposal. See [docs/sbir.md](docs/sbir.md). It needs wiki.
 - **crm**, relationships: organisations and contacts outside the practice, their interactions, follow-ups and

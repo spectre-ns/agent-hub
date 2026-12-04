@@ -1,47 +1,43 @@
 # SBIR opportunities: once a month the practice looks at the US government's open SBIR and STTR solicitations, and
 # an analyst agent measures each new topic against what the company has already done (named wiki pages: a capability
-# statement and past-performance pages). A person keeps the review as a wiki page whose table lists every topic, types an
-# @person (the SME who answers for it) in the Assignee of each topic worth pursuing, and accepts the batch; every assigned
-# topic becomes a proposal of its own with an application page drafted from the topic,
-# the review and the company's pages, and the proposal walks SME review, management review and submission to the agency's
-# answer. It is an overlay module that builds on the wiki and knows nothing about any one practice: which agencies,
-# which programs, which words, who leads and which pages are the practice's own settings ([practice.sbir]).
+# statement and past-performance pages). A person keeps the review as the body of the month's batch, whose last part is a
+# table listing every topic; they type an @person (the SME who answers for it) in the Assignee of each topic worth pursuing
+# and accept the batch; every assigned topic becomes a proposal of its own, a page under the batch, with an application
+# drafted from the topic, the review and the company's pages, and the proposal walks SME review, management review and
+# submission to the agency's answer. The batch and each proposal are kinds of page (the core's Page): they sit in the wiki's
+# tree, the batches under the practice's SBIR space page and each proposal under its batch, and only the SBIR roles see them.
+# It is an overlay module that builds on the wiki and knows nothing about any one practice: which agencies, which programs,
+# which words, who leads, which space and which pages are the practice's own settings ([practice.sbir]).
 #
 # The words of a solicitation and its topics are text a stranger wrote. The agent that reads them only drafts: the
 # person who keeps a draft is shown it, above the buttons, and nothing is saved, started or moved before they say so. No
 # agent reads a batch or a proposal as a record: the class below is given to the module's people roles only, and the agent
-# is shown a topic's text through the module's provider (OUTSIDE in pack.py), framed as untrusted. The agent's role reads
-# only the wiki (the company's own pages, which it is shown framed too).
+# is shown a topic's text, and the kept review, through the module's provider (OUTSIDE in pack.py), framed as untrusted. The
+# agent's role reads only the wiki (the company's own pages, which it is shown framed too).
 #
 # NO SECRETS HERE: the government's API answers without a key, and no token is asked for. NO PERSONAL INFORMATION: a
 # solicitation, a topic and a company's own capability are about the work, never about a person it serves.
 
-# 1: SBIR batches and proposals: a monthly batch of new topics (collected by the clock, or read from an export a person
-#  attaches when the API does not answer), a review the analyst drafts and a person keeps as a wiki page, a proposal for each
-#  topic picked, and the SME, management and submission steps to selected for award or not selected, or withdrawn.
+# 2: the batch and each proposal are kinds of page. The review and the application are the record's own body, written live
+#  by whoever keeps them, and no wiki page is made for either; the batches sit under the space page in the wiki tree.
 [module]
-requires_core = "1.15"
+requires_core = "1.16"
 id = "sbir"
 name = "SBIR opportunities"
-version = "1"
-changes = """New. A monthly batch (SBIRB) of the new topics of the open SBIR and STTR solicitations the practice follows ([practice.sbir]:
-agencies, programs, keywords, the most topics a batch holds), collected by the clock from SBIR.gov's public API (no key, no sign-in),
-dropping any topic an earlier batch already held; when the API does not answer (three failures in a row, or three days) the
-lead attaches the month's export (JSON or CSV) and the batch is read from it. A demo's stand-in makes invented topics and calls
-nothing. An analyst agent (role sbir-analyst, skills sbir-review and sbir-application) drafts a review of the batch against the
-company's own wiki pages; the lead reads it, keeps it as a wiki page (marked as written after the agent read words from outside)
-or has it redrafted once. The page's table has a row for each topic (its number, title, agency, closing date, the analyst's fit and
-whether it recommends the topic) and an empty Assignee: the lead types an @person (an SME, who is told they were mentioned) in the
-Assignee of each topic to pursue, in the wiki editor, then accepts the batch (action sbir.accept-batch), which reads the page as it
-stands, makes a proposal (SBIR) for each assigned topic with that person as its SME, writes the proposals' keys back into the table
-(a Proposal column of links) and closes the batch; it is refused, in words, when no topic is assigned, an assignee is not an
-active SME, a row names a topic not in the batch, or a topic is assigned twice. The batch's own topics table is only the record of
-what was collected. Management's send-back note is a comment on the proposal, one for each time it is sent back (core action record.comment, contract 1.15). The analyst drafts the application page from the topic, the review and the company's pages; the SME keeps it as a wiki page,
-reviews it, sends it to a manager (picked then), who submits it or sends it back to the SME with a note; the SME records the agency's
-answer (selected for award or not selected; the statuses keep the ids accepted and rejected). A proposal may be withdrawn at any stage before its answer. The SBIR lead is told on the board when one is withdrawn (with the reason), and the lead and every manager when the agency answers (module action sbir.tell; people only).
-The agent only drafts: it reads no batch or proposal record, writes no record and moves nothing; every page, row, proposal and move
-comes from a person's own decision on a draft. The data class sbir is given to people's roles only (sbir-lead, sbir-manager,
-sbir-sme), never to an agent. Needs the wiki and the core's keyless public outside client to read SBIR.gov by itself, and the comment action (core 1.15)."""
+version = "2"
+changes = """The SBIR batch and each SBIR proposal are now kinds of page, in the wiki's tree. The batch sits under the practice's SBIR
+space page ([practice.sbir] space, a wiki page found by its title or key, or made, published and owned by the lead, when it is not there)
+and is titled "SBIR topics: December 2026"; each proposal sits under the batch it was picked from. The review and the application are no
+longer wiki pages of their own: keeping a draft ("Keep it") writes it as the record's own body, marked as made of an agent's words that
+read what strangers wrote; dropping a review writes the topics table alone and dropping an application writes an outline to write in.
+The batch's body ends with "Assign the topics", a table where the lead types an @person in Assignee for each topic to pursue; accepting
+the batch (action sbir.accept-batch) reads that body as it stands, live session included, and makes a proposal for each assigned topic.
+The actions sbir.file-review and sbir.file-application are now sbir.keep-review and sbir.keep-application; the batch's review_page and
+the proposal's application_page fields, and the setting parent_page, are gone. The batch's table of collected topics is not shown a second
+time once the page holds the table. A closed batch, and a proposal that is Selected for award, Not selected or Withdrawn, are sealed, their
+page included. The analyst reads the batch's body through the provider sbir-pages as words from outside, not as an agent who may read the
+class. Needs core 1.16 (the core's Page). There is no upgrade from version 1, which has run on demonstration data only: rebuild a demo
+under a new database name."""
 summary = "A monthly review of new SBIR topics against what the company has done, and the proposals picked from it, through SME and management review to the agency's answer."
 requires = ["wiki"]
 shortcuts = ["SbirBatch", "SbirProposal"]

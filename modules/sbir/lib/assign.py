@@ -1,17 +1,17 @@
-"""Assigning a month's topics on the review page, and accepting the batch.
+"""Assigning a month's topics in the batch's own page, and accepting the batch.
 
-The lead keeps the analyst's review as a wiki page whose topics table has a row for each topic of the batch and an empty
-Assignee. They put an ``@person`` in the Assignee of each topic to pursue, in the wiki editor, then accept the batch
-(``sbir.accept-batch``): the page is read as it stands at that moment, each topic with an ``@member`` who holds ``sbir-sme``
-becomes one proposal (that member its SME), the proposals' keys are written back into the table as a Proposal column, and the
-batch closes. The rules on what is accepted (``problems``) are the product's own: they refuse in words before anything is made,
+The lead keeps the analyst's review as the batch's body, whose last part, "Assign the topics", is a table with a row for each
+topic of the batch and an empty Assignee. They put an ``@person`` in the Assignee of each topic to pursue, in the page's editor,
+then accept the batch (``sbir.accept-batch``): the body is read as it stands at that moment (what is being typed included), each
+topic with an ``@member`` who holds ``sbir-sme`` becomes one proposal (that member its SME), the proposals' keys are written back
+into the table as a Proposal column, and the batch closes. The rules on what is accepted (``problems``) are the product's own: they refuse in words before anything is made,
 at the lead's decision (``guards.decision``) and again here."""
 
 import re
 
-from nova import schema
 
 TABLE_HEAD = ("Topic", "Title", "Agency", "Closes", "Fit", "Recommended", "Assignee")
+HEADING = "Assign the topics"
 HOW = "Put an @person in Assignee for each topic to pursue, then accept the batch."
 TITLE_CELL = 90          # characters of a title in the table: the topic's page and the batch have the whole of it
 INVISIBLE = "​ "
@@ -29,7 +29,7 @@ def cell(text, cap: int = 0) -> str:
 
 
 def table_text(rows: list[dict], ids: list[str], by_topic: dict) -> str:
-    """The topics table of the review page: a row for each topic of the batch, in its order, the analyst's fit and whether it
+    """The topics table of the batch's page: a row for each topic of the batch, in its order, the analyst's fit and whether it
     recommends the topic, and an empty Assignee for the lead to fill."""
     out = ["| " + " | ".join(TABLE_HEAD) + " |", "|" + "---|" * len(TABLE_HEAD)]
     for r, ident in zip(rows, ids):
@@ -81,27 +81,27 @@ def rows_of(body: str) -> list[dict] | None:
 
 
 # ----------------------------------------------------------------------------------------------------- the page
-def page_of(hub, batch: dict) -> dict | None:
-    ref = schema.ref_of(batch.get("review_page"))
-    return hub.records.read(*ref.split("/", 1)) if ref and "/" in ref else None
+def section(rows: list[dict], ids: list[str], by_topic: dict) -> str:
+    """The body's last part: the "Assign the topics" heading, its one line and the table."""
+    return f"## {HEADING}\n\n{HOW}\n\n" + table_text(rows, ids, by_topic)
 
 
-def current_text(hub, page: dict) -> str:
-    """The page's words as they stand now: what a person is typing in the editor (saved only every little while) when someone
+def current_text(hub, batch: dict) -> str:
+    """The batch's body as it stands now: what a person is typing in the editor (saved only every little while) when someone
     has it open, else what is saved."""
     from nova.live import live_of
-    s = live_of(hub).session(f"WikiPage/{page['id']}", "body")
+    s = live_of(hub).session(f"SbirBatch/{batch['id']}", "body")
     if s and not s.get("ended") and isinstance(s.get("text"), str):
         return s["text"]
-    return str(page.get("body") or "")
+    return str(batch.get("body") or "")
 
 
-def flush(hub, page: dict) -> None:
-    """Save what is being typed on the page as a version now (who typed it is named, and an @ newly typed tells its person), so
-    the page read next is the page the lead sees."""
+def flush(hub, batch: dict) -> None:
+    """Save what is being typed in the body as a version now (who typed it is named, and an @ newly typed tells its person), so
+    the body read next is the page the lead sees."""
     from nova.live import live_of
     live = live_of(hub)
-    s = live.session(f"WikiPage/{page['id']}", "body")
+    s = live.session(f"SbirBatch/{batch['id']}", "body")
     if s and not s.get("ended"):
         live.checkpoint(s, None, "the batch was accepted")
 
@@ -114,15 +114,12 @@ def problems(hub, batch: dict, text: str | None = None) -> tuple[list[tuple[dict
     they stand now when not given)."""
     from nova.mentions import mentioned_ids
     lb = _lb()
-    page = page_of(hub, batch)
-    if page is None:
-        return [], ["This batch has no review page to assign the topics on, because its review was dropped. Reject the whole batch."]
     rows = batch.get("topics") or []
     ids = lb.source.row_ids(rows)
     index = {i.casefold(): k for k, i in enumerate(ids)}
-    found = rows_of(current_text(hub, page) if text is None else text)
+    found = rows_of(current_text(hub, batch) if text is None else text)
     if found is None:
-        return [], [f"The review page has no topics table (a table with Topic and Assignee columns). Put one back, with {HOW[0].lower()}{HOW[1:]}"]
+        return [], [f"This page has no topics table (a table with Topic and Assignee columns). Put one back, with {HOW[0].lower()}{HOW[1:]}"]
     holders = {m["id"] for m in hub.active_holders("sbir-sme")}
     out: dict[int, tuple[str, str]] = {}
     bad: list[str] = []
@@ -133,14 +130,14 @@ def problems(hub, batch: dict, text: str | None = None) -> tuple[list[tuple[dict
         topic = r["topic"].strip()
         k = index.get(_name(topic))
         if k is None:
-            bad.append(f"The review page has a row for {topic[:60]!r}, which is not one of this batch's topics. Correct its Topic, "
+            bad.append(f"This page has a row for {topic[:60]!r}, which is not one of this batch's topics. Correct its Topic, "
                        f"or take out its Assignee.")
             continue
         if len(who) > 1:
             bad.append(f"{ids[k]} has more than one person in Assignee ({', '.join('@' + w for w in who)}): give each topic one person.")
             continue
         if k in out:
-            bad.append(f"{ids[k]} is assigned twice on the review page: keep one row for it.")
+            bad.append(f"{ids[k]} is assigned twice on this page: keep one row for it.")
             continue
         mid = who[0]
         try:
@@ -155,7 +152,7 @@ def problems(hub, batch: dict, text: str | None = None) -> tuple[list[tuple[dict
     if bad:
         return [], bad
     if not out:
-        return [], ["No topic is assigned yet. On the review page, put an @person in Assignee for each topic to pursue, then "
+        return [], ["No topic is assigned yet. On this page, put an @person in Assignee for each topic to pursue, then "
                     "accept the batch (or reject the whole batch)."]
     return [(rows[k], out[k][0], ids[k]) for k in sorted(out)], []
 
@@ -191,21 +188,20 @@ def write_back(body: str, keys: dict[str, str]) -> str:
 
 
 def act_accept_batch(engine, run, step, params, actor):
-    """``sbir.accept-batch``: the accept edge of the batch. Reads the batch's review page as it stands now (what is being typed
+    """``sbir.accept-batch``: the accept edge of the batch. Reads the batch's own body as it stands now (what is being typed
     is saved first), refuses in words what the rules above refuse, makes one proposal for each assigned topic (its topic, fit and
     reason from the batch's row, ``sme`` the assignee, ``batch`` this batch: the proposal's own workflow starts as for any
-    proposal), and writes the proposals' keys back into the page's table as a Proposal column, so the page links to each."""
+    proposal, and each sits under the batch), and writes the proposals' keys back into the body's table as a Proposal column,
+    so the page links to each."""
     from nova.hub import Denied, Invalid, NotFound
     hub = engine.hub
     ref = str(run.get("record") or "")
     batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
     if not batch:
         raise ValueError("sbir.accept-batch: the run is about an SBIR batch")
-    page = page_of(hub, batch)
-    if page is not None:
-        flush(hub, page)
-        page = page_of(hub, batch)
-    picks, bad = problems(hub, batch, str(page.get("body") or "") if page else None)
+    flush(hub, batch)
+    batch = hub.records.read(*ref.split("/", 1))
+    picks, bad = problems(hub, batch, str(batch.get("body") or ""))
     if bad:
         raise ValueError(" ".join(bad))
     origin = {"step": step.id, "edge": getattr(step, "on_edge", None)}
@@ -220,9 +216,9 @@ def act_accept_batch(engine, run, step, params, actor):
     shown = ", ".join(keys.values())
     note = ""
     try:
-        text = write_back(str(page.get("body") or ""), keys)
-        hub.update_record(actor, f"WikiPage/{page['id']}", {"body": text}, run_id=run["id"],
+        text = write_back(str(batch.get("body") or ""), keys)
+        hub.update_record(actor, ref, {"body": text}, run_id=run["id"],
                           comment=f"Proposals opened for the assigned topics: {shown}")
     except (Invalid, Denied, NotFound) as exc:   # the proposals stand; the page only misses its links
-        note = f" The review page could not be given its links ({exc})."
+        note = f" The page could not be given its links ({exc})."
     return {"made": made, "summary": f"Made {len(made)} proposal(s): {shown}.{note}"}
