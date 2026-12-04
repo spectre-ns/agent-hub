@@ -345,6 +345,33 @@ def start_follow(hub, ref: str, actor: dict | None = None) -> str | None:
 
 
 # --------------------------------------------------------------------------------------------------------- the poll
+def _merger_missing(p: dict) -> bool:
+    """A listed pull request that is merged and does not say who merged it. GitHub's list never does (``merged_by`` is
+    only in the pull request's own answer), so the poll asks for that once, for a pull request it has not yet recorded
+    with who merged it."""
+    try:
+        int(p["number"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return bool(p.get("merged_at")) and not isinstance(p.get("merged_by"), dict)
+
+
+def _merger_unknown(rec: dict | None) -> bool:
+    """The record is not merged yet, or is merged and holds no one who merged it (an earlier read failed)."""
+    return rec is None or rec.get("state") != "merged" or not rec.get("merged_by_login")
+
+
+def _read_merger(p: dict, read_one, failures: tuple) -> None:
+    """Take ``merged_by`` from the pull request's own answer (``read_one(number)``). When it cannot be read (one of
+    ``failures``) the pull request stays merged without who merged it, and the poll goes on."""
+    try:
+        one = read_one(int(p["number"]))
+    except failures:
+        return
+    if isinstance(one, dict) and isinstance(one.get("merged_by"), dict):
+        p["merged_by"] = one["merged_by"]
+
+
 def _read_repo(hub, cfg: dict, row: dict, rs: dict, t: datetime, deadline: float) -> tuple[list[dict], dict, set]:
     """Everything one repository needs from GitHub, read before anything is written: (payloads, what to keep after).
     The changed pull requests oldest change first (at most ``MAX_DETAIL``), each with its reviews and checks, then the
@@ -358,6 +385,7 @@ def _read_repo(hub, cfg: dict, row: dict, rs: dict, t: datetime, deadline: float
     pulls = sorted(listed["pulls"], key=lambda p: str(p.get("updated_at") or ""))
     more = len(pulls) > MAX_DETAIL
     payloads = []
+    unmerged = _existing(hub, name, [p["number"] for p in pulls[:MAX_DETAIL] if _merger_missing(p)]) if pulls else {}
     for p in pulls[:MAX_DETAIL]:
         if time.monotonic() > deadline:
             more = True
@@ -372,6 +400,8 @@ def _read_repo(hub, cfg: dict, row: dict, rs: dict, t: datetime, deadline: float
                 p["base"] = one.get("base") or p.get("base")
         except o.Refused:   # this one cannot be read in full: it is kept with what the list says, and the rest go on
             p["reviews"], p["check_runs"], p["combined_status"] = [], [], {}
+        if _merger_missing(p) and _merger_unknown(unmerged.get(number)):
+            _read_merger(p, lambda n: lb.client.get_pull(client, name, n), (o.Refused, o.Failed, RuntimeError))
         payloads.append(p)
     keep = {"cursor": max([str(p.get("updated_at") or "") for p in payloads] + [str(rs.get("cursor") or "")]) or None,
             "etag": None if more or listed["capped"] else listed["etag"], "capped": bool(listed["capped"])}
@@ -478,6 +508,19 @@ def _say_stand_in(hub) -> None:
     update_state(hub, told)
 
 
+def _as_listed(hub, name: str, pulls: list[dict]) -> list[dict]:
+    """The stand-in's pull requests as GitHub's list gives them, then read as the poll reads GitHub: a list has no
+    ``merged_by``, so who merged one is taken from the pull request's own answer (here, what the stand-in holds), for
+    one the records do not yet hold with who merged it."""
+    held = {int(p["number"]): p for p in pulls if isinstance(p, dict) and str(p.get("number")).isdigit()}
+    listed = [{k: v for k, v in p.items() if k != "merged_by"} if isinstance(p, dict) else p for p in pulls]
+    have = _existing(hub, name, [int(p["number"]) for p in listed if _merger_missing(p)])
+    for p in listed:
+        if _merger_missing(p) and _merger_unknown(have.get(int(p["number"]))):
+            _read_merger(p, lambda n: held[n], (KeyError,))
+    return listed
+
+
 def sync(hub, now=None) -> dict:
     """The clock's poll (``TICKS["github.sync"]``). Returns what it did (``{"changed": [...], ...}``) for a test; raises
     one error, in words, naming each repository that could not be read, so the core logs it."""
@@ -505,7 +548,8 @@ def sync(hub, now=None) -> dict:
             row = lb.config.repo_of(cfg, held.get("repo"))
             if row:
                 moved = []
-                refs = apply_pulls(hub, row, held.get("pulls") or [], ACTOR, now=t, moved=moved)
+                refs = apply_pulls(hub, row, _as_listed(hub, row["name"], held.get("pulls") or []), ACTOR, now=t,
+                                   moved=moved)
                 _follow(hub, row["name"], moved, errors)
                 changed += refs
         if errors:
@@ -576,7 +620,7 @@ def demo_pulls(hub, repo_name: str, keys, *, authors=None, reviewers=None) -> li
         if story and story.get("title"):
             titles[str(key)] = lb.config.plain(story["title"], lb.config.TITLE_CAP)
     pulls = lb.standin.stand_in_pulls(row["name"], keys, authors=authors, reviewers=reviewers, now=_iso(t), titles=titles)
-    refs = apply_pulls(hub, row, pulls, ACTOR, now=t)
+    refs = apply_pulls(hub, row, _as_listed(hub, row["name"], pulls), ACTOR, now=t)   # listed, as GitHub's list is
 
     def keep_them(rows):
         rows[:] = [h for h in rows if str(h.get("repo")).lower() != row["name"].lower()] + [{"repo": row["name"], "pulls": pulls}]

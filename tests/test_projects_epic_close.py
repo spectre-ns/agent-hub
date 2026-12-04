@@ -421,3 +421,30 @@ def test_an_overlay_s_own_kind_of_epic_is_held_and_closed_as_an_epic_is(firm, mo
         "This epic can't be closed yet: 1 issue under it is still open: WEB-2."]
     assert ("Initiative", "Epic") in asked
     assert check({"resourceType": "Story", "id": "s1"}, hub, None) == []  # a kind of story is not an epic
+
+
+def follow_notices(h, ref, to):
+    """The notices that tell ``to`` that a record they follow changed (``nova/following.py``)."""
+    return [r for r in h.db.items.find({"kind": "notice", "assignee": to}) if (r.get("output") or {}).get("follows") == ref]
+
+
+def test_nova_closing_an_epic_tells_each_person_who_follows_it_that_someone_else_moved_it(firm):
+    """Ana, who has the epic (its type's ``followers``), and Kim, who follows it by choice, are told when Nova closes it:
+    the move is the workflow's, not theirs (Kim finished the last story), so each notice counts one more change."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    web = project(firm, lee, "WEB")
+    epic = issue(firm, lee, web, "Platform", kind="Epic")
+    story = under(firm, lee, web, epic, "Pay by card")
+    begin_epic(firm, epic, "ana")
+    firm.following.follow(kim, epic)
+    before = {who: sum(int(r.get("repeats") or 1) for r in follow_notices(firm, epic, who)) for who in ("ana", "kim")}
+    finish(firm, kim, story)
+    assert state(firm, epic) == "done" and "Closed by Nova" in history(firm, epic)[-1]
+    for who in ("ana", "kim"):
+        told = follow_notices(firm, epic, who)
+        assert len(told) == 1 and told[0]["status"] == "open", who            # one open notice, however many changes
+        assert int(told[0]["repeats"]) > before[who], who                    # and the close is counted in it
+        assert told[0]["title"].startswith(f"{firm.key_of(epic)}:")
+    last = [e for e in firm.db.events.find({"subject": epic, "action": "follow.told"}) if "kim" in e["data"]["told"]][-1]
+    assert sorted(last["data"]["told"]) == ["ana", "kim"] and str(last["actor"]).startswith("workflow:")   # Nova's move
+    assert firm.track.verify()["ok"]

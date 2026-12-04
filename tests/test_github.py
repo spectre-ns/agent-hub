@@ -1402,3 +1402,42 @@ def test_a_story_with_no_one_assigned_is_given_to_the_author_who_takes_it_and_on
     assert read(gh, mine)["assignee"] == "kim" and a["status"] == "claimed" and a["claimed_by"] == "kim"
     assert read(gh, other)["status"] == "in-progress" and b["status"] == "open" and b["assignee"] == "ana"
     assert not b.get("claimed_by") and not [e for e in _claims(gh, b) if e["actor_kind"] == "person"]
+
+
+# ------------------------------------------------------------------------------- who merged, as GitHub really tells it
+def test_who_merged_is_read_from_the_pull_request_itself_because_githubs_list_never_says(gh):
+    """GitHub's list has no ``merged_by`` (only the pull request's own answer does): the poll asks for it once, for a
+    merged pull request it does not yet hold with who merged it, and never again for one it does."""
+    s = story(gh, "OPS", "Report")
+    started(gh, s)
+    k = gh.key_of(s)
+    gh._fake.put(OPS, pull(OPS, 1, f"{k} the report", merged=True, merged_by="dana-r"))
+    listed = gh._fake.get(f"/repos/{OPS}/pulls", {"per_page": 50, "page": 1})[2]
+    assert listed[0]["merged_at"] and "merged_by" not in listed[0]                 # the list, as GitHub gives it
+    sync(gh)
+    rec = prs(gh)[1]
+    assert rec["state"] == "merged" and rec["merged_by_login"] == "dana-r" and rec["merged_by"] == "ana"
+    assert gh._fake.paths("GET").count(f"/repos/{OPS}/pulls/1") == 1
+    gh._fake.pulls[OPS][1]["updated_at"] = "2026-12-01T16:00:00Z"                    # listed again, changed: nothing to ask
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=2))
+    assert gh._fake.paths("GET").count(f"/repos/{OPS}/pulls/1") == 1 and prs(gh)[1]["merged_by_login"] == "dana-r"
+
+
+def test_a_merged_pull_request_whose_own_read_fails_stays_merged_without_who_merged_it_and_the_poll_goes_on(gh):
+    from nova import outside
+    s = story(gh, "OPS", "Report")
+    started(gh, s)
+    k = gh.key_of(s)
+    gh._fake.put(OPS, pull(OPS, 1, f"{k} the report", merged=True, merged_by="dana-r"))
+    gh._fake.put(OPS, pull(OPS, 2, f"{k} the other one", updated="2026-12-01T10:30:00Z"))
+    gh._fake.fail[f"/repos/{OPS}/pulls/1"] = outside.Refused(502, "bad gateway")
+    got = sync(gh)                                                                   # the poll does not fail
+    assert prs(gh)[1]["state"] == "merged" and not prs(gh)[1].get("merged_by_login") and not prs(gh)[1].get("merged_by")
+    assert prs(gh)[2]["state"] == "open" and len(got["changed"]) == 2
+    assert read(gh, s)["github_state"] == "open"                                     # the story still follows the open one
+    gh._fake.fail.clear()                                                            # GitHub is back: the next change reads it
+    gh._fake.pulls[OPS][1]["updated_at"] = "2026-12-01T16:00:00Z"
+    gh._fake.version += 1
+    sync(gh, T0 + timedelta(minutes=2))
+    assert prs(gh)[1]["merged_by_login"] == "dana-r" and prs(gh)[1]["merged_by"] == "ana"
