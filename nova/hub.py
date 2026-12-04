@@ -4735,7 +4735,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return out
 
     # ------------------------------------------------------------------ formatted text and trees of records
-    def mention_ref(self, rt: schema.RecordType, target: str) -> str | None:
+    def mention_ref(self, rt: schema.RecordType | None, target: str) -> str | None:
         """The record a ``[[target]]`` in a record of ``rt`` points at: ``Type/id`` as written (a type above the
         record's own finds it), the record of the same family (the types from the top of ``rt``'s chain down)
         titled ``target`` (case and accents aside), else the record of any type that people name so: its key (DOC-7),
@@ -4746,8 +4746,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if schema.REF_TEXT.fullmatch(target):
             return self.resolve_ref(target) if self.record_type(target.partition("/")[0]) else None
         key = fold(target).strip()
-        kin = self._titled_family(rt)
-        row = self.db.titles.find_one({"type": {"$in": kin}, "key": key}, sort=[("_id", 1)]) if key else None
+        kin = self._titled_family(rt) if rt is not None else []  # text outside a record (a draft): keys only
+        row = self.db.titles.find_one({"type": {"$in": kin}, "key": key}, sort=[("_id", 1)]) if key and kin else None
         if row:
             return row["_id"]
         found = self.find_key(None, target.strip()) if key else None  # linked for everyone; shown to who may read it

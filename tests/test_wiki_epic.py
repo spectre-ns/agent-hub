@@ -492,3 +492,17 @@ def test_a_policy_owner_out_of_the_project_still_reads_the_track_in_full_which_i
     assert plan.is_policy_owner(plan.member("ana"))
     code, theirs = call(web, "GET", "/api/events?limit=2000", tok(plan, "ana"))
     assert code == 200 and "SECRETLAKE" in theirs
+
+
+def test_a_draft_that_cites_a_wiki_page_by_its_key_links_it_and_a_missing_one_keeps_the_missing_style(plan):
+    """An agent's draft (words read outside) is formatted with no record around it: a [[WIKI-n]] still finds its page."""
+    lee = plan.member("lee")
+    ref = page(plan, "Cited page")
+    key = plan.db.records.find_one({"_id": ref}, fields=["key"])["key"]
+    app = App(plan, dev=False)
+    draft = {"outside": {"source": "web"}, "body": f"See [[{key}]] and [[WIKI-9999]]."}
+    fields = [{"name": "body", "label": "Body", "type": "markdown", "path": ["body"]}]
+    got = app._values(draft, lee, fields)
+    assert f'<span class="mention missing" data-mention="{key}"' not in got and key in got
+    assert '<span class="mention missing" data-mention="WIKI-9999"' in got
+    assert f'href="/records/{ref}"' in got or ref.split("/", 1)[1] in got

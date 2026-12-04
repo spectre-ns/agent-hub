@@ -874,7 +874,7 @@ class RecordPages:
                 except Exception:  # noqa: BLE001 - no such work
                     run = None
                 return (self.run_href(run), hub.run_title(me, run), True) if run else None
-            ref = hub.mention_ref(rt, target) if rt else (target if schema.REF_TEXT.fullmatch(target) else None)
+            ref = hub.mention_ref(rt, target)  # no record (a draft's text): a ref or a key (WIKI-9) still resolves
             if not ref:
                 return None
             t = ref.split("/")[0]
