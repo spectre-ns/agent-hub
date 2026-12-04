@@ -57,7 +57,7 @@ def api():
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             api.sent.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
-            said = api.said
+            said = api.said(body) if callable(api.said) else api.said
             if isinstance(said, tuple):
                 self.send_response(said[0])
                 self.send_header("Content-Type", "application/json")
@@ -200,3 +200,53 @@ def test_the_answer_s_schema_is_sent_in_the_form_claude_takes(api, monkeypatch):
     assert sent["properties"]["answer"]["properties"]["component"] == {
         "anyOf": [{"type": "string", "enum": ["API", "Web"]}, {"type": "null"}]}
     assert schema["properties"]["answer"]["properties"]["component"]["type"] == ["string", "null"]  # not changed
+
+
+def _both(api, model):
+    api.claude()(model, "sys", "prompt", {"type": "object"}, {})
+    api.claude().chat(model, "sys", [{"role": "user", "text": "hi"}], [], {})
+    return [b for _, _, b in api.sent[-2:]]
+
+
+def test_fast_mode_is_sent_only_when_asked_and_only_to_the_models_that_take_it(api, monkeypatch):
+    monkeypatch.delenv("NOVA_MODEL_SPEED", raising=False)
+    assert all("speed" not in b for b in _both(api, "claude-opus-5-5"))
+    monkeypatch.setenv("NOVA_MODEL_SPEED", "standard")
+    assert all("speed" not in b for b in _both(api, "claude-opus-5-5"))
+    monkeypatch.setenv("NOVA_MODEL_SPEED", "fast")
+    assert [b["speed"] for b in _both(api, "claude-opus-5-5")] == ["fast", "fast"]
+    assert [b["speed"] for b in _both(api, "claude-fable-5-2")] == ["fast", "fast"]
+    for model in ("claude-sonnet-5-5", "claude-haiku-5-5"):
+        assert all("speed" not in b for b in _both(api, model))
+
+
+@pytest.mark.parametrize("path", ["step", "chat"])
+def test_a_fast_call_at_its_limit_is_retried_once_at_standard_speed(api, monkeypatch, path):
+    monkeypatch.setenv("NOVA_MODEL_SPEED", "fast")
+    api.said = lambda body: (429, {"error": {"message": "fast limit"}}) if "speed" in body else events()
+    c = api.claude()
+    if path == "step":
+        out = c("claude-opus-5-5", "sys", "prompt", {"type": "object"}, {})
+        assert out["answer"] == {"type": "T4"}
+    else:
+        assert c.chat("claude-opus-5-5", "sys", [{"role": "user", "text": "hi"}], [], {})["text"] == ANSWER
+    assert ["speed" in b for _, _, b in api.sent] == [True, False]
+
+
+def test_only_a_429_on_a_fast_call_is_retried(api, monkeypatch):
+    monkeypatch.delenv("NOVA_MODEL_SPEED", raising=False)
+    api.said = (429, {"error": {"message": "slow down"}})
+    with pytest.raises(models.ModelError, match="429"):
+        api.claude()("claude-opus-5-5", "sys", "prompt", {"type": "object"}, {})
+    assert len(api.sent) == 1
+    monkeypatch.setenv("NOVA_MODEL_SPEED", "fast")
+    api.sent.clear()
+    api.said = (500, {"error": {"message": "boom"}})
+    with pytest.raises(models.ModelError, match="500"):
+        api.claude()("claude-opus-5-5", "sys", "prompt", {"type": "object"}, {})
+    assert len(api.sent) == 1
+    api.sent.clear()
+    api.said = (429, {"error": {"message": "still limited"}})  # the standard retry is the last: no third call
+    with pytest.raises(models.ModelError, match="429"):
+        api.claude()("claude-opus-5-5", "sys", "prompt", {"type": "object"}, {})
+    assert len(api.sent) == 2
