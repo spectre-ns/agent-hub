@@ -5122,8 +5122,17 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         if not self.hub.is_policy_owner(req["me"]):  # who opened what is itself personal health information
             raise Denied(f"the track is read by {self.hub.policy_owners_words()}")
         v = self.hub.verify(full=False)  # the events since the last verify; 'nova verify' checks them all
-        checked = (f' This view checked the events after {v["from"]}; the ones before were checked earlier '
-                   f'(<code>nova verify</code> checks them all).' if v.get("from") else "")
+        checked = ""
+        if v["ok"] and v.get("from"):
+            n = v.get("checked_now", 0)
+            if not n:
+                checked = (f' No new events since #{v["from"]}; all {v["events"]} were checked at '
+                           f'{self._at(v["earlier_at"])} (<code>nova verify</code> checks them all again).')
+            else:
+                before = v["events"] - n
+                checked = (f' This view checked the {n} new event{"s" if n != 1 else ""} just now; the {before} '
+                           f'before {"were" if before != 1 else "was"} checked at {self._at(v["earlier_at"])} '
+                           f'(<code>nova verify</code> checks them all again).')
         banner = (f'<div class="ok">The track verifies: {v["events"]} events, each chained to the one before, every '
                   f'signature valid.{checked}</div>' if v["ok"] else
                   '<div class="error"><p>The track does not verify:</p><ul>'

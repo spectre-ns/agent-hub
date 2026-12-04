@@ -2703,6 +2703,26 @@ def test_the_track_page_shows_one_page_at_a_time_and_verifies_only_what_is_new(h
     assert hub.db.get_setting("track_verified") == before  # nothing new: the sealed result stands, not rewritten
 
 
+def test_the_track_banner_says_what_this_view_checked_and_when_the_rest_was(hub, server):
+    """With nothing new since the last check the banner says so and when all of it was checked, not that this view
+    checked "the events after" the last one; with new events it counts the ones checked now."""
+    rana = token(hub, "rana")
+    hub.verify(full=False)
+    head = hub.track.head()["seq"]
+    total = hub.db.events.count({})
+    code, body = call(server, "GET", "/track", rana)
+    assert code == 200 and f"No new events since #{head}; all {total} were checked at " in body
+    assert "This view checked" not in body and "the ones before" not in body
+    hub.add_member(M(hub, "rana"), {"id": "temp", "name": "Temp", "roles": ["front-desk"]})
+    now = hub.db.events.count({})
+    new = now - total
+    assert new >= 1
+    code, body = call(server, "GET", "/track", rana)
+    assert f"The track verifies: {now} events" in body
+    assert f"This view checked the {new} new event" in body and f"the {total} before were checked at " in body
+    assert "No new events" not in body
+
+
 # ------------------------------------------------------------------------- the seventh panel: what the pages say
 def test_the_board_links_only_items_the_member_may_open(hub, server):
     """Every card on someone's board opens; the rest are counted, not linked, so a click is never a 404 and never
