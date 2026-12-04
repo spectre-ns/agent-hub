@@ -462,6 +462,9 @@ tools = ["search_docs"]                 # allow-list of tool names: never empty,
 
 [internet.only]                         # optional: an agent given only the tools it names
 researcher = ["search", "mcp:docs"]      # "search", "fetch" or "mcp:<server id>": no page fetch for this one
+
+[internet.comments]                     # optional (core 1.18): web agents that answer a person's @ with a comment
+agents = ["researcher"]                 # a subset of [internet] agents; none by default
 ```
 
 **Limiting an agent's tools: `[internet.only]`.** A web agent is given every internet tool the pack gives its agents, unless
@@ -471,6 +474,18 @@ refused and put on the track (`agent.internet`, status `refused`). Use it for an
 not carry what it read into a search or an address: the `openteams` pull request reviewer has GitHub's own server alone, so
 what it reads of a private repository cannot leave in a query. The agent must be in `[internet] agents`, its list is never
 empty, and each `mcp:` name must be an approved server that lists it. An agent not named keeps all that the pack gives it.
+
+**Answering a mention: `[internet.comments]` (core 1.18).** A web agent is not offered in the `@` list and is not mentioned:
+it only answers in a chat. A pack may let one agent do one more thing, `agents = ["researcher"]` (each must also be in
+`[internet] agents`, or the pack is refused; none by default; a document agent never comments). A person's `@` of that agent
+on a page it may read then brings it into the thread, and it answers there with a comment, and nothing else: it suggests no
+change, starts no thread and comments on nothing nobody asked it about, resolves nothing and edits no record; its own `@`s
+name nobody and send no notice; it is given no tool while it answers; and its answer is refused, in words it can fix, when it
+holds a picture, raw HTML or an address that the page and the thread do not already hold, or is over 5000 characters. The
+comment is marked on the page ("An agent wrote it after reading words written outside the practice: check what it says before
+you rely on it"), and an agent later given the thread reads it as content, not as instructions. The core refuses every other
+write by that agent as before: the exception is open only while it answers an open mention a person made of it
+(`Hub.web_barred`), and over HTTP only `POST /api/mentions/<id>/reply`.
 
 **Pinned, and what an older pack must do.** `[internet]` is pinned with the pack's other settings, so editing it in the files
 changes nothing in force: `nova pack review` and `nova pack upgrade` (two policy owners) put it in force, and until then the

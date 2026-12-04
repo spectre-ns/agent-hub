@@ -127,7 +127,7 @@ SHAPES = {
     "live_ops": ('"session@seq"', "session seq cid op by at outside"),
     "live_ended": ("the session's", "reason at text seq"),
     "live_comments": ("id", "id ref field file quote before after body by agent at mentions replies resolved "
-                                "resolved_at resolved_by kept"),
+                                "resolved_at resolved_by kept outside"),
     # talking to an agent (chat.py): a conversation is its person's
     "chats": ("id", "id person agent title at updated_at busy n resources thinking thinking_level archived context"),
     "chat_messages": ("id", "id chat n role body tool args refs error at thinking parts notice"),

@@ -152,6 +152,15 @@ url = "http://127.0.0.1:8260"
 pr-reviewer = ["mcp:github"]
 sbir-analyst = ["fetch"]
 
+# [internet.comments] lets a web agent answer a person's @ of it with a comment in that thread, and do nothing else. The owner wants
+# people to @ the SBIR analyst on the review and application pages and have it answer there. It reads the topics' words, so what
+# it writes is marked on the page as written after outside words, it is given no tool while it answers, its own @s name nobody (no
+# notice goes out), it suggests nothing and starts no thread of its own, and a picture, raw HTML or an address the page and the
+# thread do not already hold is refused (core 1.18). The agent must also be in [internet] agents above. It reads only the wiki,
+# so an @ of it on an SBIR batch or a proposal is refused as before.
+[internet.comments]
+agents = ["sbir-analyst"]
+
 # An outside MCP server is approved here, by name, for the agents that may use it, and its tools reach the agent only as
 # mcp_<id>_<tool>. The tools are always listed, by name (an empty list is refused): an outside server may have tools
 # that write. This one is GitHub's, read from a pull request's own page only: the tools below read a pull request, its

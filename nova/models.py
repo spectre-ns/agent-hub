@@ -80,7 +80,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from . import decimals
+from . import decimals, web_access
 from .fields import when_asked
 
 ANTHROPIC_VERSION = "2026-10-21"
@@ -1563,7 +1563,9 @@ class ModelGateway:
         spec = "standin" if self.scripted else ((agent.get("profile") or {}).get("model") or "standin")
         backend, model = self.backend(spec, agent)
         pack = getattr(self.hub, "pack", None)
-        rules = (pack.practice.get("agent_rules") if pack else None) or []
+        rules = list((pack.practice.get("agent_rules") if pack else None) or [])
+        if self.hub is not None and self.hub.is_web_agent(agent):  # what it reads here may be words from outside: no tools, and what it may write
+            rules += web_access.reply_rules(self.hub, agent)
         system, prompt = reply_prompt(agent, ctx, practice, rules, feedback)
         mid = (ctx.get("mention") or {}).get("id", "")
         if thinking is not None:

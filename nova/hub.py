@@ -317,6 +317,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         from .engine import Engine
         self.engine = Engine(self)
         self.engine.zone()  # an unknown time zone, or no tz data on this machine, fails here: never wrong dates later
+        self.mentions_now = threading.local()  # per thread: the mention a web agent is answering (``Mentions.reply``)
         self.agents_wanted = threading.Event()  # set when new work appears; an in-process agent loop waits on it
         self.jobs_wanted = threading.Event()  # set when a block is queued; the job workers wait on it
         if self.pack and pack is None and self.pack.upgrades and self._pack_in_force() is not None:
@@ -2411,6 +2412,17 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         answers from documents."""
         return self.is_web_agent(member) or self.is_document_agent(member)
 
+    def web_comments(self, member: dict | None) -> bool:
+        """Whether the member is a web agent the pack lets answer a person's mention with a comment
+        (``[internet.comments]``): the one thing an answer-only agent may write besides a chat reply. Never a document
+        agent, whatever the pack says."""
+        return (web_access.may_comment(getattr(self, "pack", None), member) and not self.is_document_agent(member))
+
+    def hears_mentions(self, member: dict | None) -> bool:
+        """Whether a person's ``@`` of this member is answered in a thread: any member but one that only answers (an
+        agent with internet access, a document agent), unless the pack lets that web agent comment."""
+        return not self.is_answer_only(member) or self.web_comments(member)
+
     def answer_only_why(self, member: dict | None) -> str:
         return web_access.WHY if self.is_web_agent(member) else sources.WHY
 
@@ -2431,13 +2443,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return frozenset(out)
 
     WEB_ROUTES = re.compile(r"/api/items/[\w-]+/(claim|complete|release|thinking|model|internet)")
+    WEB_COMMENT_ROUTES = re.compile(r"/api/mentions/mn-[0-9a-f]+/reply")  # not /suggest: it only comments
 
     def web_route_ok(self, member: dict, method: str, path: str) -> bool:
         """Whether an agent that only answers may make this call over the HTTP API: an agent with internet access, the
         calls of a step it holds (the hub still decides each one); never a document agent, and never a decision, a
-        take-over or an acknowledgement."""
+        take-over or an acknowledgement. An agent the pack lets comment (``web_comments``) may also answer a mention
+        (``/api/mentions/<id>/reply``; the hub checks it is its own, and open)."""
         return (self.is_web_agent(member) and not self.is_document_agent(member) and method == "POST"
-                and self.WEB_ROUTES.fullmatch(path) is not None)
+                and (self.WEB_ROUTES.fullmatch(path) is not None
+                     or (self.WEB_COMMENT_ROUTES.fullmatch(path) is not None and self.web_comments(member))))
 
     def web_barred(self, actor: dict, action: str, subject: str = "", run_id: str | None = None) -> None:
         """The bottom of the isolation, called by ``Track.append`` before any event: whatever route reached a write
@@ -2457,6 +2472,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 return
             if action in web_access.WORK_ACTIONS and on_item and self.engine.web_work_ok(subject[5:], actor):
                 return
+            if action in web_access.MENTION_ACTIONS and self.mentions_answered_by(actor, subject):
+                return
+            if action == "item.model_used" and on_item and self.engine.web_mention_ok(subject[5:], actor):
+                return  # what its model was sent while it answers its mention notice (said whatever it was)
         elif web and action in web_access.ALLOWED_ACTIONS:  # a document agent as well: what it was before
             return
         elif not web and (action in sources.ALLOWED or not doc):
@@ -2466,6 +2485,21 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             "why": ("an agent with internet access writes only its chat reply and the draft of a step a person "
                     "decides on" if web else "an agent that answers from documents writes only its chat reply")}))
         raise Denied(web_access.barred_words(actor, f"do this ({action})", self.answer_only_why(actor)))
+
+    def mentions_answered_by(self, actor: dict, subject: str) -> bool:
+        """The bottom guard's question for a comment (``web_barred``): whether this web agent is, right now, answering a
+        mention a person made of it on this record (``Mentions.reply`` says which one, for the thread it runs in), the
+        pack lets it comment, and the mention is its own. False for any other comment, reply or event, and for what
+        cannot be read: it fails closed."""
+        try:
+            if not self.web_comments(actor):
+                return False
+            now = getattr(self.mentions_now, "row", None)
+            row = self.db.mentions.get(now["id"]) if now else None
+            return bool(row and row["member"] == actor["id"] and row["kind"] == "agent" and row["ref"] == subject
+                        and row["by"] != actor["id"] and now["agent"] == actor["id"])
+        except Exception:  # noqa: BLE001 - what cannot be read is not allowed
+            return False
 
     def may_talk(self, person: dict, agent: dict) -> bool:
         """Whether this person may talk with this agent: any agent, but a document agent only with the roles its

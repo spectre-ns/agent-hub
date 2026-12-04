@@ -578,7 +578,8 @@ class Live:
         doc = {"_id": cid, "id": cid, "ref": ref, "field": field or "", "file": file, "quote": quote,
                "before": (before or "")[-60:], "after": (after or "")[:60], "body": body, "by": member["id"],
                "agent": member["kind"] == "agent", "at": utcnow(), "replies": [], "resolved": False,
-               "mentions": [m["id"] for m in who], **({"kept": True} if kept else {})}
+               "mentions": [m["id"] for m in who], **({"kept": True} if kept else {}),
+               **({"outside": True} if self.hub.is_web_agent(member) else {})}
         with self.db:
             self.db.live_comments.insert(doc)
             seq = self.hub.track.append(member, "comment.added", ref, data={
@@ -617,7 +618,8 @@ class Live:
         cid = c["id"]
         who = self.mentions.check(member, ref, body)
         r = {"id": "r-" + secrets.token_hex(5), "by": member["id"], "body": body, "at": utcnow(),
-             "agent": member["kind"] == "agent", "mentions": [m["id"] for m in who]}
+             "agent": member["kind"] == "agent", "mentions": [m["id"] for m in who],
+             **({"outside": True} if self.hub.is_web_agent(member) else {})}  # it read words written outside
         if suggestion:
             r["suggestion"] = suggestion
         with self.db:

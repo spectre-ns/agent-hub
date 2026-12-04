@@ -3575,6 +3575,23 @@ class Engine:
                         f"whoever did '{title}' does not also do this")
         return None
 
+    def _is_its_mention(self, member: dict, item: dict) -> bool:
+        """Whether this is the notice of a mention of ``member`` (a web agent the pack lets comment,
+        ``Hub.web_comments``): the one notice such an agent is given. It answers it in the thread; every other notice,
+        decision and approval stays refused to it."""
+        return (item["kind"] == "notice" and item.get("assignee") == member["id"]
+                and bool((item.get("output") or {}).get("mention")) and self.hub.web_comments(member))
+
+    def web_mention_ok(self, item_id: str, member: dict) -> bool:
+        """The bottom guard's question (``Hub.web_barred``) for what a web agent's model was sent while it answers a
+        mention (``item.model_used``, on the notice it holds): whether this item is still open and is the notice of a
+        mention of this agent, which the pack lets comment. False for anything else and for what cannot be read."""
+        try:
+            item = self.hub.db.items.get(item_id)
+            return bool(item and item["status"] in ("open", "claimed") and self._is_its_mention(member, item))
+        except Exception:  # noqa: BLE001 - what cannot be read is not allowed
+            return False
+
     def _refusals(self, member: dict, item: dict, *, you: bool = False, reach=None):
         """Each reason this member may not take this item, in the order ``eligibility`` judges them. ``you``: the
         reasons a person's own history gives (``not_by``) said to them, and only the first of those. ``reach``: the
@@ -3598,7 +3615,7 @@ class Engine:
             who = hub.db.members.get(item["claimed_by"]) or {}
             yield f"{who.get('name') or 'someone else'} is working on it"
             return
-        if web and item["kind"] != "task":
+        if web and item["kind"] != "task" and not self._is_its_mention(member, item):
             yield web_access.work_barred(hub, member, item, None, None) or ""
             return
         if item["kind"] == "notice":

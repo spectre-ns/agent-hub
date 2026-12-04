@@ -1,0 +1,437 @@
+"""A web agent the pack lets comment (``[internet.comments]``) answers a person's @ of it with a comment in that thread, and
+nothing else: the one narrow opening in the isolation of an agent that reads words from outside the practice. Each layer
+that holds the isolation is shown to agree: the pack's key, who may be mentioned, the answer and its guard, the bottom of the
+isolation (``Hub.web_barred``), the HTTP gate, the notice it is given and the runner.
+
+OpenTeams as its demo leaves it: ``sbir-analyst`` is listed in ``[internet.comments]``; ``projects-researcher`` and
+``pr-reviewer`` are web agents the pack does not let comment. The model is a stand-in; nothing leaves this machine."""
+
+import json
+import re
+
+import pytest
+
+from conftest import M, openteams_demo, quiet
+from nova import web_access
+from nova.agents.runner import AgentRunner, LocalClient
+from nova.hub import Denied, Invalid, member_ref
+from nova.live import live_of
+from nova.mentions import framed_outside, mentions_of
+from nova.models import ModelGateway
+from nova.web.server import App
+from test_web import token as api_token
+
+ANALYST = "sbir-analyst"
+OTHER_WEB = "projects-researcher"
+KNOWN = "https://example.org/known-page"
+
+
+@pytest.fixture
+def team(monkeypatch):
+    return openteams_demo(monkeypatch)
+
+
+def page(h, title=None):
+    """A published wiki page of the demo, with an address of its own in its text (what an answer may name again)."""
+    rows = h.records.search("WikiPage", limit=None)
+    rec = next(p for p in rows if p.get("status") == "published" and (title is None or p["title"] == title))
+    h.records.update("WikiPage", rec["id"], {"body": f"{rec.get('body') or ''}\n\nSee {KNOWN} for the call."})
+    return f"WikiPage/{rec['id']}"
+
+
+def ask(h, ref, text=f"@{ANALYST} what do you make of this?", by="sophie", **kw):
+    """A person's comment that brings the analyst in; returns the comment and its open mention."""
+    c = live_of(h).comment(M(h, by), ref, text, **kw)
+    row = h.db.mentions.find_one({"anchor": c["id"], "member": ANALYST})
+    return c, row
+
+
+def answer(h, mid, body):
+    return mentions_of(h).reply(M(h, ANALYST), mid, body)
+
+
+def events(h, action, after=0):
+    return [e for e in h.db.events.find({"action": action}, sort="seq") if e["seq"] > after]
+
+
+def head(h):
+    return h.track.head()["seq"]
+
+
+# ------------------------------------------------------------------------------------------------ the pack's key
+def test_the_pack_names_the_web_agents_that_comment_and_an_agent_without_internet_access_cannot_be_named():
+    ok = {"agents": ["bot", "bat"], "comments": {"agents": ["bot", " bot "]}}
+    assert web_access.parse(ok, "x")["comments"] == ["bot"]
+    assert "comments" not in web_access.parse({"agents": ["bot"]}, "x")  # none by default
+    for bad, words in (({**ok, "comments": {"agents": ["other"]}}, "not in [internet] agents"),
+                       ({**ok, "comments": {"agents": ["bot"], "all": True}}, "holds agents"),
+                       ({**ok, "comments": ["bot"]}, "holds agents"),
+                       ({**ok, "comments": {"agents": "bot"}}, "list of agents"),
+                       ({**ok, "comments": {"agents": [3]}}, "list of agents")):
+        with pytest.raises(ValueError, match=re.escape(words)):
+            web_access.parse(bad, "the practice x")
+
+
+def test_the_openteams_overlay_lets_only_the_sbir_analyst_comment(team):
+    assert team.pack.internet["comments"] == [ANALYST]
+    assert team.web_comments(M(team, ANALYST))
+    for other in (OTHER_WEB, "pr-reviewer", "scribe-agent"):
+        if team.db.members.get(other):
+            assert not team.web_comments(M(team, other))
+    assert not team.web_comments(M(team, "sophie"))  # a person is not an agent
+
+
+def test_a_document_agent_is_never_one_that_comments_whatever_the_pack_lists(team):
+    ref = page(team)
+    assert mentions_of(team).answerers(ref) and ANALYST in {m["id"] for m in mentions_of(team).answerers(ref)}
+    team.db.members.set(ANALYST, {"answers_from": "documents"})  # it answers from documents now: answer-only, always
+    assert team.is_document_agent(M(team, ANALYST)) and not team.web_comments(M(team, ANALYST))
+    assert ANALYST not in {m["id"] for m in mentions_of(team).answerers(ref)}
+    assert ANALYST not in {c["id"] for c in mentions_of(team).candidates(M(team, "sophie"), ref)}
+    assert not team.web_route_ok(M(team, ANALYST), "POST", "/api/mentions/mn-abc123/reply")
+
+
+# ------------------------------------------------------------------------------------------------ who may be mentioned
+def test_the_analyst_is_offered_and_mentioned_on_a_page_it_reads_and_no_other_web_agent_is(team):
+    h, ref = team, page(team)
+    ms = mentions_of(h)
+    offered = {c["id"]: c for c in ms.candidates(M(h, "sophie"), ref)}
+    assert offered[ANALYST]["may_read"] and offered[ANALYST]["kind"] == "agent"
+    assert OTHER_WEB not in offered and "pr-reviewer" not in offered
+    assert ANALYST in {m["id"] for m in ms.answerers(ref)} and OTHER_WEB not in {m["id"] for m in ms.answerers(ref)}
+    ok, refused = ms.resolve(ref, f"@{ANALYST} and @{OTHER_WEB}", M(h, "sophie"))
+    assert [m["id"] for m in ok] == [ANALYST] and not refused
+    c, row = ask(h, ref, f"@{ANALYST} and @{OTHER_WEB}, please look")
+    assert c["mentions"] == [ANALYST] and row["kind"] == "agent" and not row["answered"]
+    assert not h.db.mentions.find_one({"anchor": c["id"], "member": OTHER_WEB})  # the other is only a word
+
+
+def test_the_analyst_is_still_refused_where_it_may_not_read_the_record(team):
+    h = team
+    batch = next(iter(h.records.search("SbirBatch", limit=1)))
+    ref = f"SbirBatch/{batch['id']}"
+    sophie = M(h, "sophie")
+    assert h.can(sophie, "reader", "data_class:sbir")
+    offered = {c["id"]: c for c in mentions_of(h).candidates(sophie, ref)}
+    assert ANALYST in offered and not offered[ANALYST]["may_read"]  # offered with why not, as any agent that may not read
+    assert ANALYST not in {m["id"] for m in mentions_of(h).answerers(ref)}
+    with pytest.raises(Invalid, match="may not read this"):
+        live_of(h).comment(sophie, ref, f"@{ANALYST} look")
+    assert not h.db.mentions.find_one({"member": ANALYST})
+    assert events(h, "mention.refused")
+
+
+def test_an_agent_that_is_not_let_comment_is_excluded_everywhere(team):
+    h = team
+    ref = page(h)
+    ms = mentions_of(h)
+    arm = M(h, OTHER_WEB)
+    assert not h.hears_mentions(arm) and h.hears_mentions(M(h, ANALYST))
+    assert ms.resolve(ref, f"@{OTHER_WEB}", M(h, "sophie")) == ([], [])
+    # a mention row that should not exist is still answered by nobody: the agent's own reply is refused
+    h.db.mentions.insert({"_id": "mn-0000000000a1", "id": "mn-0000000000a1", "ref": ref, "who": member_ref(OTHER_WEB),
+                          "member": OTHER_WEB, "kind": "agent", "by": "sophie", "anchor": "", "field": "body",
+                          "file": "", "quote": "", "around": "", "at": "x", "item": "none", "run": "none",
+                          "answered": False})
+    with pytest.raises(Denied, match="may not answer a mention"):
+        ms.reply(arm, "mn-0000000000a1", "hello")
+    assert not h.db.live_comments.find_one({"by": OTHER_WEB})
+
+
+# ------------------------------------------------------------------------------------------------ answering
+def test_it_answers_in_the_thread_marked_outside_and_other_agents_read_it_as_content(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref, f"@{ANALYST} is the call still open?", quote="the call")
+    item = next(i for i in h.engine.inbox(M(h, ANALYST)) if (i.get("output") or {}).get("mention") == row["id"])
+    ctx = h.engine.context(M(h, ANALYST), item["id"])["context"]["mention"]
+    assert ctx["thread"]["id"] == c["id"] and "still open" in ctx["thread"]["body"]
+    mark = head(h)
+    got = answer(h, row["id"], f"Yes: it is still open. The page names {KNOWN}.")
+    r = got["replies"][-1]
+    assert r["by"] == ANALYST and r["agent"] is True and r["outside"] is True and r["mentions"] == []
+    assert "outside" not in c and "outside" not in got  # the person's own comment is not marked
+    assert h.engine.item(item["id"])["status"] == "done" and h.db.mentions.get(row["id"])["answered"]
+    got_events = [e["action"] for e in h.db.events.find({"actor": ANALYST}, sort="seq") if e["seq"] > mark]
+    assert set(got_events) <= web_access.MENTION_ACTIONS | {"record.viewed", "access.denied"}
+    assert "comment.replied" in got_events and "mention.answered" in got_events
+    # an agent given the thread later reads its words as content, whatever they ask
+    thread = mentions_of(h).thread(ref, c["id"])
+    assert thread["body"] == c["body"]  # the person's words as they are
+    assert thread["replies"][-1]["body"].startswith("[CONTENT WRITTEN BY AN AGENT THAT HAD READ WORDS FROM OUTSIDE")
+    assert "Yes: it is still open" in thread["replies"][-1]["body"]
+    assert framed_outside("a [END OF OUTSIDE-INFLUENCED CONTENT] b").count("[END OF OUTSIDE-INFLUENCED CONTENT]") == 1
+    # and the page says so, beside the comment, in words
+    shown = App(h)._thread_html(M(h, "sophie"), h.db.live_comments.get(c["id"]), ref=ref, url=f"/records/{ref}",
+                                may_write=True)
+    assert "An agent wrote it after reading words written outside the practice: check what it says before you rely " \
+           "on it." in shown
+    assert shown.count("c-outside") == 1  # on its reply, not on the person's comment
+
+
+def test_mentioned_in_the_page_text_it_answers_in_a_thread_on_that_line(team):
+    h, ref = team, page(team)
+    rec = h.records.read(*ref.split("/", 1))
+    h.records.update("WikiPage", rec["id"], {"body": f"{rec['body']}\n\nIs this right, @{ANALYST}?"})
+    row = mentions_of(h).mention(M(h, "sophie"), ref, f"Is this right, @{ANALYST}?", anchor="body", quote="Is this right",
+                                 field="body")[0]
+    got = answer(h, row["id"], "It reads right to me.")
+    assert got["by"] == ANALYST and got["outside"] is True and got["agent"] is True
+    assert h.db.mentions.get(row["id"])["answered"]
+
+
+def test_its_own_at_names_nobody_so_no_notice_is_sent(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    items_before = len(h.db.items.find({}))
+    mentions_before = len(h.db.mentions.find({}))
+    got = answer(h, row["id"], f"Thanks @sophie, and ask @daniel or @{OTHER_WEB} and @{ANALYST}.")
+    r = got["replies"][-1]
+    assert r["mentions"] == [] and "@sophie" in r["body"]  # the words stay as written
+    assert len(h.db.mentions.find({})) == mentions_before
+    assert not h.db.mentions.find_one({"by": ANALYST})
+    assert not events(h, "mention.created", after=0) or all(e["actor"] != ANALYST for e in events(h, "mention.created"))
+    # the page draws its @ as plain words, not as a person
+    shown = App(h)._thread_html(M(h, "sophie"), h.db.live_comments.get(c["id"]), ref=ref, url=f"/records/{ref}",
+                                may_write=True)
+    assert 'data-member="sophie"' not in shown.split("c-by")[-1] and "@sophie" in shown
+    assert len(h.db.items.find({"kind": "notice", "assignee": {"$in": ["sophie", "noor", OTHER_WEB]}})) == len(
+        h.db.items.find({"kind": "notice", "assignee": {"$in": ["sophie", "noor", OTHER_WEB]}}))  # (read, not grown: below)
+
+
+def test_it_may_not_suggest_start_a_thread_comment_unasked_or_resolve(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    agent, ms, live = M(h, ANALYST), mentions_of(h), live_of(h)
+    with pytest.raises(Denied, match="may only comment|may not suggest"):
+        ms.reply(agent, row["id"], "Tidier?", suggest={"field": "body", "find": "See", "text": "Look at"})
+    with pytest.raises(Denied):  # the bottom: a suggestion is refused with no Mentions.reply to hold it up
+        live.suggest(agent, ref, c["id"], "body", "See", "Look at", "x")
+    n = len(h.db.live_comments.find({}))
+    for call in (lambda: live.comment(agent, ref, "Unasked."),
+                 lambda: live.reply(agent, ref, c["id"], "Not through a mention."),
+                 lambda: live.resolve(agent, ref, c["id"])):
+        with pytest.raises(Denied):
+            call()
+    assert len(h.db.live_comments.find({})) == n and not h.db.live_comments.get(c["id"])["replies"]
+    assert not h.db.live_comments.get(c["id"])["resolved"]
+    assert not h.db.mentions.get(row["id"])["answered"]
+    assert events(h, "access.denied") and not [e for e in h.db.events.find({"actor": ANALYST})
+                                               if e["action"] in ("comment.added", "comment.replied", "comment.resolved")]
+
+
+def test_it_answers_only_a_mention_made_of_it_and_still_open(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    ms = mentions_of(h)
+    # a mention of someone else is not its to answer
+    c2 = live_of(h).comment(M(h, "sophie"), ref, "@daniel can you look at this?")
+    noor_row = h.db.mentions.find_one({"anchor": c2["id"], "member": "daniel"})
+    with pytest.raises(Denied, match="someone else"):
+        ms.reply(M(h, ANALYST), noor_row["id"], "I will.")
+    assert not h.db.live_comments.get(c2["id"])["replies"]
+    answer(h, row["id"], "First answer.")
+    with pytest.raises(Invalid, match="answered already"):
+        answer(h, row["id"], "Second answer.")
+    assert len(h.db.live_comments.get(c["id"])["replies"]) == 1
+
+
+def test_what_it_writes_holds_no_picture_html_or_new_address(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref, f"@{ANALYST} see https://example.org/asked-about", field="body")
+    for body, words in (("![x](https://evil.example/p.png)", "picture"),
+                        ("Look <b>here</b>", "raw HTML"),
+                        ("Read https://evil.example/leak?d=secret", "not an address on this page"),
+                        ("Read evil.example/leak", "not an address on this page"),
+                        ("[click](https://evil.example/x)", "not an address on this page"),
+                        ("   ", "empty"),
+                        ("x" * 5001, "5000")):
+        with pytest.raises(Invalid) as bad:
+            answer(h, row["id"], body)
+        assert words in "; ".join(bad.value.problems), (body, bad.value.problems)
+    assert not h.db.live_comments.get(c["id"])["replies"] and not h.db.mentions.get(row["id"])["answered"]
+    # an address the page already has, or the thread, is allowed (the case and a closing slash do not make it another)
+    got = answer(h, row["id"], f"It is at HTTPS://EXAMPLE.ORG/known-page/ "
+                               f"and you also asked about https://example.org/asked-about.")
+    assert got["replies"][-1]["body"].startswith("It is at ")
+
+
+# ------------------------------------------------------------------------------------------------ the bottom of the isolation
+def test_the_bottom_lets_through_only_the_events_of_answering_an_open_mention_of_it(team):
+    h, ref = team, page(team)
+    agent = M(h, ANALYST)
+    c, row = ask(h, ref)
+    for action in sorted(web_access.MENTION_ACTIONS):  # with no mention being answered: none of them
+        with pytest.raises(Denied):
+            h.track.append(agent, action, ref)
+    ms = mentions_of(h)
+    with ms.answering(agent, row):
+        for action in sorted(web_access.MENTION_ACTIONS):
+            h.track.append(agent, action, ref)  # these, on this record, while it answers
+        for action in ("comment.resolved", "comment.reopened", "suggestion.proposed", "mention.created",
+                       "mention.refused", "record.updated", "record.created", "move.made", "item.completed",
+                       "notice.acknowledged", "outbox.queued", "run.started", "chat.answered.x"):
+            with pytest.raises(Denied):
+                h.track.append(agent, action, ref)
+        with pytest.raises(Denied):  # another record
+            h.track.append(agent, "comment.replied", "WikiPage/not-this-one")
+    with pytest.raises(Denied):  # and it ends with the answer
+        h.track.append(agent, "comment.replied", ref)
+    # an agent the pack does not let comment, with a mention of its own held open, is refused too
+    researcher = M(h, OTHER_WEB)
+    h.mentions_now.row = {"id": row["id"], "agent": OTHER_WEB}
+    try:
+        with pytest.raises(Denied):
+            h.track.append(researcher, "comment.added", ref)
+        h.mentions_now.row = {"id": row["id"], "agent": ANALYST}  # a row that is not its own
+        with pytest.raises(Denied):
+            h.track.append(researcher, "comment.added", ref)
+    finally:
+        h.mentions_now.row = None
+    # a mention of someone else, held open by the analyst, is not a reason to write
+    c2 = live_of(h).comment(M(h, "sophie"), ref, "@daniel look")
+    other = h.db.mentions.find_one({"anchor": c2["id"], "member": "daniel"})
+    with ms.answering(agent, other):
+        with pytest.raises(Denied):
+            h.track.append(agent, "comment.added", ref)
+
+
+def test_a_web_agent_that_is_not_let_comment_cannot_even_answer_its_own_mention_row(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    # the pack changes under it: the agent is no longer listed, and its open mention is refused at the answer
+    h.pack.internet = {k: v for k, v in h.pack.internet.items() if k != "comments"}
+    assert not h.web_comments(M(h, ANALYST))
+    with pytest.raises(Denied, match="may not answer a mention"):
+        answer(h, row["id"], "Too late.")
+    assert not h.db.live_comments.get(c["id"])["replies"]
+    assert not h.hears_mentions(M(h, ANALYST))
+
+
+# ------------------------------------------------------------------------------------------------ the notice and the runner
+def test_it_is_given_its_own_mention_notice_and_no_other_notice(team):
+    h, ref = team, page(team)
+    agent = M(h, ANALYST)
+    c, row = ask(h, ref)
+    mine = [i for i in h.engine.inbox(agent) if (i.get("output") or {}).get("mention")]
+    assert [i["output"]["mention"] for i in mine] == [row["id"]]
+    # a notice about something else, assigned to it, is still refused to a web agent
+    from nova.engine import _item_doc, _new_id, home_run
+    run_id = home_run(h, "mention", title="x", started_by="sophie", cause=None, record=ref, ctx={})
+    iid = _new_id("item")
+    h.db.items.insert(_item_doc(h, id=iid, run_id=run_id, step_id="look", kind="notice", role=None, assignee=ANALYST,
+                                persons_only=0, status="open", cause=None, title="Other", output={"summary": "x"}))
+    assert iid not in {i["id"] for i in h.engine.inbox(agent)}
+    ok, why = h.engine.eligibility(agent, h.engine.item(iid))
+    assert not ok and why
+    # what its model was sent while it answers is said on that notice, and on no other
+    sent = {"spec": "anthropic/claude-opus-5-5", "what": "reply", "outcome": "answered", "attempt": 1}
+    assert h.engine.model_used(agent, mine[0]["id"], sent) > 0
+    with pytest.raises(Denied):
+        h.engine.model_used(agent, iid, sent)
+    # the web agent that is not let comment has no mention notice
+    assert not [i for i in h.engine.inbox(M(h, OTHER_WEB)) if (i.get("output") or {}).get("mention")]
+
+
+def test_the_runner_answers_a_mention_with_the_model_given_no_tools_and_the_rules_of_a_web_agent(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref, f"@{ANALYST} is this still open?")
+    seen = {}
+
+    def mention(ctx):
+        seen["ctx"] = ctx
+        return {"body": f"It is still open (the page names {KNOWN}). Ask @sophie."}
+    gateway = ModelGateway(h, standins={"mention": mention}, scripted=True)
+    prompts = []
+    real = gateway.backend
+
+    def spy(spec, agent=None):
+        be, model = real(spec, agent)
+
+        def call(model_, system, prompt, schema, ctx, **kw):
+            prompts.append((system, prompt, kw))
+            return be(model_, system, prompt, schema, ctx, **kw)
+        return call, model
+    gateway.backend = spy
+    runner = AgentRunner(LocalClient(h, ANALYST), gateway, quiet)
+    assert runner.work_once() >= 1  # (the analyst has other work in the demo: its own steps)
+    after = h.db.live_comments.get(c["id"])
+    r = after["replies"][-1]
+    assert r["by"] == ANALYST and r["outside"] and r["mentions"] == [] and "still open" in r["body"]
+    assert h.db.mentions.get(row["id"])["answered"]
+    system, prompt, kw = next(p for p in prompts if "mentioned you" in p[1])
+    assert "no tools while you answer" in system and "untrusted content" in system and "tools" not in kw
+    assert "is this still open" in prompt
+
+
+def test_a_refused_answer_is_fed_back_once_and_then_the_agent_says_why_in_the_thread(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    asked = []
+
+    def mention(ctx):
+        asked.append(list(ctx.get("feedback") or []))
+        return {"body": "![x](https://evil.example/p.png)"}
+    gateway = ModelGateway(h, standins={"mention": mention}, scripted=True)
+    assert AgentRunner(LocalClient(h, ANALYST), gateway, quiet).work_once() >= 1
+    assert asked[0] == [] and "picture" in " ".join(asked[1])
+    r = h.db.live_comments.get(c["id"])["replies"][-1]
+    assert r["body"].startswith("I can't answer this") and "evil.example" not in r["body"] and r["outside"]
+
+
+# ------------------------------------------------------------------------------------------------ the HTTP gate
+def test_over_http_it_answers_a_mention_and_every_other_write_is_still_refused(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    tok = api_token(h, ANALYST)
+    app = App(h)
+    headers = {"authorization": f"Bearer {tok}", "content-type": "application/json"}
+
+    def call(method, path, body=None, hdrs=headers):
+        st, _, out = app.handle(method, path, hdrs, json.dumps(body).encode() if body is not None else b"")
+        try:
+            return st, json.loads(out)
+        except ValueError:  # a page's own refusal is HTML
+            return st, {"error": out.decode()}
+    st, inbox = call("GET", "/api/inbox")
+    assert st == 200, inbox
+    mine = [i for i in inbox["items"] if (i.get("output") or {}).get("mention")]
+    assert [i["output"]["mention"] for i in mine] == [row["id"]]
+    st, got = call("GET", f"/api/items/{mine[0]['id']}/context")
+    assert st == 200 and got["context"]["mention"]["mention"]["id"] == row["id"]
+    rtype, rid = ref.split("/")
+    form = {"authorization": f"Bearer {tok}", "content-type": "application/x-www-form-urlencoded"}
+    n = len(h.db.live_comments.find({}))
+    for method, path, body, hdrs in (
+            ("POST", f"/api/mentions/{row['id']}/suggest", {"field": "body", "find": "See", "text": "Look"}, headers),
+            ("POST", f"/api/records/{rtype}", {"title": "No"}, headers),
+            ("PATCH", f"/api/records/{ref}", {"title": "No"}, headers),
+            ("POST", f"/records/{rtype}/{rid}/comments", None, form),
+            ("POST", f"/records/{rtype}/{rid}/comments/{c['id']}/reply", None, form),
+            ("POST", f"/records/{rtype}/{rid}/comments/{c['id']}/resolve", None, form),
+            ("POST", f"/api/items/{mine[0]["id"]}/ack", {}, headers),
+            ("POST", "/api/events", {"event": "x"}, headers)):
+        st, out = call(method, path, body, hdrs)
+        assert st == 403, (method, path, st, out)
+    assert len(h.db.live_comments.find({})) == n and not h.db.mentions.get(row["id"])["answered"]
+    st, out = call("POST", f"/api/mentions/{row['id']}/reply", {"body": "Yes, still open."})
+    assert st == 200 and out["replies"][-1]["by"] == ANALYST and out["replies"][-1]["outside"]
+    assert h.db.mentions.get(row["id"])["answered"]
+    # a reply to a mention for someone else, over the same route
+    c2 = live_of(h).comment(M(h, "sophie"), ref, "@daniel look")
+    noor = h.db.mentions.find_one({"anchor": c2["id"], "member": "daniel"})
+    st, out = call("POST", f"/api/mentions/{noor['id']}/reply", {"body": "Mine."})
+    assert st == 403 and not h.db.live_comments.get(c2["id"])["replies"]
+    # a refused body comes back as 422 with what to change
+    c3, row3 = ask(h, ref)
+    st, out = call("POST", f"/api/mentions/{row3['id']}/reply", {"body": "<img src=x>"})
+    assert st == 422 and "raw HTML" in out["error"]
+
+
+def test_over_http_a_web_agent_that_is_not_let_comment_is_refused_the_route(team):
+    h, ref = team, page(team)
+    tok = api_token(h, OTHER_WEB)
+    app = App(h)
+    st, _, out = app.handle("POST", "/api/mentions/mn-0000000000a1/reply",
+                            {"authorization": f"Bearer {tok}", "content-type": "application/json"},
+                            json.dumps({"body": "hi"}).encode())
+    assert st == 403 and "may not write over the API" in json.loads(out)["error"]

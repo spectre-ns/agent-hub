@@ -365,7 +365,8 @@ class LivePages:
                      + ('<p class="muted c-gone">On text that was removed.</p>' if gone else ""))
         replies = "".join(f'<li{" class=by-agent" if r.get("agent") else ""}><p class="c-by">{self.who(r["by"])}'
                           f'{self._agent_mark(r)} <span class="muted">{self._at(r["at"])}'
-                          f'</span></p><p>{self._comment_text(r["body"])}</p>'
+                          f'</span></p><p>{self._comment_text(r["body"], bool(r.get("outside")))}</p>'
+                          f'{self._outside_note(r)}'
                           f'{self._suggestion_html(me, c, r, url=url, may_write=may_write, back=back)}</li>'
                           for r in c["replies"])
         may_resolve = c["by"] == me["id"] or may_write
@@ -381,15 +382,24 @@ class LivePages:
                 f'{" <span class=loz>kept from a chat</span>" if c.get("kept") else ""}</p>'
                 # an answer kept from a chat is the agent's markdown: read as formatted text, as a page is (the "@"s in
                 # it stay words); a person's comment is plain text
-                + (self.markdown_html(c["body"], None, me) if c.get("kept") else f'<p>{self._comment_text(c["body"])}</p>')
+                + (self.markdown_html(c["body"], None, me) if c.get("kept") else f'<p>{self._comment_text(c["body"], bool(c.get("outside")))}</p>')
+                + self._outside_note(c)
                 + (f'<ul class="plain replies">{replies}</ul>' if replies else "")
                 + f'<details class="c-reply"><summary>Reply</summary><form method="post" '
                   f'action="{url}/comments/{e(c["id"])}/reply" class="stack">{nxt}<label>Reply<textarea name="body" '
                   f'rows="2" required data-at="{e(ref)}"></textarea></label><button>Reply</button></form></details>'
                   f'{act}</li>')
 
-    def _comment_text(self, body: str) -> str:
-        return self.mention_text(body)
+    OUTSIDE_NOTE = ("An agent wrote it after reading words written outside the practice: check what it says before "
+                    "you rely on it.")
+
+    def _outside_note(self, x) -> str:
+        """The note under a comment or reply an agent wrote after reading words from outside the practice."""
+        return f'<p class="muted c-outside">{e(self.OUTSIDE_NOTE)}</p>' if x.get("outside") else ""
+
+    def _comment_text(self, body: str, plain: bool = False) -> str:
+        """``plain``: what an agent that read outside words wrote: its ``@`` names nobody, so none is drawn as a member."""
+        return e(body or "").replace("\n", "<br>") if plain else self.mention_text(body)
 
     def _back(self, rtype, rid, anchor="", req=None) -> None:
         """Back to the record's page where it is read (a subject's page, a part's under its owner), or to ``next``

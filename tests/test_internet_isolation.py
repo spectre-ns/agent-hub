@@ -382,7 +382,6 @@ def test_a_web_agent_is_refused_at_every_mutation_path_even_when_forced_to_hold_
         "answer work": lambda: h.engine.complete(R, task["id"], {}),
         "answer a notice": lambda: h.engine.acknowledge(R, notice["id"]),
         "send through the outbox": lambda: h.outbox_pending(R),
-        "mention someone": lambda: mentions_of(h).mention(R, ref, "@daniel a word"),
         "chat to someone else": lambda: chat_of(h).start(R, "config-assistant"),
         "give itself a role": lambda: h.set_roles(R, RESEARCHER, ["projects-researcher"]),
         "write the track": lambda: h.track.append(R, "record.created", ref),
@@ -392,11 +391,13 @@ def test_a_web_agent_is_refused_at_every_mutation_path_even_when_forced_to_hold_
         with pytest.raises((Denied, Invalid)) as err:
             call()
         assert str(err.value), what
-    for what in ("create a record", "update a record", "start a workflow", "mention someone", "write the track"):
+    for what in ("create a record", "update a record", "start a workflow", "write the track"):
         with pytest.raises(Denied, match="internet access"):
             paths[what]()
     with pytest.raises(Denied, match=WORK_REFUSED.pattern):  # a step that is not a draft for a person is not its
         paths["take work"]()
+    # its @ names nobody (core 1.18: only words, whether or not the pack lets it comment): no notice, no mention, no event
+    assert mentions_of(h).mention(R, ref, "@daniel a word") == [] and not h.db.mentions.find_one({"by": RESEARCHER})
     # nothing changed, and the only thing it put on the track is that it was refused
     assert len(h.records.search("Story", limit=None)) == n_stories
     assert h.records.read(*ref.split("/"))["meta"]["versionId"] == story_version

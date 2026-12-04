@@ -32,7 +32,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .. import filetext
+from .. import filetext, web_access
 from ..models import Looped, ModelError, ModelGateway, Thinking, files_withheld, read_files
 from .. import decimals
 from ..fields import FOR_A_PERSON
@@ -306,7 +306,8 @@ class AgentRunner:
                 feedback = exc.problems or [str(exc)]
                 why = "my answer was not accepted: " + "; ".join(feedback)
                 self.log(f"[{me['id']}] reply refused (attempt {attempt}): {'; '.join(feedback)}")
-        why = why.replace("@", "").strip().rstrip(".")  # says why, naming nobody: never refused for a name in it
+        # says why, naming nobody and holding no address, picture or tag: never refused for what it quotes
+        why = web_access.plain_words(why.replace("@", "")).strip().rstrip(".")
         self.client.reply_mention(mid, f"I can't answer this: {why}. A person should look.")
         self.log(f"[{me['id']}] could not answer mention {mid}: {why}")
         return "declined"
