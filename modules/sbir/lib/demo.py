@@ -108,7 +108,7 @@ def _earlier_batch(hub, cfg: dict, lead: dict) -> None:
         draft = lb.drafts.review_standin({"context": engine.context(analyst, review)["context"]})["answer"]
         engine.complete(analyst, review, draft)
         engine.complete(lead, item("look"), {"outcome": "drop"})
-        engine.complete(lead, item("pick"), {"outcome": "reject-all", "reason": "No topic picked"})
+        engine.complete(lead, item("assign"), {"outcome": "reject-all", "reason": "No topic picked"})
     finally:
         engine._now = was
 

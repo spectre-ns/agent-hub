@@ -203,7 +203,7 @@ def row_ids(rows: list[dict]) -> list[str]:
 
 def rows_of(solicitations: list[dict]) -> list[dict]:
     """One row of a batch's topics table for each topic, in order, each once (a topic number repeated in a solicitation is
-    one row). ``fit``, ``reason``, ``pursue`` and ``sme`` start empty: the review and the lead fill them."""
+    one row). ``fit`` and ``reason`` start empty: the review fills them."""
     cf, seen, rows = _lb().config, set(), []
     for s in solicitations:
         for t in s.get("solicitation_topics") or []:
@@ -216,5 +216,5 @@ def rows_of(solicitations: list[dict]) -> list[dict]:
                          "branch": cf.plain(t.get("branch") or s.get("branch"), 120), "program": cf.plain(s.get("program"), 20),
                          "phase": cf.plain(s.get("phase"), 40),
                          "close_date": day_of(s.get("close_date") or s.get("application_due_date")),
-                         "link": t.get("sbir_topic_link") or cf.web(s.get("solicitation_agency_url")), "pursue": False})
+                         "link": t.get("sbir_topic_link") or cf.web(s.get("solicitation_agency_url"))})
     return [{k: v for k, v in r.items() if v not in (None, "")} for r in rows]

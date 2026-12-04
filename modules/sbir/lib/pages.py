@@ -115,7 +115,8 @@ def act_file_review(engine, run, step, params, actor):
     """``sbir.file-review``: the keep edges of the batch. The page "SBIR review: <Month Year>" is made from the analyst's draft
     (its headline, text, assessments and what it could not establish), owned by the lead who kept it, under the practice's
     parent page, marked as made of an agent's words when the hub marked the draft (``params["outside"]``); the batch names it;
-    each topic's row gets the analyst's fit and reason, and is ticked to pursue where the analyst recommends it."""
+    its topics table has a row for each topic of the batch, with the analyst's fit and recommendation and an empty Assignee for the
+    lead to fill (``sbir.accept-batch`` reads it); each topic's row on the batch gets the analyst's fit and reason."""
     from nova import keep
     hub, lb = engine.hub, _lb()
     ref = str(run.get("record") or "")
@@ -136,9 +137,12 @@ def act_file_review(engine, run, step, params, actor):
     missed = [i for i in ids if i.casefold() not in by_topic]   # not shown to the analyst, or not assessed: no fit is written for them
     title = f"SBIR review: {lb.config.month_words(batch.get('period'))}"
     text = f"# {title}\n\n" + (f"**{headline}**\n\n" if headline else "") + body
+    if rows:
+        text += (f"\n\n## Assign the topics\n\n{lb.assign.HOW}\n\n" + lb.assign.table_text(rows, ids, by_topic))
     if notes:
-        text += "\n\n## Assessments\n\n| Topic | Fit | Pursue | Why |\n|---|---|---|---|\n" + "\n".join(
-            f"| {n['topic']} | {n['fit']} | {'yes' if n['pursue'] else 'no'} | {n['reason'].replace('|', '/')} |" for n in notes)
+        text += "\n\n## Why, topic by topic\n\n" + "\n".join(
+            f"- **{n['topic']}** ({n['fit']}, {'recommended' if n['pursue'] else 'not recommended'}): {' '.join(n['reason'].split())}"
+            for n in notes)
     if missed and notes:
         text += ("\n\n## Not assessed\n\nThe analyst did not assess these topics (their text was too long to fit what it was shown): "
                  + ", ".join(missed) + ". Read them yourself before you decide.")
@@ -158,7 +162,7 @@ def act_file_review(engine, run, step, params, actor):
     rows = []
     for r, ident in zip(batch.get("topics") or [], ids):
         n = by_topic.get(ident.casefold())
-        rows.append({**r, **({"fit": n["fit"], "reason": readable(hub, n["reason"])[:2000], "pursue": n["pursue"]} if n else {})})
+        rows.append({**r, **({"fit": n["fit"], "reason": readable(hub, n["reason"])[:2000]} if n else {})})
     hub.update_record(actor, ref, {**batch, "topics": rows, "review_page": {"reference": page}}, run_id=run.get("id"))
     return {"reference": page, "summary": f"Kept the review as the wiki page “{title}”: {len(notes)} topic(s) assessed, "
                                           f"{sum(1 for n in notes if n['pursue'])} recommended."}

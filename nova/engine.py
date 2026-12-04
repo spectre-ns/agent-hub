@@ -336,6 +336,26 @@ def act_context_set(engine, run, step, params, actor):
     return dict(params)
 
 
+def act_record_comment(engine, run, step, params, actor):
+    """record.comment: a comment appended to the thread of the run's own record (``Live.comment``), written by the member
+    the step names (``by``: a person's id, e.g. ``{{decide.by}}``, the one who made the move), so the thread reads as that
+    person's and @names in it notify as they do for a comment typed by hand. ``body`` is the text; an empty one writes
+    nothing. Each pass adds one more comment: earlier ones stay, in order."""
+    ref = str(run.get("record") or "")
+    if "/" not in ref:
+        raise ValueError("record.comment: the run has no record to comment on")
+    who = str(params.get("by") or "").removeprefix("member:")
+    member = engine.hub.db.members.get(who) if who else None
+    if member is None or member.get("kind") not in ("person", "agent"):
+        raise ValueError("record.comment: by names the person who writes the comment")
+    body = str(params.get("body") or "").strip()
+    if not body:
+        return {"commented": False}
+    from .live import live_of
+    made = live_of(engine.hub).comment(member, ref, body)
+    return {"commented": True, "comment": made["id"]}
+
+
 def act_record_child(engine, run, step, params, actor):
     """record.child: a sub-record of this run's record (see ``Engine.make_child_record``)."""
     return engine.make_child_record(run, params, actor, step)
@@ -553,6 +573,7 @@ CORE_ACTIONS = {
     "record.advance": act_record_advance,
     "record.create": act_record_create,
     "record.child": act_record_child,
+    "record.comment": act_record_comment,
     "record.update": act_record_update,
     "workflow.start": act_workflow_start,
     "context.set": act_context_set,
@@ -1764,7 +1785,7 @@ class Engine:
                 continue
             if s.state or s.params.get("by_signature"):  # sends the record elsewhere, or moves it itself
                 return None
-            if s.action in ("message.send", "context.set"):
+            if s.action in ("message.send", "context.set", "record.comment"):
                 continue
             ref = re.sub(r"\s+", "", str(s.params.get("ref") or "{{run.record}}"))
             if s.action != "record.update" or ref != "{{run.record}}" or s.skill:

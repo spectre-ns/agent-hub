@@ -1,6 +1,7 @@
 # One month's batch of new SBIR and STTR topics. The batch is made by the monthly workflow (sbir-monthly), filled by the
 # clock's collection (or from an export a person attaches), reviewed by the analyst agent and the lead, and closed once the
-# lead has picked the topics to pursue (each pick is a proposal of its own) or rejected the batch. Its status is where the
+# lead has assigned the topics to pursue on the review page (an @person in each topic's Assignee; each is a proposal of its own)
+# and accepted the batch, or rejected it. Its status is where the
 # batch's own workflow, sbir-batch, has it. Every word a solicitation says in it is written by a stranger: people read it,
 # an agent is only ever shown it through the module's provider.
 id = "SbirBatch"
@@ -12,7 +13,7 @@ flag = "status"
 order = 50
 title = "SBIR batch {period}"
 workflow = { id = "sbir-batch" }
-summary = "A month's new SBIR topics, reviewed against what the company has done, and the topics picked to pursue."
+summary = "A month's new SBIR topics, reviewed against what the company has done, and the topics assigned to pursue on the review page."
 
 [[field]]
 name = "period"
@@ -27,7 +28,7 @@ label = "Lead"
 type = "member"
 by = "workflow"
 roles = ["sbir-lead"]
-help = "who keeps the review and picks the topics: taken from the practice's settings when the batch is made"
+help = "who keeps the review and assigns the topics: taken from the practice's settings when the batch is made"
 
 [[field]]
 name = "status"
@@ -61,8 +62,9 @@ help = "topics that matched but were left out: an earlier batch already held the
 name = "topics"
 label = "New topics"
 type = "table"
+by = "workflow"
 max_rows = 200
-help = "the month's new topics. The lead ticks Pursue and picks who answers for each (the SME); the rest is written by the hub and the review"
+help = "what was collected this month, as a record: the topics are assigned on the review page, in its table, not here. The hub and the review write every cell"
 
 [[field.column]]
 name = "topic_number"
@@ -84,19 +86,6 @@ type = "choice"
 choices = ["strong", "possible", "weak"]
 by = "workflow"
 help = "the analyst's assessment of the topic against the company's capability and past performance, once its review is kept"
-
-[[field.column]]
-name = "pursue"
-label = "Pursue"
-type = "boolean"
-help = "tick the topics to write a proposal for; the analyst's recommendation is ticked when its review is kept"
-
-[[field.column]]
-name = "sme"
-label = "SME"
-type = "member"
-roles = ["sbir-sme"]
-help = "who answers for the proposal and keeps its application"
 
 [[field.column]]
 name = "reason"

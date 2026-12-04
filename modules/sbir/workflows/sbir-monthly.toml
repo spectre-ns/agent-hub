@@ -2,7 +2,7 @@ id = "sbir-monthly"
 title = "Check SBIR.gov for new topics"
 summary = """On the first of each month the month's batch of new SBIR and STTR topics is opened, if it is not already. The batch walks
 its own workflow, “Review a month's SBIR topics”, and waits for the topics to be collected (or read from a file a person
-attaches), has the analyst review them, and asks the lead to keep the review and pick the topics to pursue. A lead may also
+attaches), has the analyst review them, and asks the lead to keep the review and assign the topics to pursue on its page. A lead may also
 start it by hand, from Start work; a month has one batch, so a second start is refused in words."""
 
 # A sweep about no record (see nova/states.py): the clock starts it, and its one automation makes the month's batch. The batch

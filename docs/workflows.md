@@ -724,8 +724,8 @@ A deterministic action. No model runs in an automation. It is an automated state
 ```toml
 [[edge.do]]
 id = "write"
-action = "record.create"             # record.create | record.update | record.advance | record.child | message.send |
-                                     # workflow.start | context.set, or an action the pack adds (appointment.book)
+action = "record.create"             # record.create | record.update | record.advance | record.child | record.comment |
+                                     # message.send | workflow.start | context.set, or an action the pack adds (appointment.book)
 [edge.do.params]
 type = "MedicationRequest"
 [edge.do.params.data]
@@ -788,6 +788,24 @@ field `owner` names the run's record: `each` is each of them and `each_record` r
 500 at most; with more the step fails, saying `more than 500 parts name Owner/x in owner; a step goes through 500
 records at most, so narrow them first`, and nothing is done. A wait may do the same (`until` over each); a task may
 not, as it is done once per person. The type must exist and the field must be a reference, or the workflow is refused.
+
+#### record.comment: a note on the record's comment thread
+
+`record.comment` appends a comment to the run's own record, written by the person a step names, so a note a person gave at
+a decision (why a review was declined) is kept as one more comment on the record rather than a field written over. Each pass
+adds one, so several cycles leave their notes in order:
+
+```toml
+[[edge.do]]
+id = "note"
+action = "record.comment"
+[edge.do.params]
+by = "{{review.by}}"                 # the member who writes it: the person who made the move
+body = "{{review.note}}"             # nothing is written when it is empty
+```
+
+It is a comment as a person types one (`Live.comment`): the same checks, `comment.added` on the track, and @names in it are
+told. It never changes the record's fields (a move's `writes` do not count it).
 
 #### record.advance: finishing another record's own work
 
