@@ -310,6 +310,7 @@ class Store:
         self._token = f"{_HOST}:{os.getpid()}:{secrets.token_hex(6)}"
         self._lease_ms = None
         self.memoized: set[str] = set()  # collections read once in a transaction (see the module's notes)
+        self.on_write: list = []  # called with the name of each collection written (or put back by a rollback), in the writing thread
         self._memo: dict[str, dict] | None = None  # the open transaction's reads of them: {collection: {read: rows}}
 
     def __getitem__(self, name: str) -> Collection:
@@ -385,6 +386,8 @@ class Store:
         """``coll`` is written: what the transaction read of it may no longer be so."""
         if self._memo is not None:
             self._memo.pop(coll, None)
+        for fn in self.on_write:
+            fn(coll)
 
     def _log(self, coll: str, before: list[tuple]) -> None:
         if self.logging():

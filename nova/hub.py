@@ -268,6 +268,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         # the practice's database (NOVA_DATABASE); a hub with no state directory gets a scratch one
         self.db = open_database() if self.state_dir else open_database(database=f"nova_{secrets.token_hex(6)}")
         self.db.memoized |= {t for t, _ in self.KINDS.values()}  # every write reads them: once in a transaction
+        self.db.on_write.append(self._definition_written)  # a request that writes one reads them afresh from then on
         anchors = os.environ.get("NOVA_ANCHORS") or (self.state_dir / "track.anchors" if self.state_dir else None)
         self.track = Track(self.db, hub_secret(self.state_dir), anchors)
         self.track.barred = self.web_barred  # the bottom of the isolation of agents with internet access
@@ -7445,20 +7446,28 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     "workflow_id": wid, "version": 0, "status": "active", "source": homes[wid], "author": "hub",
                     "note": "", "module": "", "approved_by": None, "approved_at": None}
         if version is None:
-            row = self.db.workflow_versions.find_one({"workflow_id": wid, "status": "active"})
+            row = self._row_once(("workflow", wid), lambda: self.db.workflow_versions.find_one(
+                {"workflow_id": wid, "status": "active"}))
         else:
-            row = self.db.workflow_versions.get(f"{wid}@{version}")
+            row = self._row_once(("workflow", wid, version), lambda: self.db.workflow_versions.get(f"{wid}@{version}"))
         if not row:
             raise NotFound(f"there is no workflow {wid!r}" + (f" version {version}" if version else ""))
         if row["status"] in ("active", "retired"):
             self._require_sealed("workflow", row)
         try:
-            return wfmod.parse(row["source"]), row
+            return self._parsed_workflow(row["source"]), row
         except wfmod.DefinitionError as exc:
             # every version is read by today's rules: one a newer rule refuses is said so, in words, wherever it is
             # asked for (a page, a run of it), and ``workflows`` leaves it out
             raise Unreadable(f"version {row['version']} of the {wid} workflow does not pass today's rules, so it is "
                              f"not read: approve a version that does", exc.problems) from None
+
+    def _parsed_workflow(self, source: str):
+        """A workflow's text read by today's rules: each text once (``_defs``), as ``workflows`` reads them."""
+        key = ("parsed workflow", hashlib.sha256(source.encode()).hexdigest())
+        if key not in self._defs:
+            self._defs[key] = wfmod.parse(source)
+        return self._defs[key]
 
     def workflows(self) -> list[dict]:
         """Each workflow in force: ``{workflow, row, proposed}`` (how many versions of it are proposed). This runs on
