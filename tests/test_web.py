@@ -3152,6 +3152,47 @@ def test_reason_boxes_are_labelled_and_cancelling_work_is_asked_for(hub, server)
     assert 'placeholder="reason to cancel"' not in page
 
 
+def test_the_reassign_form_starts_on_nobody_and_refuses_a_post_that_chooses_no_one(hub, server):
+    """A manager moving someone else's work sees "Choose a person…" selected, never the first person already picked;
+    the form needs a pick, and so does the server (in words, changing nothing); Me, a named person and anyone who can
+    still work, and an older form's empty ``to`` is still Me."""
+    eng = hub.engine
+    run = eng.start(M(hub, "jo"), "appointment-request", record=_ellen(hub),
+                    inputs={"reason": "a form for my employer", "kind": "forms", "urgency": "routine"})
+    iid = item_for(hub, run, "propose")
+    hub.db.items.set(iid, {"assignee": "noor"})
+    amara, chart = token(hub, "dr-amara"), addr(hub, run["record"])
+    page = call(server, "GET", chart, amara)[1]
+    form = page.split('class="inline reassign"', 1)[1].split("</form>", 1)[0]
+    select = form.split("<select", 1)[1].split("</select>", 1)[0]
+    assert re.search(r'name="to"[^>]*\brequired\b', "<select" + select)
+    assert select.split("<option", 2)[1].strip().startswith('value="" selected>Choose a person…</option>')
+    assert " selected" not in select.split("</option>", 1)[1] and 'value="me"' not in select  # not late: no Me
+    assert 'name="pick" value="1"' in form
+    # nobody chosen: refused in words, nothing moves
+    status, said = call(server, "POST", f"/items/{iid}/take-over", amara,
+                        form={"pick": "1", "to": "", "note": "away"})
+    assert status == 422 and "choose who the work goes to" in said
+    assert eng.item(iid)["assignee"] == "noor" and eng.item(iid)["status"] == "open"
+    # a named person
+    status, _ = call(server, "POST", f"/items/{iid}/take-over", amara,
+                     form={"pick": "1", "to": "jo", "note": "Noor is on holiday"})
+    assert status == 303 and eng.item(iid)["assignee"] == "jo"
+    # anyone who can
+    status, _ = call(server, "POST", f"/items/{iid}/take-over", amara,
+                     form={"pick": "1", "to": "queue", "note": "Jo is away"})
+    assert status == 303 and eng.item(iid)["assignee"] is None
+    # late and held: Me is offered, as "me"; an older form's empty ``to`` is Me too
+    for sent in ({"pick": "1", "to": "me"}, {"to": ""}):
+        hub.db.items.set(iid, {"assignee": "noor", "status": "open", "claimed_by": None, "escalated": 1,
+                               "due_at": "2000-01-01T01:00:00Z"})
+        jo = token(hub, "jo")  # may do the step itself, so Me is among the choices
+        select = call(server, "GET", chart, jo)[1].split('class="inline reassign"', 1)[1].split("</select>", 1)[0]
+        assert '<option value="me">Me</option>' in select
+        status, _ = call(server, "POST", f"/items/{iid}/take-over", jo, form={**sent, "note": "mine now"})
+        assert status == 303 and eng.holder(eng.item(iid)) == "jo"
+
+
 def test_an_urgent_row_takes_late_work_over_in_one_click_and_a_chart_row_names_only_the_work(hub, server):
     """Late work someone still holds: whoever the escalation went to and who may take it over does so from the Urgent
     row itself (the notice's own take-over, as on its page). On the patient's chart the row names the work, not the
