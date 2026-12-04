@@ -88,8 +88,6 @@ DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
 # The effort each Claude model is asked for (its own default), unless NOVA_MODEL_EFFORT says: always sent
 ANTHROPIC_EFFORT = {"claude-opus-5-5": "medium", "claude-sonnet-5-5": "high", "claude-haiku-5-5": "medium",
                     "claude-fable-5-2": "high", "claude-opus-5": "high", "claude-sonnet-5": "high"}
-# The Claude models that take fast output mode (``speed: "fast"``, when NOVA_MODEL_SPEED says fast); others reject it
-ANTHROPIC_FAST = frozenset({"claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"})
 # How hard a model thinks, when the agent's profile (``thinking``, capped by ``max_thinking``) or a chat says: Claude's
 # ``effort``; Ollama's ``think`` (low is off, medium, high and max on). Unsaid, each model thinks as it does by default.
 THINKING_LEVELS = ("low", "medium", "high", "max")
@@ -1070,9 +1068,8 @@ class Anthropic:
     from it, as the record's values). The effort is always said
     (each model's own default, unless ``NOVA_MODEL_EFFORT`` says), and thinking is never turned off, which
     the newest models refuse. A refusal goes to people: there is no fallback to another model, which the practice's
-    list of hosted models might not name. It answers in fast mode when ``NOVA_MODEL_SPEED=fast``, on the models that
-    take it, and falls back to standard speed when the fast mode's own limit is reached. Each answer says which model
-    served it and what it used (``served_by``, ``usage``), for the step's audit entry.
+    list of hosted models might not name. Each answer says which model served it and what it used (``served_by``,
+    ``usage``), for the step's audit entry.
     """
 
     external = True
@@ -1082,12 +1079,11 @@ class Anthropic:
     provider, region, key_var = "Anthropic", "us", "ANTHROPIC_API_KEY"
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float | None = None,
-                 effort: str | None = None, speed: str | None = None):
+                 effort: str | None = None):
         self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         self.base = (base_url or os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/")
         self.timeout = timeout
         self.effort = effort or os.environ.get("NOVA_MODEL_EFFORT") or None
-        self.speed = speed or os.environ.get("NOVA_MODEL_SPEED") or None  # only "fast" means anything
         self.windows: dict[str, int] = {}  # each model's ``max_input_tokens`` as the API last listed it
 
     def window(self, model: str) -> int:
@@ -1116,10 +1112,6 @@ class Anthropic:
     def effort_for(self, model: str) -> str:
         return self.effort or ANTHROPIC_EFFORT.get(model, "medium")
 
-    def speed_for(self, model: str) -> str | None:
-        """``"fast"`` when NOVA_MODEL_SPEED says so and the model takes it, else nothing (standard speed)."""
-        return "fast" if self.speed == "fast" and model in ANTHROPIC_FAST else None
-
     @staticmethod
     def thinking_for(model: str) -> dict | None:
         """Adaptive thinking, shown summarised, on the models that show it; nothing said to the others (each thinks
@@ -1127,15 +1119,6 @@ class Anthropic:
         return {"type": "adaptive", "display": "summarized"} if model.startswith(ANTHROPIC_SUMMARIZED) else None
 
     def _message(self, body: dict, thinking=None) -> dict:
-        """:meth:`_stream`, and when a fast call is turned away at its limit (429), once more at standard speed."""
-        try:
-            return self._stream(body, thinking)
-        except ModelError as exc:
-            if "speed" not in body or " answered 429:" not in str(exc):
-                raise
-            return self._stream({k: v for k, v in body.items() if k != "speed"}, thinking)
-
-    def _stream(self, body: dict, thinking=None) -> dict:
         """One streamed call to ``/v1/messages``, put back together as the message the API sends whole: its
         thinking goes to ``thinking`` as it comes, and a loop in it stops the call (:class:`Looped`)."""
         thinking = thinking if thinking is not None else Thinking()
@@ -1187,8 +1170,6 @@ class Anthropic:
                                   "format": {"type": "json_schema", "schema": anthropic_schema(schema)}}}
         if self.thinking_for(model):
             body["thinking"] = self.thinking_for(model)
-        if self.speed_for(model):
-            body["speed"] = "fast"
         resp = self._message(body, thinking)
         used = {"served_by": resp.get("model") or model, "usage": resp.get("usage") or {}}
         stop = resp.get("stop_reason")
@@ -1223,8 +1204,6 @@ class Anthropic:
                 "messages": msgs, "output_config": {"effort": level or self.effort_for(model)}}
         if self.thinking_for(model):
             body["thinking"] = self.thinking_for(model)
-        if self.speed_for(model):
-            body["speed"] = "fast"
         held = [] if tools else ctx.get("held_tools") or []
         if tools or held:  # tool calls in the conversation need the tools declared, even when none may be called now
             body["tools"] = [{"name": t["name"], "description": t["description"], "input_schema": t["schema"]}

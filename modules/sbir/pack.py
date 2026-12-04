@@ -4,7 +4,7 @@ person picks from it, taken through SME and management review to the agency's an
 any one practice: which agencies, programs and words, who leads, and which pages are the company's are the practice's settings
 (``[practice.sbir]``).
 
-What it holds: ``ACTIONS`` (open the month's batch, read an export, keep a review or an application as a wiki page),
+What it holds: ``ACTIONS`` (open the month's batch, read an export, keep a review or an application as a wiki page, tell the lead and the managers of a withdrawal or the agency's answer),
 ``PROVIDERS`` (what the analyst is shown: the topics, framed as words from outside, and the company's pages), ``GUARDS`` (the hard
 rules on its drafts and on a person's decisions on them, and the monthly start's own words), ``STANDINS`` (the model-free analyst),
 ``TICKS`` (the collection, every 60 seconds, one page at a time) and ``demo``.
@@ -31,7 +31,8 @@ def summarize(rec: dict) -> str:
 
 ACTIONS = {"sbir.open-batch": _act("collect", "act_open_batch"), "sbir.load-export": _act("collect", "act_load_export"),
            "sbir.stop-collecting": _act("collect", "act_stop_collecting"),
-           "sbir.file-review": _act("pages", "act_file_review"), "sbir.file-application": _act("pages", "act_file_application")}
+           "sbir.file-review": _act("pages", "act_file_review"), "sbir.file-application": _act("pages", "act_file_application"),
+           "sbir.tell": _act("tell", "act_tell")}
 
 
 # --------------------------------------------------------------------------------------------------------- providers
