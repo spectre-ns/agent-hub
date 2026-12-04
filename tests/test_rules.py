@@ -8863,6 +8863,31 @@ def test_a_change_waiting_for_a_second_policy_owner_tells_those_who_may_approve_
     assert [w["href"] for w in hub.waiting_approvals(M(hub, "deputy"))] == ["/team/jo", "/team/scribe-agent"]
 
 
+def _open_waiting_notices(hub, mid):
+    return [i for i in _notices_for(hub, mid) if i["status"] in ("open", "claimed") and "waits" in i["output"]]
+
+
+def test_an_approval_notice_is_closed_for_every_approver_when_it_is_decided_or_replaced(hub):
+    _a_third_policy_owner(hub)
+    rana = M(hub, "rana")
+    hub.set_roles(rana, "jo", ["front-desk", "physician"])
+    assert len(_open_waiting_notices(hub, "dr-amara")) == len(_open_waiting_notices(hub, "deputy")) == 1
+    hub.approve_roles(M(hub, "deputy"), "jo")  # approved by one approver: the other's notice is answered too
+    assert _open_waiting_notices(hub, "dr-amara") == [] and _open_waiting_notices(hub, "deputy") == []
+    v = hub.propose_agent_profile(rana, "scribe-agent", {"max_risk": "high"})["version"]
+    assert len(_open_waiting_notices(hub, "dr-amara")) == 1
+    hub.approve_agent_profile(M(hub, "dr-amara"), "scribe-agent", v)
+    assert _open_waiting_notices(hub, "dr-amara") == [] and _open_waiting_notices(hub, "deputy") == []
+    v = hub.propose_agent_profile(rana, "scribe-agent", {"model": "ollama/gemma4:12b-it-qat"})["version"]
+    hub.withdraw_agent_profile(M(hub, "deputy"), "scribe-agent", v, "no")  # declined
+    assert _open_waiting_notices(hub, "dr-amara") == [] and _open_waiting_notices(hub, "deputy") == []
+
+
+def test_a_refusal_names_the_kind_as_the_ui_does_not_its_class_name(hub):
+    assert hub.records_words("Patient") == "patients"
+    assert hub.records_words("NoSuchType") == "NoSuchType"
+
+
 def test_an_agents_profile_that_only_takes_away_is_in_force_at_once(hub):
     rana, agent = M(hub, "rana"), M(hub, "clinical-admin-agent")
     skills = agent["profile"]["skills"]

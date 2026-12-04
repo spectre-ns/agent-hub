@@ -995,7 +995,7 @@ class Chat:
 
     def _search(self, person, agent, offer, cid, a, cause) -> dict:
         rtype = a["type"]
-        sid, tool, _ = offer.get("search", rtype, f"search {rtype} records")
+        sid, tool, _ = offer.get("search", rtype, f"search {self.hub.records_words(rtype)}")
         limit = min(int(a.get("limit") or 10), SEARCH_LIMIT)
         about = None
         if a.get("about"):  # the records about one the person and the agent may both reach
@@ -1031,7 +1031,7 @@ class Chat:
         agent's kept words written after it read outside ones are framed as untrusted (``mcp._run``)."""
         rtype, rid = ref.split("/", 1)
         self._reach(person, agent, ref)
-        sid, tool, _ = offer.get("read", rtype, f"read {rtype} records")
+        sid, tool, _ = offer.get("read", rtype, f"read {self.hub.records_words(rtype)}")
         seq, out = self._run(agent, offer, sid, tool, {"id": rid}, cause)
         rec = self.hub.redact(person, out["record"])  # what both may see: the agent's reading, then the person's
         gone = visibility.withheld(rec)
@@ -1050,7 +1050,7 @@ class Chat:
 
     def _describe(self, person, agent, offer, cid, a, cause) -> dict:
         rtype = a["type"]
-        offer.get("search", rtype, f"read {rtype} records")
+        offer.get("search", rtype, f"read {self.hub.records_words(rtype)}")
         rt = self.hub.record_type(rtype)
         hidden = {f["path"] for m in (person, agent) for f in visibility.hidden_fields(self.hub, m, rt)}
         fields = [{k: f[k] for k in ("name", "type", "label", "required", "help", "choices") if f.get(k)}
