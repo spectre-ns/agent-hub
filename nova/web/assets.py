@@ -492,14 +492,15 @@ table.kv:has(tr.kv-wide)>tbody>tr:not(.kv-wide)>td{width:99%}
 table.kv table.rows{border:1px solid var(--border);border-radius:3px}
 table.kv table.rows th{padding:6px 8px;background:var(--sunken);border-bottom:1px solid var(--border)}
 table.kv table.rows td{padding:6px 8px;font-weight:400;border-top:1px solid var(--border);white-space:normal}
-table.kv table.rows td.col-short{white-space:nowrap}
+.page-meta table.rows td.col-short,table.kv table.rows td.col-short{white-space:nowrap}
 /* a word that fits its cell stays whole (a cell breaks a word only when the word is longer than the cell); a long column
    keeps a least width and shares what is left with the others by what each holds, so an empty one takes none; a web
-   address has no spaces to wrap at, so it may break anywhere */
-table.kv table.rows td.col-mid{min-width:6em;max-width:28em;overflow-wrap:break-word}
-table.kv table.rows td.col-long{min-width:16em;max-width:28em;overflow-wrap:break-word}
-table.kv table.rows td.url{min-width:12em;word-break:break-all}
-table.kv table.rows td.tok{white-space:nowrap;overflow-wrap:normal}
+   address has no spaces to wrap at, so it may break anywhere. A page-layout record (its fields in .page-meta) shows its
+   table fields there, so its cells take the same widths */
+.page-meta table.rows td.col-mid,table.kv table.rows td.col-mid{min-width:6em;max-width:28em;overflow-wrap:break-word}
+.page-meta table.rows td.col-long,table.kv table.rows td.col-long{min-width:16em;max-width:28em;overflow-wrap:break-word}
+.page-meta table.rows td.url,table.kv table.rows td.url{min-width:12em;word-break:break-all}
+.page-meta table.rows td.tok,table.kv table.rows td.tok{white-space:nowrap;overflow-wrap:normal}
 /* a phone: a table field's rows stack as the parts table's do (a card a row, each cell under its column's name), so a long
    text column has the whole width instead of a sliver of a table that scrolls sideways */
 @media (max-width:640px){table.kv table.rows,table.kv table.rows tbody{display:block}table.kv table.rows thead{display:none}
