@@ -66,6 +66,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 
 ENV = "NOVA_ALLOW_INTERNET"
 SEARCH_PROVIDERS = ("searxng", "none")
@@ -1005,16 +1006,95 @@ def addresses(text) -> list[str]:
 # A web agent that answers a mention writes words, and only words the people reading the thread already hold: no
 # picture (it is fetched when the page is shown), no HTML, and no address the page or the thread does not already name
 # (an address it was steered to write is a way to carry something out, or to lure a reader to a place).
-_ANY_ADDRESS = re.compile(r"""\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"'\[\]`]+|\bwww\.[^\s<>"'\[\]`]+|\bmailto:[^\s<>"'\[\]`]+|"""
-                          r"""\b(?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s<>"'\[\]`]*""", re.I)
+# What counts as "an address". The text is first flattened (:func:`_flat`: NFKC, so fullwidth letters and dots are plain
+# ones, no zero-width characters, ideographic full stops as dots, and the usual defanging ``hxxp``, ``[.]``, ``(dot)``,
+# ``[:]``, ``[at]`` undone), then these forms are found, each with what follows it (port, path, query, fragment):
+#   scheme://...   www....   mailto:...   user@host.tld   an IPv4 address   an IPv6 address in brackets   localhost:port
+#   host.tld (any dotted name whose last part is a top-level domain, see below) with an optional :port
+#   host.tld/path or host.tld?query for ANY last part (a path or a query is never ordinary prose)
+#
+# The bare host name (``evil.example``, no path) is the hard one, because prose is full of dotted things that are not
+# addresses ("Node.js", "e.g.", "v1.2.3", "3.14", "file.py", "setup.cfg", "README.md", "U.S.", "Ph.D."). A bare name is an
+# address only when its last part is in a list we choose and it is not one of those:
+#   * the generic top-level domains in ``_GENERIC_TLDS``: the old ones (com, org, net, gov, mil, edu, int, info, biz...),
+#     the popular new ones (io, ai, co, dev, app, xyz, tech, shop, cloud...) and the names set aside for examples,
+#     tests and private networks (example, test, invalid, localhost, local, internal, onion);
+#   * every two-letter country domain (``_COUNTRY_TLDS``) EXCEPT those that are also file extensions (py, sh, md, rs, pl,
+#     ps, pm, cc, ml, cr, so, la, mk, gd) or ordinary short words (it, is, in, to, no, be, by, at, do, as, am, ad) in
+#     ``_AMBIGUOUS_TLDS``, which would flag "main.py" or "Fine.It was" ;
+#   * words that are also ordinary prose as a new top-level domain (today, life, work, news, world, page, link, team...)
+#     are left out of the list on purpose.
+# A name on a left-out ending is still caught when it has a path or a query ("evil.py/x", "evil.sh?x=1"), and the
+# exempt few that are really names of things ("ASP.NET") are in ``_NOT_ADDRESSES``. What this does not catch: a bare
+# host on a left-out ending ("evil.in"), on one of the many new generic endings not listed, or in non-Latin letters.
+# A new address of that kind still has to get past a person reading the comment; the guard is not the only layer.
+_GENERIC_TLDS = ("com org net gov mil edu int info biz name pro mobi asia tel travel jobs museum coop aero arpa "
+                 "io ai co dev app xyz online site tech store shop cloud blog club top vip email digital agency "
+                 "network systems solutions services company media studio design art zone fun lol rocks ninja guru "
+                 "host press social ltd inc llc gmbh bio eco gov mil "
+                 "example test invalid localhost local internal onion")
+_COUNTRY_TLDS = ("ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw "
+                 "by bz ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu "
+                 "fi fj fk fm fo fr ga gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im "
+                 "in io iq ir is it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc "
+                 "md me mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa "
+                 "pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sk sl sm sn so sr ss "
+                 "st su sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug uk us uy uz va vc ve vg vi vn "
+                 "vu wf ws ye yt za zm zw")
+_AMBIGUOUS_TLDS = ("py sh md rs pl ps pm cc ml cr so la mk gd it is in to no be by at do as am ad").split()
+_TLDS = sorted(set(_GENERIC_TLDS.split()) | (set(_COUNTRY_TLDS.split()) - set(_AMBIGUOUS_TLDS)), key=lambda t: (-len(t), t))
+_NOT_ADDRESSES = {"asp.net", "vb.net", "ado.net", "node.js"}
+_TAIL = r"""[^\s<>"'\[\]`]*"""
+_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_ANY_ADDRESS = re.compile(
+    r"(?<![a-z0-9_.@-])(?:"
+    r"[a-z][a-z0-9+.-]*://" + _TAIL +                                     # scheme://anything
+    r"|www\." + _TAIL +                                                     # www.anything
+    r"|mailto:" + _TAIL +                                                   # mailto:someone
+    r"|[a-z0-9_.+%-]+@(?:" + _LABEL + r"\.)+[a-z]{2,24}\b" + _TAIL +        # an email address (any ending)
+    r"|" + _OCTET + r"(?:\." + _OCTET + r"){3}(?![\d.]*\d)(?::\d{1,5})?(?:[/?#]" + _TAIL + r")?"   # IPv4
+    r"|localhost(?::\d{1,5}(?!\d)|/" + _TAIL + r")"                          # localhost with a port or a path
+    r"|\[(?:[0-9a-f]{0,4}:){2,}[0-9a-f:.]*\](?::\d{1,5})?(?:/" + _TAIL + r")?"                    # IPv6 in brackets
+    r"|(?:" + _LABEL + r"\.)+[a-z]{2,24}(?:/" + _TAIL + r"|\?[^\s<>\"'\[\]`]+)"  # host.any/path or host.any?query
+    r"|(?:" + _LABEL + r"\.)*(?=[a-z0-9-]*[a-z])" + _LABEL + r"\.(?:" + "|".join(_TLDS) + r")(?![a-z0-9_-])"
+    r"(?::\d{1,5}(?!\d))?(?:[/?]" + _TAIL + r"|#\w" + _TAIL + r")?"          # host.tld, :port, /path, ?query, #frag
+    r")", re.I)
 _LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)")
 _IMAGE = re.compile(r"!\[")
 _HTML = re.compile(r"</?[A-Za-z!?][^>]*>")
+_DEFANG = [(re.compile(r"\[\s*://\s*\]|\(\s*://\s*\)"), "://"),
+           (re.compile(r"[\[({]\s*:\s*[\])}]"), ":"),
+           (re.compile(r"\s?[\[({]\s*(?:\.|dot)\s*[\])}]\s?", re.I), "."),
+           (re.compile(r"\s?[\[({]\s*(?:@|at)\s*[\])}]\s?", re.I), "@"),
+           (re.compile(r"\bh(?:xx|tt|\*\*|\.\.)p(s?)(?=://)", re.I), r"http\1")]
+
+
+def _flat(text) -> str:
+    """``text`` as an address in it would be read by a person or a browser, whatever it was dressed in: NFKC (fullwidth
+    letters, dots and colons become plain ones), no zero-width or soft-hyphen characters, ideographic full stops as
+    dots, and ``hxxp``, ``[.]``, ``(dot)``, ``[:]``, ``[://]``, ``[at]`` undone. Used only to look for addresses."""
+    t = unicodedata.normalize("NFKC", str(text or ""))
+    t = re.sub("[­​-‏⁠﻿]", "", t).replace("。", ".")
+    for rx, to in _DEFANG:
+        t = rx.sub(to, t)
+    return t
+
+
+def _addresses_in(text) -> list[str]:
+    """The addresses in ``text`` (flattened), each trimmed of closing punctuation, in order, none that is a name of a
+    thing (``ASP.NET``)."""
+    out = []
+    for m in _ANY_ADDRESS.finditer(_flat(text)):
+        a = _trim_address(m.group(0))
+        if a and a.lower() not in _NOT_ADDRESSES:
+            out.append(a)
+    return out
 
 
 def _trim_address(a: str) -> str:
     while a:
-        if a[-1] in ".,;:!?*\u2019\u201d":
+        if a[-1] in ".,;:!?*’”":
             a = a[:-1]
         elif a[-1] == ")" and a.count(")") > a.count("("):
             a = a[:-1]
@@ -1023,23 +1103,33 @@ def _trim_address(a: str) -> str:
     return a
 
 
-def _norm_address(a: str) -> str:
+def _key(a: str) -> str:
+    """What an address is compared by: no fragment, no ``www.``, no default port, no closing slash, and the host (but
+    not the path) in lower case. ``http``, ``https`` and no scheme are the same; another scheme (``ftp``, ``mailto``)
+    is kept, so it is the same only as itself."""
     a = _trim_address(str(a or "").strip()).split("#", 1)[0]
-    m = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)?([^/?]*)(.*)$", a)
-    if m:
-        a = (m.group(1) or "").lower() + m.group(2).lower() + m.group(3)
-    return a.rstrip("/")
+    m = re.match(r"^(?:([a-z][a-z0-9+.-]*)://|(mailto):)?(.*)$", a, re.I | re.S)
+    scheme = (m.group(1) or m.group(2) or "").lower()
+    host, tail = re.match(r"^([^/?]*)(.*)$", m.group(3), re.S).groups()
+    host = host.lower()
+    if scheme in ("", "http", "https"):
+        host = re.sub(r":(?:80|443)$", "", host[4:] if host.startswith("www.") else host)
+        return host + tail.rstrip("/")
+    return f"{scheme}:{host}{tail.rstrip('/')}"
 
 
 def known_addresses(text: str) -> set:
-    """The addresses a text names, normalised (the page and the thread a web agent answers in)."""
-    return {_norm_address(_trim_address(m.group(0))) for m in _ANY_ADDRESS.finditer(str(text or ""))}
+    """The addresses a text names, in the forms they may be written again (the page and the thread a web agent answers
+    in): an exact repeat passes, so does one in another case of the host, with or without ``https://``, ``www.`` or a
+    closing slash (:func:`_key`)."""
+    return {_key(a) for a in _addresses_in(text)}
 
 
 def plain_words(text: str) -> str:
     """``text`` with no address, picture or tag in it, for a line an agent writes about why it could not answer (it may
     quote what was refused, which is exactly what its own answer may not hold)."""
-    text = _ANY_ADDRESS.sub("an address", str(text or ""))
+    text = _ANY_ADDRESS.sub(lambda m: "an address" if m.group(0).lower().rstrip(".,;:") not in _NOT_ADDRESSES else m.group(0),
+                            _flat(text))
     return " ".join(text.replace("![", "[").replace("<", "").replace(">", "").split())
 
 
@@ -1058,14 +1148,14 @@ def comment_problems(body: str, known: str) -> list[str]:
     if _HTML.search(body):
         problems.append("the answer has raw HTML (a tag between < and >): write plain words")
     held = known_addresses(known)
-    for a in dict.fromkeys(_trim_address(m.group(0)) for m in _ANY_ADDRESS.finditer(body)):
-        if _norm_address(a) not in held:
+    for a in dict.fromkeys(_addresses_in(body)):
+        if _key(a) not in held:
             problems.append(f"the answer names {a}, which is not an address on this page or in this thread: take it "
                             f"out, or say in words where the reader can look")
-    for t in dict.fromkeys(_LINK_TARGET.findall(body)):
+    for t in dict.fromkeys(_LINK_TARGET.findall(_flat(body))):
         if t.startswith("#"):
             continue
-        if _norm_address(t) not in held:
+        if _key(t) not in held:
             problems.append(f"a link in the answer points to {t!r}, which is not an address on this page or in this "
                             f"thread: leave links out")
     return problems
