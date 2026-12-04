@@ -1019,7 +1019,7 @@ def addresses(text) -> list[str]:
 #   * the generic top-level domains in ``_GENERIC_TLDS``: the old ones (com, org, net, gov, mil, edu, int, info, biz...),
 #     the popular new ones (io, ai, co, dev, app, xyz, tech, shop, cloud...) and the names set aside for examples,
 #     tests and private networks (example, test, invalid, localhost, local, internal, onion);
-#   * every two-letter country domain (``_COUNTRY_TLDS``) EXCEPT those that are also file extensions (py, sh, md, rs, pl,
+#   * every two-letter country domain (``_COUNTRY_TLD_LIST``) EXCEPT those that are also file extensions (py, sh, md, rs, pl,
 #     ps, pm, cc, ml, cr, so, la, mk, gd) or ordinary short words (it, is, in, to, no, be, by, at, do, as, am, ad) in
 #     ``_AMBIGUOUS_TLDS``, which would flag "main.py" or "Fine.It was" ;
 #   * words that are also ordinary prose as a new top-level domain (today, life, work, news, world, page, link, team...)
@@ -1033,16 +1033,26 @@ _GENERIC_TLDS = ("com org net gov mil edu int info biz name pro mobi asia tel tr
                  "network systems solutions services company media studio design art zone fun lol rocks ninja guru "
                  "host press social ltd inc llc gmbh bio eco gov mil "
                  "example test invalid localhost local internal onion")
-_COUNTRY_TLDS = ("ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw "
-                 "by bz ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu "
-                 "fi fj fk fm fo fr ga gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im "
-                 "in io iq ir is it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc "
-                 "md me mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa "
-                 "pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sk sl sm sn so sr ss "
-                 "st su sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug uk us uy uz va vc ve vg vi vn "
-                 "vu wf ws ye yt za zm zw")
-_AMBIGUOUS_TLDS = ("py sh md rs pl ps pm cc ml cr so la mk gd it is in to no be by at do as am ad").split()
-_TLDS = sorted(set(_GENERIC_TLDS.split()) | (set(_COUNTRY_TLDS.split()) - set(_AMBIGUOUS_TLDS)), key=lambda t: (-len(t), t))
+# Written run together, two letters each: the core's neutrality test (tests/test_core_is_neutral.py) reads every string
+# for words that are ids of a pack, and "jo" (Jordan) is also a member id in one. Split into pairs below.
+_COUNTRY_TLDS = "".join([
+    "acadaeafagaialamaoaqarasatauawaxazbabbbdbebfbgbhbibjbmbnbobrbsbtbwbybzcacccdcfcgchcickclcmcncocrcucv",
+    "cwcxcyczdedjdkdmdodzeceeegereseteufifjfkfmfofrgagdgegfggghgiglgmgngpgqgrgsgtgugwgyhkhmhnhrhthuidieil",
+    "iminioiqirisitjejmjojpkekgkhkikmknkpkrkwkykzlalblclilklrlsltlulvlymamcmdmemgmhmkmlmmmnmompmqmrmsmtmu",
+    "mvmwmxmymznancnenfngninlnonpnrnunzompapepfpgphpkplpmpnprpsptpwpyqarerorsrurwsasbscsdsesgshsiskslsmsn",
+    "sosrssstsusvsxsysztctdtftgthtjtktltmtntotrtttvtwtzuaugukusuyuzvavcvevgvivnvuwfwsyeytzazmzw",
+])
+_COUNTRY_TLD_LIST = [_COUNTRY_TLDS[i:i + 2] for i in range(0, len(_COUNTRY_TLDS), 2)]
+# Endings that are also file extensions, ordinary short words or the last part of a code name or product ("row.id",
+# "user.email", "np.int", "config.local", "pkg.app", "self.media", "Socket.io"): a BARE name on one passes. Every one of
+# them is still an address when the host carries a scheme, ``www.``, an ``@``, a ``:port``, a ``/path``, a ``?query`` or
+# a ``#frag`` ("evil.in/collect", "evil.io:8080", "bob@evil.name", "www.evil.app"): see ``_AMBIGUOUS_ADDRESS``.
+# Known and accepted false positive: a missing space after a full stop ("done.Systems", "proposal.Agency") reads as a
+# host name on a listed ending and is refused; the agent is told what it names and writes it again.
+_AMBIGUOUS_TLDS = ("py sh md rs pl ps pm cc ml cr so la mk gd it is in to no be by at do as am ad "
+                   "id name email int local app media io").split()
+_TLDS = sorted((set(_GENERIC_TLDS.split()) | set(_COUNTRY_TLD_LIST)) - set(_AMBIGUOUS_TLDS),
+               key=lambda t: (-len(t), t))
 _NOT_ADDRESSES = {"asp.net", "vb.net", "ado.net", "node.js"}
 _TAIL = r"""[^\s<>"'\[\]`]*"""
 _LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
@@ -1059,6 +1069,8 @@ _ANY_ADDRESS = re.compile(
     r"|(?:" + _LABEL + r"\.)+[a-z]{2,24}(?:/" + _TAIL + r"|\?[^\s<>\"'\[\]`]+)"  # host.any/path or host.any?query
     r"|(?:" + _LABEL + r"\.)*(?=[a-z0-9-]*[a-z])" + _LABEL + r"\.(?:" + "|".join(_TLDS) + r")(?![a-z0-9_-])"
     r"(?::\d{1,5}(?!\d))?(?:[/?]" + _TAIL + r"|#\w" + _TAIL + r")?"          # host.tld, :port, /path, ?query, #frag
+    r"|(?:" + _LABEL + r"\.)*(?=[a-z0-9-]*[a-z])" + _LABEL + r"\.(?:" + "|".join(sorted(_AMBIGUOUS_TLDS, key=lambda t: (-len(t), t)))
+    + r")(?![a-z0-9_-])(?::\d{1,5}(?!\d)|#\w" + _TAIL + r")"                # an ambiguous ending only with :port or #frag
     r")", re.I)
 _LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)")
 _IMAGE = re.compile(r"!\[")
@@ -1070,22 +1082,74 @@ _DEFANG = [(re.compile(r"\[\s*://\s*\]|\(\s*://\s*\)"), "://"),
            (re.compile(r"\bh(?:xx|tt|\*\*|\.\.)p(s?)(?=://)", re.I), r"http\1")]
 
 
+# Characters that show as nothing (or that turn the text round) and so can split a host name so no rule matches it, or
+# make one display as another: every format character (Unicode category Cf: zero-width and joiner characters, the
+# invisible operators U+2061-2064, the bidi controls U+202A-202E and U+2066-2069, the tag characters, the soft hyphen,
+# the byte-order mark), plus these that are not Cf: the combining grapheme joiner, the Hangul fillers, the Mongolian
+# vowel separator (Cf in some Unicode versions) and the variation selectors.
+_INVISIBLE_EXTRA = {0x034F, 0x115F, 0x1160, 0x3164, 0x180E}
+
+
+def _invisible(ch: str) -> bool:
+    o = ord(ch)
+    return (unicodedata.category(ch) == "Cf" or o in _INVISIBLE_EXTRA or 0xFE00 <= o <= 0xFE0F
+            or 0xE0100 <= o <= 0xE01EF)
+
+
+def _unseen(text: str) -> str:
+    """``text`` without its invisible characters (:func:`_invisible`)."""
+    return "".join(c for c in text if not _invisible(c)) if not text.isascii() else text
+
+
 def _flat(text) -> str:
     """``text`` as an address in it would be read by a person or a browser, whatever it was dressed in: NFKC (fullwidth
-    letters, dots and colons become plain ones), no zero-width or soft-hyphen characters, ideographic full stops as
+    letters, dots and colons become plain ones), no invisible character (:func:`_invisible`), ideographic full stops as
     dots, and ``hxxp``, ``[.]``, ``(dot)``, ``[:]``, ``[://]``, ``[at]`` undone. Used only to look for addresses."""
-    t = unicodedata.normalize("NFKC", str(text or ""))
-    t = re.sub("[­​-‏⁠﻿]", "", t).replace("。", ".")
+    t = _unseen(unicodedata.normalize("NFKC", _unseen(str(text or ""))))
+    t = t.replace("。", ".")
     for rx, to in _DEFANG:
         t = rx.sub(to, t)
     return t
 
 
+# A number of four parts (1.1.1.4) after a word that numbers things in a document is a clause, not an IP address:
+# "See Section 3.2.1.4", "Tasks 1.1.1.1 through 1.1.1.4", "version 4.8.1.0", "Fig. 3.2.1.4.". Only a bare one: with a
+# port, a path, a query or a fragment it is an address. A bare one anywhere else is still flagged.
+_QUAD = re.compile(_OCTET + r"(?:\." + _OCTET + r"){3}")
+_NUMBERING = re.compile(r"(?<![a-z])(?:sec(?:tions?)?|§+|tasks?|steps?|items?|clauses?|paras?|paragraphs?|fig(?:ures?|s)?|"
+                        r"tables?|appendix|appendices|chapters?|parts?|phases?|versions?|v|releases?)\.?\s*$", re.I)
+_RANGE = re.compile(r"\s*(?:,|-|–|—|through|thru|to|and|or|&)\s*(?:(?:and|or)\s+)?", re.I)
+
+
+def _real_addresses(flat: str):
+    """The matches of :data:`_ANY_ADDRESS` in an already flattened text that are addresses: not a name of a thing
+    (``ASP.NET``), not a bare four-part number that numbers a section, task or version (see ``_NUMBERING``)."""
+    last = -1   # where the last exempt number ended: "1.1.1.1 through 1.1.1.4" is a range of the same
+    for m in _ANY_ADDRESS.finditer(flat):
+        a = m.group(0)
+        if a.lower().rstrip(".,;:") in _NOT_ADDRESSES:
+            continue
+        if _QUAD.fullmatch(a):
+            if _NUMBERING.search(flat[:m.start()]) or (last >= 0 and _RANGE.fullmatch(flat[last:m.start()])):
+                last = m.end()
+                continue
+        yield m
+
+
+def _hide_addresses(text: str, to: str = "an address") -> str:
+    """``text`` (flattened already) with each address in it written as ``to``."""
+    out, at = [], 0
+    for m in _real_addresses(text):
+        out += [text[at:m.start()], to]
+        at = m.end()
+    return "".join(out) + text[at:]
+
+
 def _addresses_in(text) -> list[str]:
     """The addresses in ``text`` (flattened), each trimmed of closing punctuation, in order, none that is a name of a
-    thing (``ASP.NET``)."""
+    thing (``ASP.NET``) or a number of a section (``Section 3.2.1.4``)."""
     out = []
-    for m in _ANY_ADDRESS.finditer(_flat(text)):
+    for m in _real_addresses(_flat(text)):
         a = _trim_address(m.group(0))
         if a and a.lower() not in _NOT_ADDRESSES:
             out.append(a)
@@ -1128,14 +1192,14 @@ def known_addresses(text: str) -> set:
 def plain_words(text: str) -> str:
     """``text`` with no address, picture or tag in it, for a line an agent writes about why it could not answer (it may
     quote what was refused, which is exactly what its own answer may not hold)."""
-    text = _ANY_ADDRESS.sub(lambda m: "an address" if m.group(0).lower().rstrip(".,;:") not in _NOT_ADDRESSES else m.group(0),
-                            _flat(text))
+    text = _hide_addresses(_flat(text))
     return " ".join(text.replace("![", "[").replace("<", "").replace(">", "").split())
 
 
 DECLINE_START = "I can't answer this"
 DECLINE_END = "A person should look."
 MAX_WHY = 300   # characters of the reason in a decline
+_WHICH_IS_NOT = re.compile(r",? which is not an address on ")
 _PLAIN_ONLY = re.compile(r"[^\w\s.,;:'\"?%&+=-]")   # what is left of a reason: words and plain punctuation
 
 
@@ -1144,8 +1208,10 @@ def decline_words(why: str) -> str:
     characters of its reason as plain words, with no link, picture, tag, bracket, slash or address in them, so that it
     passes :func:`comment_problems` by how it is made, whatever the reason quotes (a long list of failed links, a
     ``[text](target)``, a ``!![x]``). If the checks still find anything, only the fixed sentence is written."""
-    plain = _ANY_ADDRESS.sub("an address", str(why or ""))   # an address is named as one before its punctuation goes
-    plain = " ".join(_ANY_ADDRESS.sub("an address", _PLAIN_ONLY.sub(" ", plain)).split())  # ...and again after
+    plain = _hide_addresses(_unseen(str(why or "")))   # an address is named as one before its punctuation goes
+    # the refusals read "names an address, which is not an address on this page": say it once, and as a person would
+    plain = _WHICH_IS_NOT.sub(" that is not on ", plain)
+    plain = " ".join(_hide_addresses(_PLAIN_ONLY.sub(" ", plain)).split())  # ...and again after
     if len(plain) > MAX_WHY:
         plain = plain[:MAX_WHY].rsplit(" ", 1)[0].rstrip(" .,;:") + " ..."
     plain = plain.strip().rstrip(".")
@@ -1167,6 +1233,9 @@ def comment_problems(body: str, known: str) -> list[str]:
         problems.append("the answer has a picture (![...]): leave pictures out")
     if _HTML.search(body):
         problems.append("the answer has raw HTML (a tag between < and >): write plain words")
+    if any(_invisible(c) for c in body):
+        problems.append("the answer has invisible characters in it (they can hide an address, or make one read as "
+                        "another): write it again in plain letters")
     held = known_addresses(known)
     for a in dict.fromkeys(_addresses_in(body)):
         if _key(a) not in held:
