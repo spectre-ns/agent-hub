@@ -2285,10 +2285,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             held = self.member_name(eng.holder(item))
             people = "".join(f'<option value="{e(m["id"])}">{e(m["name"])}</option>'
                              for m in eng.reassign_options(item))
-            mine = '<option value="">Me</option>' if eng.may_take_over(me, item) and ok_free else ""
+            mine = '<option value="me">Me</option>' if eng.may_take_over(me, item) and ok_free else ""
+            # nothing is chosen until a person is: the blank option is the one selected, and the form needs a pick
+            # (``pick`` tells the server this form asked for one; an older form's empty ``to`` was "Me")
             actions = (f'<form method="post" action="/items/{iid}/take-over" class="inline reassign" '
-                       f'id="take-over">{hidden}'
-                       f'<label>Move from {e(held)} to <select name="to">{mine}{people}'
+                       f'id="take-over">{hidden}<input type="hidden" name="pick" value="1">'
+                       f'<label>Move from {e(held)} to <select name="to" required>'
+                       f'<option value="" selected>Choose a person…</option>{mine}{people}'
                        f'<option value="queue">Anyone who can</option></select></label>'
                        f'<label>Why <span class="muted">(they will see it)</span> <input name="note" required></label>'
                        f'<button>{"Take over" if item["escalated"] else "Reassign"}</button></form>')
@@ -3897,7 +3900,10 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             eng.release(me, iid, f.get("note", ""))
             raise Redirect(back or "/")
         if verb == "take-over":  # from an overdue notice, the work taken opens
-            taken = eng.take_over(me, iid, f.get('note', ''), to=f.get('to') or None)
+            to = f.get("to") or None
+            if f.get("pick") and not to:  # the reassign form with nobody chosen (its "Me" is "me")
+                raise Invalid("choose who the work goes to: a person, Me or anyone who can")
+            taken = eng.take_over(me, iid, f.get('note', ''), to=None if to == "me" else to)
             raise Redirect(back or f"/items/{taken['id']}")
         if verb == "ack":
             eng.acknowledge(me, iid)
