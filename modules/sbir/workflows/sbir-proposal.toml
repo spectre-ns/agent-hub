@@ -425,6 +425,7 @@ action = "record.update"
 ref = "{{run.record}}"
 [edge.do.params.set]
 withdrawn_reason = "{{manage.reason}}"
+manager = "{{manage.by}}"
 
 [[edge.do]]
 id = "lead-told-withdrawn-mgmt"
@@ -433,7 +434,6 @@ action = "sbir.tell"
 [edge.do.params]
 ref = "{{run.record}}"
 reason = "{{manage.reason}}"
-manager = "{{manage.by}}"
 
 # ------------------------------------------------------------------------------------------------ the agency's answer
 [[state]]

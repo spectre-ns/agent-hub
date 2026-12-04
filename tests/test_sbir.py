@@ -1069,6 +1069,8 @@ def test_it_may_be_withdrawn_with_a_reason_at_every_stage(firm, stage):
         decide(firm, "kim", ref, "sbir-proposal", "answer", "withdraw-submitted", reason=why)
     p = read(firm, ref)
     assert p["status"] == "withdrawn" and p["withdrawn_reason"] == why
+    if stage == "management-review":   # the manager who withdrew it is written down, as for a submission or a send-back
+        assert p["manager"] == "mia"
     assert run_of(firm, ref, "sbir-proposal")["status"] == "completed"
     assert read(firm, pref(firm, "DEMO-N02-01"))["status"] == "open"                                # the other proposal goes on
 
