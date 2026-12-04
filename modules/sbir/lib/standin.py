@@ -6,10 +6,38 @@ from datetime import date, timedelta
 
 
 def solicitations(today: date) -> list[dict]:
-    """The stand-in's open solicitations, closing from six to ten weeks after ``today``."""
+    """The stand-in's open solicitations, closing from six to ten weeks after ``today``: this month's three, then the one of
+    the month before (``earlier``), whose two topics the feed still offers."""
     def closes(days):
         return (today + timedelta(days=days)).isoformat()
     opened = (today - timedelta(days=10)).isoformat()
+    return [*_this_month(today, closes, opened), *earlier(today)]
+
+
+def earlier(today: date) -> list[dict]:
+    """The solicitation last month's batch held (a demo's earlier, closed batch): its two topics are still open, so the feed
+    offers them again, and this month's batch leaves them out."""
+    return [{"solicitation_title": "Demo scientific data release 0", "solicitation_number": "DEMO-DOE-2026-00", "program": "SBIR",
+             "phase": "Phase I", "agency": "Department of Energy", "branch": "Office of Science (invented)", "solicitation_year": today.year + 1,
+             "release_date": (today - timedelta(days=40)).isoformat(), "open_date": (today - timedelta(days=40)).isoformat(),
+             "close_date": (today + timedelta(days=24)).isoformat(), "application_due_date": (today + timedelta(days=24)).isoformat(),
+             "occurrence_number": "0", "solicitation_agency_url": "https://example.gov/demo/doe-2026-00", "current_status": "open",
+             "solicitation_topics": [
+                 {"topic_title": "Open-source tools to record where scientific data came from", "branch": "Data Systems (invented)",
+                  "topic_number": "DEMO-C00-01", "sbir_topic_link": "https://example.gov/demo/doe-2026-00/c00-01",
+                  "topic_description": "Laboratories cannot say which instrument, settings and cleaning steps produced a dataset. This topic "
+                                       "asks for open-source software that records the origin of scientific data as it is made and "
+                                       "answers where a number came from. Phase I shows it on one laboratory's instruments.",
+                  "subtopics": []},
+                 {"topic_title": "Python software for calibrating networks of field sensors", "branch": "Grid Research (invented)",
+                  "topic_number": "DEMO-C00-02", "sbir_topic_link": "https://example.gov/demo/doe-2026-00/c00-02",
+                  "topic_description": "Field sensors drift and disagree. Proposals should deliver software in Python that calibrates a "
+                                       "network of sensors against each other and reports which ones to service, tested on public data.",
+                  "subtopics": []},
+             ]}]
+
+
+def _this_month(today: date, closes, opened) -> list[dict]:
     return [
         {"solicitation_title": "Demo scientific software release 1", "solicitation_number": "DEMO-DOE-2027-01", "program": "SBIR",
          "phase": "Phase I", "agency": "Department of Energy", "branch": "Office of Science (invented)", "solicitation_year": today.year + 1,
