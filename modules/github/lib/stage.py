@@ -4,9 +4,10 @@ reads them as it reads GitHub's: the next poll, or ``sync_now``, takes them thro
 writes a record of Nova's, calls anyone, or goes on the track as GitHub: an act goes on the track as an act of the person
 on the stand-in (``stand_in.<act>``), with the words that say nothing left Nova."""
 
+import hashlib
 import re
 
-ACTS = ("open", "ready", "draft", "ask", "approve", "changes", "checks", "merge", "close", "sync")
+ACTS = ("open", "ready", "draft", "ask", "approve", "changes", "push", "checks", "merge", "close", "sync")
 WORDS = "On the demo's stand-in for GitHub: nothing went to GitHub"
 
 
@@ -92,7 +93,8 @@ def _login(hub, text, what: str) -> str:
     return login
 
 
-DONE = {"open": "opened", "approve": "approved", "changes": "asked for changes", "merge": "merged"}
+DONE = {"open": "opened", "ask": "asked for a review", "approve": "approved", "changes": "asked for changes",
+        "push": "pushed", "merge": "merged"}
 
 
 def as_words(hub, login: str) -> str:
@@ -192,11 +194,13 @@ def act(hub, member, verb: str, fields: dict) -> str:
     if verb not in ACTS:
         raise _invalid("Nova does not know that act")
     lb = _lb()
+    st = lb.standin
     row = _row(hub, str(fields.get("repo") or ""))
     repo = row["name"]
     cfg = lb.config.settings(hub)
     said = []
-    as_login = []   # the GitHub login an act was done as (approve, request changes, merge)
+    as_login = []   # the GitHub login an act was done as (ask, approve, request changes, push, merge)
+    pushed = []     # the new head a push made
 
     def change(entry):
         p = _pull(entry, fields.get("number"))
@@ -211,6 +215,8 @@ def act(hub, member, verb: str, fields: dict) -> str:
             if who.lower() == str((p.get("user") or {}).get("login") or "").lower():
                 raise _invalid("A review cannot be asked of the person who opened the pull request")
             p["requested_reviewers"] = [{"login": who}]
+            as_login.append(_login(hub, fields.get("by"), "Asked by") if str(fields.get("by") or "").strip()
+                            else str((p.get("user") or {}).get("login") or ""))   # on GitHub, the author asks
             said.append(f"Review of {say(repo, n)} asked of {who}.")
         elif verb in ("approve", "changes"):
             _live(p, "be reviewed")
@@ -231,6 +237,26 @@ def act(hub, member, verb: str, fields: dict) -> str:
                                         if str(u.get("login")).lower() != who.lower()]
             as_login.append(who)
             said.append(f"{who} {'approved' if verb == 'approve' else 'asked for changes on'} {say(repo, n)}.")
+        elif verb == "push":
+            _live(p, "be pushed to")
+            who = _login(hub, fields.get("pusher"), "The pusher") if str(fields.get("pusher") or "").strip() \
+                else str((p.get("user") or {}).get("login") or "")
+            message = lb.config.plain(fields.get("message"), 200) or "Address the review"
+            diff = str(fields.get("diff") or "").strip()
+            try:
+                files = st.parse_diff(diff) if diff else st.made_files(f"{message}: {p.get('title') or ''}",
+                                                                      (p.get("head") or {}).get("ref") or "")
+            except ValueError as exc:
+                raise _invalid(str(exc)) from None
+            old = str((p.get("head") or {}).get("sha") or "")
+            sha = hashlib.sha1(f"{repo}#{n}:{old}:{message}:{files}".encode()).hexdigest()   # a new head, never the old one
+            p["head"] = {**(p.get("head") or {}), "sha": sha}
+            p["files"] = files
+            p.update(st.sizes(files))
+            p["check_runs"] = [{"name": "tests", "status": "in_progress", "conclusion": None}]   # GitHub starts them on the new head
+            as_login.append(who)
+            pushed.append(sha)
+            said.append(f"{who} pushed {sha[:7]} to {say(repo, n)}; its checks are running.")
         elif verb == "checks":
             _live(p, "have its checks changed")
             how = str(fields.get("checks") or "")
@@ -259,7 +285,8 @@ def act(hub, member, verb: str, fields: dict) -> str:
         _touch(hub, p)
         return n
     n = _mutate(hub, repo, change)
-    _tell(hub, member, verb, repo, n, login=as_login[0] if as_login else None)
+    _tell(hub, member, verb, repo, n, login=as_login[0] if as_login else None,
+          **({"head": pushed[0]} if pushed else {}))
     return said[0] + " Nova sees it at the next sync."
 
 

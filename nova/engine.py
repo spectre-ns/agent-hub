@@ -3809,7 +3809,9 @@ class Engine:
             self.require_in_reach(member, item)  # out of reach, said without the step or the scope
             raise Denied(f"{member['name']} may not take '{self.what(item)}': {why}")
 
-    def claim(self, member: dict, item_id: str) -> dict:
+    def claim(self, member: dict, item_id: str, *, cause: int | None = None) -> dict:
+        """``member`` takes the item. ``cause``: the track event that made them take it (a workflow that takes it
+        for them names its own); else the event that made the item."""
         from .hub import Invalid
         with self.hub.db:
             item = self.item(item_id)
@@ -3823,8 +3825,8 @@ class Engine:
                           and not e.get("done_at")), None)
             if entry is not None and not entry.get("taken_at"):
                 self._hist_update(item_id, item["step_id"], taken_at=utcnow())
-            self.hub.track.append(member, "item.claimed", f"item:{item_id}", run_id=item["run_id"], cause=item["cause"],
-                                  data={"step": item["step_id"]})
+            self.hub.track.append(member, "item.claimed", f"item:{item_id}", run_id=item["run_id"],
+                                  cause=cause or item["cause"], data={"step": item["step_id"]})
         return self.item(item_id)
 
     def release(self, member: dict, item_id: str, note: str = "", *, escalate: bool = False) -> dict:

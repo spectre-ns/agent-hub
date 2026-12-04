@@ -211,8 +211,6 @@ def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str, merged:
         if merged or pr.get("state") == "merged":
             asked = "merged"
         answer = {"note": f"Sent for review because {what} {'are' if merged and len(merged) > 1 else 'is'} {asked} on GitHub."}
-        if not story.get("deliverable"):
-            answer["deliverable"] = f"{_phrase(merged).capitalize() if merged else 'Pull request ' + _pull_words(pr)} on GitHub."
         if _workflow_of(hub, story) == REVIEW_FLOW:
             who = _reviewer(engine, sref, story, pr)
             return (answer, {f"{REVIEW_FLOW}/{REVIEW_STEP}": who}) if who else (None, {})
@@ -220,10 +218,7 @@ def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str, merged:
     if to == "done":
         if frm == "in-review":
             return {"comment": f"Merged on GitHub: {what}."}, {}
-        answer = {"note": f"Merged on GitHub: {what}."}
-        if not story.get("deliverable"):
-            answer["deliverable"] = f"Merged on GitHub: {what}."
-        return answer, {}
+        return {"note": f"Merged on GitHub: {what}."}, {}
     return {}, {}
 
 
@@ -348,6 +343,38 @@ NEXT = {
 MAX_WALK = 4
 
 
+def _take_for_author(engine, run, step, sref: str, pr: dict) -> bool:
+    """A story the follow just left In progress, whose open work is given to the pull request's author (the member its
+    GitHub login is mapped to): the author is working it, on GitHub, so the work is taken by them through the engine's own
+    claim, as theirs, caused by this run's step (the track and the story's History say they took it, and the follow that
+    made them). Work given to anyone else, one already taken, one the author may not take, or a pull request nobody
+    maps to a member is left as it is."""
+    hub = engine.hub
+    mid = str(schema.ref_of(pr.get("author")) or pr.get("author") or "").removeprefix("member:")
+    story = _read(hub, sref)
+    if not mid or pr.get("state") == "closed" or story is None or story.get("status") != "in-progress":
+        return False
+    if not _person(hub, mid) or str(schema.ref_of(story.get("assignee")) or story.get("assignee") or "").removeprefix("member:") != mid:
+        return False
+    rt = hub.record_type(sref.split("/", 1)[0])
+    opened = hub.open_step(hub.type_for(rt, story) if rt else rt, sref) if rt else None
+    if not opened:
+        return False
+    item = opened[3]
+    if item.get("status") != "open" or item.get("assignee") != mid:
+        return False
+    cause = (run["steps"].get(step.id) or {}).get("cause") or run.get("root_event")
+    try:
+        with hub.db:   # a savepoint: a claim the engine refuses leaves nothing of the attempt behind
+            member = hub.member(mid)
+            if not engine.eligibility(member, item)[0]:   # asked first: a refusal would put "refused" on the track
+                return False
+            engine.claim(member, item["id"], cause=cause)
+    except Exception:  # noqa: BLE001 - the work stays given, not taken: the author takes it on its page
+        return False
+    return True
+
+
 def act_move(engine, run, step, params, actor):
     """``github.move``: each story the pull request is for is moved as ``NEXT`` says of its roll-up (read after
     ``github.settle``), one move at a time through ``github.advance``, until it gets nowhere. Returns what each story did."""
@@ -376,6 +403,8 @@ def act_move(engine, run, step, params, actor):
             why.append(f"{_name(hub, sref, _read(hub, sref) or {})} is {WORDS.get(to, to)}: {res['because'].lower()}.")
         if moved:
             out[sref] = moved
+            if "in-progress" in moved:   # started (or sent back) by a pull request of the person the work is given to
+                _take_for_author(engine, run, step, sref, pr)
     n = len(out)
     return {"moved": out, "summary": (f"Moved {n} stor{'y' if n == 1 else 'ies'} to follow the pull request. "
                                       + " ".join(why)) if n else "No story needed moving."}
