@@ -6,11 +6,14 @@ each proposal's walk through SME and management review to the agency's answer.
 The model is a stand-in (STANDINS["sbir-review"], ["sbir-application"]) and SBIR.gov is a fake client: nothing leaves this machine."""
 
 import json
+import re
 import shutil
+import threading
 import tomllib
 import csv
 import io
 from datetime import date, datetime, timedelta
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +23,8 @@ from conftest import item_for, openteams_demo, quiet, snapshot_hub
 from nova import keep, web_access, workflows
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid, member_ref
+from nova.web.server import App, make_handler
+from test_web import call, token
 
 ROOT = Path(__file__).parent.parent
 ACCOUNTING = ROOT / "tests" / "packs" / "accounting"
@@ -1436,3 +1441,83 @@ def test_saving_the_batch_form_keeps_what_the_workflow_wrote_and_saves_a_box_unt
     # a row sent with nothing in its cells is no reason to drop the topic: the workflow's columns stay
     assert save(set(), blank=True) in (200, 302, 303)
     assert [r["title"] for r in read(firm, ref)["topics"]] == [r["title"] for r in before]
+
+
+# ------------------------------------------------------------------------------------------ where a proposal is, as it is told
+def lozenges(page: str) -> list[str]:
+    return re.findall(r'<span class="loz[^"]*">([^<]*)</span>', page)
+
+
+def status_of_work(web, h, who, ref):
+    """The Status of the row of Your work about ``ref`` (the lozenge in its row)."""
+    page = call(web, "GET", "/", token(h, who))[1]
+    row = next(r for r in page.split("<tr>") if f"/records/{ref}" in r or ref.split("/", 1)[1] in r and "u-row" not in r)
+    return lozenges(row)
+
+
+def test_the_status_follows_the_record_through_the_moves_the_workflow_makes_itself(firm, web):
+    """A stop only the run keeps ("To keep or drop": the record's status does not take it) is told while the run is
+    there, and no longer once an automation has moved the record on: the lozenge beside the key, and Your work's Status."""
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    page = lambda who: call(web, "GET", f"/records/{ref}", token(firm, who))[1]
+    assert lozenges(page("kim"))[0] == "To keep or drop"                       # a stop the run keeps
+    assert status_of_work(web, firm, "kim", ref) == ["To keep or drop"]          # told in Your work as on the page
+    decide(firm, "kim", ref, "sbir-proposal", "read", "keep")                    # an automation moves it on
+    assert read(firm, ref)["status"] == "sme-review"
+    assert run_of(firm, ref, "sbir-proposal", status="running")["at"] is None             # the record says where it is
+    assert lozenges(page("kim"))[0] == "SME review"                             # not the stop the run left
+    assert status_of_work(web, firm, "kim", ref) == ["SME review"]
+    decide(firm, "kim", ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": "mia"})
+    assert lozenges(page("mia"))[0] == "Management review"
+    assert status_of_work(web, firm, "mia", ref) == ["Management review"]
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-20")
+    assert lozenges(page("kim"))[0] == "Submitted"
+
+
+def test_the_batch_status_is_told_the_same_way(firm, web):
+    ref = reviewed(firm)
+    assert lozenges(call(web, "GET", f"/records/{ref}", token(firm, "lee"))[1])[0] == "To keep or drop"
+    assert status_of_work(web, firm, "lee", ref) == ["To keep or drop"]
+    decide(firm, "lee", ref, "sbir-batch", "look", "keep")
+    assert lozenges(call(web, "GET", f"/records/{ref}", token(firm, "lee"))[1])[0] == "Picking topics"
+    assert status_of_work(web, firm, "lee", ref) == ["Picking topics"]
+
+
+def test_a_decision_s_dialog_tells_what_follows_from_where_the_record_is_and_no_further_back(firm, web):
+    """Management review's dialogs say the edge out of it: the note and the move to SME review, then the SME's work there,
+    or the submission and the move to Submitted, then the SME's recording the answer. Not the move into management review
+    (the SME's edge, whose outcome the run still holds) and not management's own step again, and no one is asked to pick
+    themselves for it."""
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    run = run_of(firm, ref, "sbir-proposal", status="running")
+    iid = item_for(firm, run, "manage")
+    tok = token(firm, "mia")
+    asked = lambda dlg: re.findall(r"Who does [^<*]*", dlg)
+    code, dlg = call(web, "GET", f"/items/{iid}/answer?outcome=send-back", tok)
+    assert code == 200
+    assert re.findall(r"<li>(.*?)</li>", dlg) == ["Write the note on the proposal", "Move to SME review",
+                                                  "Improve the application, then send it to management"]
+    assert asked(dlg) == []                                  # the SME is given it (assign_to), management picks no one
+    code, dlg = call(web, "GET", f"/items/{iid}/answer?outcome=submitted", tok)
+    assert re.findall(r"<li>(.*?)</li>", dlg) == ["Write down the submission", "Move to Submitted",
+                                                  "Record the result when the agency tells you"]
+    assert asked(dlg) == []
+    follows = lambda o: [s.id for s in firm.engine.outcome_follows(run, firm.workflow("sbir-proposal")[0].step("manage"), o)]
+    assert "send-back--to" not in follows("submitted") and "to-management--to" not in follows("send-back")
+
+
+def test_the_pass_that_starts_again_after_a_send_back_is_named_for_the_send_back(firm, web):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "send-back", note="The work plan has no test step; add one.")
+    moves = firm.record_activity(firm.member("lee"), ref)
+    restart = [m for m in moves if m["edge"] == "start" and m["run"] == run_of(firm, ref, "sbir-proposal", status="running")["id"]]
+    assert [(m["label"], m["to"]) for m in restart] == [("Sent back to the SME", "sme-review")]
+    first = [m for m in moves if m["edge"] == "start" and m not in restart]
+    assert [(m["label"], m["to"]) for m in first] == [("Picked from a batch", "open")]      # the first pass is still filed so
+    page = call(web, "GET", f"/records/{ref}", token(firm, "lee"))[1]
+    assert "Picked from a batch" not in page.split('id="activity"', 1)[-1].split("</section>", 1)[0]   # "After ..."
+    labels = [m["label"] for st in firm.record_journey(firm.member("lee"), ref)["stages"] for m in st["moves"]]
+    assert "Picked from a batch" not in labels and "Sent back to the SME" in labels      # History, too

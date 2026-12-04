@@ -11,7 +11,7 @@ of a type they may not read is ``readable`` False (the page then names and links
 from __future__ import annotations
 
 from . import visibility
-from .states import ARRIVE, FAILED
+from .states import ARRIVE, FAILED, moved_by
 from .store import ASC
 
 # the worst of several messages first: one refused, one not delivered, then one still waiting, ...
@@ -85,6 +85,7 @@ class ActivityMixin:
             every = own + fails + ([arrive] if _has(wf, arrive) else [])
             if not any((steps.get(s) or {}).get("state") in ("done", "failed", "queued", "running") for s in every):
                 continue  # not taken
+            landed = self._landed(wf, run, every, evs)
             first = min((evs[(run["id"], s)][0] for s in every if (run["id"], s) in evs),
                         key=lambda e: e["seq"], default=None)
             start = self._set_going(run, first)
@@ -138,8 +139,8 @@ class ActivityMixin:
                             "message_why": msg.get("why") if ok and not withheld and not named else None})
             # which way a record went is told only to who may see the work that chose it (``Viewer.edge_visible``)
             out.append({"run": run["id"], "edge": edge["id"],
-                        "label": (edge.get("label") or edge["id"]) if view.edge_visible(wf, edge["id"]) else "",
-                        "to": self._landed(wf, run, every, evs) or edge.get("to"),
+                        "label": self._said_edge(view, wf, edge, landed) if view.edge_visible(wf, edge["id"]) else "",
+                        "to": landed[0] if landed else edge.get("to"),
                         "seq": start["seq"] if start else 0, "at": start["at"] if start else None,
                         "who": start["actor"] if start else None,
                         "after_person": (not (run.get("ctx") or {}).get("run", {}).get("previous")
@@ -234,9 +235,17 @@ class ActivityMixin:
                     and cause.get("subject") == run.get("record"))
 
     @staticmethod
-    def _landed(wf, run: dict, every: list[str], evs: dict) -> str | None:
-        """Where the move put the record: the last of its steps that moves it (a diversion, the on_fail move, the
-        arrive step) to have been done."""
+    def _said_edge(view, wf, edge: dict, landed: tuple[str, str] | None) -> str:
+        """An edge's name for the move it made: its label, but for the entry (``[start]``) when one of its diversions
+        sent the record elsewhere than the entry goes (a pass that starts again where an earlier one ended): the
+        diversion's own title (``states.moved_by``), when the viewer may see that step."""
+        by = moved_by(wf, edge, landed[1] if landed else None)
+        return by if by and view.step_visible(wf, landed[1])[0] else (edge.get("label") or edge["id"])
+
+    @staticmethod
+    def _landed(wf, run: dict, every: list[str], evs: dict) -> tuple[str, str] | None:
+        """Where the move put the record, and the step that put it there: the last of its steps that moves it (a
+        diversion, the on_fail move, the arrive step) to have been done."""
         best, at = None, -1
         for sid in every:
             try:
@@ -246,7 +255,7 @@ class ActivityMixin:
             if step.state and (run.get("steps", {}).get(sid) or {}).get("state") == "done":
                 seq = max((e["seq"] for e in evs.get((run["id"], sid)) or []), default=0)
                 if seq >= at:
-                    best, at = step.state, seq
+                    best, at = (step.state, sid), seq
         return best
 
     def _started_by_step(self, viewer, run: dict, output, action: str | None = None,

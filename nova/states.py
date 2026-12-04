@@ -83,6 +83,19 @@ ARRIVE = "{edge}--to"           # the step that moves the record along an edge (
 ROUTE = "{state}--route"        # the step that decides, once, which edge an automated state's record leaves by
 FAILED = "{step}--failed"       # the step that moves the record where an automation's on_fail says, if it fails
 START = "start"
+
+
+def moved_by(wf, edge: dict, landed_step: str | None) -> str | None:
+    """The title of the diversion that put the record where it is, when the move is the entry's (``[start]``) and a
+    diversion of it, not the entry's own move, did: a pass that starts again where an earlier one ended (a loop's
+    next pass) is entered by that diversion ("Sent back to the SME"), not by what a record is first filed as ("Picked
+    from a batch"). None for any other move, or a diversion with no words."""
+    if edge.get("id") != START or not landed_step or landed_step not in (edge.get("steps") or []):
+        return None
+    try:
+        return str(wf.step(landed_step).title or "") or None
+    except KeyError:
+        return None
 # what the workflow works out from its states and edges, and no author writes on work or on an automation
 WORKED_OUT = ("state", "route", "needs", "on_edge", "edge_label", "at_state", "outcome_when", "outcome_labels")
 # what a workflow says, and where: a key that is none of these is a slip of the pen, refused rather than ignored
