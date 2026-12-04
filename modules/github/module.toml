@@ -86,7 +86,8 @@ wrote) alone, on a move to In review or Done, and says the merge only in the sto
 that github-follow moves to In progress (or back to it after changes were asked for) for a pull request by the person its
 open work is given to is taken by that person (through the engine's claim, as theirs, caused by the follow, so the track
 and the History say who took it and why), so it no longer reads "given, not yet taken" while their pull request is open;
-work given to anyone else is left as it is. The stand-in can act out a whole review loop: "Push a commit" (a new head,
+work given to anyone else is left as it is. Under the stand-in the review agent's comment is linked from the On GitHub
+panel as in production. The stand-in can act out a whole review loop: "Push a commit" (a new head,
 with a pasted diff or a small one it makes, as the author or the login named; its checks start again), and a review asked
 for is done as the author (or the login named, "Asked by"), so every act is recorded with the login that did it.
 Needs projects 10 and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
