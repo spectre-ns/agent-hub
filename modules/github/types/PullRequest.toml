@@ -76,6 +76,30 @@ type = "member"
 by = "workflow"
 help = "the first mapped person whose review is asked for, else who last reviewed it"
 
+# the GitHub account behind the reviewer, as the pull request's panel says who acted ("Reviewed as dana-r (Ana Roy)")
+[[field]]
+name = "reviewer_login"
+label = "Reviewer's GitHub account"
+by = "workflow"
+max_length = 100
+show = "record.reviewer_login != null and record.reviewer_login != ''"
+
+# who merged it, when GitHub says (a pull request read singly names it; the demo's stand-in always does)
+[[field]]
+name = "merged_by_login"
+label = "Merged by (GitHub account)"
+by = "workflow"
+max_length = 100
+show = "record.merged_by_login != null and record.merged_by_login != ''"
+
+[[field]]
+name = "merged_by"
+label = "Merged by"
+type = "member"
+by = "workflow"
+help = "the member the account that merged it belongs to; empty when Nova does not know"
+show = "record.merged_by != null and record.merged_by != ''"
+
 [[field]]
 name = "branch"
 label = "Branch"

@@ -18,11 +18,13 @@
 #  pull request; a Pull requests tab on an issue and a chart on an epic; and a stand-in for the demo.
 # 2: a Development panel on a story's page and an On GitHub panel on a pull request's (PANELS), help to name a branch and a
 #  commit so Nova links them, a History line that says in words why github-follow moved a story, and plainer labels.
+# 5: The stand-in records which GitHub login an act was done as (the author, the reviewer, "Merged by" on the Merge
+#  button), on the track, on the stand-in's page and on the pull request's On GitHub panel, beside the member who pressed it.
 [module]
 requires_core = "1.10"
 id = "github"
 name = "GitHub"
-version = "4"
+version = "5"
 changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
 token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
@@ -67,6 +69,16 @@ mentions and secrets reads the text as GitHub does (link definitions, protocol-r
 and zero-width characters).
 Version 4: the track names the stand-in's acts in plain words ("GitHub stand-in: pull request merged", "GitHub stand-in:
 pull requests synced"), each declared as an event of the module ([[events]]), not as the key it is kept under.
+Version 5: the stand-in records which GitHub login each act was done as, not only the member who pressed it (the real
+actor on the stand-in, still the one the track names): opening a pull request is done as its author, approving and asking
+for changes as the reviewer, and merging as the login named in "Merged by" on the Merge button (the login the practice
+mapped to the person pressing it, else whoever approved it last, else a mapped login that is not the author's; a
+merge with none to name is refused in words). The track says it ("Done: merged as hannah-ot (Hannah Roy)", with the person
+the login is mapped to in [practice.github.logins], and the login itself), the stand-in's page says it under each pull
+request, and so does the pull request's On GitHub panel ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana
+Reid)", "Merged as hannah-ot (Hannah Roy)"). A pull request has three new fields for it: Reviewer's GitHub account, Merged
+by (GitHub account) and Merged by (the mapped member), shown only once they have a value; what GitHub says of who merged
+a pull request it lists singly is kept the same way. Nothing an act records is sent to GitHub.
 Needs projects 10 and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 requires = ["projects>=10"]

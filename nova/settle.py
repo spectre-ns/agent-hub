@@ -14,7 +14,9 @@ Nova reads that list from what the agent wrote, never from its hidden thinking, 
   each or mark it ``- [-]`` with the reason. This happens at most :data:`ROUNDS` times in a turn and only while the turn
   may still call tools (``chat.MAX_CALLS``); after that the answer stands, with the open questions shown as open.
 * **Showing.** Each message that carries a list gets a ``research`` part (the questions and whether each is settled), so the
-  chat page can show the list as it fills in. The words of the message are not changed.
+  chat page can show the list as it fills in. The words of the message are not changed. The list's heading counts honestly:
+  "all 3 settled" only when every question is; a question the agent let go (``- [-]``) is "left open" ("Research: 5 settled, 1
+  left open"), never counted settled.
 
 An agent that does not opt in is never read for a list, never asked to settle and is shown no part. Nothing here gives an
 agent a tool or a write: the list is words in the agent's own chat messages.

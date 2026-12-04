@@ -92,9 +92,43 @@ def _login(hub, text, what: str) -> str:
     return login
 
 
-def _tell(hub, member, act: str, repo: str, number, **data) -> None:
+DONE = {"open": "opened", "approve": "approved", "changes": "asked for changes", "merge": "merged"}
+
+
+def as_words(hub, login: str) -> str:
+    """A GitHub login as the stand-in's acts and the pull request's panel say it: ``hannah-ot (Hannah Roy)`` when the
+    practice mapped it to a person (``[practice.github.logins]``), the login alone when not."""
+    try:
+        mid = _lb().config.settings(hub)["logins"].get(str(login or "").lower())
+    except ValueError:   # GitHub is not set up here: no login is mapped
+        mid = None
+    row = hub.db.members.get(mid) if mid else None
+    return f"{login} ({row['name']})" if row and row.get("name") else str(login or "")
+
+
+def _tell(hub, member, act: str, repo: str, number, *, login: str | None = None, **data) -> None:
+    """Put an act on the track as the signed-in member (the real actor on the stand-in). An act done as a GitHub login
+    (the pull request's author, a reviewer, whoever merged it) records that login (``login``) and says it in words
+    (``done``: "merged as hannah-ot (Hannah Roy)", with the person the practice mapped it to)."""
+    if login:
+        data = {"login": login, "done": f"{DONE.get(act, act)} as {as_words(hub, login)}", **data}
     hub.track.append(member, f"github.stand_in.{act}", f"{repo}#{number}" if number else repo,
                      data={"repo": repo, "number": number, "words": WORDS, **data})
+
+
+def merger(hub, member, p: dict | None = None) -> str:
+    """Who a pull request is merged as when the Merge button does not say: the login the practice mapped to the person
+    pressing it, else the one who approved it last, else a mapped login that is not the author's. Empty when there is none."""
+    mapped = _lb().config.settings(hub)["logins"]
+    mine = sorted(login for login, mid in mapped.items() if mid == (member or {}).get("id"))
+    if mine:
+        return mine[0]
+    author = str(((p or {}).get("user") or {}).get("login") or "").lower()
+    for r in reversed((p or {}).get("reviews") or []):
+        who = str(((r or {}).get("user") or {}).get("login") or "")
+        if r.get("state") == "APPROVED" and who:
+            return who
+    return next((x for x in sorted(mapped) if x != author), "")
 
 
 def say(repo: str, number) -> str:
@@ -135,7 +169,7 @@ def open_pull(hub, member, fields: dict) -> str:
             **({"files": files} if files else {}), **st.sizes(mine)})
         return n
     n = _mutate(hub, row["name"], add)
-    _tell(hub, member, "open", row["name"], n, title=title, author=author, own_diff=bool(files))
+    _tell(hub, member, "open", row["name"], n, login=author, title=title, author=author, own_diff=bool(files))
     return f"Opened {say(row['name'], n)} on the stand-in."
 
 
@@ -162,6 +196,7 @@ def act(hub, member, verb: str, fields: dict) -> str:
     repo = row["name"]
     cfg = lb.config.settings(hub)
     said = []
+    as_login = []   # the GitHub login an act was done as (approve, request changes, merge)
 
     def change(entry):
         p = _pull(entry, fields.get("number"))
@@ -194,6 +229,7 @@ def act(hub, member, verb: str, fields: dict) -> str:
                              "submitted_at": _now(hub), "body": text}]
             p["requested_reviewers"] = [u for u in p.get("requested_reviewers") or []
                                         if str(u.get("login")).lower() != who.lower()]
+            as_login.append(who)
             said.append(f"{who} {'approved' if verb == 'approve' else 'asked for changes on'} {say(repo, n)}.")
         elif verb == "checks":
             _live(p, "have its checks changed")
@@ -209,8 +245,13 @@ def act(hub, member, verb: str, fields: dict) -> str:
             _live(p, "be merged")
             if p.get("draft"):
                 raise _invalid("A draft is not merged: mark it ready first")
-            p.update(state="closed", merged_at=_now(hub))
-            said.append(f"{say(repo, n)} is merged.")
+            named = str(fields.get("merged_by") or "").strip() or merger(hub, member, p)
+            if not named:
+                raise _invalid("Say who merged it: a GitHub login (Merged by)")
+            who = _login(hub, named, "Merged by")
+            p.update(state="closed", merged_at=_now(hub), merged_by={"login": who})
+            as_login.append(who)
+            said.append(f"{say(repo, n)} is merged by {as_words(hub, who)}.")
         elif verb == "close":
             _live(p, "be closed")
             p.update(state="closed", merged_at=None, draft=False)
@@ -218,7 +259,7 @@ def act(hub, member, verb: str, fields: dict) -> str:
         _touch(hub, p)
         return n
     n = _mutate(hub, repo, change)
-    _tell(hub, member, verb, repo, n)
+    _tell(hub, member, verb, repo, n, login=as_login[0] if as_login else None)
     return said[0] + " Nova sees it at the next sync."
 
 

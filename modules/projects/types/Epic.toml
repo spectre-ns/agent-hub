@@ -33,6 +33,13 @@ type = "string"
 required = true
 row_key = true   # a row left without its story is dropped, as a blank one is
 [[field.column]]
+name = "assignee"
+label = "Who has it"
+type = "member"
+roles = ["project-member"]
+agents = true
+help = "who has the story once it is made: the lead picks a person for each row (the agent suggests none), and the stories are not made while a row has no one"
+[[field.column]]
 name = "points"
 label = "Points"
 type = "number"

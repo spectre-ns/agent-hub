@@ -175,6 +175,10 @@ def _fields(hub, cfg: dict, row: dict, project: str, p: dict, have: dict | None)
            "on_github": lb.config.pull_link(cfg, name, number), "author_login": login,
            "author": _member(hub, cfg, login), "branch": lb.config.plain(branch, 200),
            "state": lb.rollup.pull_state(p), "merged_on": str(p.get("merged_at") or "")[:10] or None}
+    merger = lb.config.login_of((p.get("merged_by") or {}).get("login")) if isinstance(p.get("merged_by"), dict) else ""
+    if merger and out["state"] == "merged":
+        out["merged_by_login"] = merger
+        out["merged_by"] = _member(hub, cfg, merger)
     if lb.config.SHA.fullmatch(sha):
         out["head_sha"] = sha
     if "reviews" in p or have is None:
@@ -185,6 +189,8 @@ def _fields(hub, cfg: dict, row: dict, project: str, p: dict, have: dict | None)
         out["review"] = lb.rollup.review_of(p.get("reviews"), [a for a in asked if a] + teams, known)
         standing = list(lb.rollup.decided(p.get("reviews"), known))
         out["reviewer"] = next((m for m in (_member(hub, cfg, x) for x in [*asked, *reversed(standing)]) if m), None)
+        out["reviewer_login"] = next((x for x in [*asked, *reversed(standing)] if _member(hub, cfg, x)),
+                                     next(iter([*reversed(standing), *asked]), None))
     if "check_runs" in p or "combined_status" in p:
         out["checks"] = lb.rollup.checks_of(p.get("check_runs"), p.get("combined_status")) or "none"
     elif have is None:

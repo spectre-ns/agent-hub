@@ -17421,6 +17421,18 @@ def test_an_epic_with_nothing_to_work_on_is_not_started_and_is_told_what_to_do(p
             projects_firm, w)
 
 
+def test_each_story_is_made_with_the_person_its_row_names_and_none_is_made_while_a_row_has_no_one(projects_firm):
+    """The lead picks a person for each draft row while approving (``projects.story-people``; version 13 of projects)."""
+    import test_projects_epics as t
+    t.test_each_story_is_made_with_the_person_its_row_names_and_is_in_their_inbox(projects_firm)
+
+
+def test_a_row_naming_someone_off_the_project_is_refused_in_words(projects_firm):
+    import test_projects_epics as t
+    t.test_a_person_who_is_not_on_the_project_is_refused_for_a_row_and_the_agent_or_a_person_off_the_role_cannot_be_picked(
+        projects_firm)
+
+
 def test_an_epic_with_only_stories_added_by_hand_is_started_and_one_with_only_dropped_ones_is_not(projects_firm):
     import test_projects_epics as t
     t.test_making_the_stories_is_allowed_with_only_stories_added_by_hand_and_refused_with_only_dropped_ones(projects_firm)

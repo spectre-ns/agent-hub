@@ -17,7 +17,7 @@ from conftest import item_for, quiet, snapshot_hub
 from nova.agents.runner import run_all_local
 from nova.hub import Invalid, member_ref
 from nova.web.server import App, make_handler
-from test_projects import INSTALLER, PACK, assistant, do, issue, project, refused, start  # noqa: F401
+from test_projects import INSTALLER, PACK, assistant, do, issue, name_people, project, refused, start  # noqa: F401
 from test_web import call, opener
 
 
@@ -310,6 +310,7 @@ def test_page_to_plan_to_approval_the_epic_shows_its_stories_and_the_page_its_ep
     assert code == 303 and to == f"/records/{ref}"
     run_all_local(plan, log=quiet)  # the assistant drafts the stories
     iid = item_for(plan, [r for r in plan.engine.runs(record=ref) if r["status"] == "running"][0], "review")
+    name_people(plan, ref, "lee")  # the lead picks a person for each row
     code, to = where(web, f"/items/{iid}/complete", lees, {"outcome": "approved", "assignee": "lee"})
     assert code == 303 and to.split("#")[0] == f"/records/{ref}", to  # back on the epic
     stories = plan.search_records(lee, "Story", limit=None)

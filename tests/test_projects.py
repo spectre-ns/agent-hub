@@ -77,9 +77,21 @@ def run_of(h, ref):
                 if r["status"] == "running" and r["workflow_id"] in ("projects-simple", "projects-review", "projects-epic"))
 
 
+def name_people(h, ref, who="kim"):
+    """The lead's part of approving an epic's draft stories: a person picked for each row that has none (the agent
+    suggests none, and the stories are not made while a row has no one: projects.story-people)."""
+    kind, _, rid = ref.partition("/")
+    rows = (h.records.read(kind, rid) or {}).get("breakdown") or []
+    if any(r and not r.get("assignee") for r in rows):
+        h.update_record(h.member("lee"), ref, {"breakdown": [{**r, "assignee": r.get("assignee") or who} if r else r for r in rows]})
+
+
 def do(h, who, ref, step, outcome, **answer):
-    """The issue's open work done as ``who`` would on its page; ``assign`` is who does the work it sets going."""
+    """The issue's open work done as ``who`` would on its page; ``assign`` is who does the work it sets going. Approving an
+    epic's draft stories first has a person picked for each row that has none (``bare=True``: leave them as they are)."""
     assign = answer.pop("assign", None)
+    if step == "review" and outcome == "approved" and not answer.pop("bare", False):
+        name_people(h, ref, answer.get("assignee") or "kim")
     return h.engine.complete(who, item_for(h, run_of(h, ref), step), {"outcome": outcome, **answer},
                              assign=assign, assign_required=assign is not None)
 
@@ -2033,6 +2045,7 @@ def _drafted_epic(firm, web):
     epic = issue(firm, lee, proj, "New checkout", kind="Epic",
                  description="A guest can pay without an account. A saved cart is kept for a week.")
     run_all_local(firm, log=quiet)
+    name_people(firm, epic)  # the lead's pick for each row, as approving needs
     return epic, run_of(firm, epic), token(firm, "lee")
 
 
@@ -2979,7 +2992,7 @@ def test_stories_made_from_an_epic_take_its_source_priority_labels_component_and
     for r in stories:
         assert r["source"] == {"reference": note} and r["priority"] == "high" and r["labels"] == ["web", "q4"]
         assert r["component"] == {"reference": comp} and r["release"] == {"reference": rel}
-        assert not r.get("assignee") and not r.get("due") and not r.get("sprint")  # whose and when are the lead's to say
+        assert r["assignee"] == "kim" and not r.get("due") and not r.get("sprint")  # whose: the row's; when: the lead's to say
 
 
 def test_an_epic_with_no_source_priority_or_labels_still_makes_its_stories(firm):

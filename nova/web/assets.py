@@ -6683,9 +6683,14 @@ CHAT_JS = r"""
     const items = (Array.isArray(part.items) ? part.items : []).filter((i) => i && typeof i.text === "string" && i.text);
     if (!items.length) return null;
     const left = items.filter((i) => i.state === "open").length;
+    const gaveUp = items.filter((i) => i.state === "dropped").length;
+    const done = items.filter((i) => i.state === "settled").length;
+    // honest count: a question the agent let go is not settled, so "all N settled" is said only when every one is
+    const head = gaveUp ? `Research: ${left ? `${done} of ${items.length} settled` : `${done} settled`}, ${gaveUp} left open`
+      : left ? `Research: ${items.length - left} of ${items.length} settled` : `Research: all ${items.length} settled`;
     const box = node("details", "chat-research");
     box.open = true;
-    box.append(node("summary", "chat-research-head", left ? `Research: ${items.length - left} of ${items.length} settled` : `Research: all ${items.length} settled`));
+    box.append(node("summary", "chat-research-head", head));
     const ul = node("ul");
     for (const i of items) {
       const k = MARKS[i.state] ? i.state : "open";

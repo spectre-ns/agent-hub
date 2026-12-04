@@ -118,7 +118,7 @@ def _cfg(messages, **more) -> dict:
 def test_the_research_list_marks_each_question_keeps_its_lines_out_of_the_words_and_is_inert(width, height):
     got = _run(_doc(_cfg([THIRD[0], THIRD[-1]])), width, height, f"/chat/{CID}")
     (lst,) = got["before"]
-    assert lst["open"] is True and lst["head"] == "Research: all 3 settled"
+    assert lst["open"] is True and lst["head"] == "Research: 2 settled, 1 left open"  # one was let go: not "all 3 settled"
     assert [r["cls"] for r in lst["rows"]] == ["chat-research-settled", "chat-research-settled", "chat-research-dropped"]
     assert [r["mark"] for r in lst["rows"]] == ["✓", "✓", "–"]
     assert [r["hidden"] for r in lst["rows"]] == ["Settled: ", "Settled: ", "Not settled: "]
@@ -143,5 +143,18 @@ def test_the_list_fills_in_as_the_turn_goes_and_only_the_latest_of_a_turn_stays_
          "open Research: 1 of 3 settled"]]
     assert [(d["open"], d["head"]) for d in got["after"]] == [
         (False, "Research: all 3 settled"), (True, "Research: 0 of 3 settled"), (False, "Research: 0 of 3 settled"),
-        (False, "Research: 1 of 3 settled"), (True, "Research: all 3 settled")]
+        (False, "Research: 1 of 3 settled"), (True, "Research: 2 settled, 1 left open")]
     assert got["spill2"]["page"] <= 0 and got["spill2"]["col"] == []
+
+
+def test_the_count_says_all_settled_only_when_every_question_is_and_counts_a_given_up_one_as_left_open():
+    def head(*marks):
+        got = _run(_doc(_cfg([{"id": "cm-1", "n": 1, "role": "person", "body": "q"},
+                              {"id": "cm-2", "n": 2, "role": "agent", "body": listing(*marks), "parts": [part(*marks)]}])),
+                   1024, 768, f"/chat/{CID}")
+        return got["before"][0]["head"]
+    assert head("settled", "settled", "settled") == "Research: all 3 settled"
+    assert head("settled", "open", "open") == "Research: 1 of 3 settled"
+    assert head("settled", "settled", "dropped") == "Research: 2 settled, 1 left open"
+    assert head("settled", "open", "dropped") == "Research: 1 of 3 settled, 1 left open"
+    assert head("dropped", "dropped", "dropped") == "Research: 0 settled, 3 left open"
