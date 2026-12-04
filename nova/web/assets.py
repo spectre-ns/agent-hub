@@ -3101,9 +3101,15 @@ function kindFields(root) {
 function formModal() {
   let dlg = null, dirty = false, busy = false, downOnBackdrop = false;
   const DISCARD = "Discard what you typed?";
+  let base = null;  // the form's values as first shown, to tell typing from a refusal's re-render
+  function snapshot(root) {  // every field as FormData would send it, in document order, across the dialog's forms
+    const out = [];
+    root.querySelectorAll("form").forEach((f, i) => new FormData(f).forEach((v, k) => { if (typeof v === "string") out.push([i, k, v]); }));
+    return JSON.stringify(out);
+  }
   let stayed = false;  // the dialog shows a reply that stays (advice for the caller): the page reloads after it
   function close() {
-    if (dlg) { dlg.close(); dlg.remove(); dlg = null; } dirty = false; back = "";
+    if (dlg) { dlg.close(); dlg.remove(); dlg = null; } dirty = false; base = null; back = "";
     if (stayed) { stayed = false; location.reload(); }
   }
   function mayLeave() { return !dirty || confirm(DISCARD); }
@@ -3120,7 +3126,7 @@ function formModal() {
       // the event is asynchronous: close() has already put this dialog away, and another may be open by now (opened
       // right after one was cancelled): it is not that one's to close
       if (dlg !== mine) return;
-      dlg.remove(); dlg = null; dirty = false; back = "";
+      dlg.remove(); dlg = null; dirty = false; base = null; back = "";
       if (stayed) { stayed = false; location.reload(); }
     });
     // the backdrop closes it only when the press began there too (not a text selection that ended outside)
@@ -3141,7 +3147,11 @@ function formModal() {
     dlg.classList.toggle("wide", !!body.querySelector("[data-wide]"));  // a broad map or a table's grid: room for it
     const here = body.querySelector(".lc-node.current");  // a long map opens where the record is
     if (here && here.scrollIntoView) here.scrollIntoView({ block: "center" });
-    dirty = false;  // what is shown now is the base: a refusal is not a change; only typing since then is
+    // The base is what the form held when the dialog was first shown. A refusal re-renders the form holding what was
+    // typed, so it is dirty only when its values now differ from that base (a refusal alone is not a change).
+    const now = snapshot(body);
+    if (!refused || clean || base === null) { base = now; dirty = false; }
+    else dirty = now !== "[]" && now !== base;
     body.querySelectorAll("textarea.markdown[id]").forEach(mdEditor);
     formTabs(body);
     kindFields(body);
