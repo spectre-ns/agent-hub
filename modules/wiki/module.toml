@@ -10,7 +10,7 @@
 #  wiki-sop module files a page as one. The page check is written as states and edges.
 
 [module]
-requires_core = "1.16"
+requires_core = "1.17"
 id = "wiki"
 name = "Wiki"
 # 5: each record is keyed in its type, as an issue is in its project (WIKI...): WIKI-12 is the 12th, and work on
@@ -28,8 +28,11 @@ name = "Wiki"
 # 12: a wiki page is a kind of the core's page (Page). Kinds of page from other modules sit in the same tree and are
 #  linked by title ([[Title]]), seen only by whoever may read their kind. A wiki page, its tree and its Spaces column
 #  are as they were. It needs a core that has Page (1.16).
-version = "12"
-changes = """A wiki page is now a kind of the core's page. Nothing about your pages changes: their titles, text, places in the tree, owners, statuses, links and checks stay as they were. Another module's kind of page can now sit in the wiki's tree and be linked by its title, as a wiki page is; a person sees it only if they may read that kind of page."""
+# 13: the Wiki's "Spaces and pages" and "Recently changed" list every kind of page the reader may read (every_kind, so
+#  an SBIR batch shows beside the wiki pages, marked with its kind and its status), and a search of wiki pages finds
+#  them too. It needs a core that has every_kind (1.17).
+version = "13"
+changes = """The Wiki's "Spaces and pages" and "Recently changed" now list every kind of page you may read, not wiki pages alone: another module's pages (an SBIR batch, say) appear beside them, marked with their kind and their status. Searching wiki pages finds those too, and hovering a page in the tree shows its full title and where it stands. A person who may read only the wiki sees none of them. Nothing about your wiki pages changes."""
 summary = "Pages of formatted text in spaces and trees, linked to records and work, checked for being out of date."
 shortcuts = ["WikiPage"]
 

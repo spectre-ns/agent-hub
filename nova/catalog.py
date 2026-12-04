@@ -1193,6 +1193,9 @@ class CatalogMixin:
                     why = views_query.via_problem(self.record_type, rt, w["via"], v.of)
                     if why:
                         problems.append(f"{where}: {why}")
+                if w.get("every_kind") and rt is not None and schema.tree_base(rt) is None:
+                    problems.append(f"{where}: every_kind lists every kind of page in a type's tree, and {rt.label} "
+                                    f"is in no tree of kinds (a type under the core's Page)")
                 names = {f["name"] for f in rt.fields} | rt.top_keys() if rt else set()
                 plain = [*w["columns"], *([{"path": w["sort"]}] if w.get("sort") else []),
                          *([{"path": w["group_by"]}] if w["group_by"] and not worked and not hist else []),

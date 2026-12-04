@@ -6,6 +6,7 @@ summary = "Every space and its pages, what changed lately, and the pages flagged
 kind = "tree"
 title = "Spaces and pages"
 type = "WikiPage"
+every_kind = true       # a tree of kinds: the batches and proposals the reader may read sit in it too
 where = "record.status != 'archived'"
 columns = ["status"]
 
@@ -13,6 +14,7 @@ columns = ["status"]
 kind = "table"
 title = "Recently changed"
 type = "WikiPage"
+every_kind = true
 where = "record.status != 'archived'"
 columns = [{ label = "Page", path = "title" }, { label = "Status", path = "status" }, { label = "Changed", path = "meta.lastUpdated" }]
 limit = 10

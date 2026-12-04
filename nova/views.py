@@ -453,6 +453,14 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
                                  where, problems, wip=kind == "board")
     quick = _quick(w.get("quick"), kind, where, problems)
     add, empty, progress = _add_empty_progress(w, kind, src, via, where, problems)
+    every = w.get("every_kind", False)
+    if not isinstance(every, bool):
+        problems.append(f"{where}: every_kind is true or false: list every kind of page in the type's tree that the "
+                        f"reader may read, not only the type's own")
+        every = False
+    elif every and src != "records":
+        problems.append(f"{where}: every_kind is for a widget of records")
+        every = False
     return ({"kind": kind, "source": src, "title": str(w.get("title", "")), "type": w.get("type"),
              "workflow": w.get("workflow"), "status": status, "role": w.get("role"), "where": w.get("where"),
              "via": via.strip() if via else None, "columns": cols, "group_by": w.get("group_by"), "sort": sort,
@@ -462,7 +470,8 @@ def widget(w, i: int) -> tuple[dict | None, list[str]]:
              "board_columns": own_columns, "order": order, "sections": sections,
              "sections_where": sections_where, "unsectioned": unsectioned, "quick": quick, "days": w.get("days"), "window": w.get("window"),
              "stack": bool(w.get("stack")), "guide": bool(w.get("guide")), "kept": w.get("kept"),
-             "start": w.get("start"), "end": w.get("end"), "add": add, "empty": empty, "progress": progress}, problems)
+             "start": w.get("start"), "end": w.get("end"), "add": add, "empty": empty, "progress": progress,
+             "every_kind": every}, problems)
 
 
 def _add_empty_progress(w: dict, kind: str, src, via, where: str, problems: list[str]):
@@ -960,7 +969,7 @@ TOP = ("id", "title", "summary", "of", "period", "lead", "nav", "roles")
 WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
                "series", "columns", "group_by", "lanes", "stack", "days", "window", "kept", "guide", "sort", "descending", "limit",
                "links", "grid", "column", "order", "sections", "unsectioned", "quick", "start", "end", "add", "empty",
-               "progress")
+               "progress", "every_kind")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -1045,7 +1054,7 @@ def to_toml(doc: dict) -> str:
         kind = w.get("kind", "table")
         for k in WIDGET_KEYS + tuple(x for x in w if x not in WIDGET_KEYS):
             v = w.get(k)
-            if v is None or v == "" or v == [] or (k in ("descending", "stack", "guide") and not v):
+            if v is None or v == "" or v == [] or (k in ("descending", "stack", "guide", "every_kind") and not v):
                 continue
             if k == "source" and (v == "records" or kind == "links"):
                 continue
@@ -1212,9 +1221,19 @@ def ref_words(hub, member: dict, raw, reach=None):
     return hub.labelled(rec, short=True)
 
 
-def _words_value(hub, member: dict, rtype: str | None):
+def _words_value(hub, member: dict, rtype: str | None, every_kind: bool = False):
     """A records widget's cell: a reference by its record's key and title (when the member may read it), a member by
-    name, a choice or state in words, each of a list so; any other value as ``_value`` gives it."""
+    name, a choice or state in words, each of a list so; any other value as ``_value`` gives it. A widget that lists
+    every kind of a tree (``every_kind``) reads each row as its own kind: a batch's status in the batch's words."""
+    if every_kind and rtype:
+        own: dict = {}
+
+        def of_kind(row: dict, path: str):
+            t = row.get("resourceType") or rtype
+            if t not in own:
+                own[t] = _words_value(hub, member, t)
+            return own[t](row, path)
+        return of_kind
     rt = hub.record_type(rtype) if rtype else None
     reach = hub.reach(member)
 
@@ -1400,6 +1419,14 @@ def _signature_value(hub):
     return value
 
 
+def kinds_base(hub, rtype: str) -> str:
+    """What a widget that lists every kind of its type's tree (``every_kind``) searches: the core base the type's tree
+    is made of (Page), whose search takes in only the kinds the member may read; the type itself when it has none."""
+    rt = hub.record_type(rtype)
+    base = schema.tree_base(rt) if rt is not None else None
+    return base.id if base is not None else rtype
+
+
 def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[dict], str | None]:
     """The widget's rows for this member, and a note when some were not shown. In a view of one record (``ctx``,
     from ``context``): records about it."""
@@ -1416,6 +1443,8 @@ def rows_for(hub, member: dict, w: dict, ctx: dict | None = None) -> tuple[list[
             rows, note = views_query.via_rows(hub, member, w, ctx)
         elif (ctx or {}).get("about"):  # its subject named by its own type or one above it: each a search
             rows = [r for ref in ctx["about"] for r in hub.search_records(member, w["type"], limit=None, subject=ref)]
+        elif w.get("every_kind"):  # every kind of page in its tree that the member may read, not the type's own alone
+            rows = hub.search_records(member, kinds_base(hub, w["type"]), limit=None)
         else:
             rows = hub.search_records(member, w["type"], limit=None)  # a filter sees only what the member sees
         today = hub.engine.now().date().isoformat()
@@ -1794,7 +1823,7 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[
             continue
         if w["source"] != "signatures":
             rows, note = rows_for(hub, member, w, ctx)
-        value = (_words_value(hub, member, w["type"]) if w["source"] == "records"
+        value = (_words_value(hub, member, w["type"], w.get("every_kind", False)) if w["source"] == "records"
                  else _signature_value(hub) if w["source"] == "signatures"
                  else _item_value(hub, member) if w["source"] == "items" else _value)
         rank = _rank_of(hub, w)
