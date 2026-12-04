@@ -564,6 +564,10 @@ fieldset.slot-picker{border:0;margin:12px 0 0;padding:0;min-width:0}
 fieldset.grid{display:block;border:0;margin:12px 0 0;padding:0;min-width:0}
 fieldset.grid>legend{padding:0;margin:0 0 4px;font-size:12px;line-height:16px;font-weight:600;color:var(--subtle)}
 fieldset.grid td{padding:2px 4px}fieldset.grid input,fieldset.grid select{width:100%;min-width:6em;margin:0}
+fieldset.grid input[type=checkbox]{width:auto;min-width:0;margin:0 4px}
+fieldset.grid td.grid-label{padding:2px 12px 2px 4px;vertical-align:middle;white-space:normal;max-width:36em}
+fieldset.grid td.grid-label:first-child{white-space:nowrap}
+fieldset.grid>small.help{display:block;font-size:12px;line-height:16px;color:var(--subtlest);margin-top:4px}
 /* a choice or a date is as wide as what it shows; the room left goes to the cells words are typed in */
 @media (min-width:641px){fieldset.grid td:has(>select,>input[type=date],>input[type=datetime-local]){width:1px}
 fieldset.grid td>:is(select,input[type=date],input[type=datetime-local]){width:auto;min-width:100%}}
@@ -3055,7 +3059,7 @@ function grids(root) {  // "Add a row": a blank row more, its cells named for it
       const b = ev.target.closest("[data-grid-remove]");
       if (!b) return;
       const row = b.closest("tr");
-      row.querySelectorAll("input, select, textarea").forEach((c) => { if (c.tagName === "SELECT") c.selectedIndex = 0; else c.value = ""; });
+      row.querySelectorAll("input, select, textarea").forEach((c) => { if (c.tagName === "SELECT") c.selectedIndex = 0; else if (c.type === "checkbox") c.checked = false; else if (c.type !== "hidden") c.value = ""; });
       row.hidden = true;
     });
     add.addEventListener("click", () => {
@@ -3064,7 +3068,7 @@ function grids(root) {  // "Add a row": a blank row more, its cells named for it
       const row = body.rows[n - 1].cloneNode(true), name = box.dataset.grid;
       row.querySelectorAll("input, select").forEach((c) => {
         c.name = c.name.replace(new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\.\\d+\\."), name + "." + n + ".");
-        if (c.tagName === "SELECT") c.selectedIndex = 0; else c.value = "";
+        if (c.tagName === "SELECT") c.selectedIndex = 0; else if (c.type === "checkbox") c.checked = false; else if (c.type !== "hidden") c.value = "";
         const lab = c.getAttribute("aria-label");
         if (lab) c.setAttribute("aria-label", lab.replace(/row \d+$/, "row " + (n + 1)));
       });

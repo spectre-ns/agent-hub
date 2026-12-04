@@ -716,25 +716,47 @@ class RecordPages:
                     f"<tr class='kv-wide'><td colspan=2>{html}</td></tr>")
         return f"<tr><th>{e(label)}</th><td>{html}</td></tr>"
 
+    @staticmethod
+    def _grid_fixed(f) -> bool:
+        """Whether a table's rows are the workflow's alone: its row key is written only by the workflow, so a person
+        cannot make a row (nor take one away) and the grid offers no blank rows, "Add a row" or "Remove"."""
+        return any(c.get("row_key") and c.get("by") == "workflow" for c in f["columns"])
+
+    @staticmethod
+    def _grid_labels(f) -> list[dict]:
+        """The columns that say which row is which in a grid of fixed rows, shown read-only on each row: the row key
+        and the first text column the workflow writes (a topic's number and its title)."""
+        cols = [c for c in f["columns"] if c.get("by") == "workflow"]
+        keys = [c for c in cols if c.get("row_key")]
+        text = next((c for c in cols if not c.get("row_key") and c["type"] in ("string", "text")), None)
+        return keys + ([text] if text else [])
+
     def _table_grid(self, f, rows, me) -> str:
         """A table field as a grid of inputs: each row's cells named ``<table>.<row>.<column>``, its rows and a few
         blank ones (left blank, a row is dropped). The "Add a row" button adds more; without the script, saving and
-        editing again does. A column only a workflow writes is not in it (the record's page shows it)."""
+        editing again does. A column only a workflow writes is not in it (the record's page shows it), except in a
+        table whose rows only the workflow makes (``_grid_fixed``): there its row key and title are shown on each
+        row, read-only, to say which row is which, and no blank rows are offered."""
         name = f["path"]
         rows = [r for r in (rows or []) if isinstance(r, dict)]
-        blank = max(0, min(3, (f.get("max_rows") or schema.MAX_ROWS) - len(rows)))
+        fixed = self._grid_fixed(f)
+        blank = 0 if fixed else max(0, min(3, (f.get("max_rows") or schema.MAX_ROWS) - len(rows)))
         cols = [c for c in f["columns"] if c.get("by") != "workflow"]
+        labels = self._grid_labels(f) if fixed else []
+        if fixed and not (rows and cols):
+            return ""
 
         def cell(c, i, row):
             n = f"{name}.{i}.{c['name']}"
             v = row.get(c["name"])
             lab = f' aria-label="{e(c["label"])}, row {i + 1}"'
-            if c["type"] in ("choice", "boolean", "member"):
+            if c["type"] == "boolean":  # a tick; unticked sends the hidden "false" before it, so it saves as no
+                return (f'<input type="hidden" name="{e(n)}" value="false">'
+                        f'<input type="checkbox" name="{e(n)}" value="true"{lab}{" checked" if v is True else ""}>')
+            if c["type"] in ("choice", "member"):
                 opts = ([(str(x), self._choice_label(c, x)) for x in c["choices"]] if c["type"] == "choice" else
-                        [("true", "Yes"), ("false", "No")] if c["type"] == "boolean" else
                         [(m["id"], m["name"]) for m in self.member_choices(c, v)])
-                cur = "" if v is None else ("true" if v is True else "false" if v is False else
-                                            str(v).removeprefix("member:"))
+                cur = "" if v is None else str(v).removeprefix("member:")
                 return (f'<select name="{e(n)}"{lab}><option value=""></option>' + "".join(
                     f'<option value="{e(o)}"{" selected" if o == cur else ""}>{e(lbl)}</option>' for o, lbl in opts)
                         + "</select>")
@@ -750,21 +772,27 @@ class RecordPages:
             shown = "" if v is None else str(v)[:16] if c["type"] == "datetime" else str(v)
             return f'<input type="{kind}" name="{e(n)}"{lab}{step} value="{e(shown)}">'
 
-        head = "".join(f"<th scope='col'>{self._label_words(c)}"
-                       + (f" <span class='unit'>({e(c['unit'])})</span>" if c.get("unit") else "") + "</th>"
-                       for c in cols)
-        body = "".join("<tr>" + "".join(f"<td>{cell(c, i, row)}</td>" for c in cols) + "</tr>"
-                       for i, row in enumerate(rows + [{}] * blank))
+        def unit(c):
+            return f" <span class='unit'>({e(c['unit'])})</span>" if c.get("unit") else ""
+        head = ("".join(f"<th scope='col'>{e(c['label'])}</th>" for c in labels)
+                + "".join(f"<th scope='col'>{self._label_words(c)}{unit(c)}</th>" for c in cols))
+        body = "".join(
+            "<tr>" + "".join(f"<td class='grid-label'>{e('' if row.get(c['name']) is None else str(row[c['name']]))}</td>"
+                             for c in labels)
+            + "".join(f"<td>{cell(c, i, row)}</td>" for c in cols) + "</tr>"
+            for i, row in enumerate(rows + [{}] * blank))
         keyed = [c["label"] for c in cols if c.get("row_key")]
-        helps = ([f["help"]] if f.get("help") else []) + [
-            "A row left blank is dropped" + (f", and so is one with no {keyed[0].lower()}." if keyed else ".")]
+        helps = ([f["help"]] if f.get("help") else []) + (
+            [] if fixed else ["A row left blank is dropped" + (f", and so is one with no {keyed[0].lower()}." if keyed else ".")])
+        # each help a sentence of its own (a capital, a full stop), so they read apart under the grid
+        says = " ".join(h[:1].upper() + h[1:] + ("" if h[-1:] in ".!?" else ".") for h in (x.strip() for x in helps) if h)
+        add = "" if fixed else '<button type="button" class="btn subtle" data-grid-add hidden>Add a row</button>'
         # data-wide: a row of inputs side by side asks the dialog it opens in for room, as a broad map does
         return (f'<fieldset class="grid" data-grid="{e(name)}" data-wide data-rows="{len(rows) + blank}" '
                 f'data-max="{f.get("max_rows") or schema.MAX_ROWS}"><legend>{self._label_words(f)}</legend>'
                 f'<input type="hidden" name="{e(name)}" value="rows">'
                 f'<div class="tablewrap"><table class="rows"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
-                f'</div><button type="button" class="btn subtle" data-grid-add hidden>Add a row</button>'
-                f'<small class="help">{" · ".join(e(h) for h in helps)}</small></fieldset>')
+                f'</div>{add}' + (f'<small class="help">{e(says)}</small>' if says else "") + '</fieldset>')
 
     def _rows_from_form(self, f, form: dict, before=None) -> list[dict]:
         """A grid's rows as the form sent them, each cell as its column's type; a blank row is dropped. ``before``:
@@ -777,11 +805,18 @@ class RecordPages:
             m = re.fullmatch(re.escape(name) + r"\.(\d{1,4})\.([A-Za-z_][A-Za-z0-9_]*)", k)
             if m:
                 found.setdefault(int(m.group(1)), {})[m.group(2)] = form[k]
+        old = [r for r in old if isinstance(r, dict)]  # the grid shows the rows that are rows, in order
         cols = {c["name"]: c for c in f["columns"] if c.get("by") != "workflow"}
         hubs = [c["name"] for c in f["columns"] if c.get("by") == "workflow"]
+        fixed = self._grid_fixed(f)
         rows = []
-        for i in sorted(found):
+        # a table whose rows only the workflow makes: every row the record holds stays (a person edits its cells, never
+        # adds or drops one), one the form did not mention as it was
+        for i in (range(len(old)) if fixed else sorted(found)):
             row = {}
+            if i not in found:
+                rows.append(dict(old[i]))
+                continue
             for col, raw in found[i].items():
                 c = cols.get(col)
                 if c is None:
@@ -797,7 +832,13 @@ class RecordPages:
                     raise Invalid(f"{f['label']}, row {len(rows) + 1}: {exc}") from None
                 if v not in (None, ""):
                     row[col] = v
-            kept = old[i] if row and i < len(old) and isinstance(old[i], dict) else {}
+            if fixed:
+                row.update({n: old[i][n] for n in hubs if old[i].get(n) not in (None, "")})
+                rows.append(row)
+                continue
+            if all(v is False for v in row.values()):
+                row = {}  # a box left unticked is no cell: a row of only those is a row left blank
+            kept = old[i] if row and i < len(old) else {}
             row.update({n: kept[n] for n in hubs if kept.get(n) not in (None, "")})
             if row and not all(row.get(n) not in (None, "") for n, c in cols.items() if c.get("row_key")):
                 continue  # a row left without its key cell (``row_key``) is dropped, as one left blank
