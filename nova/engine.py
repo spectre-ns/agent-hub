@@ -1651,11 +1651,11 @@ class Engine:
         if member.get("kind") != "agent":
             return None
         kind = web_access.outside_kind(step, hub.web_roles(), web_access.outside_of(hub.pack))
-        if kind == "web" and not hub.is_web_agent(member):
+        if kind == "web" and not (hub.is_web_agent(member) or step.internet):
             return None
         # "web" only when the step itself gave the agent the web (it names ``internet``): a web agent's standing grant
         # reaches no page on a step that names none, so such a step's draft is of words from outside, not of the web
-        return "web" if kind == "web" and step.internet else ("words" if kind else None)
+        return "words" if kind == "web" and not step.internet else kind
 
     def _signed_move(self, run: dict, step) -> tuple[str, str, str] | None:
         """(record label, state label, meaning) when the move a step with ``state`` makes from where its record is

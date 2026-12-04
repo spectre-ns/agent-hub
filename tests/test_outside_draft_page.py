@@ -108,3 +108,21 @@ def test_a_web_agent_s_draft_says_web_only_when_the_step_gave_it_the_web(firm, i
     plain = dataclasses.replace(step, internet=[])
     assert h.engine._outside_kind(agent, plain) == "words"
     assert "open its sources" not in App.outside_words({"kind": "words"}, "Research agent")
+
+
+def test_a_step_naming_internet_done_by_an_agent_outside_the_web_list_is_still_outside_work_and_held(firm, internet):
+    """The backstop: the label changed, not whether a draft counts as outside work."""
+    import dataclasses
+    ref, run_id = drafted(firm)
+    h = firm
+    run = h.engine.run(run_id)
+    wf = h.workflow(run["workflow_id"], run["version"])[0]
+    step = wf.step("draft")
+    agent = dict(h.db.members.get(run["steps"]["draft"]["by"]))
+    assert step.internet
+    h.is_web_agent = lambda member: False          # an agent the pack does not list as a web agent
+    assert h.engine._outside_kind(agent, step) == "web"
+    marked = h.engine._outside_marked(agent, {"id": "x", "calls": 0}, run, step, {"body": "x"})
+    assert marked["outside"]["kind"] == "web"
+    assert h.engine._outside_work_behind(run, step)  # its move is still held for a person
+    assert h.engine._outside_kind(agent, dataclasses.replace(step, internet=[])) is None  # as before: not outside work
