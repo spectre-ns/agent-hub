@@ -968,7 +968,7 @@ def test_the_proposals_keys_are_written_back_into_the_body_s_table_and_the_batch
     head = next(ln for ln in lines if ln.startswith("| Topic |"))
     assert head.endswith("| Assignee | Proposal |")
     row = lambda n: next(ln for ln in lines if ln.startswith(f"| {n} |"))
-    assert row("DEMO-C01-01").endswith(f"| @kim | [[{one}]] |") and row("DEMO-N02-01").endswith(f"| @ana | [[{two}]] |")
+    assert row("DEMO-C01-01").endswith(f"| @kim | [[{one}|{one}]] |") and row("DEMO-N02-01").endswith(f"| @ana | [[{two}|{two}]] |")
     assert row("DEMO-C01-03").rstrip().endswith("|  |  |")                          # a topic not pursued has no proposal
     # nothing else on the page changed, and the batch is as it was: its lead, its title, its place and its mark as made of an agent's words
     assert page["owner"] == before["owner"] == "lee" and page["status"] == "closed" and page["title"] == before["title"]
@@ -994,7 +994,7 @@ def test_a_closed_batch_is_sealed_with_its_body_and_a_live_session_on_it_ends(fi
     ended_for(live, lee, ref, st)                                             # the open session ends with the seal
     assert refused(lambda: firm.update_record(lee, ref, {"body": "Changed after closing."}), Exception)
     assert "Changed after closing." not in read(firm, ref)["body"]
-    assert f"[[{firm.key_of(pref(firm, 'DEMO-C01-01'))}]]" in read(firm, ref)["body"]
+    assert f"[[{firm.key_of(pref(firm, 'DEMO-C01-01'))}|{firm.key_of(pref(firm, 'DEMO-C01-01'))}]]" in read(firm, ref)["body"]
 
 
 def test_typing_an_at_in_the_assignee_cell_tells_the_person_and_accept_reads_what_is_still_being_typed(firm):
