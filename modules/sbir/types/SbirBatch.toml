@@ -5,8 +5,8 @@
 # an agent is only ever shown it through the module's provider.
 id = "SbirBatch"
 key = "SBIRB"
-label = "SBIR batch review"
-plural = "SBIR batch reviews"
+label = "SBIR batch"
+plural = "SBIR batches"
 data_class = "sbir"
 flag = "status"
 order = 50
