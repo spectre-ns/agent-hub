@@ -265,10 +265,14 @@ class LivePages:
         done = [c for c in cs if c["resolved"]]
         on_text = [c for c in opened if c["quote"]]
         on_page = [c for c in opened if not c["quote"]]
+        # the count is every open comment on the page, those on its words and those on the whole page (a workflow's
+        # send-back note is one of the latter, listed below the text): the side lists the first, and points at the rest
         side = (f'<aside class="comments-side" aria-labelledby="c-side-h"><h2 id="c-side-h">Comments '
-                f'<span class="muted">{len(on_text)}</span></h2>'
+                f'<span class="muted">{len(opened)}</span></h2>'
                 + (f'<ul class="plain threads">{"".join(thread(c) for c in on_text)}</ul>' if on_text else
                    '<p class="muted">Select words on the page, then Comment, to comment on them.</p>')
+                + (f'<p class="muted"><a href="#c-page-h">{len(on_page)} on the whole page, below</a></p>'
+                   if on_page else "")
                 + (f'<details><summary>Resolved ({len(done)})</summary><ul class="plain threads">'
                    f'{"".join(thread(c) for c in done)}</ul></details>' if done else "") + '</aside>')
         new = (f'<form method="post" action="{url}/comments" class="stack c-new" id="c-new">'
