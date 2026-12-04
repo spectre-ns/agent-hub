@@ -2798,6 +2798,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                            **({"title": "A step you may not see", "kind": "task", "role": None, "action": None,
                                "when": None, "agents_may": False} if s.id in hide else
                               {"title": s.title, "kind": s.kind, "role": s.role, "action": s.action,
+                               "role_label": self._role_words(s.role) or None,
                                "when": None if viewer and run and viewer.step_state(wf, run, s.id) == "if-needed"
                                and not viewer.full(wf) else (cond_words(wf, s.when, self.hub.record_type, s) or None),
                                "agents_may": s.id in agents, "timing": step_timing(s)})}
@@ -3278,7 +3279,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             could = self._agent_work(wf)
             agents = [s.title for s in wf.steps if s.id in could]
             dl = [("Active", f"v{active['version']}"), ("About", e(wf.record or "nothing in particular")),
-                  ("Started by", e(", ".join(wf.starters) or "—")), ("On event", e(wf.event or "—")),
+                  ("Started by", e(self._role_words(wf.starters) or "—")), ("On event", e(wf.event or "—")),
                   ("Steps", str(len(wf.steps))), ("Agents may do", e(", ".join(agents) or "nothing"))]
             if wf.schedule:
                 dl.insert(4, ("On schedule", e(schedule_text(wf.schedule))))
