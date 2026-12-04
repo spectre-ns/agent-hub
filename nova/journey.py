@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 
 from . import schema, visibility
 from .activity import _action, _has, said_of
-from .states import ARRIVE, FAILED
+from .states import ARRIVE, FAILED, moved_by
 from .store import ASC
 
 _STEP_ACTIONS = ["run.started", "run.completed", "run.cancelled", "run.stopped", "step.activated", "step.done",
@@ -223,6 +223,12 @@ class _Journey:
             self.finish(t)
 
     # ------------------------------------------------------------------ the edges a run took
+    def edge_words(self, wf, edge: dict, landed: tuple | None) -> str | None:
+        """What a move is called: its edge's label, but the title of the diversion that landed it when the entry's own
+        move did not (``states.moved_by``: a next pass entered by the diversion that restarts it), if it may be seen."""
+        by = moved_by(wf, edge, landed[2] if landed else None)
+        return by if by and self.view.step_visible(wf, landed[2])[0] else edge.get("label")
+
     def edges_taken(self, run: dict) -> list[dict]:
         """Each edge the run took (or is taking), with its steps as they are: a move in the making."""
         wf = self.wfs.get(run["id"])
@@ -284,7 +290,7 @@ class _Journey:
                 if step.state and status == "done":
                     seq = max((e["seq"] for e in mine), default=0)
                     if landed is None or seq >= landed[1]:
-                        landed = (step.state, seq)
+                        landed = (step.state, seq, sid)
                 if not view.step_visible(wf, sid)[0]:
                     hidden += 1
                     continue
@@ -318,7 +324,8 @@ class _Journey:
             frm = edge.get("from")
             others = [labels[x] for x in out_of.get(frm, []) if x != edge["id"]] if frm else []
             out.append({
-                "how": "edge", "label": edge.get("label") if seen else None, "edge": edge["id"] if seen else None,
+                "how": "edge", "label": self.edge_words(wf, edge, landed) if seen else None,
+                "edge": edge["id"] if seen else None,
                 "to": (landed[0] if landed else None) or edge.get("to"), "status": status,
                 "at": going["at"] if going else None,
                 "by": self.who(going["actor"], going.get("actor_kind")) if going and seen

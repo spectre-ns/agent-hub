@@ -1631,6 +1631,12 @@ class Engine:
                                   comment=self._saying.pop(run["id"], None))
             finally:
                 self._doing = before
+        if step.on_edge and run.get("at") is not None:
+            # the record is where the step puts it, a state of its own: the run keeps no stop of its own any more. ``at``
+            # says where the run is only while the record's state field does not (a stop only the run keeps), so it is
+            # cleared here, or it keeps saying the stop the run left
+            run["at"] = None
+            hub.db.runs.set(run["id"], {"at": None})
 
     def _outside_work_behind(self, run: dict, step) -> bool:
         """Whether the move this step makes follows work an agent did from outside words (``_outside_marked``): the step
@@ -2492,7 +2498,7 @@ class Engine:
                 if s.kind == "automation" and tag in json.dumps(s.params, default=str):
                     given[s.id] = {"outcome": outcome}
             cands = [s for s in wf.steps if s.id not in given and s.when and ".outcome" in s.when
-                     and any(g in s.when for g in given)]
+                     and self._reads_outcome_of(s.when, given)]
         live = self._as_made(cands, {**self._live_ctx(run), **given}, done)
         out = []
         for s in cands:
@@ -2506,6 +2512,16 @@ class Engine:
             out += [w for w in wf.steps if w.at_state == s.state and w.kind != "automation" and w not in out
                     and (not w.when or self._holds_quietly(w.when, live))]
         return out
+
+    @staticmethod
+    def _reads_outcome_of(when: str, ids) -> bool:
+        """Whether the condition ``when`` reads the outcome of one of the steps ``ids`` (``manage.outcome``): by the
+        path it reads, never by the letters of the step's id appearing anywhere in the text (a step ``manage`` is not
+        read by ``sme.outcome == 'to-management'``)."""
+        try:
+            return any(p.split(".", 1)[0] in ids and ".outcome" in p for p in expr.paths(when))
+        except Exception:  # noqa: BLE001 - a condition that does not parse reads nothing
+            return False
 
     def follows_said(self, run: dict, step, outcome: str) -> list:
         """``outcome_follows`` as a dialog says it to the person deciding. A workflow that is work about a record, not

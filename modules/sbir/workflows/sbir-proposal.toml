@@ -21,7 +21,7 @@ label = "Picked from a batch"
 
 [[start.do]]
 id = "from-sme-review"
-title = "Walk it from SME review"
+title = "Sent back to the SME"
 when = "record.status == 'sme-review'"
 to = "sme-review"
 

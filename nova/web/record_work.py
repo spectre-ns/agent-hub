@@ -45,6 +45,19 @@ class RecordWork:
         """The running work walking this record (its ``record``), each with the workflow the member sees it by."""
         return [(run, wf) for run, wf in self.open_runs(me, ref) if run.get("record") == ref]
 
+    def stop_loz(self, run: dict, wf, rt) -> str | None:
+        """The lozenge of the stop a record's own workflow keeps where the record's state field has no value for it
+        (a decision stop where a person reads an agent's draft): where the run is, as the record's page says the
+        record is. None when the run is at a state of the record (its own state field says it) or at none."""
+        at = run.get("at")
+        if not at or rt is None or not rt.lifecycle or wf.id not in self.hub.own_workflows(rt) or at in rt.states():
+            return None
+        here = next((x for x in wf.shape["states"] if x["id"] == at), None)
+        if here is None:
+            return None
+        tone = self.TONE_CLASS.get(here.get("tone") or "", "default")
+        return f'<span class="loz {tone}">{e(here.get("label") or at)}</span>'
+
     # ------------------------------------------------------------------------------------------ the header
     def record_work(self, req, ref: str, rt, rec: dict | None, st, url: str, *, editing: bool = False
                     ) -> tuple[str, str]:
@@ -71,9 +84,8 @@ class RecordWork:
                 # record's status, which only the type's own workflow says
                 status.append(f'<span class="rs-item" title="{e(wf.title)}"><span class="muted">{e(wf.title)}:</span> '
                               f'<b>{e(here.get("label") or run["at"])}</b></span>')
-            elif here and status and rt.lifecycle and run["at"] not in rt.states():  # a stop only the run keeps
-                tone = self.TONE_CLASS.get(here.get("tone") or "", "default")
-                status[0] = f'<span class="loz {tone}">{e(here.get("label") or run["at"])}</span>'
+            elif here and status and rt.lifecycle and (stop := self.stop_loz(run, wf, rt)):  # a stop only the run keeps
+                status[0] = stop
             n = self._pass_number(run)
             if n > 1:  # walked again: in words, and how the time before ended
                 ended = self._pass_ending(me, self._pass_runs(run)[-2])
