@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 import re
 
+from . import schema
 from .workflows import Step, Workflow
 
 
@@ -231,7 +232,7 @@ def scope_word(hub, member: dict | None, ref: str | None, reach=None) -> str:
         rec = hub.records.read(rtype, rid) if rid else None
         scope = (reach or hub.reach(member)).scope_of(rec) if rec else None
         rt = hub.record_type_for_reading(scope.split("/", 1)[0]) if scope else None
-        return rt.label.lower() if rt is not None else ""
+        return schema.mid_sentence(rt.label) if rt is not None else ""
     except Exception:  # noqa: BLE001 - words for a refusal: never the reason for another
         return ""
 
@@ -288,7 +289,7 @@ def guard_write(hub, member: dict, rt, before: dict | None, after: dict) -> dict
     # what a restriction withholds from them is not theirs to change (adding to the file is: it is withheld too)
     masked = hub.restrictions.mask(member, before) if before and hasattr(hub, "restrictions") else None
     if masked and masked["whole"]:
-        raise Denied(f"{member.get('name') or member.get('id')} may not change this {rt.label.lower()}: "
+        raise Denied(f"{member.get('name') or member.get('id')} may not change this {schema.mid_sentence(rt.label)}: "
                      f"{hub.restrictions.note(masked['subject']).lower()}")
     if masked:
         hidden = hidden + [dict(f, data_class=hub.restrictions.note(masked["subject"]).lower()) for f in masked["fields"]]
@@ -302,7 +303,7 @@ def guard_write(hub, member: dict, rt, before: dict | None, after: dict) -> dict
         if not [v for v in new if v not in (None, "", [], {})]:  # left out (or emptied by a view without it)
             after = _graft(after, before, f["path"].split("."))
             continue
-        raise Denied(f"{member.get('name') or member.get('id')} may not set {rt.label.lower()} {f['label']} "
+        raise Denied(f"{member.get('name') or member.get('id')} may not set {schema.mid_sentence(rt.label)} {f['label']} "
                      f"(it is {f['data_class']})")
     return after
 

@@ -71,7 +71,7 @@ class OutboxMixin:
         if purpose not in (None, "", *PURPOSES):
             return f"a message's purpose is {' or '.join(PURPOSES)}, not {purpose!r}"
         if not purpose:
-            return (f"say whether a message to {rt.label.lower()} {rid} is commercial or transactional: "
+            return (f"say whether a message to {schema.mid_sentence(rt.label)} {rid} is commercial or transactional: "
                     f"its consent to commercial messages is on record") if rt and rt.consent else None
         if purpose != "commercial":
             return None
@@ -80,7 +80,7 @@ class OutboxMixin:
                     f"is not a record that holds consent")
         rec = self.records.read(rtype, rid)
         if rec is None:
-            return f"there is no {rt.label.lower()} {rid}"
+            return f"there is no {schema.mid_sentence(rt.label)} {rid}"
         c = rt.consent
         name = self.title(rec) or f"{rt.label} {rid}"
         kind, given = schema.first(rec, c["kind"]), str(schema.first(rec, c["date"]) or "")[:10]

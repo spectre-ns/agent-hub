@@ -95,7 +95,7 @@ def _unmappable(rt, f: dict) -> str | None:
     """Why the hub, not an import, writes this field; None when an import may."""
     n = rt.number
     if n and f["name"] == n["field"] and not f.get("table"):
-        return f"{f['label']} is the {rt.label.lower()}'s own number, which Nova gives"
+        return f"{f['label']} is the {schema.mid_sentence(rt.label)}'s own number, which Nova gives"
     if not f.get("table") and f["name"] in schema.stamped(rt):
         return f"{f['label']} is set by the move that stamps it"
     if f.get("by") == "workflow":
@@ -427,7 +427,7 @@ class _Cells:
             mine, theirs = col["scope"]
             within = self.hub.resolve_ref(schema.ref_of(schema.first(rec or {}, mine["path"])))
             if within is None:
-                raise Invalid(f"{f['label']}: {schema.a_an(target.label.lower())} is found within the record's "
+                raise Invalid(f"{f['label']}: {schema.a_an(schema.mid_sentence(target.label))} is found within the record's "
                               f"{mine['label'].lower()}, and it has none")
         k = (target.id, bf["name"], within, _unique_value(want, bf))
         if k not in self.found:
@@ -440,7 +440,7 @@ class _Cells:
         hits = self.found[k]
         inside = f" within its {col['scope'][0]['label'].lower()}" if col.get("scope") else ""
         if not hits:
-            raise Invalid(f"{f['label']}: no {target.label.lower()} has {bf['label'].lower()} {text[:40]!r}{inside}")
+            raise Invalid(f"{f['label']}: no {schema.mid_sentence(target.label)} has {bf['label'].lower()} {text[:40]!r}{inside}")
         if len(hits) > 1:
             raise Invalid(f"{f['label']}: {len(hits)} {target.plural.lower()} have {bf['label'].lower()} "
                           f"{text[:40]!r}{inside} ({', '.join(hits[:3])})")
@@ -611,7 +611,7 @@ def run(hub, member: dict, spec, data: bytes, *, name: str = "", dry_run: bool =
                         continue
                     ref = f"{there.get('resourceType') or m.rt.id}/{there['id']}"
                     if m.on_match == "refuse":
-                        raise Invalid(f"there is a {m.rt.label.lower()} with that "
+                        raise Invalid(f"there is a {schema.mid_sentence(m.rt.label)} with that "
                                       f"{' and '.join(m.rt.field(k)['label'] if k != 'id' else 'id' for k in m.match)}"
                                       f" already ({hub.title(there) or ref}); on_match says skip or update for it")
                     if m.on_match == "skip":

@@ -1022,8 +1022,8 @@ class Engine:
             scope = mine_f["label"].lower()
             one = (hub.record_type(named[0]) if len(named) == 1 else there_t).label.lower()  # as the input names it
             if mine in (None, ""):
-                return f"{f['label']}: this {mine_t.label.lower()} has no {scope}, so it has no {one} to choose"
-            return (f"{f['label']}: {hub.title(rec)} is not of the same {scope} as this {mine_t.label.lower()}: "
+                return f"{f['label']}: this {schema.mid_sentence(mine_t.label)} has no {scope}, so it has no {one} to choose"
+            return (f"{f['label']}: {hub.title(rec)} is not of the same {scope} as this {schema.mid_sentence(mine_t.label)}: "
                     f"choose {schema.with_article(one)} of its own {scope}")
         return None
 
@@ -1266,7 +1266,7 @@ class Engine:
         if rt is None or (rt.workflow or {}).get("id") != wf.id:
             return
         if self.hub.db.runs.find_one({"workflow_id": wf.id, "record": record, "status": "running"}, fields=["id"]):
-            raise Invalid(f"{wf.title} is already under way about this {rt.label.lower()}: its own workflow walks it "
+            raise Invalid(f"{wf.title} is already under way about this {schema.mid_sentence(rt.label)}: its own workflow walks it "
                           f"once at a time")
 
     def start_over_refusal(self, wf, record: str | None) -> str | None:
@@ -1286,11 +1286,11 @@ class Engine:
         rec = self.hub.records.read(*record.split("/", 1))
         state = schema.first(rec, rt.lifecycle["path"]) if rec else None
         if schema.sealed(rt, state):
-            return (f"{schema.a_an(rt.label.lower())} that is {rt.state_label(state).lower()} is final: no work is started on "
+            return (f"{schema.a_an(schema.mid_sentence(rt.label))} that is {rt.state_label(state).lower()} is final: no work is started on "
                     f"it, and {wf.title} would change it")
         if state not in rt.lifecycle.get("locked", []) or schema.starts_workflow(rt, rec) == wf.id:
             return None
-        return (f"{schema.a_an(rt.label.lower())} that is {rt.state_label(state).lower()} is not started again: it is kept as "
+        return (f"{schema.a_an(schema.mid_sentence(rt.label))} that is {rt.state_label(state).lower()} is not started again: it is kept as "
                 f"it is, and {wf.title} would take it back to its first step")
 
     def _refuse_start_over(self, wf, record: str | None) -> None:
@@ -1327,8 +1327,8 @@ class Engine:
         if wf.where_says and not wf.for_each:
             return wf.where_says[:1].upper() + wf.where_says[1:].rstrip(".") + "."
         if not wf.for_each:
-            return f"{wf.title} is not for this {rt.label.lower()} as it is now"
-        return (f"{wf.title} is not for this {rt.label.lower()} as it is now: it is for the {rt.plural.lower()} its "
+            return f"{wf.title} is not for this {schema.mid_sentence(rt.label)} as it is now"
+        return (f"{wf.title} is not for this {schema.mid_sentence(rt.label)} as it is now: it is for the {rt.plural.lower()} its "
                 f"schedule picks, and this one is not one of them")
 
     def _re_enter(self, run: dict, cause) -> None:
@@ -1492,7 +1492,7 @@ class Engine:
         sub_f = self._subject_field(rt, subject.split("/", 1)[0])
         link_f = self._parent_field(rt, parent.split("/", 1)[0], params.get("link"))
         if sub_f is None or link_f is None:
-            raise ValueError(f"record.child: {schema.a_an(rt.label.lower())} has no field for "
+            raise ValueError(f"record.child: {schema.a_an(schema.mid_sentence(rt.label))} has no field for "
                              f"{'its subject' if sub_f is None else 'the record it comes from'}")
         data = params.get("data") or {}
         if not isinstance(data, dict):
@@ -4624,7 +4624,7 @@ class Engine:
         missing = self.hub.missing_links(step, run["record"], outcome)
         if missing:
             rt = self.hub.record_type(run["record"].split("/", 1)[0])
-            raise Invalid(f"this step needs the {rt.label.lower() if rt else 'record'} to have: {'; '.join(missing)}", missing)
+            raise Invalid(f"this step needs the {schema.mid_sentence(rt.label) if rt else 'record'} to have: {'; '.join(missing)}", missing)
 
     def complete(self, member: dict, item_id: str, output: dict, *, assign: dict | None = None,
                  assign_required: bool = False) -> dict:
@@ -5073,7 +5073,7 @@ class Engine:
         closing = rt.is_final(state) or ((rt.lifecycle or {}).get("tones") or {}).get(state) in ("done", "ended")
         if change == "transitioned" and closing:
             self.close_notices_about([f"{t}/{rec['id']}" for t in kin], actor, cause,
-                                     f"the {rt.label.lower()} it is about is {rt.state_label(state).lower()}")
+                                     f"the {schema.mid_sentence(rt.label)} it is about is {rt.state_label(state).lower()}")
         if change in ("updated", "transitioned"):
             self.withdraw_unmet(rec, ref, actor, cause)
         events = {f"record.{change}:{t}" for t in kin}

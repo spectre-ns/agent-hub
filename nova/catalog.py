@@ -742,7 +742,7 @@ class CatalogMixin:
             for row in self.db.records.find({"type": t, f"data.{f['path']}": code}, limit=2, fields=["data"]):
                 ref = f"{t}/{row['data']['id']}"
                 if ref != skip:
-                    return f"the {o.label.lower()} {self.title(row['data'])}", ref
+                    return f"the {schema.mid_sentence(o.label)} {self.title(row['data'])}", ref
         return None
 
     def _key_from_problems(self, rt: schema.RecordType) -> list[str]:
@@ -776,7 +776,7 @@ class CatalogMixin:
                 now = schema.first(scope, target.field(kf["code"])["path"]) if scope else None
                 if now and g["_id"]["code"] != now:
                     out.append(f"key.from: its records are keyed {g['_id']['code']} ({g['key']}), not by "
-                               f"the code of the {target.label.lower()} they point at: a type keeps how its records "
+                               f"the code of the {schema.mid_sentence(target.label)} they point at: a type keeps how its records "
                                f"are keyed")
                     break
         return out
@@ -922,7 +922,7 @@ class CatalogMixin:
                  if not [x for v in schema.get(r["data"], rt.members.path) for x in (v if isinstance(v, list) else [v]) if x]]
         if not empty:
             return []
-        return [f"members: without a field that says which are limited (restricted), every {rt.label.lower()} is "
+        return [f"members: without a field that says which are limited (restricted), every {schema.mid_sentence(rt.label)} is "
                 f"limited to its members; {len(empty)} of them list none ({', '.join(empty[:3])}"
                 f"{'...' if len(empty) > 3 else ''}) and would be seen only by an override role: give them members first"]
 
@@ -942,7 +942,7 @@ class CatalogMixin:
             else:
                 f = st.field(choice)
                 if f is None or f["type"] != "choice" or not f.get("choices"):
-                    problems.append(f"workflow.from: {schema.a_an(st.label.lower())} has no choice field {choice!r} that lists "
+                    problems.append(f"workflow.from: {schema.a_an(schema.mid_sentence(st.label))} has no choice field {choice!r} that lists "
                                     f"the workflows its {rt.plural.lower()} follow")
                 else:
                     ids += [c for c in f["choices"] if c not in ids]
@@ -1001,7 +1001,7 @@ class CatalogMixin:
             problems += [f"{where} {p}" for p in self.stray_states(rt, wf)]
             start = (shape.get("start") or {}).get("to")
             if start != lc.get("initial"):
-                problems.append(f"{where} starts a record in {start!r}, where {schema.a_an(rt.label.lower())} starts in "
+                problems.append(f"{where} starts a record in {start!r}, where {schema.a_an(schema.mid_sentence(rt.label))} starts in "
                                 f"{lc.get('initial')!r}")
             if wid != default:  # the default's fit is checked as the type's own workflow
                 problems += [f"workflow {wid}: {p}" for p in lifecycle_fit(rt, wf)]
@@ -1070,13 +1070,13 @@ class CatalogMixin:
             if t not in known:
                 out.append(f"covers: there is no record type {t!r}")
             elif prt is not None and not (prt.part_of and any(x == rt.id or rt.is_a(x) for x in prt.part_of["target"])):
-                out.append(f"covers: {schema.a_an(prt.label.lower())} is not part of {schema.a_an(rt.label.lower())} (its part_of says "
+                out.append(f"covers: {schema.a_an(schema.mid_sentence(prt.label))} is not part of {schema.a_an(schema.mid_sentence(rt.label))} (its part_of says "
                            f"{(prt.part_of or {}).get('field') or 'nothing'})")
         for o in self.record_types().values():  # a part a type covers stays part of it
             if o.id != rt.id and any(rt.is_a(c) for c in o.covers) and not (
                     rt.part_of and any(o.is_a(x) for x in rt.part_of["target"])):
                 out.append(f"part_of: {o.label} covers it (covers = [\"{rt.id}\"]): it stays part of a "
-                           f"{o.label.lower()}")
+                           f"{schema.mid_sentence(o.label)}")
         for t in (rt.lifecycle or {}).get("transition", []):  # a move's check reads parts of this type
             for c in t.get("check") or []:
                 for pid in c["parts"]:
@@ -1086,13 +1086,13 @@ class CatalogMixin:
                         out.append(f"{where}: there is no record type {pid!r}")
                     elif prt is not None and not (prt.part_of and any(x == rt.id or rt.is_a(x)
                                                                       for x in prt.part_of["target"])):
-                        out.append(f"{where}: {schema.a_an(prt.label.lower())} is not part of {schema.a_an(rt.label.lower())}")
+                        out.append(f"{where}: {schema.a_an(schema.mid_sentence(prt.label))} is not part of {schema.a_an(schema.mid_sentence(rt.label))}")
                     elif prt is not None:
                         for src in (c.get("must"), c.get("when")):
                             for path in expr.paths(src) if src else []:
                                 bits = path.split(".")
                                 if bits[:2] == ["parts", pid] and len(bits) > 4 and prt.field(bits[4]) is None:
-                                    out.append(f"{where}: {schema.a_an(prt.label.lower())} has no field {bits[4]!r}")
+                                    out.append(f"{where}: {schema.a_an(schema.mid_sentence(prt.label))} has no field {bits[4]!r}")
                 for key in c.get("linked") or []:  # and the records of a type whose reference field names this one
                     tid, fname = key.split(".", 1)
                     lrt = rt if tid == rt.id else self.record_type(tid)
@@ -1103,30 +1103,30 @@ class CatalogMixin:
                     elif lrt is None:
                         continue
                     elif f is None or f["type"] != "reference":
-                        out.append(f"{where}: {schema.a_an(lrt.label.lower())} has no reference field {fname!r}")
+                        out.append(f"{where}: {schema.a_an(schema.mid_sentence(lrt.label))} has no reference field {fname!r}")
                     elif not any(x in ("*", schema.ROOT) or x == rt.id or rt.is_a(x) for x in f["target"]):
-                        out.append(f"{where}: {schema.a_an(lrt.label.lower())}'s {f['label'].lower()} does not point at a "
-                                   f"{rt.label.lower()}")
+                        out.append(f"{where}: {schema.a_an(schema.mid_sentence(lrt.label))}'s {f['label'].lower()} does not point at a "
+                                   f"{schema.mid_sentence(rt.label)}")
                     else:
                         for src in (c.get("must"), c.get("when")):
                             for path in expr.paths(src) if src else []:
                                 bits = path.split(".")
                                 if bits[:3] == ["linked", tid, fname] and len(bits) > 5 and lrt.field(bits[5]) is None:
-                                    out.append(f"{where}: {schema.a_an(lrt.label.lower())} has no field {bits[5]!r}")
+                                    out.append(f"{where}: {schema.a_an(schema.mid_sentence(lrt.label))} has no field {bits[5]!r}")
         p = rt.period
         if p:
             crt = self.record_type(p["closed_by"])
             if p["closed_by"] not in known:
                 out.append(f"period.closed_by: there is no record type {p['closed_by']!r}")
             elif crt is not None and not crt.closing:
-                out.append(f"period.closed_by: {schema.a_an(crt.label.lower())} closes nothing (it has no [closing])")
+                out.append(f"period.closed_by: {schema.a_an(schema.mid_sentence(crt.label))} closes nothing (it has no [closing])")
             elif crt is not None and bool(p["scope"]) != bool(crt.closing["scope"]):
-                out.append(f"period.scope: {schema.a_an(crt.label.lower())} closes "
+                out.append(f"period.scope: {schema.a_an(schema.mid_sentence(crt.label))} closes "
                            + (f"one {crt.closing['scope']} at a time; say which field of it is that (scope = ...)"
                               if crt.closing["scope"] else "every record at once; leave scope out"))
             elif crt is not None and p["scope"] and not set(p["scope_target"]) & set(crt.closing["scope_target"]):
                 out.append(f"period.scope: {p['scope']} refers to {' or '.join(p['scope_target'])}, and a "
-                           f"{crt.label.lower()} closes a {' or '.join(crt.closing['scope_target'])}")
+                           f"{schema.mid_sentence(crt.label)} closes a {' or '.join(crt.closing['scope_target'])}")
         return out
 
     # ------------------------------------------------------------------ views
@@ -1144,7 +1144,7 @@ class CatalogMixin:
         elif v.of and v.of not in self.subject_types():
             # a record of any other type: its widgets reach records through a field that points at it (``via``)
             sees = self.record_type(v.of)
-            label = (sees.label if sees else v.of).lower()
+            label = schema.mid_sentence(sees.label if sees else v.of)
             if not any(w.get("via") for w in v.widgets):
                 problems.append(f"of: a view is of a record work is about ({', '.join(sorted(self.subject_types()))}); "
                                 f"{v.of} is not one (or say via in a widget: the field of its records that points "

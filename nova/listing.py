@@ -215,7 +215,7 @@ class _Reader:
                 if self._exists(t, rid, members):
                     return text
                 kind = hub.record_type(t)
-                raise _Bad(f"no {kind.label.lower() if kind else 'record'} has the address {text!r}: write its "
+                raise _Bad(f"no {schema.mid_sentence(kind.label) if kind else 'record'} has the address {text!r}: write its "
                            f"name, its key or its code, or pick one from the list")
         targets = hub.concrete(f["target"])
         anywhere = "*" in targets
@@ -247,7 +247,7 @@ class _Reader:
         hits = list(dict.fromkeys(exact or found))
         kinds = {t for t in targets if t != "*"}
         one = hub.record_type(next(iter(kinds))) if len(kinds) == 1 else None
-        what = one.label.lower() if one is not None else "record"
+        what = schema.mid_sentence(one.label) if one is not None else "record"
         many = one.plural.lower() if one is not None else "records"
         if not hits:
             raise _Bad(f"no {what} is called {text!r}: write its name, its key or its code, or pick one from the list")

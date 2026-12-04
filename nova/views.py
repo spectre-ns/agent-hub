@@ -1562,7 +1562,7 @@ def context(hub, member: dict, view: View, of: str | None = None, start: str | N
     out: dict = {"me": member.get("id")}
     if view.of and of:
         vt = hub.record_type(view.of)
-        label = (vt.label if vt else view.of).lower()
+        label = schema.mid_sentence(vt.label if vt else view.of)
         own = hub.resolve_ref(of)
         if not own:
             raise ValueError(f"there is no {of}")
@@ -1763,7 +1763,7 @@ def compute(hub, member: dict, view: View, ctx: dict | None = None, quick: dict[
     ctx = context(hub, member, view) if ctx is None else ctx
     if view.of and not ctx.get("of"):
         vt = hub.record_type(view.of)
-        label = (vt.label if vt else view.of).lower()
+        label = schema.mid_sentence(vt.label if vt else view.of)
         return [{**w, "note": f"it is of one {label}: open it from that {label}'s page", "total": 0, "rows": [],
                  "value": _value} if w["kind"] != "links" else
                 {**w, "note": None, "total": len(w["links"]), "rows": [], "value": _value} for w in view.widgets]

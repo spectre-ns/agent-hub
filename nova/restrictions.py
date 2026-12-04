@@ -251,7 +251,7 @@ class Restrictions:
     def note(self, subject: str | None) -> str:
         """``Information withheld at the patient's request``: the subject type's own word."""
         rt = self._rt((subject or "").split("/")[0]) if subject else None
-        who = rt.label.lower() if rt is not None else self.hub.subject_word()
+        who = schema.mid_sentence(rt.label) if rt is not None else self.hub.subject_word()
         return f"Information withheld at the {who}'s request"
 
     def incomplete(self, subject: str | None, classes=()) -> str | None:
@@ -267,7 +267,7 @@ class Restrictions:
         rt = self._rt(rec.get("resourceType") or "")
         subject = self.subject_of(rec)
         srt = self._rt((subject or "").split("/")[0]) if subject else None
-        who = srt.label.lower() if srt is not None else "subject"
+        who = schema.mid_sentence(srt.label) if srt is not None else "subject"
         return f"{rt.label if rt is not None else rec.get('resourceType')}, restricted at the {who}'s request"
 
     def apply(self, member: dict | None, rec: dict | None) -> dict | None:

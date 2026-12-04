@@ -2456,7 +2456,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
                              for b in n.get("barred") or [])
             out.append(f'<label>Who does “{e(n["title"])}”{where} *<select name="{e(name)}" required>'
                        f'<option value="">Choose a person…</option>{opts}</select>'
-                       f'<small>It goes to this person, not to everyone who holds {e(self.human(n["role"]))}.</small>'
+                       f'<small>It goes to this person, not to everyone who holds the {e(self.hub.role_name(n["role"]))}.</small>'
                        f'{barred}</label>')
         return "".join(out)
 
@@ -4129,7 +4129,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         """The words of a link to where a piece of work is worked on: its record (Open the visit), else the work."""
         ref = run.get("record")
         rt = self.hub.record_type(ref.split("/", 1)[0]) if ref and "/" in ref else None
-        return f"Open the {rt.label.lower()}" if rt else "See the request"
+        return f"Open the {schema.mid_sentence(rt.label)}" if rt else "See the request"
 
     def _action_name(self, action: str) -> str:
         """An event's name in words: the label its practice or module declares for it (``[[events]]`` with an ``id`` and

@@ -215,7 +215,7 @@ class WorkPanel:
             rows.append((rank, n, f'<li>{name} {self._state_loz(st, krt) if st else ""} {work}</li>'))
         if not rows:
             return ""
-        what = rt.label.lower() if rt is not None else "record"
+        what = schema.mid_sentence(rt.label) if rt is not None else "record"
         rows.sort(key=lambda r: r[:2])
         return (f'<section class="children started-from" aria-labelledby="started-from-h"><h2 id="started-from-h">'
                 f'Started from this {e(what)} <span class="count">{len(rows)}</span></h2><ul class="plain">'

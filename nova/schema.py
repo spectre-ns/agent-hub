@@ -1063,7 +1063,7 @@ def _check_graphs(rt) -> list[str]:
             problems.append(f"field {f['name']}: a graph's references sit at a key (next), a list (next.*) or a "
                             f"table's column")
         if f.get("data_class"):  # the trace shows every level to whoever reads the type
-            problems.append(f"field {f['name']}: a graph is traced for whoever reads {rt.label.lower()} records: it "
+            problems.append(f"field {f['name']}: a graph is traced for whoever reads {mid_sentence(rt.label)} records: it "
                             f"has the type's data class, not one of its own")
         both = (f["graph"]["down"], f["graph"]["up"])
         for way in both:  # fields shown under the same words are walked as one: they share both ways' words
@@ -1510,7 +1510,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"]:
             problems.append(f"part_of: {name!r} is not a field that refers to one record (the one that owns it)")
         elif not pf.get("required"):
-            problems.append(f"part_of: {name!r} must be required: {a_an(rt.label.lower())} never exists without its owner")
+            problems.append(f"part_of: {name!r} must be required: {a_an(mid_sentence(rt.label))} never exists without its owner")
         elif kin & set(pf["target"]):
             problems.append("part_of: a record is not part of its own kind; for a tree, say parent")
         else:
@@ -2379,7 +2379,7 @@ def _check_keep(rt: RecordType, raw) -> list[str]:
     if rt.abstract:
         out.append(f"keep: {rt.label} is abstract, so nobody makes a record of it; give [keep] to a type under it")
     elif made_only_by_workflow(rt):
-        out.append(f"keep: a person makes no {rt.label.lower()} by hand ({made_only_by_workflow(rt)}); only a workflow does")
+        out.append(f"keep: a person makes no {mid_sentence(rt.label)} by hand ({made_only_by_workflow(rt)}); only a workflow does")
     paths = {}
     for key, what, types, need in (("text", "a markdown or text field of one value", ("markdown", "text"), True),
                                    ("title", "a string field of one value", ("string",), True),
@@ -2392,7 +2392,7 @@ def _check_keep(rt: RecordType, raw) -> list[str]:
             why = f'keep: say which field takes the {key}, as in {key} = "{"body" if key == "text" else key}"'
         if why is None and written_by(rt, f) != "anyone":
             why = (f"keep.{key}: {f['name']} is written by a {written_by(rt, f)}, not by whoever makes the "
-                   f"{rt.label.lower()}; name one a person may write")
+                   f"{mid_sentence(rt.label)}; name one a person may write")
         if why:
             out.append(why)
         else:

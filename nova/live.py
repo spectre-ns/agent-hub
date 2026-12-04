@@ -99,10 +99,10 @@ class Live:
         if f is None:
             raise Invalid(f"{rt.label}: {field!r} is not edited live")
         if member is not None and f in visibility.hidden_fields(self.hub, member, rt):
-            raise Denied(f"{member.get('name', 'they')} may not read {rt.label.lower()} {f['label']} "
+            raise Denied(f"{member.get('name', 'they')} may not read {schema.mid_sentence(rt.label)} {f['label']} "
                          f"(it is {rt.field_class(f)})")
         if member is not None:
-            self._reached(member, ref, f"edit this {rt.label.lower()}")
+            self._reached(member, ref, f"edit this {schema.mid_sentence(rt.label)}")
         return rt, f
 
     def _reached(self, member: dict, ref: str, what: str) -> None:
@@ -150,7 +150,7 @@ class Live:
         st = self._locked_state(rt, rec)
         if st:
             rt = self.hub.type_for(rt, rec)  # what reopens it is the workflow it follows's
-            return f"{schema.a_an(rt.label.lower())} that is {st} is not edited. {schema.reopened_words(rt, st)}"
+            return f"{schema.a_an(schema.mid_sentence(rt.label))} that is {st} is not edited. {schema.reopened_words(rt, st)}"
         return None
 
     def _members(self, s: dict) -> list[dict]:
@@ -454,7 +454,7 @@ class Live:
             return None
         if self._locked_state(rt, rec):
             st = self._locked_state(rt, rec)
-            self._mark_ended(s, f"the {rt.label.lower()} became {st} while you were editing: what you wrote since it "
+            self._mark_ended(s, f"the {schema.mid_sentence(rt.label)} became {st} while you were editing: what you wrote since it "
                                 f"was last saved is not saved (copy it below), and it is edited again once revised")
             return self.db.live_sessions.get(s["_id"]) or s
         ext = self._text(rec, f)
