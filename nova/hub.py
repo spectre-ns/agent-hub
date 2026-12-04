@@ -931,10 +931,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                              if problem else "restart Nova to load it")}
         return {"state": "available", "installed": False, "running": False, "why": "", "next": ""}
 
-    def outside(self, service_id: str, *, base: str, read_env: str, write_env: str | None = None, actor=None):
+    def outside(self, service_id: str, *, base: str, read_env: str | None = None, write_env: str | None = None,
+                public: bool = False, actor=None):
         """A credentialed client for the outside service ``service_id`` (``nova.outside.Service``: ``get`` and ``post``
         of JSON under ``base``, the bearer the value of the environment variable NAMED by ``read_env`` or
-        ``write_env``), each call on the track as ``outside.called``. For reviewed module code (ACTIONS, TICKS,
+        ``write_env``), each call on the track as ``outside.called``. ``public=True`` is a keyless, read only client for
+        a public JSON service (a statistics API, say): no variable is named, a GET carries no Authorization header and
+        a POST is refused. For reviewed module code (ACTIONS, TICKS,
         PROVIDERS) only: an agent that only answers (a web agent, a document agent) is refused, and nothing in a chat,
         the web agent's tools or MCP calls it. ``actor`` (a member row or an automation actor) is who the track names;
         the hub's own automation when not given."""
@@ -942,7 +945,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         actor = actor or {"id": "hub", "kind": "automation", "name": "Nova", "status": "active"}
         if actor.get("kind") == "agent" and (self.is_web_agent(actor) or self.is_document_agent(actor)):
             raise Denied("an agent that only answers does not call an outside service")
-        return _OutsideCalls(self, str(service_id), Service(base, read_env, write_env), actor)
+        return _OutsideCalls(self, str(service_id), Service(base, read_env, write_env, public=public), actor)
 
     def module_version(self, mid: str) -> str | None:
         """The version of a module installed here: as loaded, else as its last install or upgrade signed it."""

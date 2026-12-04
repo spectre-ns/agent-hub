@@ -1,0 +1,84 @@
+# SBIR opportunities: once a month the practice looks at the US government's open SBIR and STTR solicitations, and
+# an analyst agent measures each new topic against what the company has already done (named wiki pages: a capability
+# statement and past-performance pages). A person keeps the review as a wiki page, ticks the topics worth pursuing and
+# picks who answers for each; every pick becomes a proposal of its own with an application page drafted from the topic,
+# the review and the company's pages, and the proposal walks SME review, management review and submission to the agency's
+# answer. It is an overlay module that builds on the wiki and knows nothing about any one practice: which agencies,
+# which programs, which words, who leads and which pages are the practice's own settings ([practice.sbir]).
+#
+# The words of a solicitation and its topics are text a stranger wrote. The agent that reads them only drafts: the
+# person who keeps a draft is shown it, above the buttons, and nothing is saved, started or moved before they say so. No
+# agent reads a batch or a proposal as a record: the class below is given to the module's people roles only, and the agent
+# is shown a topic's text through the module's provider (OUTSIDE in pack.py), framed as untrusted. The agent's role reads
+# only the wiki (the company's own pages, which it is shown framed too).
+#
+# NO SECRETS HERE: the government's API answers without a key, and no token is asked for. NO PERSONAL INFORMATION: a
+# solicitation, a topic and a company's own capability are about the work, never about a person it serves.
+
+# 1: SBIR batches and proposals: a monthly batch of new topics (collected by the clock, or read from an export a person
+#  attaches when the API does not answer), a review the analyst drafts and a person keeps as a wiki page, a proposal for each
+#  topic picked, and the SME, management and submission steps to accepted or rejected, or withdrawn.
+[module]
+requires_core = "1.14"
+id = "sbir"
+name = "SBIR opportunities"
+version = "1"
+changes = """New. A monthly batch (SBIRB) of the new topics of the open SBIR and STTR solicitations the practice follows ([practice.sbir]:
+agencies, programs, keywords, the most topics a batch holds), collected by the clock from SBIR.gov's public API (no key, no sign-in),
+dropping any topic an earlier batch already held; when the API does not answer (three failures in a row, or three days) the
+lead attaches the month's export (JSON or CSV) and the batch is read from it. A demo's stand-in makes invented topics and calls
+nothing. An analyst agent (role sbir-analyst, skills sbir-review and sbir-application) drafts a review of the batch against the
+company's own wiki pages; the lead reads it, keeps it as a wiki page (marked as written after the agent read words from outside)
+or has it redrafted once, ticks the topics worth pursuing and picks an SME for each, and each pick becomes a proposal (SBIR) of its
+own. The analyst drafts the application page from the topic, the review and the company's pages; the SME keeps it as a wiki page,
+reviews it, sends it to a manager (picked then), who submits it or sends it back to the SME with a note; the SME records the agency's
+answer (accepted or rejected). A proposal may be withdrawn at any stage before its answer.
+The agent only drafts: it reads no batch or proposal record, writes no record and moves nothing; every page, row, proposal and move
+comes from a person's own decision on a draft. The data class sbir is given to people's roles only (sbir-lead, sbir-manager,
+sbir-sme), never to an agent. Needs the wiki and the core's keyless public outside client (core 1.14) to read SBIR.gov by itself."""
+summary = "A monthly review of new SBIR topics against what the company has done, and the proposals picked from it, through SME and management review to the agency's answer."
+requires = ["wiki"]
+shortcuts = ["SbirBatch", "SbirProposal"]
+
+[[roles]]
+id = "sbir-lead"
+name = "SBIR lead"
+description = "Runs the monthly review: attaches an export when the API does not answer, keeps the analyst's review, picks the topics to pursue and who answers for each. Give it to people only: it reads what strangers wrote."
+
+[[roles]]
+id = "sbir-manager"
+name = "SBIR manager"
+description = "Reviews a proposal after its SME and submits it to the agency, or sends it back with a note. Give it to people only."
+
+[[roles]]
+id = "sbir-sme"
+name = "SBIR subject-matter expert"
+description = "Keeps the application the analyst drafted, reviews and improves it, and records the agency's answer. Give it to people only."
+
+[[roles]]
+id = "sbir-analyst"
+name = "SBIR analyst"
+description = "For the agent that drafts a month's review and an application. It reads the company's wiki pages and, through the module's provider, a topic's words framed as untrusted; it reads no batch or proposal record and writes nothing: a person reads each draft and decides. Give it only to an agent that is listed in the practice's [internet] agents (a role whose steps read an OUTSIDE provider's words may be held only by a web agent: nova/web_access.py plain_role_problems), never to a person's account. A practice may limit such an agent's tools with [internet.only]; fetch alone is the smallest grant it allows, and it leaves the agent unable to search with words from the company's pages."
+
+[[data_classes]]
+id = "sbir"
+name = "SBIR opportunities"
+description = "A month's new SBIR and STTR topics and the proposals made from them: the government's own words (written by strangers: read by people only, never given to an agent), our fit and reasons, who answers for each, and the agency's answer. Nothing about the people the practice serves."
+
+# the class is read and written by PEOPLE: the core cannot limit a grant to people, so it is given to roles of the module's
+# own that a pack gives to people only. No role an agent holds reads it, the analyst's included: it is shown a topic through
+# the module's provider (OUTSIDE), framed as untrusted words.
+[grants.sbir-lead]
+read = ["sbir"]
+write = ["sbir"]
+
+[grants.sbir-manager]
+read = ["sbir"]
+write = ["sbir"]
+
+[grants.sbir-sme]
+read = ["sbir"]
+write = ["sbir"]
+
+[grants.sbir-analyst]   # the company's own pages only: what it was told of the company, never a batch or a proposal
+read = ["wiki"]

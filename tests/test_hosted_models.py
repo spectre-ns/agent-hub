@@ -108,13 +108,13 @@ def test_a_model_off_the_premises_is_shown_no_picture_and_given_nothing_read_fro
     assert seen["ctx"]["context"]["record:slips"] == [{"type": "T4", "box_14": "61250.00"}]  # a record's values go
 
 
-def test_the_openteams_overlay_lists_three_agents_on_hosted_claude_all_on_opus():
+def test_the_openteams_overlay_lists_four_agents_on_hosted_claude_all_on_opus():
     from pathlib import Path
 
     from nova import pack as packmod
     p = packmod.load(str(Path(__file__).parent.parent / "overlays" / "openteams"))
     got = {s: h["agents"] for h in p.models["hosted"] for s in h["models"]}
-    assert got == {"anthropic/claude-opus-5-5": ["pr-reviewer", "projects-assistant", "projects-researcher"]}
+    assert got == {"anthropic/claude-opus-5-5": ["pr-reviewer", "projects-assistant", "projects-researcher", "sbir-analyst"]}
     on = {m["id"]: (m.get("profile") or {}).get("model") for m in p.members}
     assert on["projects-researcher"] == "anthropic/claude-opus-5-5"
     assert {a: on[a] for a in got["anthropic/claude-opus-5-5"]} == {

@@ -1,0 +1,30 @@
+id = "sbir-proposals"
+title = "SBIR proposals"
+summary = "The proposals picked from the month's batches, by status: drafted, in SME review, in management review, submitted, and the agency's answer."
+roles = ["sbir-lead", "sbir-manager", "sbir-sme"]
+
+[[widget]]
+kind = "board"
+title = "Proposals by status"
+type = "SbirProposal"
+group_by = "status"
+columns = ["title", "agency", "close_date", "sme", "fit"]
+grid = { x = 0, y = 0, w = 12, h = 7 }
+
+[[widget.quick]]
+label = "Mine"
+where = "record.sme == me"
+
+[[widget]]
+kind = "count"
+title = "Open proposals"
+type = "SbirProposal"
+where = "record.status in ['open', 'sme-review', 'management-review', 'submitted']"
+grid = { x = 0, y = 7, w = 4, h = 2 }
+
+[[widget]]
+kind = "count"
+title = "Accepted"
+type = "SbirProposal"
+where = "record.status == 'accepted'"
+grid = { x = 4, y = 7, w = 4, h = 2 }

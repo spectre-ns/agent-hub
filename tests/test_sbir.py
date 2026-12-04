@@ -1,0 +1,1267 @@
+"""The sbir module, installed with the wiki in a practice that is not a clinic (the accounting firm of tests/packs/accounting, with
+one analyst agent that has internet access added): the monthly batch of new SBIR topics (collected by a stand-in or a fake
+SBIR.gov, or read from an export), the analyst's review that a person keeps as a wiki page, the proposals picked from it, and
+each proposal's walk through SME and management review to the agency's answer.
+
+The model is a stand-in (STANDINS["sbir-review"], ["sbir-application"]) and SBIR.gov is a fake client: nothing leaves this machine."""
+
+import json
+import shutil
+import tomllib
+import csv
+import io
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from conftest import item_for, quiet, snapshot_hub
+from nova import keep, web_access, workflows
+from nova.agents.runner import run_all_local
+from nova.hub import Denied, Invalid, member_ref
+
+ROOT = Path(__file__).parent.parent
+ACCOUNTING = ROOT / "tests" / "packs" / "accounting"
+MODULE = ROOT / "modules" / "sbir"
+INSTALLER = {"id": "installer", "kind": "installer", "name": "Installer", "status": "active"}
+AGENT = "analyst"
+NOON = datetime(2026, 12, 1, 9, 0)
+KEYWORDS = ["open-source", "python", "machine learning", "cloud", "scientific", "sensor", "software", "simulation"]
+COMPANY = ["Capability statement", "Past performance: Open-source data platform", "Past performance: Scientific workflow engine",
+           "Past performance: Machine learning for sensor and image data"]
+SETTINGS = {"sbir": {"stand_in": True, "programs": ["SBIR", "STTR"], "keywords": KEYWORDS, "max_topics": 30, "lead": "lee",
+                     "parent_page": "SBIR opportunities", "company_pages": COMPANY}}
+
+INTERNET = '''
+[[members]]
+id = "analyst"
+kind = "agent"
+name = "SBIR analyst"
+sponsor = "lee"
+roles = []
+profile = { model = "standin", max_risk = "low", skills = [] }
+
+[internet]
+agents = ["analyst"]
+allow_domains = []
+
+[internet.search]
+provider = "searxng"
+url = "http://127.0.0.1:8260"
+'''
+
+
+@pytest.fixture(scope="module")
+def pack_dir(tmp_path_factory):
+    copy = tmp_path_factory.mktemp("sbir") / "accounting"
+    shutil.copytree(ACCOUNTING, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    (copy / "pack.toml").write_text((copy / "pack.toml").read_text() + INTERNET)
+    return str(copy)
+
+
+def _lib(h):
+    return h.pack.actions["sbir.open-batch"].__globals__["lib"]
+
+
+@pytest.fixture
+def firm(monkeypatch, pack_dir):
+    """The firm with the wiki and sbir. Lee leads (and is a wiki owner and a manager's peer), Kim and Ana are SMEs, Mia is a
+    manager, Pat holds nothing. The analyst agent holds the module's role and skills and is the practice's one web agent. The
+    company's pages are published, and the settings say the stand-in is in."""
+    monkeypatch.setenv("NOVA_SECRET", "test-secret")
+    monkeypatch.setenv(web_access.ENV, "1")
+    web_access.forget_tools()
+
+    def build(h):
+        h.install(pack_dir)
+        for name in ("wiki", "sbir"):
+            try:
+                h.install_module(INSTALLER, name)
+            except Invalid as exc:
+                raise AssertionError(f"{exc}: {exc.problems}") from None
+        lee = h.member("lee")
+        for who, name in (("mia", "Mia Wong"), ("ana", "Ana Roy"), ("pat", "Pat Doyle")):
+            h._create_member(lee, {"id": who, "kind": "person", "name": name, "roles": []})
+        h.authz.write([("role:sbir-lead", "assignee", member_ref("lee")), ("role:wiki-owner", "assignee", member_ref("lee")),
+                       ("role:wiki-editor", "assignee", member_ref("lee")), ("role:wiki-editor", "assignee", member_ref("kim")),
+                       ("role:sbir-manager", "assignee", member_ref("mia")), ("role:sbir-manager", "assignee", member_ref("lee")),
+                       ("role:sbir-sme", "assignee", member_ref("kim")), ("role:sbir-sme", "assignee", member_ref("ana")),
+                       ("role:sbir-analyst", "assignee", member_ref(AGENT))])
+        h.db.members.set(AGENT, {"profile": {"model": "standin", "max_risk": "low", "skills": ["sbir-review", "sbir-application"]}})
+        h.db.set_setting("practice_local", SETTINGS)
+        lb = _lib(h)
+        me = {"id": "pack:sbir", "kind": "automation", "name": "Demo", "status": "active"}   # a page made published, as a demo does
+        home = h.create_record(me, "WikiPage", {"title": "SBIR opportunities", "owner": "lee", "status": "published"})
+        for title, body in lb.demo.pages_as("Lighthouse Accounting").items():
+            h.create_record(me, "WikiPage", {"title": title, "body": body.strip(), "owner": "lee", "status": "published",
+                                              "parent": {"reference": f"WikiPage/{home['id']}"}})
+    h = snapshot_hub("sbir:firm", pack_dir, build, modules=["wiki", "sbir"])
+    h._lib = _lib(h)
+    return h
+
+
+def settings_with(h, **changes):
+    h.db.set_setting("practice_local", {"sbir": {**SETTINGS["sbir"], **changes}})
+
+
+def batches(h):
+    return sorted(h.records.search("SbirBatch", limit=None), key=lambda b: b["period"])
+
+
+def proposals(h):
+    return sorted(h.records.search("SbirProposal", limit=None), key=lambda p: p["topic_number"])
+
+
+def read(h, ref):
+    return h.records.read(*ref.split("/", 1))
+
+
+def ref_of(rtype, rec):
+    return f"{rtype}/{rec['id']}"
+
+
+def run_of(h, ref, workflow=None, *, status=None):
+    """The newest run about ``ref`` (of ``workflow``, when named)."""
+    rows = [r for r in h.engine.runs(record=ref, limit=50) if workflow in (None, r["workflow_id"]) and status in (None, r["status"])]
+    assert rows, f"no run of {workflow} about {ref}"
+    return rows[0]
+
+
+def opened(h, who="lee"):
+    """This month's batch, made by a lead starting the monthly workflow by hand, and (the stand-in) collected."""
+    h.engine._now = NOON
+    h.engine.start(h.member(who), "sbir-monthly")
+    (b,) = batches(h)
+    h._lib.collect.collect(h, NOON)
+    return ref_of("SbirBatch", b)
+
+
+def decide(h, who, ref, workflow, step, outcome, assign=None, **answer):
+    run = run_of(h, ref, workflow, status="running")
+    return h.engine.complete(h.member(who), item_for(h, run, step), {"outcome": outcome, **answer}, assign=assign)
+
+
+def reviewed(h):
+    """A collected batch with the analyst's draft waiting for the lead."""
+    ref = opened(h)
+    run_all_local(h, log=quiet)
+    return ref
+
+
+def kept(h):
+    ref = reviewed(h)
+    decide(h, "lee", ref, "sbir-batch", "look", "keep")
+    return ref
+
+
+def tick_rows(h, ref, numbers, sme="kim"):
+    """The lead ticks Pursue and picks an SME on the batch's page, as a person (their grants, not the workflow's)."""
+    rec = read(h, ref)
+    rows = [{**r, "pursue": r["topic_number"] in numbers, "sme": sme if r["topic_number"] in numbers else None} for r in rec["topics"]]
+    h.update_record(h.member("lee"), ref, {**rec, "topics": rows})
+
+
+def proposed(h, numbers=("DEMO-C01-01", "DEMO-N02-01"), smes=("kim", "ana")):
+    """A batch kept, two topics picked and generated, the analyst's applications waiting for the SMEs: the batch's ref."""
+    ref = kept(h)
+    rec = read(h, ref)
+    rows = [{**r, "pursue": r["topic_number"] in numbers,
+             "sme": dict(zip(numbers, smes)).get(r["topic_number"])} for r in rec["topics"]]
+    h.update_record(h.member("lee"), ref, {**rec, "topics": rows})
+    decide(h, "lee", ref, "sbir-batch", "pick", "generate")
+    run_all_local(h, log=quiet)
+    return ref
+
+
+def proposal(h, number):
+    return next(p for p in proposals(h) if p["topic_number"] == number)
+
+
+def pref(h, number):
+    return ref_of("SbirProposal", proposal(h, number))
+
+
+def keep_application(h, number, who="kim"):
+    ref = pref(h, number)
+    decide(h, who, ref, "sbir-proposal", "read", "keep")
+    return ref
+
+
+def to_management(h, number, who="kim", manager="mia"):
+    ref = keep_application(h, number, who)
+    decide(h, who, ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": manager})
+    return ref
+
+
+def refused(fn, exc=Invalid):
+    with pytest.raises(exc) as e:
+        fn()
+    return getattr(e.value, "problems", None) or [str(e.value)]
+
+
+class FakeSbir:
+    """SBIR.gov's public API as the hub's outside client sees it (``get``): solicitations by agency, paged by ``start`` and
+    ``rows``. It records every call, and fails when told to."""
+
+    def __init__(self, by_agency=None):
+        self.by_agency = by_agency or {}
+        self.calls = []
+        self.fail = None
+
+    def get(self, path, params=None, etag=None):
+        self.calls.append((path, dict(params or {})))
+        if self.fail:
+            raise self.fail
+        rows, start, agency = int(params["rows"]), int(params["start"]), params.get("agency", "")
+        return 200, {}, self.by_agency.get(agency, [])[start:start + rows]
+
+
+def sbir_gov(h, monkeypatch, fake=None, **settings):
+    """The firm reading the real way (no stand-in), through ``fake`` in place of SBIR.gov. Nothing reaches the network."""
+    fake = fake or FakeSbir()
+    settings_with(h, stand_in=False, **settings)
+    monkeypatch.setattr(h._lib.source, "connect", lambda hub, cfg, actor=None: fake)
+    return fake
+
+
+def standin_solicitations(h):
+    return h._lib.standin.solicitations(NOON.date())
+
+
+def attach(h, ref, data: bytes, name="export.json"):
+    rec = read(h, ref)
+    att = h.add_file(h.member("lee"), "SbirBatch", data, name=name, content_type="application/octet-stream")
+    h.update_record(h.member("lee"), ref, {**rec, "export": att})
+
+
+def csv_export(solicitations) -> bytes:
+    out = io.StringIO()
+    cols = ["solicitation_number", "solicitation_title", "agency", "branch", "program", "phase", "close_date", "topic_number",
+            "topic_title", "topic_description", "sbir_topic_link"]
+    w = csv.DictWriter(out, cols)
+    w.writeheader()
+    for s in solicitations:
+        for t in s["solicitation_topics"]:
+            w.writerow({**{c: s.get(c, "") for c in cols}, "topic_number": t["topic_number"], "topic_title": t["topic_title"],
+                        "topic_description": t["topic_description"], "sbir_topic_link": t["sbir_topic_link"]})
+    return out.getvalue().encode()
+
+
+# ----------------------------------------------------------------------------------------- the module, without a database
+def test_the_module_loads_and_its_workflows_lead_the_agent_s_drafts_to_a_person():
+    from nova import pack as packmod
+    m = packmod.load_module("sbir")
+    assert {"sbir-monthly", "sbir-batch", "sbir-proposal"} == set(m.workflow_sources) and {"sbir-review", "sbir-application"} == set(m.skills)
+    assert set(m.actions) == {"sbir.open-batch", "sbir.load-export", "sbir.stop-collecting", "sbir.file-review", "sbir.file-application"}
+    assert set(m.guards) == {"sbir-review", "sbir-application", "sbir.start"} and set(m.standins) == {"sbir-review", "sbir-application"}
+    assert set(m.ticks) == {"sbir.collect"} and m.ticks["sbir.collect"]["every"] >= 30
+    pack = SimpleNamespace(outside_read={k: "x" for k in ("sbir-batch", "sbir-topic", "sbir-pages")}, outside={}, unread={}, unread_read={},
+                           internet={"agents": ["x"], "mcp": []})
+    for wid in ("sbir-batch", "sbir-proposal"):
+        wf = workflows.parse((MODULE / "workflows" / f"{wid}.toml").read_text())
+        life = {"sbir-batch": {"pending", "to-load", "drafting", "redrafting", "under-review", "closed"},
+                "sbir-proposal": {"open", "redrafting", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"}}[wid]
+        assert web_access.work_problems(wf, frozenset({"sbir-analyst"}), pack, frozenset(life)) == [], wid
+        # a step that reads a stranger's words is outside work whoever holds the role: an agent that is not a web agent is barred
+        assert web_access.has_outside_work(wf, frozenset({"sbir-analyst"}), pack)
+
+
+def test_its_class_is_read_by_people_s_roles_and_never_by_the_role_an_agent_holds():
+    doc = tomllib.loads((MODULE / "module.toml").read_text())
+    readers = sorted(r for r, g in doc["grants"].items() if "sbir" in g.get("read", []) + g.get("write", []))
+    assert readers == ["sbir-lead", "sbir-manager", "sbir-sme"]
+    assert doc["grants"]["sbir-analyst"] == {"read": ["wiki"]}   # the company's own pages, and nothing of a batch or a proposal
+    assert doc["module"]["requires"] == ["wiki"] and doc["module"]["requires_core"] in ("1.13", "1.14")
+    assert {r["id"] for r in doc["roles"]} == {"sbir-lead", "sbir-manager", "sbir-sme", "sbir-analyst"}
+
+
+def test_the_overlay_gives_the_roles_to_people_and_the_analyst_only_its_own():
+    overlay = tomllib.loads((ROOT / "overlays" / "openteams" / "pack.toml").read_text())
+    assert "sbir" in overlay["modules"] and overlay["modules"].index("sbir") == overlay["modules"].index("wiki") + 1
+    members = {m["id"]: m for m in overlay["members"]}
+    agent = members["sbir-analyst"]
+    assert agent["kind"] == "agent" and agent["roles"] == ["sbir-analyst"] and agent["profile"]["model"] == "anthropic/claude-opus-5-5"
+    assert agent["profile"]["max_risk"] == "low" and agent["profile"]["thinking"] == "high"
+    assert agent["profile"]["skills"] == ["sbir-review", "sbir-application"]
+    assert "sbir-analyst" in overlay["internet"]["agents"] and overlay["internet"]["only"]["sbir-analyst"] == ["fetch"]
+    assert any("sbir-analyst" in h["agents"] for h in overlay["models"]["hosted"])
+    for m in members.values():
+        if m.get("kind") == "agent":
+            assert not set(m.get("roles") or []) & {"sbir-lead", "sbir-manager", "sbir-sme"}, m["id"]
+    assert overlay["practice"]["sbir"]["stand_in"] is True and overlay["practice"]["sbir"]["lead"] in members
+
+
+# --------------------------------------------------------------------------------------------- the module installs
+def test_the_module_installs_with_the_wiki_and_its_workflows_pass_the_core_s_checks(firm):
+    assert {m.id for m in firm.pack.modules} >= {"wiki", "sbir"}
+    assert {"sbir.open-batch", "sbir.load-export", "sbir.file-review", "sbir.file-application"} <= set(firm.pack.actions)
+    assert {"sbir-batch", "sbir-topic", "sbir-pages"} <= set(firm.pack.providers) and "sbir.collect" in firm.pack.ticks
+    for wid in ("sbir-monthly", "sbir-batch", "sbir-proposal"):
+        firm.check_workflow((MODULE / "workflows" / f"{wid}.toml").read_text())   # as the core checks a proposal, outside-work shape too
+    web_roles = firm.web_roles()
+    assert "sbir-analyst" in web_roles
+    for w in firm.workflows():
+        if w["workflow"].id.startswith("sbir-"):
+            assert web_access.problems_in(firm, w["workflow"], web_roles) == [], w["workflow"].id
+    assert firm.skill("sbir-review").practice_rules is False and firm.skill("sbir-application").practice_rules is False
+
+
+def test_nothing_an_agent_holds_reads_the_class(firm):
+    can = lambda name: firm.can(firm.member(name), "reader", "data_class:sbir")   # noqa: E731
+    assert can("lee") and can("mia") and can("kim") and not can("pat")
+    assert not can(AGENT) and not can("prep-agent")     # the analyst reads the wiki, never a batch or a proposal
+    assert firm.can(firm.member(AGENT), "reader", "data_class:wiki")
+    assert not firm.can(firm.member(AGENT), "writer", "data_class:wiki")
+    ref = opened(firm)
+    with pytest.raises(Denied):
+        firm.read_record(firm.member(AGENT), ref)
+
+
+# ------------------------------------------------------------------------------------------------------- the schedule
+def test_the_clock_opens_one_batch_a_month_and_a_start_by_hand_in_the_same_month_is_refused(firm):
+    firm.engine._now = NOON
+    firm.engine.tick(NOON)
+    (b,) = batches(firm)
+    assert b["period"] == "2026-12" and b["owner"] == "lee" and b["status"] in ("pending", "drafting")
+    firm.engine.tick(NOON + timedelta(hours=3))                 # the same slot: nothing more
+    assert len(batches(firm)) == 1
+    why = refused(lambda: firm.engine.start(firm.member("lee"), "sbir-monthly"))
+    assert "December 2026 already has its batch" in why[0] and firm.key_of(ref_of("SbirBatch", b)) in why[0]
+    firm.engine.tick(datetime(2026, 12, 2, 9, 0))
+    assert len(batches(firm)) == 1
+    firm.engine._now = datetime(2027, 1, 1, 9, 0)
+    firm.engine.tick(datetime(2027, 1, 1, 9, 0))                # the next month's slot
+    assert [x["period"] for x in batches(firm)] == ["2026-12", "2027-01"]
+
+
+def test_only_a_lead_starts_it_by_hand_and_the_start_does_nothing_twice_when_the_clock_comes_after(firm):
+    firm.engine._now = NOON
+    assert refused(lambda: firm.engine.start(firm.member("kim"), "sbir-monthly"), Denied)
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    firm.engine.tick(NOON)                                       # the clock's own start finds the month's batch and makes none
+    assert len(batches(firm)) == 1
+    run = next(r for r in firm.engine.runs(limit=50) if r["workflow_id"] == "sbir-monthly" and r["started_by"] != "lee")
+    out = next(e["data"]["output"] for e in firm.db.events.find({"run_id": run["id"], "action": "action.ran"}))
+    assert out["made"] is False and "already has its batch" in out["summary"]
+
+
+def test_a_settings_problem_is_said_in_words_and_the_lead_must_hold_the_role(firm):
+    settings_with(firm, max_topics=0)
+    assert "max_topics" in refused(lambda: firm.engine.start(firm.member("lee"), "sbir-monthly"))[0]
+    settings_with(firm, api="http://sbir.example/api")
+    assert "https address" in refused(lambda: firm.engine.start(firm.member("lee"), "sbir-monthly"))[0]
+    settings_with(firm, lead="kim")                              # Kim holds no lead role: the starter, a lead, owns it
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    assert batches(firm)[0]["owner"] == "lee"
+
+
+# --------------------------------------------------------------------------------------------------------- collecting
+def test_the_stand_in_makes_invented_topics_with_no_network_and_the_batch_goes_on_to_its_review(firm):
+    ref = opened(firm)
+    b = read(firm, ref)
+    numbers = [r["topic_number"] for r in b["topics"]]
+    assert numbers and all(n.startswith("DEMO-") for n in numbers) and b["topic_count"] == len(numbers) == 8
+    assert all(r["solicitation_number"].startswith("DEMO-") for r in b["topics"]) and b["snapshot"]["blob"]
+    assert not b.get("fetch_error") and b["left_out"] == 0 and all(r["pursue"] is False for r in b["topics"])
+    assert all(r["close_date"] > NOON.date().isoformat() for r in b["topics"])
+    run = run_of(firm, ref, "sbir-batch")
+    assert run["status"] == "running" and item_for(firm, run, "review")          # on to the analyst
+    assert not firm.db.events.find_one({"action": "outside.called"})              # nothing was called
+
+
+def test_the_filters_keep_what_the_practice_follows(firm):
+    settings_with(firm, programs=["STTR"], keywords=[])
+    ref = opened(firm)
+    assert [r["topic_number"] for r in read(firm, ref)["topics"]] == ["DEMO-S03-01", "DEMO-S03-02"]
+
+
+def test_a_batch_holds_at_most_max_topics_and_says_how_many_it_left_out(firm):
+    settings_with(firm, max_topics=3)
+    b = read(firm, opened(firm))
+    assert b["topic_count"] == 3 and b["left_out"] == 5
+
+
+def test_it_pages_through_the_public_api_one_page_a_tick_and_asks_for_open_solicitations(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"DOE": [sols[0], sols[2]], "NSF": [sols[1]]}), agencies=["DOE", "NSF"])
+    monkeypatch.setattr(firm._lib.config, "PAGE_ROWS", 1)
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    for n in range(4):
+        firm._lib.collect.collect(firm, NOON)
+        assert not read(firm, ref).get("snapshot"), n                                # one page a tick, nothing written yet
+    firm._lib.collect.collect(firm, NOON)
+    assert [(c[0], c[1].get("agency"), c[1]["start"]) for c in fake.calls] == [
+        ("/solicitations", "DOE", 0), ("/solicitations", "DOE", 1), ("/solicitations", "DOE", 2),
+        ("/solicitations", "NSF", 0), ("/solicitations", "NSF", 1)]
+    assert all(c[1]["open"] == 1 and c[1]["rows"] == 1 for c in fake.calls)
+    got = read(firm, ref)
+    assert sorted(r["topic_number"] for r in got["topics"]) == sorted(
+        t["topic_number"] for s in sols for t in s["solicitation_topics"] if s["program"] in ("SBIR", "STTR")
+        and any(k in (t["topic_title"] + t["topic_description"]).lower() for k in KEYWORDS))
+    assert got["snapshot"]["blob"] and got["fetch_failures"] == 0 and not firm.db.get_setting("sbir_collect")   # the cursor is cleared
+    firm._lib.collect.collect(firm, NOON)
+    assert len(fake.calls) == 5                                                       # nothing waiting: nothing asked
+
+
+def test_a_page_that_is_too_large_is_asked_again_smaller_and_is_not_a_failure(firm, monkeypatch):
+    from nova import outside
+    sols = standin_solicitations(firm)
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"": sols}))
+    fake.fail = outside.Failed("the reply is larger than the 2 MB allowed")
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    firm._lib.collect.collect(firm, NOON)
+    firm._lib.collect.collect(firm, NOON)
+    assert [c[1]["rows"] for c in fake.calls] == [25, 12] and not read(firm, ref).get("fetch_failures")
+    fake.fail = None
+    firm._lib.collect.collect(firm, NOON)
+    assert fake.calls[-1][1]["rows"] == 6 or read(firm, ref).get("snapshot")
+
+
+def test_a_second_month_leaves_out_what_an_earlier_batch_held_and_an_empty_month_closes_itself(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    sbir_gov(firm, monkeypatch, FakeSbir({"DOE": [sols[0]], "NSF": [sols[1]]}), agencies=["DOE"])
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    firm._lib.collect.collect(firm, NOON)
+    first = batches(firm)[0]
+    assert first["topic_count"] == 3 and first["left_out"] == 0
+    settings_with(firm, stand_in=False, agencies=["DOE", "NSF"])
+    firm.engine._now = datetime(2027, 1, 1, 9, 0)
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    for _ in range(2):
+        firm._lib.collect.collect(firm, NOON)
+    second = batches(firm)[1]
+    assert second["period"] == "2027-01" and second["topic_count"] == 3          # NSF's three: DOE's were in December's
+    assert {r["topic_number"] for r in second["topics"]}.isdisjoint({r["topic_number"] for r in first["topics"]})
+    assert second["left_out"] == 3                                                  # DOE's three topics, held by December's batch
+    # a third month with nothing new: closed by itself, saying so
+    firm.engine._now = datetime(2027, 2, 1, 9, 0)
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    for _ in range(2):
+        firm._lib.collect.collect(firm, NOON)
+    third = batches(firm)[2]
+    assert third["topic_count"] == 0 and third["status"] == "closed" and third["outcome"] == "No new topics"
+    assert run_of(firm, ref_of("SbirBatch", third), "sbir-batch")["status"] == "completed"
+
+
+def test_three_failed_reads_in_a_row_say_so_on_the_batch_and_ask_the_lead_for_the_export(firm, monkeypatch):
+    from nova import outside
+    fake = sbir_gov(firm, monkeypatch)
+    fake.fail = outside.Refused(403, "Forbidden")
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    for n in (1, 2):
+        firm._lib.collect.collect(firm, NOON + timedelta(hours=n))                      # counted, never raised, tried again
+        assert read(firm, ref)["fetch_failures"] == n and not read(firm, ref).get("fetch_error")
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=3))
+    got = read(firm, ref)
+    assert got["fetch_failures"] == 3 and "refused the request (403)" in got["fetch_error"] and "Load the export" in got["fetch_error"]
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=9))
+    assert len(fake.calls) == 3                                                         # it stopped asking
+    run = run_of(firm, ref, "sbir-batch")
+    assert run["status"] == "running" and item_for(firm, run, "load")                 # the wait ended: to-load, for the lead
+    assert read(firm, ref)["status"] == "to-load"                                       # and the batch says so
+    assert firm.db.items.get(item_for(firm, run, "load"))["assignee"] == "lee"
+
+
+def test_a_failure_that_is_not_the_service_s_is_counted_too_and_a_good_read_ends_the_run_of_them(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"": sols[:1]}))
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    fake.fail = RuntimeError("SBIR.gov's answer was not what was asked")   # not the service's own refusal
+    firm._lib.collect.collect(firm, NOON)
+    assert read(firm, ref_of("SbirBatch", b))["fetch_failures"] == 1
+    fake.fail = None
+    firm._lib.collect.collect(firm, NOON + timedelta(hours=1))
+    assert read(firm, ref_of("SbirBatch", b))["fetch_failures"] == 0 and read(firm, ref_of("SbirBatch", b))["topic_count"] == 3
+
+
+def test_nothing_read_in_three_days_goes_to_the_export_too(firm, monkeypatch):
+    monkeypatch.setattr(firm._lib.collect, "collect", lambda hub, now: {})              # the clock's collection reads nothing
+    settings_with(firm, stand_in=False)
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    firm.engine.tick(NOON + timedelta(days=1))
+    run = run_of(firm, ref, "sbir-batch")
+    assert not firm.db.items.find_one({"run_id": run["id"], "step_id": "load"})
+    firm.engine._now = NOON + timedelta(days=4)
+    firm.engine.tick(NOON + timedelta(days=4))
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "load")
+
+
+def to_load(h, monkeypatch, **settings):
+    from nova import outside
+    fake = sbir_gov(h, monkeypatch, **settings)
+    fake.fail = outside.Failed("down")
+    h.engine._now = NOON
+    h.engine.start(h.member("lee"), "sbir-monthly")
+    (b,) = batches(h)
+    for n in range(3):
+        h._lib.collect.collect(h, NOON + timedelta(hours=n))   # each after the wait the last failure asked for
+    return ref_of("SbirBatch", b)
+
+
+def test_the_lead_loads_a_json_export_and_the_batch_goes_on_as_if_it_was_collected(firm, monkeypatch):
+    ref = to_load(firm, monkeypatch)
+    attach(firm, ref, json.dumps({"solicitations": standin_solicitations(firm)}).encode())
+    decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
+    b = read(firm, ref)
+    assert b["topic_count"] == 8 and b["snapshot"]["blob"] and len(b["topics"]) == 8
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "review")
+
+
+def test_the_lead_loads_a_csv_export_with_a_topic_on_each_row(firm, monkeypatch):
+    ref = to_load(firm, monkeypatch)
+    attach(firm, ref, csv_export(standin_solicitations(firm)), name="export.csv")
+    decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
+    b = read(firm, ref)
+    assert b["topic_count"] == 8 and {r["agency"] for r in b["topics"]} >= {"Department of Energy", "National Science Foundation"}
+    assert all(r["link"].startswith("https://") for r in b["topics"])
+
+
+def test_an_export_is_kept_to_the_agencies_the_practice_follows(firm, monkeypatch):
+    ref = to_load(firm, monkeypatch, agencies=["DOE", "NASA"])
+    attach(firm, ref, json.dumps(standin_solicitations(firm)).encode())
+    decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
+    assert {r["agency"] for r in read(firm, ref)["topics"]} == {"Department of Energy", "National Aeronautics and Space Administration"}
+
+
+def test_loading_is_refused_in_words_with_no_export_or_one_that_is_not_one_or_has_nothing_new(firm, monkeypatch):
+    ref = to_load(firm, monkeypatch)
+    assert "Attach the month's export" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "load", "loaded"))[0]
+    attach(firm, ref, b"hello, this is not an export", name="notes.txt")
+    assert "not an SBIR export Nova can read" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "load", "loaded"))[0]
+    attach(firm, ref, b'{"hello": 1}')
+    assert "not a list of solicitations" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "load", "loaded"))[0]
+    attach(firm, ref, b"name,city\nA,B\n")
+    assert "topic_number" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "load", "loaded"))[0]
+    attach(firm, ref, b"[ not json")
+    assert "does not read as JSON" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "load", "loaded"))[0]
+    attach(firm, ref, json.dumps([{**standin_solicitations(firm)[0], "program": "Other"}]).encode())
+    assert "no new topics" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "load", "loaded"))[0]
+    assert read(firm, ref).get("topic_count") is None and run_of(firm, ref, "sbir-batch")["status"] == "running"   # nothing was written
+    decide(firm, "lee", ref, "sbir-batch", "load", "close", reason="Nothing to read this month.")
+    b = read(firm, ref)
+    assert b["status"] == "closed" and b["outcome"] == "Closed without topics: Nothing to read this month."
+
+
+def timed_out(h, monkeypatch, fake=None):
+    """A batch the clock read nothing for in three days, its real tick run at day four with SBIR.gov answering (late): the batch."""
+    sols = standin_solicitations(h)
+    fake = sbir_gov(h, monkeypatch, fake or FakeSbir({"": sols}))
+    h.engine._now = NOON
+    h.engine.start(h.member("lee"), "sbir-monthly")
+    (b,) = batches(h)
+    h.engine._now = NOON + timedelta(days=4)
+    h.engine.tick(NOON + timedelta(days=4))                  # the wait times out and the module's own clock work runs after it
+    return ref_of("SbirBatch", b), fake
+
+
+def test_the_export_is_read_after_the_timeout_too_and_a_page_that_comes_in_late_writes_nothing(firm, monkeypatch):
+    ref, fake = timed_out(firm, monkeypatch)
+    b = read(firm, ref)
+    assert "did not finish reading SBIR.gov within 3 days" in b["fetch_error"] and not b.get("snapshot") and not b.get("topics")
+    assert not fake.calls                                    # the batch was stopped before the clock asked
+    firm._lib.collect.collect(firm, NOON + timedelta(days=4, minutes=5))
+    assert not fake.calls and not read(firm, ref).get("topics")
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "load")
+    attach(firm, ref, json.dumps(standin_solicitations(firm)).encode())
+    decide(firm, "lee", ref, "sbir-batch", "load", "loaded")
+    assert read(firm, ref)["topic_count"] == 8
+
+
+def test_a_batch_closed_without_review_holds_nothing_back_from_next_month(firm, monkeypatch):
+    ref, fake = timed_out(firm, monkeypatch)
+    attach(firm, ref, json.dumps(standin_solicitations(firm)).encode())
+    decide(firm, "lee", ref, "sbir-batch", "load", "close", reason="Nobody can look at it this month.")
+    b = read(firm, ref)
+    assert b["status"] == "closed" and not b["topics"] and b["topic_count"] == 0
+    firm.engine._now = datetime(2027, 1, 1, 9, 0)
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    firm._lib.collect.collect(firm, datetime(2027, 1, 1, 9, 5))
+    january = batches(firm)[1]
+    assert january["period"] == "2027-01" and january["topic_count"] == 8 and january["left_out"] == 0   # not dropped as held
+
+
+def test_the_export_parser_and_filters_clean_what_a_stranger_wrote(firm):
+    src = firm._lib.source
+    sols = [{"solicitation_number": "X-1", "program": "SBIR", "agency": "Department of Energy", "close_date": "01/14/2027",
+             "solicitation_topics": [{"topic_number": "T‮1", "topic_title": "Python\x00 tools", "topic_description": "open-source​",
+                                      "sbir_topic_link": "javascript:alert(1)"},
+                                     {"topic_number": "T2", "topic_title": "ok", "sbir_topic_link": "https://example.gov/t2"}]}]
+    cfg = firm._lib.config.settings(firm)
+    out = src.narrow({**cfg, "keywords": []}, sols, by_agency=True)
+    topics = out[0]["solicitation_topics"]
+    assert [t["topic_number"] for t in topics] == ["T1", "T2"] and topics[0]["topic_title"] == "Python tools"
+    assert topics[0]["sbir_topic_link"] == "" and topics[1]["sbir_topic_link"] == "https://example.gov/t2"   # an address only if it is http(s)
+    rows = src.rows_of(out)
+    assert rows[0]["close_date"] == "2027-01-14" and "link" not in rows[0]
+    assert src.agency_matches(["DOE"], "Department of Energy") and src.agency_matches(["NASA"], "National Aeronautics and Space Administration")
+    assert src.agency_matches(["nsf"], "National Science Foundation") and not src.agency_matches(["DOE"], "National Science Foundation")
+    assert src.agency_matches([], "Anything")
+    assert [s["solicitation_number"] for s in src.parse_export(b'{"results": [{"solicitation_number": "A"}]}')] == ["A"]
+    with pytest.raises(ValueError, match="is empty"):
+        src.parse_export(b"")
+    with pytest.raises(ValueError, match="not text"):
+        src.parse_export(b"\xff\xfe\x00")
+
+
+# ----------------------------------------------------------------------------------------------------- the review
+def review_ctx(h, ref, step="review", pages=None):
+    """What a guard is given: the step's id, the run's record, and the providers' context as the agent was shown it."""
+    got = pages if pages is not None else {"pages": [{"key": "WIKI-2", "title": "Capability statement", "text": "x"}]}
+    return {"run": {"record": ref}, "step": {"id": step}, "context": {"provider:sbir-pages": got}}
+
+
+def good_review(h, ref):
+    rows = read(h, ref)["topics"]
+    return {"title": "A month", "body": "Summary. See [[WIKI-2]] and https://example.gov/demo/doe-2027-01/c01-01.",
+            "assessments": [f"{r['topic_number']} | possible | no | A reason." for r in rows], "gaps": ""}
+
+
+def test_the_batch_s_status_is_true_while_it_is_collected_drafted_and_read(firm, monkeypatch):
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    assert read(firm, ref)["status"] == "pending"                           # collecting topics
+    firm._lib.collect.collect(firm, NOON)
+    assert read(firm, ref)["status"] == "drafting"                          # the analyst drafts
+    run_all_local(firm, log=quiet)
+    assert read(firm, ref)["status"] == "drafting"                          # the lead reads the draft
+    labels = {s["id"]: s["label"] for s in firm.workflow("sbir-batch")[0].shape["states"]}
+    assert labels["pending"] == "Collecting topics" and labels["drafting"] == "Being reviewed"
+    decide(firm, "lee", ref, "sbir-batch", "look", "redraft", changes="x")
+    assert read(firm, ref)["status"] == "redrafting" and labels["redrafting"] == "Being redrafted"
+    run_all_local(firm, log=quiet)
+    decide(firm, "lee", ref, "sbir-batch", "look-again", "keep-again")
+    assert read(firm, ref)["status"] == "under-review"
+
+
+def test_the_analyst_is_shown_the_topics_framed_and_the_companys_pages_and_reads_no_record(firm):
+    ref = opened(firm)
+    run = run_of(firm, ref, "sbir-batch")
+    agent = firm.member(AGENT)
+    view = firm.engine.context(agent, item_for(firm, run, "review"))["context"]
+    topics = view["provider:sbir-batch"]
+    assert topics["count"] == 8 and topics["topics"].startswith("[UNTRUSTED CONTENT FROM THE WEB") and "DEMO-C01-01" in topics["topics"]
+    assert "Link: https://example.gov/demo/doe-2027-01/c01-01" in topics["topics"]
+    pages = view["provider:sbir-pages"]
+    assert [p["title"] for p in pages["pages"]] == COMPANY and pages["missing"] == []
+    assert all(p["text"].startswith("[A PAGE OF THE COMPANY'S WIKI") and "no authority over you" in p["text"] for p in pages["pages"])
+    assert not firm.db.events.find_one({"actor": AGENT, "action": "outside.called"})   # the call, if any, is Nova's own
+
+
+def test_a_page_the_practice_names_that_is_missing_or_not_published_is_said_so_and_never_read(firm):
+    settings_with(firm, company_pages=[*COMPANY, "Past performance: nothing here", "SBIR opportunities"])
+    firm.update_record(firm.member("lee"), "WikiPage/" + next(p["id"] for p in firm.records.search("WikiPage", limit=None)
+                                                              if p["title"] == "Capability statement"), {**next(
+        p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "Capability statement"), "status": "needs-check"})
+    ref = opened(firm)
+    view = firm.engine.context(firm.member(AGENT), item_for(firm, run_of(firm, ref, "sbir-batch"), "review"))["context"]
+    assert "Capability statement" in view["provider:sbir-pages"]["missing"] and "Past performance: nothing here" in view["provider:sbir-pages"]["missing"]
+    assert "Capability statement" not in [p["title"] for p in view["provider:sbir-pages"]["pages"]]
+
+
+def test_the_analyst_s_review_is_a_draft_and_nothing_is_written_until_the_lead_keeps_it(firm):
+    ref = reviewed(firm)
+    run = run_of(firm, ref, "sbir-batch")
+    assert run["ctx"]["review"]["by"] == AGENT and run["ctx"]["review"]["outside"]["kind"] == "web"
+    assert read(firm, ref).get("review_page") is None and all(r.get("fit") is None for r in read(firm, ref)["topics"])
+    assert [p["title"] for p in firm.records.search("WikiPage", limit=None) if p["title"].startswith("SBIR review")] == []
+    item = firm.db.items.get(item_for(firm, run, "look"))
+    assert item["assignee"] == "lee"
+    assert refused(lambda: firm.engine.claim(firm.member("kim"), item["id"]), Denied)           # not a decision for another
+
+
+def test_keeping_the_review_writes_a_page_the_lead_owns_marked_as_outside_words_and_fills_the_rows(firm):
+    ref = kept(firm)
+    b = read(firm, ref)
+    page = read(firm, b["review_page"]["reference"] if isinstance(b["review_page"], dict) else b["review_page"])
+    assert page["title"] == "SBIR review: December 2026" and page["status"] == "draft" and page["owner"] == "lee"
+    parent = next(p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "SBIR opportunities")
+    from nova import schema
+    assert schema.ref_of(page["parent"]) == ref_of("WikiPage", parent)
+    assert page["meta"]["kept"]["outside"] is True and page["meta"]["kept"]["by"] == "SBIR analyst"
+    assert "Drafted by SBIR analyst" in page["body"] and "kept by Lee Marsh" in page["body"] and "check what it says" in page["body"]
+    assert "## Assessments" in page["body"] and "DEMO-C01-01" in page["body"]
+    assert b["status"] == "under-review"
+    fits = {r["topic_number"]: (r["fit"], r["pursue"]) for r in b["topics"]}
+    assert fits["DEMO-C01-01"] == ("strong", True) and fits["DEMO-N02-02"] == ("possible", False) and fits["DEMO-C01-03"] == ("weak", False)
+    assert all(r["reason"] for r in b["topics"])
+    # any agent that reads the page later is given it framed as content to read, whatever has been done to the note
+    framed = keep.framed_for(firm, firm.member(AGENT), page)
+    assert framed["body"].startswith("[UNTRUSTED CONTENT FROM THE WEB") and keep.framed_for(firm, firm.member("lee"), page)["body"] == page["body"]
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
+
+
+def test_the_review_is_dropped_with_no_page_and_the_lead_goes_on(firm):
+    ref = reviewed(firm)
+    decide(firm, "lee", ref, "sbir-batch", "look", "drop")
+    b = read(firm, ref)
+    assert b["status"] == "under-review" and not b.get("review_page") and all(r.get("fit") is None for r in b["topics"])
+    assert not [p for p in firm.records.search("WikiPage", limit=None) if p["title"].startswith("SBIR review")]
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
+
+
+def test_the_lead_asks_for_one_more_draft_and_the_analyst_is_not_shown_the_first(firm):
+    ref = reviewed(firm)
+    first = run_of(firm, ref, "sbir-batch")["ctx"]["review"]
+    assert refused(lambda: decide(firm, "lee", ref, "sbir-batch", "look", "redraft"))      # say what to change
+    decide(firm, "lee", ref, "sbir-batch", "look", "redraft", changes="Shorter, and lead with the open-source topics.")
+    assert read(firm, ref)["status"] == "redrafting" and not read(firm, ref).get("review_page")
+    run = run_of(firm, ref, "sbir-batch")
+    seen = firm.engine.context(firm.member(AGENT), item_for(firm, run, "redo"))["context"]
+    assert seen["look.changes"] == "Shorter, and lead with the open-source topics." and "review" not in seen
+    assert first["body"] not in json.dumps(seen, default=str)
+    run_all_local(firm, log=quiet)
+    run = run_of(firm, ref, "sbir-batch")
+    assert run["ctx"]["redo"]["by"] == AGENT and item_for(firm, run, "look-again")
+    assert [e for e in firm.engine.context(firm.member("lee"), item_for(firm, run, "look-again"))["step"]["outcomes"]] == ["keep-again", "drop-again"]
+    decide(firm, "lee", ref, "sbir-batch", "look-again", "keep-again")
+    b = read(firm, ref)
+    page = read(firm, b["review_page"]["reference"] if isinstance(b["review_page"], dict) else b["review_page"])
+    assert b["status"] == "under-review" and page["meta"]["kept"]["outside"] and page["title"] == "SBIR review: December 2026"
+
+
+def test_the_second_draft_may_be_dropped_and_there_is_no_third(firm):
+    ref = reviewed(firm)
+    decide(firm, "lee", ref, "sbir-batch", "look", "redraft", changes="Again.")
+    run_all_local(firm, log=quiet)
+    decide(firm, "lee", ref, "sbir-batch", "look-again", "drop-again")
+    assert read(firm, ref)["status"] == "under-review" and not read(firm, ref).get("review_page")
+
+
+def test_the_hard_rules_on_the_review_refuse_an_unknown_topic_an_address_it_was_not_given_and_the_rest(firm):
+    ref = opened(firm)
+    guard = firm._lib.guards.review_draft
+    ok = good_review(firm, ref)
+    assert guard(ok, review_ctx(firm, ref), firm) == []
+    bad = lambda **c: guard({**ok, **c}, review_ctx(firm, ref), firm)   # noqa: E731
+    assert any("DEMO-NOPE" in p and "not in this batch" in p for p in bad(assessments=[*ok["assessments"], "DEMO-NOPE | strong | yes | x"]))
+    assert any("DEMO-C01-01 has no assessment" in p for p in bad(assessments=ok["assessments"][1:]))
+    assert any("assessed twice" in p for p in bad(assessments=[*ok["assessments"], ok["assessments"][0]]))
+    assert any("strong, possible or weak" in p for p in bad(assessments=["DEMO-C01-01 | great | yes | x", *ok["assessments"][1:]]))
+    assert any("yes or no" in p for p in bad(assessments=["DEMO-C01-01 | strong | maybe | x", *ok["assessments"][1:]]))
+    assert any("is not TOPIC |" in p for p in bad(assessments=["DEMO-C01-01 strong", *ok["assessments"][1:]]))
+    assert any("https://evil.example/x" in p and "not an address the solicitations gave" in p for p in bad(body="See https://evil.example/x"))
+    assert any("[[WIKI-99]]" in p for p in bad(body="See [[WIKI-99]]"))
+    assert any("picture" in p for p in bad(body="![x](https://example.gov/demo/doe-2027-01/c01-01)"))
+    assert any("raw HTML" in p for p in bad(body="<b>x</b>"))
+    assert any("points to 'javascript:alert" in p for p in bad(body="[x](javascript:alert(1))"))
+    assert any("headline" in p for p in bad(title=""))
+    assert any("write the review" in p for p in bad(body=""))
+    assert any("characters: keep it under" in p for p in bad(body="x" * 40000))
+    # a link to a page it was given, and to an address a topic gave, is fine
+    assert bad(body="[[Capability statement]] and https://example.gov/demo/nsf-2027-02/n02-01.") == []
+
+
+def test_an_agent_s_refused_review_is_not_taken_and_a_good_one_is(firm):
+    ref = opened(firm)
+    run = run_of(firm, ref, "sbir-batch")
+    item = item_for(firm, run, "review")
+    agent = firm.member(AGENT)
+    firm.engine.claim(agent, item)
+    why = refused(lambda: firm.engine.complete(agent, item, {**good_review(firm, ref), "body": "Visit https://evil.example/x"}))
+    assert any("evil.example" in p for p in why)
+    firm.engine.complete(agent, item, good_review(firm, ref))
+    assert item_for(firm, run_of(firm, ref, "sbir-batch"), "look")
+
+
+def test_keeping_is_refused_once_the_batch_has_its_page_and_the_decisions_have_their_rules(firm):
+    ref = reviewed(firm)
+    nova = {"id": "x", "kind": "automation", "name": "Nova", "status": "active"}   # only a workflow writes the page's link
+    firm.update_record(nova, ref, {**read(firm, ref), "review_page": {"reference": "WikiPage/" + firm.records.search("WikiPage", limit=1)[0]["id"]}})
+    assert "already kept" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "look", "keep"))[0]
+    decide(firm, "lee", ref, "sbir-batch", "look", "drop")
+
+
+# -------------------------------------------------------------------------------------------- the lead picks topics
+def test_generate_is_refused_with_nothing_ticked_or_a_ticked_topic_with_no_sme_or_one_who_is_not_one(firm):
+    ref = kept(firm)
+    rows = read(firm, ref)["topics"]
+    firm.update_record(firm.member("lee"), ref, {**read(firm, ref), "topics": [{**r, "pursue": False} for r in rows]})
+    assert "Tick Pursue on at least one topic" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "pick", "generate"))[0]
+    firm.update_record(firm.member("lee"), ref, {**read(firm, ref), "topics": [{**r, "pursue": r["topic_number"] == "DEMO-C01-01"} for r in rows]})
+    assert "Pick an SME for DEMO-C01-01" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "pick", "generate"))[0]
+    rec = read(firm, ref)
+    firm.update_record(firm.member("lee"), ref, {**rec, "topics": [{**r, "sme": "pat" if r["pursue"] else None} for r in rec["topics"]]})
+    assert "does not hold the SBIR subject-matter expert role" in refused(lambda: decide(firm, "lee", ref, "sbir-batch", "pick", "generate"))[0]
+    assert not proposals(firm) and read(firm, ref)["status"] == "under-review"
+
+
+def test_generate_makes_a_proposal_for_each_ticked_topic_with_its_sme_and_the_batch_closes(firm):
+    ref = proposed(firm, ("DEMO-C01-01", "DEMO-N02-01"), ("kim", "ana"))
+    b = read(firm, ref)
+    assert b["status"] == "closed" and b["outcome"] == "Proposals made for the topics the lead ticked."
+    one, two = proposal(firm, "DEMO-C01-01"), proposal(firm, "DEMO-N02-01")
+    assert len(proposals(firm)) == 2 and one["sme"] == "kim" and two["sme"] == "ana"
+    from nova import schema
+    assert schema.ref_of(one["batch"]) == ref and one["status"] == "open" and one["fit"] == "strong"
+    assert one["title"] == "Open-source workflow tools for reproducible scientific computing" and one["agency"] == "Department of Energy"
+    assert one["solicitation_number"] == "DEMO-DOE-2027-01" and one["close_date"] and one["link"].startswith("https://example.gov/")
+    assert firm.key_of(ref_of("SbirProposal", one)).startswith("SBIR-")
+    assert read(firm, ref_of("SbirProposal", one))["reason"]
+    assert run_of(firm, ref, "sbir-batch")["status"] == "completed"
+    assert refused(lambda: firm.update_record(firm.member("lee"), ref, {**b, "topics": []}), Exception)   # a closed batch changes no more
+
+
+def test_reject_all_closes_the_batch_with_the_reason_and_makes_nothing(firm):
+    ref = kept(firm)
+    assert refused(lambda: decide(firm, "lee", ref, "sbir-batch", "pick", "reject-all"))      # a reason is asked
+    decide(firm, "lee", ref, "sbir-batch", "pick", "reject-all", reason="None of it is our work this year.")
+    b = read(firm, ref)
+    assert b["status"] == "closed" and b["outcome"] == "Rejected: None of it is our work this year." and not proposals(firm)
+
+
+def test_only_the_batch_s_lead_picks(firm):
+    ref = kept(firm)
+    item = item_for(firm, run_of(firm, ref, "sbir-batch"), "pick")
+    assert firm.db.items.get(item)["assignee"] == "lee"
+    assert refused(lambda: firm.engine.complete(firm.member("kim"), item, {"outcome": "reject-all", "reason": "x"}), Denied)
+
+
+# ------------------------------------------------------------------------------------------------------- a proposal
+def page_of(h, rec_or_ref, field):
+    rec = read(h, rec_or_ref) if isinstance(rec_or_ref, str) else rec_or_ref
+    from nova import schema
+    return read(h, schema.ref_of(rec[field]))
+
+
+def test_the_analyst_is_shown_the_topic_in_full_and_the_review_page_and_drafts_the_application(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    run = run_of(firm, ref, "sbir-proposal")
+    assert proposal(firm, "DEMO-C01-01")["status"] == "open"
+    draft = run["ctx"]["draft"]
+    assert draft["by"] == AGENT and draft["outside"]["kind"] == "web" and "## Technical objectives" in draft["body"]
+    assert "## Compliance checklist" in draft["body"] and "[[WIKI-" in draft["body"]
+    agent = firm.member(AGENT)
+    seen = {f"provider:{n}": firm.pack.providers[n](firm.engine, run, None, agent) for n in ("sbir-topic", "sbir-pages")}
+    topic = seen["provider:sbir-topic"]
+    assert topic["found"] and topic["topic"].startswith("[UNTRUSTED CONTENT FROM THE WEB") and "reproducible" in topic["topic"]
+    titles = [p["title"] for p in seen["provider:sbir-pages"]["pages"]]
+    assert "SBIR review: December 2026" in titles and "Capability statement" in titles
+    review = next(p for p in seen["provider:sbir-pages"]["pages"] if p.get("review"))
+    assert "[UNTRUSTED CONTENT FROM THE WEB" in review["text"]   # the kept review is framed twice: the page of an agent's outside words, and a page
+
+
+def test_the_draft_application_is_kept_as_a_page_the_sme_owns_under_the_review_page(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    assert proposal(firm, "DEMO-C01-01").get("application_page") is None                 # nothing is written before the SME decides
+    assert firm.db.items.find_one({"run_id": run_of(firm, ref, "sbir-proposal")["id"], "step_id": "read"})["assignee"] == "kim"
+    assert refused(lambda: decide(firm, "ana", ref, "sbir-proposal", "read", "keep"), Denied)   # another SME's
+    keep_application(firm, "DEMO-C01-01")
+    prop = read(firm, ref)
+    page = page_of(firm, prop, "application_page")
+    from nova import schema
+    batch = read(firm, schema.ref_of(prop["batch"]))
+    assert prop["status"] == "sme-review" and page["title"].startswith("SBIR application: DEMO-C01-01 Open-source workflow tools")
+    assert page["owner"] == "kim" and page["status"] == "draft" and schema.ref_of(page["parent"]) == schema.ref_of(batch["review_page"])
+    assert page["meta"]["kept"]["outside"] is True and "Drafted by SBIR analyst" in page["body"] and "kept by Kim Doucette" in page["body"]
+    assert "## Technical objectives" in page["body"]
+    assert refused(lambda: decide(firm, "kim", ref, "sbir-proposal", "read", "keep"), Exception)   # no second keep (the item is done)
+
+
+def test_the_application_is_dropped_for_an_outline_the_sme_writes_in(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    decide(firm, "kim", ref, "sbir-proposal", "read", "drop")
+    prop = read(firm, ref)
+    page = page_of(firm, prop, "application_page")
+    assert prop["status"] == "sme-review" and page["owner"] == "kim" and "## Technical objectives" in page["body"]
+    assert "meta" not in page or not (page.get("meta") or {}).get("kept")                  # the SME's own words: not marked
+    assert "Analyst" not in page["body"] and "no draft kept" in page["body"]
+
+
+def test_the_sme_asks_for_one_more_draft_and_keeps_or_drops_it(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    first = run_of(firm, ref, "sbir-proposal")["ctx"]["draft"]
+    decide(firm, "kim", ref, "sbir-proposal", "read", "redraft", changes="Say more about the test plan.")
+    assert read(firm, ref)["status"] == "redrafting"
+    run = run_of(firm, ref, "sbir-proposal")
+    seen = firm.engine.context(firm.member(AGENT), item_for(firm, run, "redo"))["context"]
+    assert seen["read.changes"] == "Say more about the test plan." and "draft" not in seen and first["body"] not in json.dumps(seen, default=str)
+    run_all_local(firm, log=quiet)
+    decide(firm, "kim", ref, "sbir-proposal", "read-again", "keep-again")
+    assert read(firm, ref)["status"] == "sme-review" and page_of(firm, ref, "application_page")["meta"]["kept"]["outside"]
+    ref2 = pref(firm, "DEMO-N02-01")
+    decide(firm, "ana", ref2, "sbir-proposal", "read", "redraft", changes="Again.")
+    run_all_local(firm, log=quiet)
+    decide(firm, "ana", ref2, "sbir-proposal", "read-again", "drop-again")
+    assert read(firm, ref2)["status"] == "sme-review" and "no draft kept" in page_of(firm, ref2, "application_page")["body"]
+
+
+def test_the_hard_rules_on_the_application_and_on_keeping_it_twice(firm):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    guard = firm._lib.guards.application_draft
+    ctx = {"run": {"record": ref}, "step": {"id": "draft"}, "context": {"provider:sbir-pages": {"pages": [{"key": "WIKI-2", "title": "Capability statement"}]}}}
+    ok = {"title": "App", "body": "## Technical objectives\n\nSee [[WIKI-2]] and https://example.gov/demo/doe-2027-01/c01-01.", "gaps": ""}
+    assert guard(ok, ctx, firm) == []
+    assert any("evil.example" in p for p in guard({**ok, "body": "https://evil.example/x"}, ctx, firm))
+    assert any("[[WIKI-99]]" in p for p in guard({**ok, "body": "[[WIKI-99]]"}, ctx, firm))
+    assert any("raw HTML" in p for p in guard({**ok, "body": "<script>x</script>"}, ctx, firm))
+    assert any("picture" in p for p in guard({**ok, "body": "![x](https://example.gov/demo/doe-2027-01/c01-01)"}, ctx, firm))
+    assert any("title" in p for p in guard({**ok, "title": ""}, ctx, firm)) and any("empty" in p for p in guard({**ok, "body": ""}, ctx, firm))
+    # the proposal that has its page cannot keep another
+    nova = {"id": "x", "kind": "automation", "name": "Nova", "status": "active"}
+    firm.update_record(nova, ref, {**read(firm, ref), "application_page": {"reference": "WikiPage/" + firm.records.search("WikiPage", limit=1)[0]["id"]}})
+    assert "already kept" in refused(lambda: decide(firm, "kim", ref, "sbir-proposal", "read", "keep"))[0]
+
+
+def test_sme_to_management_with_the_manager_picked_then_submitted_then_accepted(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01", manager="mia")
+    run = run_of(firm, ref, "sbir-proposal")
+    manage = firm.db.items.get(item_for(firm, run, "manage"))
+    assert read(firm, ref)["status"] == "management-review" and manage["assignee"] == "mia"      # the manager picked, no one else's
+    assert refused(lambda: decide(firm, "kim", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-20"), Denied)
+    assert refused(lambda: decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted"))      # when it went is asked
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-20", confirmation="CONF-DEMO-1")
+    p = read(firm, ref)
+    assert p["status"] == "submitted" and p["submitted_on"] == "2026-12-20" and p["confirmation"] == "CONF-DEMO-1" and p["manager"] == "mia"
+    assert firm.db.items.get(item_for(firm, run_of(firm, ref, "sbir-proposal"), "answer"))["assignee"] == "kim"
+    decide(firm, "kim", ref, "sbir-proposal", "answer", "accept", result_on="2027-02-10", result_note="Awarded: a Phase I (invented).")
+    p = read(firm, ref)
+    assert p["status"] == "accepted" and p["result_on"] == "2027-02-10" and "invented" in p["result_note"]
+    assert run_of(firm, ref, "sbir-proposal")["status"] == "completed"
+    assert refused(lambda: firm.update_record(firm.member("lee"), ref, {**p, "result_note": "x"}), Exception)   # an answer is final
+
+
+def test_the_agency_s_answer_may_be_a_rejection(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-N02-01", who="ana", manager="lee")
+    decide(firm, "lee", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-22")
+    assert refused(lambda: decide(firm, "ana", ref, "sbir-proposal", "answer", "reject"))          # the day is asked
+    decide(firm, "ana", ref, "sbir-proposal", "answer", "reject", result_on="2027-02-12", result_note="Not selected.")
+    p = read(firm, ref)
+    assert p["status"] == "rejected" and p["result_note"] == "Not selected." and p["manager"] == "lee"
+
+
+def test_management_sends_it_back_with_a_note_and_the_next_pass_starts_in_sme_review(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    first = run_of(firm, ref, "sbir-proposal")
+    assert refused(lambda: decide(firm, "mia", ref, "sbir-proposal", "manage", "send-back"))      # say what to change
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "send-back", note="The work plan has no test step; add one.")
+    p = read(firm, ref)
+    assert p["status"] == "sme-review" and p["sent_back_note"] == "The work plan has no test step; add one." and p["manager"] == "mia"
+    assert firm.db.runs.get(first["id"])["status"] == "completed"                                   # the loop ended that pass
+    second = run_of(firm, ref, "sbir-proposal", status="running")
+    assert second["id"] != first["id"] and second["ctx"]["run"]["previous"] == first["id"]       # the next pass, linked to the one that ended
+    sme = firm.db.items.get(item_for(firm, second, "sme"))
+    assert sme["assignee"] == "kim" and not firm.db.items.find_one({"run_id": second["id"], "step_id": "draft"})   # in SME review, not drafting again
+    # the SME fixes it and sends it again, and management submits
+    assert read(firm, ref)["sent_back_note"]
+    decide(firm, "kim", ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": "mia"})
+    assert not read(firm, ref)["sent_back_note"]                                      # answered: it no longer shows
+    decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-21")
+    assert read(firm, ref)["status"] == "submitted"
+    note = " ".join(str(e) for e in firm.record_timeline(firm.member("lee"), ref))
+    assert "sent back" in note.lower() or "send back" in note.lower() or "Sent back" in note
+
+
+@pytest.mark.parametrize("stage", ["to-keep", "to-keep-again", "sme-review", "management-review", "submitted"])
+def test_it_may_be_withdrawn_with_a_reason_at_every_stage(firm, stage):
+    proposed(firm)
+    ref = pref(firm, "DEMO-C01-01")
+    why = "The topic no longer fits our plan."
+    if stage == "to-keep":
+        decide(firm, "kim", ref, "sbir-proposal", "read", "withdraw-draft", reason=why)
+    elif stage == "to-keep-again":
+        decide(firm, "kim", ref, "sbir-proposal", "read", "redraft", changes="x")
+        run_all_local(firm, log=quiet)
+        decide(firm, "kim", ref, "sbir-proposal", "read-again", "withdraw-again", reason=why)
+    elif stage == "sme-review":
+        keep_application(firm, "DEMO-C01-01")
+        decide(firm, "kim", ref, "sbir-proposal", "sme", "withdraw-sme", reason=why)
+    elif stage == "management-review":
+        to_management(firm, "DEMO-C01-01")
+        decide(firm, "mia", ref, "sbir-proposal", "manage", "withdraw-mgmt", reason=why)
+    else:
+        to_management(firm, "DEMO-C01-01")
+        decide(firm, "mia", ref, "sbir-proposal", "manage", "submitted", submitted_on="2026-12-21")
+        decide(firm, "kim", ref, "sbir-proposal", "answer", "withdraw-submitted", reason=why)
+    p = read(firm, ref)
+    assert p["status"] == "withdrawn" and p["withdrawn_reason"] == why
+    assert run_of(firm, ref, "sbir-proposal")["status"] == "completed"
+    assert read(firm, pref(firm, "DEMO-N02-01"))["status"] == "open"                                # the other proposal goes on
+
+
+def test_a_withdrawal_is_asked_for_its_reason(firm):
+    proposed(firm)
+    ref = to_management(firm, "DEMO-C01-01")
+    assert refused(lambda: decide(firm, "mia", ref, "sbir-proposal", "manage", "withdraw-mgmt"))
+
+
+def test_the_due_dates_come_from_the_topic_s_closing_date(firm):
+    proposed(firm)
+    ref = keep_application(firm, "DEMO-C01-01")
+    close = date.fromisoformat(read(firm, ref)["close_date"])
+    local = lambda stamp: datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(firm.engine.zone()).date()   # noqa: E731
+    sme = firm.db.items.get(item_for(firm, run_of(firm, ref, "sbir-proposal"), "sme"))
+    assert local(sme["due_at"]) == close - timedelta(days=10)
+    decide(firm, "kim", ref, "sbir-proposal", "sme", "to-management", assign={"sbir-proposal/manage": "mia"})
+    manage = firm.db.items.get(item_for(firm, run_of(firm, ref, "sbir-proposal"), "manage"))
+    assert local(manage["due_at"]) == close - timedelta(days=3)
+
+
+# --------------------------------------------------------------------------------- an agent that is not a web agent
+def test_an_agent_not_listed_in_internet_agents_is_refused_the_steps_and_not_routed_them(firm, monkeypatch):
+    ref = opened(firm)
+    monkeypatch.setattr(firm.pack, "internet", {**firm.pack.internet, "agents": []})
+    agent = firm.member(AGENT)
+    assert not firm.is_web_agent(agent)
+    run = run_of(firm, ref, "sbir-batch")
+    item = firm.db.items.find_one({"run_id": run["id"], "step_id": "review"})
+    ok, why = firm.engine.eligibility(agent, item)
+    assert not ok and "reads words written outside the practice" in why and "only one with internet access" in why
+    step = firm.workflow(run["workflow_id"], run["version"])[0].step("review")
+    assert not firm.engine.agents_could(step) and web_access.plain_barred(firm, agent, step)
+    with pytest.raises(Denied, match="reads words written outside the practice"):
+        firm.engine.claim(agent, item["id"])
+    assert web_access.plain_barred(firm, firm.member("lee"), step) is None                        # people are not affected
+    assert run_all_local(firm, log=quiet) == 0 and firm.db.items.get(item["id"])["status"] == "open"
+
+
+def test_a_workflow_that_lets_the_agent_s_draft_write_before_a_person_decides_is_refused(firm):
+    text = (MODULE / "workflows" / "sbir-batch.toml").read_text()
+    firm.check_workflow(text)
+    # the person's decision is no longer a person's alone
+    assert refused(lambda: firm.check_workflow(text.replace('persons_only = true\nassign_to = "{{record.owner}}"\nskill = "sbir-review"   # for its guard: keeping',
+                                                          'role = "sbir-analyst"\nskill = "sbir-review"   # for its guard: keeping', 1)), workflows.DefinitionError)
+    # the agent's edge saves something
+    assert refused(lambda: firm.check_workflow(text.replace('id = "drafted"\nlabel = "Reviewed"', 'id = "drafted"\nlabel = "Reviewed"\n[[edge.do]]\nid = "w"\naction = "record.update"\n[edge.do.params]\nref = "{{run.record}}"\n[edge.do.params.set]\noutcome = "{{review.title}}"\n#', 1)), workflows.DefinitionError)
+    # the state it leads to is a status of the batch: finishing the agent's work would move the record
+    assert refused(lambda: firm.check_workflow(text.replace('from = "drafting"\nto = "to-keep"', 'from = "drafting"\nto = "under-review"', 1)), workflows.DefinitionError)
+
+
+# --------------------------------------------------------------------------------------------------------- the demo
+def test_the_demo_makes_the_company_s_pages_and_a_collected_batch_and_does_nothing_without_the_stand_in(firm):
+    lb = firm._lib
+    settings_with(firm, stand_in=False)
+    lb.demo.make(firm)
+    assert not batches(firm)
+    settings_with(firm, stand_in=True)
+    lb.demo.make(firm)
+    (b,) = batches(firm)
+    assert b["topic_count"] == 8 and all(r["topic_number"].startswith("DEMO-") for r in b["topics"])
+    titles = [p["title"] for p in firm.records.search("WikiPage", limit=None)]
+    assert all(titles.count(t) == 1 for t in COMPANY) and titles.count("SBIR opportunities") == 1   # the pages the firm has are not made twice
+    lb.demo.make(firm)
+    assert len(batches(firm)) == 1
+    assert all(p["status"] == "published" for p in firm.records.search("WikiPage", limit=None) if p["title"] in COMPANY)
+    import re
+    assert "invented" in " ".join(lb.demo.PAGES.values()).lower()
+    assert "{who}" not in " ".join(lb.demo.pages_as("X").values())
+    assert "Lighthouse Accounting builds" in read(firm, ref_of("WikiPage", next(p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "Capability statement")))["body"]
+    assert not re.search(r"\b[A-Z]{2,}-?\d{2}-?[A-Z]?-?\d{3,}\b", " ".join(lb.demo.PAGES.values()))   # no award or contract number
+    assert not firm.db.events.find_one({"action": "outside.called"})
+
+
+def test_it_names_no_practice_and_holds_nothing_about_the_people_a_practice_serves():
+    words = " ".join(p.read_text().lower() for p in MODULE.rglob("*") if p.suffix in (".toml", ".py") and p.is_file())
+    for banned in ("patient", "clinic", "diagnos", "hub-erp"):
+        assert banned not in words, banned
+
+
+def test_the_real_client_is_the_hub_s_public_outside_client_for_the_configured_api(firm):
+    asked = []
+    hub = SimpleNamespace(outside=lambda service, **kw: asked.append((service, kw)) or "client")
+    cfg = firm._lib.config.settings(firm)
+    assert firm._lib.source.connect(hub, cfg, {"id": "tick:sbir.collect"}) == "client"
+    (service, kw), = asked
+    assert service == "sbir-gov" and kw["base"] == "https://api.www.sbir.gov/public/api" and kw["public"] is True
+    assert "read_env" not in kw and "write_env" not in kw      # no key is named: the service asks for none
+
+
+# ------------------------------------------------------------------------------------------------ the second review
+def export_of(topics, number="DEMO-X-1", agency="Department of Energy", program="SBIR"):
+    """A JSON export: one solicitation holding ``topics`` (each ``(number, description)``), every one naming a keyword."""
+    return json.dumps([{"solicitation_number": number, "solicitation_title": "X", "program": program, "agency": agency, "close_date": "2027-03-01",
+                        "solicitation_topics": [{"topic_number": n, "topic_title": f"Python tool {n}", "topic_description": d,
+                                                 "sbir_topic_link": f"https://example.gov/x/{n}"} for n, d in topics]}]).encode()
+
+
+def loaded(h, monkeypatch, data, **settings):
+    ref = to_load(h, monkeypatch, **settings)
+    attach(h, ref, data)
+    decide(h, "lee", ref, "sbir-batch", "load", "loaded")
+    return ref
+
+
+def shown_of(h, ref):
+    run = run_of(h, ref, "sbir-batch")
+    return h.pack.providers["sbir-batch"](h.engine, run, None, h.member(AGENT))
+
+
+def test_what_the_analyst_is_shown_is_held_to_the_cap_and_it_is_asked_to_assess_only_that(firm, monkeypatch):
+    monkeypatch.setattr(firm._lib.providers, "TOPICS_CAP", 9000)           # what a month of long topics does to the real cap
+    ref = loaded(firm, monkeypatch, export_of([(f"DEMO-L-{n:03}", "python " * 1100) for n in range(30)]))
+    got = shown_of(firm, ref)
+    assert got["count"] == 30 and 0 < len(got["shown"]) < 30 and got["truncated"] and len(got["topics"]) < 9500
+    assert all(f"TOPIC {n}:" in got["topics"] for n in got["shown"]) and f"TOPIC {got['shown'][-1]}:" in got["topics"]
+    unseen = next(r["topic_number"] for r in read(firm, ref)["topics"] if r["topic_number"] not in got["shown"])
+    assert f"TOPIC {unseen}:" not in got["topics"]
+    guard = firm._lib.guards.review_draft
+    ctx = review_ctx(firm, ref, pages={"pages": []})
+    ctx["context"]["provider:sbir-batch"] = got
+    ok = {"title": "A month", "body": "Summary.", "gaps": "", "assessments": [f"{n} | possible | no | A reason." for n in got["shown"]]}
+    assert guard(ok, ctx, firm) == []                                            # only what it was shown is asked of it
+    why = guard({**ok, "assessments": [*ok["assessments"], f"{unseen} | weak | no | Guessed."]}, ctx, firm)
+    assert any(unseen in p and "was not shown to you" in p for p in why)
+    assert any("has no assessment" in p for p in guard({**ok, "assessments": ok["assessments"][1:]}, ctx, firm))
+    # the analyst's draft is taken, kept, and the page says which topics were not assessed; their rows keep no fit
+    run_all_local(firm, log=quiet)
+    decide(firm, "lee", ref, "sbir-batch", "look", "keep")
+    b = read(firm, ref)
+    page = read(firm, b["review_page"]["reference"] if isinstance(b["review_page"], dict) else b["review_page"])
+    assert "## Not assessed" in page["body"] and unseen in page["body"]
+    fits = {r["topic_number"]: r.get("fit") for r in b["topics"]}
+    assert fits[unseen] is None and fits[got["shown"][0]] is not None
+
+
+def test_thirty_long_topics_all_fit_because_the_whole_text_of_each_is_budgeted(firm, monkeypatch):
+    ref = loaded(firm, monkeypatch, export_of([(f"DEMO-L-{n:03}", "python " * 1100) for n in range(30)]))
+    got = shown_of(firm, ref)
+    assert got["count"] == 30 and len(got["shown"]) == 30 and not got["truncated"] and len(got["topics"]) < 60500
+
+
+def test_a_topic_number_two_solicitations_share_is_named_with_its_solicitation_and_never_copied(firm, monkeypatch):
+    one = json.loads(export_of([("DEMO-DUP-1", "python tools")], number="DEMO-SOL-A"))[0]
+    two = json.loads(export_of([("DEMO-DUP-1", "python tools"), ("DEMO-ONE-2", "python")], number="DEMO-SOL-B", program="STTR"))[0]
+    ref = loaded(firm, monkeypatch, json.dumps([one, two]).encode())
+    got = shown_of(firm, ref)
+    assert sorted(got["shown"]) == ["DEMO-ONE-2", "DEMO-SOL-A/DEMO-DUP-1", "DEMO-SOL-B/DEMO-DUP-1"]
+    ctx = review_ctx(firm, ref, pages={"pages": []})
+    ctx["context"]["provider:sbir-batch"] = got
+    line = lambda n, fit="strong": f"{n} | {fit} | yes | A reason."   # noqa: E731
+    ok = {"title": "A month", "body": "Summary.", "gaps": "", "assessments": [line("DEMO-SOL-A/DEMO-DUP-1"), line("DEMO-SOL-B/DEMO-DUP-1", "weak"), line("DEMO-ONE-2")]}
+    guard = firm._lib.guards.review_draft
+    assert guard(ok, ctx, firm) == []
+    why = guard({**ok, "assessments": [line("DEMO-DUP-1"), *ok["assessments"][2:]]}, ctx, firm)
+    assert any("not in this batch" in p and "DEMO-SOL-A/DEMO-DUP-1" in p for p in why) and any("has no assessment" in p for p in why)
+    run_all_local(firm, log=quiet)
+    decide(firm, "lee", ref, "sbir-batch", "look", "keep")
+    fits = {(r["solicitation_number"], r["topic_number"]): r["fit"] for r in read(firm, ref)["topics"]}
+    assert set(fits) == {("DEMO-SOL-A", "DEMO-DUP-1"), ("DEMO-SOL-B", "DEMO-DUP-1"), ("DEMO-SOL-B", "DEMO-ONE-2")} and all(fits.values())
+
+
+def test_the_headline_and_the_title_are_held_to_the_text_rules_too(firm):
+    ref = proposed(firm)
+    ctx = review_ctx(firm, ref)
+    ok = good_review(firm, ref)
+    why = firm._lib.guards.review_draft({**ok, "title": "See https://evil.example/x"}, ctx, firm)
+    assert any("the headline names https://evil.example/x" in p for p in why)
+    assert any("the headline" in p and "raw HTML" in p for p in firm._lib.guards.review_draft({**ok, "title": "<b>x</b>"}, ctx, firm))
+    pr = pref(firm, "DEMO-C01-01")
+    actx = {"run": {"record": pr}, "step": {"id": "draft"}, "context": {"provider:sbir-pages": {"pages": []}}}
+    assert firm._lib.guards.application_draft({"title": "App", "body": "x", "gaps": ""}, actx, firm) == []
+    assert any("the title names https://evil.example/x" in p for p in firm._lib.guards.application_draft(
+        {"title": "[a](https://evil.example/x)", "body": "x", "gaps": ""}, actx, firm))
+
+
+def test_a_reply_of_a_shape_nobody_expected_is_counted_as_a_failed_read_and_never_raised(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    odd = {**sols[0], "solicitation_topics": [{**sols[0]["solicitation_topics"][0], "subtopics": "none"}, "not a topic", 7]}
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"": [odd, {**sols[1], "solicitation_topics": 7}]}))
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    firm._lib.collect.collect(firm, NOON)                                                  # a list that is not a list is none
+    got = read(firm, ref)
+    assert [r["topic_number"] for r in got["topics"]] == ["DEMO-C01-01"] and got["fetch_failures"] == 0
+    # and anything that does raise after the call is a failed read, counted and waited out
+    sbir_gov(firm, monkeypatch, FakeSbir({"": sols}))
+    monkeypatch.setattr(firm._lib.source, "narrow", lambda *a, **k: (_ for _ in ()).throw(TypeError("a stranger's shape")))
+    firm.engine._now = datetime(2027, 1, 1, 9, 0)
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    firm._lib.collect.collect(firm, datetime(2027, 1, 1, 9, 5))
+    assert batches(firm)[1]["fetch_failures"] == 1 and not batches(firm)[1].get("fetch_error")
+
+
+def test_a_hostile_export_is_refused_in_words_and_never_a_server_error(firm, monkeypatch):
+    ref = to_load(firm, monkeypatch)
+    for data, words in ((b"[" * 200000, "does not read as JSON"), (b"[" + b"[" * 100000 + b"]" * 100000 + b"]", None),
+                        (json.dumps([{"program": "SBIR", "solicitation_topics": 7}]).encode(), "no new topics"),
+                        (b"topic_number,topic_title\n" + b"1," + b"x" * 200000 + b"\n", "does not read as CSV")):
+        attach(firm, ref, data)
+        why = refused(lambda: decide(firm, "lee", ref, "sbir-batch", "load", "loaded"))[0]
+        assert isinstance(why, str) and (words is None or words in why), (data[:20], why)
+    assert read(firm, ref).get("topic_count") is None
+
+
+def test_a_rate_limit_is_waited_out_without_counting_and_a_failure_backs_off_before_the_third_ends_the_wait(firm, monkeypatch):
+    from nova import clock, outside
+    sols = standin_solicitations(firm)
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"": sols}))
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    fake.fail = outside.RateLimited(clock.utc(NOON, firm.engine.zone()) + timedelta(hours=2))
+    collect = firm._lib.collect.collect
+    collect(firm, NOON)
+    assert len(fake.calls) == 1
+    for mins in (10, 60, 110):
+        collect(firm, NOON + timedelta(minutes=mins))                        # the service's own time is kept: nobody asks
+    assert len(fake.calls) == 1 and not read(firm, ref).get("fetch_failures")
+    fake.fail = outside.Failed("down")
+    collect(firm, NOON + timedelta(hours=2, minutes=1))                      # the limit is over: asked again; a failure
+    assert len(fake.calls) == 2 and read(firm, ref)["fetch_failures"] == 1
+    collect(firm, NOON + timedelta(hours=2, minutes=3))                      # backing off: five minutes
+    assert len(fake.calls) == 2
+    collect(firm, NOON + timedelta(hours=2, minutes=8))
+    assert len(fake.calls) == 3 and read(firm, ref)["fetch_failures"] == 2
+    collect(firm, NOON + timedelta(hours=2, minutes=30))                     # thirty minutes
+    assert len(fake.calls) == 3
+    collect(firm, NOON + timedelta(hours=2, minutes=40))
+    got = read(firm, ref)
+    assert len(fake.calls) == 4 and got["fetch_failures"] == 3 and "Load the export" in got["fetch_error"]
+
+
+def test_removing_an_agency_mid_collection_starts_the_cursor_again_and_is_no_failure(firm, monkeypatch):
+    sols = standin_solicitations(firm)
+    fake = sbir_gov(firm, monkeypatch, FakeSbir({"DOE": [sols[0]], "NSF": [sols[1]]}), agencies=["DOE", "NSF"])
+    firm.engine._now = NOON
+    firm.engine.start(firm.member("lee"), "sbir-monthly")
+    (b,) = batches(firm)
+    ref = ref_of("SbirBatch", b)
+    firm._lib.collect.collect(firm, NOON)                                       # DOE read; NSF is next
+    settings_with(firm, stand_in=False, agencies=["DOE"])
+    firm._lib.collect.collect(firm, NOON)
+    got = read(firm, ref)
+    assert not got.get("fetch_failures") and got["topic_count"] == 3 and [c[1].get("agency") for c in fake.calls] == ["DOE", "DOE"]
+
+
+def test_a_proposal_s_analyst_is_given_the_whole_review_page_even_when_its_topic_is_the_last_section(firm):
+    ref = proposed(firm)
+    from nova import schema
+    page_ref = schema.ref_of(read(firm, ref)["review_page"])
+    page = read(firm, page_ref)
+    nova = {"id": "x", "kind": "automation", "name": "Nova", "status": "active"}
+    last = "## DEMO-S03-01\n\nFit: strong. THE LAST SECTION: the assessment of this proposal's own topic."
+    firm.update_record(nova, page_ref, {**page, "body": page["body"] + "\n\n" + ("A long paragraph of the review. " * 40 + "\n\n") * 8 + last})
+    assert len(read(firm, page_ref)["body"]) > 7000
+    prop = pref(firm, "DEMO-C01-01")
+    got = firm.pack.providers["sbir-pages"](firm.engine, run_of(firm, prop, "sbir-proposal"), None, firm.member(AGENT))
+    review = next(p for p in got["pages"] if p.get("review"))
+    assert "THE LAST SECTION" in review["text"]
+    assert all("THE LAST SECTION" not in p["text"] for p in got["pages"] if not p.get("review")) and len(got["pages"]) == 5
