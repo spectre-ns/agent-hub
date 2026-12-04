@@ -14878,6 +14878,12 @@ def test_a_hosted_model_answers_only_for_an_agent_the_pack_lists_is_given_no_fil
     with pytest.raises(Denied):
         hub.engine.model_used(M(hub, "intake-agent"), item["id"], {"spec": "anthropic/x", "what": "answer",
                                                                     "outcome": "answered"})
+    # the thinking level may be max
+    monkeypatch.setattr(hub.engine, "holder", lambda it: agent)
+    said = lambda **kw: (hub.engine.model_used(M(hub, agent), item["id"], {  # noqa: E731
+        "spec": "anthropic/claude-sonnet-5-5", "what": "answer", "outcome": "answered", **kw}),
+        hub.db.events.find_one({"action": "item.model_used"}, sort=[("seq", -1)])["data"])[1]
+    assert said(thinking="max")["thinking"] == "max"
 
 
 def test_a_profile_names_a_model_off_the_premises_only_for_an_agent_the_pack_lists_and_a_new_agent_asks_for_it(
