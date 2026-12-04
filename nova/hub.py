@@ -2381,7 +2381,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def require(self, member: dict, relation: str, obj: str, what: str) -> None:
         if not self.can(member, relation, obj):
-            self.track.append(member, "access.denied", obj, data={"relation": relation, "what": what})
+            # stays on the track though a transaction around the refused call (an answer to a mention) is undone by it
+            self.db.surviving(lambda: self.track.append(member, "access.denied", obj,
+                                                        data={"relation": relation, "what": what}))
             if relation in web_access.WRITE_RELATIONS and self.is_answer_only(member):
                 raise Denied(web_access.barred_words(member, what, self.answer_only_why(member)))
             raise Denied(f"{member['name']} may not {what}")

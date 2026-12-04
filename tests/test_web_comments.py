@@ -787,3 +787,103 @@ def test_an_agent_that_is_not_a_web_agent_says_it_cannot_answer_exactly_as_befor
     assert AgentRunner(client, gateway, quiet).answer_mention(client.me(), notice) == "declined"
     old = why.replace("@", "").strip().rstrip(".")
     assert sent == [f"I can't answer this: {old}. A person should look."]
+
+
+# ------------------------------------------------------------------------------------------------ refusals inside the answer
+def _nothing_written(h, before):
+    """What a refused answer leaves: no comment, no reply, no answered mark, no notice."""
+    comments, replies, answered, items = before
+    assert len(h.db.live_comments.find({})) == comments
+    assert sum(len(c.get("replies") or []) for c in h.db.live_comments.find({})) == replies
+    assert sorted(m["id"] for m in h.db.mentions.find({"answered": True})) == answered
+    assert len(h.db.items.find({})) == items
+
+
+def _written(h):
+    return (len(h.db.live_comments.find({})), sum(len(c.get("replies") or []) for c in h.db.live_comments.find({})),
+            sorted(m["id"] for m in h.db.mentions.find({"answered": True})), len(h.db.items.find({})))
+
+
+def test_a_persons_answer_that_mentions_someone_who_may_not_read_is_refused_and_the_refusal_is_on_the_track(team):
+    h = team
+    batch = next(iter(h.records.search("SbirBatch", limit=1)))
+    ref = f"SbirBatch/{batch['id']}"
+    daniel, jacob = M(h, "daniel"), M(h, "jacob")
+    assert h.can(daniel, "reader", "data_class:sbir") and not h.can(jacob, "reader", "data_class:sbir")
+    c = live_of(h).comment(M(h, "sophie"), ref, "@daniel can you look at this?")
+    row = h.db.mentions.find_one({"anchor": c["id"], "member": "daniel"})
+    before, seq = _written(h), head(h)
+    with pytest.raises(Invalid, match="may not read this"):
+        mentions_of(h).reply(daniel, row["id"], "@jacob please check")
+    assert [e["data"]["who"] for e in events(h, "mention.refused", after=seq)] == [["jacob"]]
+    assert not h.db.mentions.get(row["id"])["answered"]
+    _nothing_written(h, before)
+    # the same answer over HTTP
+    app = App(h)
+    headers = {"authorization": f"Bearer {api_token(h, 'daniel')}", "content-type": "application/json"}
+    seq = head(h)
+    st, _, out = app.handle("POST", f"/api/mentions/{row['id']}/reply", headers,
+                            json.dumps({"body": "@jacob please check"}).encode())
+    assert st == 422, out
+    assert len(events(h, "mention.refused", after=seq)) == 1
+    _nothing_written(h, before)
+
+
+def test_an_answer_refused_because_the_reader_grant_was_taken_away_is_on_the_track(team, monkeypatch):
+    """A web agent (its mention still open, every earlier check passed) loses its reader grant before it writes: the
+    answer is refused in the transaction and ``access.denied`` stays on the track, with nothing else written."""
+    h = team
+    ref = page(h)
+    c, row = ask(h, ref)
+    ms = mentions_of(h)
+    grant = ("role:sbir-analyst", "assignee", member_ref(ANALYST))
+    assert h.authz.read(subject=member_ref(ANALYST)) == [grant]
+    real = ms._known_words
+
+    def revoked(member, r):
+        words = real(member, r)
+        h.authz.delete([grant])  # the grant goes after the agent has read the page, before it writes
+        return words
+    monkeypatch.setattr(ms, "_known_words", revoked)
+    before, seq = _written(h), head(h)
+    with pytest.raises(Denied):
+        answer(h, row["id"], "Yes, still open.")
+    assert [e for e in events(h, "access.denied", after=seq) if e["actor"] == ANALYST]
+    assert not h.db.mentions.get(row["id"])["answered"]
+    _nothing_written(h, before)
+
+
+def test_a_member_whose_reader_grant_was_taken_away_is_refused_the_answer_and_it_is_on_the_track(team):
+    """A person mentioned, whose grant is revoked before they answer: the same refusal, and the same event."""
+    h = team
+    batch = next(iter(h.records.search("SbirBatch", limit=1)))
+    ref = f"SbirBatch/{batch['id']}"
+    c = live_of(h).comment(M(h, "sophie"), ref, "@daniel can you look at this?")
+    row = h.db.mentions.find_one({"anchor": c["id"], "member": "daniel"})
+    daniel = M(h, "daniel")
+    h.authz.delete([("role:sbir-manager", "assignee", member_ref("daniel"))])
+    assert not h.can(daniel, "reader", "data_class:sbir")
+    before, seq = _written(h), head(h)
+    with pytest.raises(Denied):
+        mentions_of(h).reply(daniel, row["id"], "Looks fine.")
+    assert [e for e in events(h, "access.denied", after=seq) if e["actor"] == "daniel"]
+    assert not h.db.mentions.get(row["id"])["answered"]
+    _nothing_written(h, before)
+
+
+def test_a_bad_find_in_a_suggestion_leaves_no_thread_and_no_answered_mark(team):
+    h = team
+    ref = page(h)
+    rec = h.records.read(*ref.split("/"))
+    h.records.update("WikiPage", rec["id"], {"body": f"{rec['body']}\n\n@daniel what do you think of this line?"})
+    ref = f"WikiPage/{rec['id']}"
+    live_of(h).comment(M(h, "sophie"), ref, "x")  # a thread so that the record has comments to count
+    row = mentions_of(h).mention(M(h, "sophie"), ref, "@daniel please look", anchor="body", quote="@daniel what do you think",
+                                 field="body")[0]
+    row = h.db.mentions.find_one({"member": "daniel", "answered": False, "anchor": "body"}) or row
+    before = _written(h)
+    with pytest.raises(Invalid):
+        mentions_of(h).reply(M(h, "daniel"), row["id"], "Tidier?",
+                             suggest={"field": "body", "find": "this text is nowhere", "text": "x"})
+    assert not h.db.mentions.get(row["id"])["answered"]
+    _nothing_written(h, before)
