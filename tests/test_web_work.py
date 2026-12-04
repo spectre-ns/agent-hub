@@ -1249,7 +1249,7 @@ def test_an_agent_s_draft_does_not_move_the_record_or_write_into_it_before_a_per
     run_all_local(h, log=quiet)
     now = h.engine.run(run["id"])
     assert now["steps"]["draft"]["state"] == "done" and now["steps"]["draft"]["by"] == "researcher"
-    assert now["ctx"]["draft"]["body"] == STRANGER and now["ctx"]["draft"]["outside"]["kind"] == "web"
+    assert now["ctx"]["draft"]["body"] == STRANGER and now["ctx"]["draft"]["outside"]["kind"] == "words"
     rec = h.read_record(h.member("lee"), ref)
     assert rec["status"] == "researching" and not rec.get("body") and rec["title"] == "Mine"   # nothing of it is in the record
     assert (rec.get("meta") or {}).get("versionId") == (before.get("meta") or {}).get("versionId")   # not even a new version
