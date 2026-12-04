@@ -182,20 +182,21 @@ def test_mentioned_in_the_page_text_it_answers_in_a_thread_on_that_line(team):
 def test_its_own_at_names_nobody_so_no_notice_is_sent(team):
     h, ref = team, page(team)
     c, row = ask(h, ref)
-    items_before = len(h.db.items.find({}))
+    notices_before = {i["id"] for i in h.db.items.find({"kind": "notice"})}
     mentions_before = len(h.db.mentions.find({}))
     got = answer(h, row["id"], f"Thanks @sophie, and ask @daniel or @{OTHER_WEB} and @{ANALYST}.")
     r = got["replies"][-1]
     assert r["mentions"] == [] and "@sophie" in r["body"]  # the words stay as written
     assert len(h.db.mentions.find({})) == mentions_before
     assert not h.db.mentions.find_one({"by": ANALYST})
-    assert not events(h, "mention.created", after=0) or all(e["actor"] != ANALYST for e in events(h, "mention.created"))
+    assert not events(h, "mention.created") or all(e["actor"] != ANALYST for e in events(h, "mention.created"))
+    # no notice was sent by its @s: the only one new is the follow notice to the person whose thread it answered
+    new = [i for i in h.db.items.find({"kind": "notice"}) if i["id"] not in notices_before]
+    assert all(i["assignee"] == "sophie" and not (i.get("output") or {}).get("mention") for i in new)
     # the page draws its @ as plain words, not as a person
     shown = App(h)._thread_html(M(h, "sophie"), h.db.live_comments.get(c["id"]), ref=ref, url=f"/records/{ref}",
                                 may_write=True)
     assert 'data-member="sophie"' not in shown.split("c-by")[-1] and "@sophie" in shown
-    assert len(h.db.items.find({"kind": "notice", "assignee": {"$in": ["sophie", "noor", OTHER_WEB]}})) == len(
-        h.db.items.find({"kind": "notice", "assignee": {"$in": ["sophie", "noor", OTHER_WEB]}}))  # (read, not grown: below)
 
 
 def test_it_may_not_suggest_start_a_thread_comment_unasked_or_resolve(team):
@@ -233,6 +234,112 @@ def test_it_answers_only_a_mention_made_of_it_and_still_open(team):
     with pytest.raises(Invalid, match="answered already"):
         answer(h, row["id"], "Second answer.")
     assert len(h.db.live_comments.get(c["id"])["replies"]) == 1
+
+
+def test_one_answer_per_mention_the_second_is_refused_and_leaves_nothing(team):
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    answer(h, row["id"], "First answer.")
+    before = h.db.live_comments.get(c["id"])
+    n, seq = len(h.db.live_comments.find({})), head(h)
+    with pytest.raises(Invalid, match="answered already"):
+        answer(h, row["id"], "Second answer.")
+    assert h.db.live_comments.get(c["id"])["replies"] == before["replies"] and len(h.db.live_comments.find({})) == n
+    # the bottom refuses on its own, with the mention already answered and the answer held open (what a race reaches)
+    agent, ms = M(h, ANALYST), mentions_of(h)
+    with ms.answering(agent, h.db.mentions.get(row["id"])):
+        with pytest.raises(Denied):
+            live_of(h).reply(agent, ref, c["id"], "Third answer.")
+        for action in ("comment.added", "comment.replied"):
+            with pytest.raises(Denied):
+                h.track.append(agent, action, ref)
+        h.track.append(agent, "mention.answered", ref)  # the events that close it still go on
+    assert h.db.live_comments.get(c["id"])["replies"] == before["replies"]
+    assert not [e for e in events(h, "comment.replied", after=seq)]
+
+
+def test_two_answers_at_once_make_one_the_second_waits_and_sees_the_first(team, monkeypatch):
+    """The second request has read the mention open and passed every check when the first answer is made: it is held
+    at the transaction, and refused when it gets in."""
+    import threading
+    import time
+    h, ref = team, page(team)
+    c, row = ask(h, ref)
+    ms = mentions_of(h)
+    reached, held, out = threading.Event(), threading.Event(), {}
+
+    def known(member, r):  # the last of its checks: it has read the mention (open) and is about to write
+        reached.set()
+        held.wait(10)
+        return ""
+    monkeypatch.setattr(ms, "_known_words", known)
+
+    def second():
+        try:
+            answer(h, row["id"], "Second answer.")
+        except Exception as e:  # noqa: BLE001 - what it raises is the test
+            out["err"] = e
+    t = threading.Thread(target=second)
+    t.start()
+    assert reached.wait(10)
+    with h.db:  # the first answer's transaction holds the store
+        held.set()
+        time.sleep(0.3)
+        assert "err" not in out  # the second waits
+        h.db.mentions.set(row["id"], {"answered": True})  # the first answer is made
+    t.join(10)
+    assert isinstance(out.get("err"), Invalid) and "answered already" in str(out["err"])
+    assert not h.db.live_comments.get(c["id"])["replies"]
+
+
+def test_on_a_text_anchor_a_failure_after_the_comment_takes_the_comment_back(team, monkeypatch):
+    h, ref = team, page(team)
+    rec = h.records.read(*ref.split("/", 1))
+    h.records.update("WikiPage", rec["id"], {"body": f"{rec['body']}\n\nIs this right, @{ANALYST}?"})
+    row = mentions_of(h).mention(M(h, "sophie"), ref, f"Is this right, @{ANALYST}?", anchor="body", quote="Is this right",
+                                 field="body")[0]
+    n, seq = len(h.db.live_comments.find({})), head(h)
+
+    def fail(*a, **kw):
+        raise RuntimeError("the mark failed")
+    monkeypatch.setattr(type(mentions_of(h)), "answered", fail)
+    with pytest.raises(RuntimeError):
+        answer(h, row["id"], "It reads right to me.")
+    monkeypatch.undo()
+    assert len(h.db.live_comments.find({})) == n  # no thread was left behind
+    assert not h.db.mentions.get(row["id"])["answered"] and not events(h, "comment.added", after=seq)
+    answer(h, row["id"], "It reads right to me.")  # the next pass answers once
+    assert len(h.db.live_comments.find({})) == n + 1 and h.db.mentions.get(row["id"])["answered"]
+
+
+def test_its_reply_leaves_a_resolved_thread_resolved_and_a_persons_reopens_it(team):
+    h, ref = team, page(team)
+    sophie = M(h, "sophie")
+    c, row = ask(h, ref)
+    live_of(h).resolve(sophie, ref, c["id"])
+    got = answer(h, row["id"], "Yes: still open.")
+    assert got["resolved"] is True and got["replies"][-1]["by"] == ANALYST
+    live_of(h).reply(sophie, ref, c["id"], "Thanks, one more thing.")
+    assert h.db.live_comments.get(c["id"])["resolved"] is False  # a person's reply behaves as before
+
+
+def test_its_model_use_is_said_only_on_the_notice_of_an_open_mention_a_person_made(team):
+    h, ref = team, page(team)
+    agent = M(h, ANALYST)
+    c, row = ask(h, ref)
+    notice = next(i for i in h.engine.inbox(agent) if (i.get("output") or {}).get("mention") == row["id"])
+    sent = {"spec": "anthropic/claude-opus-5-5", "what": "reply", "outcome": "answered", "attempt": 1}
+    assert h.engine.web_mention_ok(notice["id"], agent)
+    h.db.mentions.set(row["id"], {"answered": True})  # answered, the notice still open
+    assert not h.engine.web_mention_ok(notice["id"], agent)
+    with pytest.raises(Denied):
+        h.engine.model_used(agent, notice["id"], sent)
+    h.db.mentions.set(row["id"], {"answered": False, "by": OTHER_WEB})  # made by an agent, not a person
+    assert not h.engine.web_mention_ok(notice["id"], agent)
+    with pytest.raises(Denied):
+        h.engine.model_used(agent, notice["id"], sent)
+    h.db.mentions.set(row["id"], {"by": "sophie"})
+    assert h.engine.model_used(agent, notice["id"], sent) > 0
 
 
 def test_what_it_writes_holds_no_picture_html_or_new_address(team):

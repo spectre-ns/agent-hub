@@ -3585,10 +3585,15 @@ class Engine:
     def web_mention_ok(self, item_id: str, member: dict) -> bool:
         """The bottom guard's question (``Hub.web_barred``) for what a web agent's model was sent while it answers a
         mention (``item.model_used``, on the notice it holds): whether this item is still open and is the notice of a
-        mention of this agent, which the pack lets comment. False for anything else and for what cannot be read."""
+        mention of this agent, which the pack lets comment, and that mention is still unanswered and was made by a
+        person (what the comment itself requires). False for anything else and for what cannot be read."""
         try:
             item = self.hub.db.items.get(item_id)
-            return bool(item and item["status"] in ("open", "claimed") and self._is_its_mention(member, item))
+            if not (item and item["status"] in ("open", "claimed") and self._is_its_mention(member, item)):
+                return False
+            row = self.hub.db.mentions.get(item["output"]["mention"])
+            return bool(row and row["member"] == member["id"] and not row.get("answered")
+                        and (self.hub.db.members.get(row["by"]) or {}).get("kind") == "person")
         except Exception:  # noqa: BLE001 - what cannot be read is not allowed
             return False
 

@@ -2472,7 +2472,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 return
             if action in web_access.WORK_ACTIONS and on_item and self.engine.web_work_ok(subject[5:], actor):
                 return
-            if action in web_access.MENTION_ACTIONS and self.mentions_answered_by(actor, subject):
+            if action in web_access.MENTION_ACTIONS and self.mentions_answered_by(actor, subject, action):
                 return
             if action == "item.model_used" and on_item and self.engine.web_mention_ok(subject[5:], actor):
                 return  # what its model was sent while it answers its mention notice (said whatever it was)
@@ -2486,16 +2486,19 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     "decides on" if web else "an agent that answers from documents writes only its chat reply")}))
         raise Denied(web_access.barred_words(actor, f"do this ({action})", self.answer_only_why(actor)))
 
-    def mentions_answered_by(self, actor: dict, subject: str) -> bool:
+    def mentions_answered_by(self, actor: dict, subject: str, action: str = "") -> bool:
         """The bottom guard's question for a comment (``web_barred``): whether this web agent is, right now, answering a
         mention a person made of it on this record (``Mentions.reply`` says which one, for the thread it runs in), the
-        pack lets it comment, and the mention is its own. False for any other comment, reply or event, and for what
-        cannot be read: it fails closed."""
+        pack lets it comment, the mention is its own and still open (one answer per mention: once it is answered only
+        the events that close it, ``mention.answered`` and ``follow.told``, go on). False for any other comment, reply or
+        event, and for what cannot be read: it fails closed."""
         try:
             if not self.web_comments(actor):
                 return False
             now = getattr(self.mentions_now, "row", None)
             row = self.db.mentions.get(now["id"]) if now else None
+            if row and row.get("answered") and action not in ("mention.answered", "follow.told"):
+                return False
             return bool(row and row["member"] == actor["id"] and row["kind"] == "agent" and row["ref"] == subject
                         and row["by"] != actor["id"] and now["agent"] == actor["id"])
         except Exception:  # noqa: BLE001 - what cannot be read is not allowed
