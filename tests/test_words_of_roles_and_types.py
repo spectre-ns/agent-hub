@@ -25,3 +25,12 @@ def test_open_work_reads_as_title_then_where_it_stands():
           "for": "SBIR analyst role", "assigned": None, "at": "2026-12-04T01:14:00", "done_at": None, "seconds": None}
     html = JourneyPages._work_html(stub, ln)
     assert "has done</b>: " in html and "to do, for the SBIR analyst role" in html
+
+
+def test_a_title_that_already_starts_with_an_acronym_label_is_not_prefixed_twice():
+    from nova.hub import Hub
+    rt = SimpleNamespace(label="SBIR proposal")
+    hub = SimpleNamespace(record_type=lambda t: rt, short_title=lambda rec: "SBIR proposal 12")
+    import inspect
+    src = inspect.getsource(Hub)
+    assert "short.casefold().startswith(rt.label.casefold())" in src

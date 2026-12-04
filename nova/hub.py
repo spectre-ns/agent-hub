@@ -2329,7 +2329,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         short = self.short_title(rec) if rec else ""
         if not short:
             return rt.label
-        return short if short.lower().startswith(schema.mid_sentence(rt.label)) else f"{rt.label} {short}"
+        return short if short.casefold().startswith(rt.label.casefold()) else f"{rt.label} {short}"
 
     def named_by(self, value) -> tuple[str, str]:
         """What one value of a ``people = true`` field names, as (kind, words): ``("role", its name)`` for a role's
@@ -5035,7 +5035,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 else schema.first(there, tsf["path"])
             if theirs != mine:
                 name = self.title(there)
-                one = (self.record_type(f["target"][0]) or tt).label.lower() if len(f["target"]) == 1 else schema.mid_sentence(tt.label)
+                one = schema.mid_sentence((self.record_type(f["target"][0]) or tt).label) if len(f["target"]) == 1 else schema.mid_sentence(tt.label)
                 label, scope = f["label"], sf["label"].lower()
                 if not mine:
                     out.append(f"{label}: this {schema.mid_sentence(rt.label)} has no {scope}, so it has no {one} to choose")
