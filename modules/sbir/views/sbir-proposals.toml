@@ -1,6 +1,6 @@
 id = "sbir-proposals"
 title = "SBIR proposals"
-summary = "The proposals picked from the month's batches, by status: drafted, in SME review, in management review, submitted, and the agency's answer."
+summary = "The proposals picked from the month's batches, by status: drafted, in SME review, in management review, submitted, and the agency's answer (selected for award or not selected)."
 roles = ["sbir-lead", "sbir-manager", "sbir-sme"]
 
 [[widget]]
@@ -24,7 +24,7 @@ grid = { x = 0, y = 7, w = 4, h = 2 }
 
 [[widget]]
 kind = "count"
-title = "Accepted"
+title = "Selected for award"
 type = "SbirProposal"
 where = "record.status == 'accepted'"
 grid = { x = 4, y = 7, w = 4, h = 2 }

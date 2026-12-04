@@ -17,7 +17,7 @@
 
 # 1: SBIR batches and proposals: a monthly batch of new topics (collected by the clock, or read from an export a person
 #  attaches when the API does not answer), a review the analyst drafts and a person keeps as a wiki page, a proposal for each
-#  topic picked, and the SME, management and submission steps to accepted or rejected, or withdrawn.
+#  topic picked, and the SME, management and submission steps to selected for award or not selected, or withdrawn.
 [module]
 requires_core = "1.14"
 id = "sbir"
@@ -32,7 +32,7 @@ company's own wiki pages; the lead reads it, keeps it as a wiki page (marked as 
 or has it redrafted once, ticks the topics worth pursuing and picks an SME for each, and each pick becomes a proposal (SBIR) of its
 own. The analyst drafts the application page from the topic, the review and the company's pages; the SME keeps it as a wiki page,
 reviews it, sends it to a manager (picked then), who submits it or sends it back to the SME with a note; the SME records the agency's
-answer (accepted or rejected). A proposal may be withdrawn at any stage before its answer.
+answer (selected for award or not selected; the statuses keep the ids accepted and rejected). A proposal may be withdrawn at any stage before its answer. The SBIR lead is told on the board when one is withdrawn (with the reason), and the lead and every manager when the agency answers (module action sbir.tell; people only).
 The agent only drafts: it reads no batch or proposal record, writes no record and moves nothing; every page, row, proposal and move
 comes from a person's own decision on a draft. The data class sbir is given to people's roles only (sbir-lead, sbir-manager,
 sbir-sme), never to an agent. Needs the wiki and the core's keyless public outside client (core 1.14) to read SBIR.gov by itself."""

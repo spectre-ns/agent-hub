@@ -3,7 +3,7 @@ title = "Take an SBIR proposal to the agency's answer"
 summary = """A proposal for one SBIR topic, from picked to the agency's answer. The analyst agent drafts the application from the topic,
 the month's review and the company's own pages; the SME reads it and keeps it as a wiki page (or has it redrafted once, or drops
 it for an outline to write in); the SME reviews and improves it and sends it to management; a manager (picked when it is sent)
-submits it or sends it back to the SME with a note; the SME records the agency's answer, accepted or rejected. It may be
+submits it or sends it back to the SME with a note; the SME records the agency's answer, selected for award or not selected. It may be
 withdrawn, with a reason, at any of those stages. The proposal's status is where this work is. The agent only drafts: its words are
 text a stranger wrote, so nothing is written or moved before the SME decides."""
 record = "SbirProposal"
@@ -147,6 +147,14 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 withdrawn_reason = "{{read.reason}}"
 
+[[edge.do]]
+id = "lead-told-withdrawn-draft"
+title = "Tell the SBIR lead it was withdrawn"
+action = "sbir.tell"
+[edge.do.params]
+ref = "{{run.record}}"
+reason = "{{read.reason}}"
+
 # ------------------------------------------------------------------------------------------------ one more draft
 [[state]]
 id = "redrafting"
@@ -253,6 +261,14 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 withdrawn_reason = "{{read-again.reason}}"
 
+[[edge.do]]
+id = "lead-told-withdrawn-again"
+title = "Tell the SBIR lead it was withdrawn"
+action = "sbir.tell"
+[edge.do.params]
+ref = "{{run.record}}"
+reason = "{{read-again.reason}}"
+
 # ------------------------------------------------------------------------------------------------ SME review
 [[state]]
 id = "sme-review"
@@ -310,6 +326,14 @@ action = "record.update"
 ref = "{{run.record}}"
 [edge.do.params.set]
 withdrawn_reason = "{{sme.reason}}"
+
+[[edge.do]]
+id = "lead-told-withdrawn-sme"
+title = "Tell the SBIR lead it was withdrawn"
+action = "sbir.tell"
+[edge.do.params]
+ref = "{{run.record}}"
+reason = "{{sme.reason}}"
 
 # ------------------------------------------------------------------------------------------------ management review
 [[state]]
@@ -403,6 +427,14 @@ ref = "{{run.record}}"
 withdrawn_reason = "{{manage.reason}}"
 manager = "{{manage.by}}"
 
+[[edge.do]]
+id = "lead-told-withdrawn-mgmt"
+title = "Tell the SBIR lead it was withdrawn"
+action = "sbir.tell"
+[edge.do.params]
+ref = "{{run.record}}"
+reason = "{{manage.reason}}"
+
 # ------------------------------------------------------------------------------------------------ the agency's answer
 [[state]]
 id = "submitted"
@@ -416,7 +448,7 @@ kind = "task"
 role = "sbir-sme"
 persons_only = true
 assign_to = "{{record.sme}}"
-instructions = """The proposal is with the agency. When they answer, record it: accepted (an award) or rejected, the day you heard,
+instructions = """The proposal is with the agency. When they answer, record it: selected for award or not selected, the day you heard,
 and what they said. Or withdraw the proposal, with a reason."""
 [[state.work.fields]]
 name = "result_on"
@@ -438,7 +470,7 @@ outcomes = ["withdraw-submitted"]
 
 [[edge]]
 id = "accept"
-label = "Accepted"
+label = "Selected for award"
 from = "submitted"
 to = "accepted"
 
@@ -452,9 +484,18 @@ ref = "{{run.record}}"
 result_on = "{{answer.result_on}}"
 result_note = "{{answer.result_note}}"
 
+[[edge.do]]
+id = "accepted-told"
+title = "Tell the SBIR lead and managers the answer"
+action = "sbir.tell"
+[edge.do.params]
+ref = "{{run.record}}"
+managers = true
+answer = "Selected for award"
+
 [[edge]]
 id = "reject"
-label = "Rejected"
+label = "Not selected"
 from = "submitted"
 to = "rejected"
 
@@ -467,6 +508,15 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 result_on = "{{answer.result_on}}"
 result_note = "{{answer.result_note}}"
+
+[[edge.do]]
+id = "rejected-told"
+title = "Tell the SBIR lead and managers the answer"
+action = "sbir.tell"
+[edge.do.params]
+ref = "{{run.record}}"
+managers = true
+answer = "Not selected"
 
 [[edge]]
 id = "withdraw-submitted"
@@ -483,14 +533,22 @@ ref = "{{run.record}}"
 [edge.do.params.set]
 withdrawn_reason = "{{answer.reason}}"
 
+[[edge.do]]
+id = "lead-told-withdrawn-submitted"
+title = "Tell the SBIR lead it was withdrawn"
+action = "sbir.tell"
+[edge.do.params]
+ref = "{{run.record}}"
+reason = "{{answer.reason}}"
+
 [[state]]
 id = "accepted"
-label = "Accepted"
+label = "Selected for award"
 tone = "done"
 
 [[state]]
 id = "rejected"
-label = "Rejected"
+label = "Not selected"
 tone = "done"
 
 [[state]]

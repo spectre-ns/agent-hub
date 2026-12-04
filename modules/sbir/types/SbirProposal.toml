@@ -146,6 +146,8 @@ type = "text"
 by = "workflow"
 show = true
 
+# The words of accepted and rejected, which the agency's answer sets, are Selected for award and Not selected (the sbir-proposal workflow
+# names its own states); the ids stay, so data and expressions keep working.
 [lifecycle]
 field = "status"
 initial = "open"
