@@ -125,7 +125,7 @@ def test_a_script_joins_the_practice_under_the_overlay_s_name_only(tmp_path):
     with pytest.raises(ValueError, match=r"TICKS: 'other.run' must start with the module's id"):
         packmod.load(str(d))
     # what only a pack or a module's code may declare is refused in a script
-    for table in ("OUTSIDE", "UNREAD", "UPGRADES"):
+    for table in ("OUTSIDE", "UNREAD"):
         (d / "scripts" / "automate.py").write_text(f'{table} = {{"harbour.x": 1}}\n')
         with pytest.raises(ValueError, match=f"declares {table}"):
             packmod.load(str(d))
@@ -133,6 +133,56 @@ def test_a_script_joins_the_practice_under_the_overlay_s_name_only(tmp_path):
     (d / "scripts" / "automate.py").write_text('ACTIONS = {"harbour.a": lambda *a: None}\n')
     (d / "scripts" / "more.py").write_text('ACTIONS = {"harbour.a": lambda *a: None}\n')
     with pytest.raises(ValueError, match="declared by more than one script"):
+        packmod.load(str(d))
+
+
+UPGRADE_ONE = '''
+def one(hub, actor):
+    hub.db.set_setting("harbour_ups", [*(hub.db.get_setting("harbour_ups") or []), "one"])
+    return {"touched": 1}
+
+
+UPGRADES = {"harbour-1-one": one}
+'''
+UPGRADE_TWO = UPGRADE_ONE.replace("UPGRADES = {", '''def two(hub, actor):
+    hub.db.set_setting("harbour_ups", [*(hub.db.get_setting("harbour_ups") or []), "two"])
+    return {"touched": 2}
+
+
+UPGRADES = {"harbour-2-two": two, ''')
+
+
+def test_an_overlay_s_upgrades_run_once_each_after_review_and_never_on_a_fresh_install(tmp_path):
+    d = _overlay(tmp_path, {"upgrades.py": UPGRADE_ONE})
+    state = tmp_path / "state"
+    hub = Hub(state, pack=str(d))
+    hub.install(str(d))
+    assert "harbour-1-one" in hub.pack.upgrades
+    assert hub.db.get_setting("harbour_ups") is None  # a fresh install has nothing an older version left
+    assert "harbour-1-one" in hub.db.get_setting("pack_upgrades_done")
+
+    (d / "scripts" / "upgrades.py").write_text(UPGRADE_TWO)
+    again = Hub(state)
+    assert again.pack_problem and "harbour-2-two" not in again.pack.upgrades  # not run before it is reviewed
+    assert again.db.get_setting("harbour_ups") is None
+    owners = [m["id"] for m in again.members("person") if again.is_policy_owner(m)]
+    again.review_pack(M(again, owners[0]))
+    again.upgrade_pack(M(again, owners[1]))
+    assert again.db.get_setting("harbour_ups") is None  # the new code runs after the restart, as a module's does
+    after = Hub(state)
+    assert after.pack_problem is None and after.db.get_setting("harbour_ups") == ["two"]  # the new one only
+    assert after.db.events.find_one({"action": "practice.upgrade_applied", "data.upgrade": "harbour-2-two"})
+    assert Hub(state).db.get_setting("harbour_ups") == ["two"]  # opening again never runs one twice
+    after.run_pack_upgrades()
+    assert after.db.get_setting("harbour_ups") == ["two"]
+
+
+def test_an_overlay_s_upgrade_is_named_under_the_overlay_and_is_a_function(tmp_path):
+    d = _overlay(tmp_path, {"upgrades.py": "UPGRADES = {\"other-1\": lambda hub, actor: None}\n"})
+    with pytest.raises(ValueError, match=r"UPGRADES 'other-1' must start with the overlay's name"):
+        packmod.load(str(d))
+    (d / "scripts" / "upgrades.py").write_text("UPGRADES = {\"harbour-1\": 3}\n")
+    with pytest.raises(ValueError, match="UPGRADES harbour-1 is a function"):
         packmod.load(str(d))
 
 

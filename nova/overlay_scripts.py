@@ -12,10 +12,14 @@ Each script runs in name order as a module of its own that sees ``pack`` (the ba
 with the overlay's name (``<overlay>.<verb>``, or ``<overlay>-<name>`` as a module's providers and guards are named; TICKS, PANELS and
 PAGES are ``<overlay>.<verb>``):
 
-    ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS, WRITES, TICKS, PANELS, PAGES
+    ACTIONS, PROVIDERS, STANDINS, GUARDS, CHECKS, WRITES, TICKS, PANELS, PAGES, UPGRADES
 
-``OUTSIDE``, ``UNREAD`` and ``UPGRADES`` are not for a script (they change what an agent may read unread, or change
-records for good): they stay with the pack and its modules. ``scripts/demo.py`` may define ``demo(hub)``, run by
+``UPGRADES = {"<overlay>-<id>": fn(hub, actor)}`` (by convention in ``scripts/upgrades.py``) is the overlay's own home
+for what a newer version does to records an older one left, as a module's pack.py has: each runs once, when the overlay
+is upgraded (``nova overlay upgrade``, then the restart) or the hub opens with it in force (``Hub.run_pack_upgrades``; done ids are kept,
+so none runs twice, and an overlay installed afresh has none to run). The functions are code under the same review as
+the rest of the scripts. ``OUTSIDE`` and ``UNREAD`` are not for a script (they change what an agent may read
+unread): they stay with the pack and its modules. ``scripts/demo.py`` may define ``demo(hub)``, run by
 ``Hub.install(..., demo=True)`` after the base's and the modules' demos, and ``DEMO_REPLACES`` (module ids whose own
 demos it replaces). A script that defines none of these simply has helpers.
 """
@@ -27,8 +31,8 @@ import importlib.util
 import types
 from pathlib import Path
 
-TABLES = ("ACTIONS", "PROVIDERS", "STANDINS", "GUARDS", "CHECKS", "WRITES", "TICKS", "PANELS", "PAGES")
-NOT_FOR_SCRIPTS = ("OUTSIDE", "UNREAD", "UPGRADES")
+TABLES = ("ACTIONS", "PROVIDERS", "STANDINS", "GUARDS", "CHECKS", "WRITES", "TICKS", "PANELS", "PAGES", "UPGRADES")
+NOT_FOR_SCRIPTS = ("OUTSIDE", "UNREAD")
 
 
 def files(overlay_dir: Path) -> dict[str, bytes] | None:
