@@ -26,7 +26,7 @@ summary = "One task that reads the module's data provider."
 record = "Patient"
 
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 
 [start]
 to = "open"
@@ -41,7 +41,7 @@ tone = "active"
 id = "look"
 title = "Look at the levels"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 persons_only = true
 context = ["provider:shelf-levels"]
 instructions = "Read the levels."
@@ -76,6 +76,8 @@ def shelf(tmp_path, monkeypatch):
     (mods / "shelf" / "module.toml").write_text(MODULE_TOML)
     (mods / "shelf" / "pack.py").write_text(PACK_PY)
     (mods / "shelf" / "workflows" / "shelf-check.toml").write_text(FLOW)
+    for name in ("clinic", "correspondence"):  # the modules general-practice runs
+        (mods / name).symlink_to(packmod.MODULES_DIR / name)
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
     overlay = tmp_path / "packs" / "northside"
     overlay.mkdir(parents=True)

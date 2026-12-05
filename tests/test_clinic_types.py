@@ -89,7 +89,7 @@ def clinic(monkeypatch):
 
 def test_every_clinic_type_says_what_it_is():
     from pathlib import Path
-    for p in sorted((Path(__file__).parent.parent / "packs/general-practice/types").glob("*.toml")):
+    for p in sorted((Path(__file__).parent.parent / "modules/clinic/types").glob("*.toml")):
         rt = schema.parse(p.read_text())
         assert rt.summary, f"{rt.id} has no summary"
         labels = [f["label"] for f in rt.fields]

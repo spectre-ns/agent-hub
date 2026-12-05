@@ -28,7 +28,7 @@ def test_a_renewal_request_is_a_proposal_that_becomes_the_order_it_renews(hub, w
     status saying where it is: renewed, the same record is the active order, and the order it replaces is completed.
     One run, one item."""
     pat = _pat(hub)
-    run = run_of(hub, "prescription-renewal")  # the demo's: the pharmacy asked through the portal
+    run = run_of(hub, "clinic-prescription-renewal")  # the demo's: the pharmacy asked through the portal
     ref = run["record"]
     assert ref.startswith("MedicationRequest/") and run["subject"] == pat and run["ctx"]["run"]["subject"] == pat
     req = _read(hub, ref)
@@ -53,7 +53,7 @@ def test_nobody_issues_a_renewal_request_by_hand_and_a_hand_written_one_only_by_
     is issued by their signature, "I prescribe this medication as written", with its directions and quantity: never
     by setting its status, and never by a nurse's signature."""
     amara, noor = M(hub, "dr-amara"), M(hub, "noor")
-    run = run_of(hub, "prescription-renewal")
+    run = run_of(hub, "clinic-prescription-renewal")
     with pytest.raises((Denied, Invalid)):
         hub.update_record(amara, run["record"], {"status": "active"})
     assert _read(hub, run["record"])["status"] == "preparing"
@@ -83,7 +83,7 @@ def test_a_renewal_not_on_the_chart_is_written_signed_as_written_sent_and_the_pa
     and the patient is told. Not written, the patient is told too."""
     amara = M(hub, "dr-amara")
     pat = _pat(hub)
-    run = hub.engine.start(M(hub, "jo"), "prescription-renewal", record=pat,
+    run = hub.engine.start(M(hub, "jo"), "clinic-prescription-renewal", record=pat,
                            inputs={"medication": "Levothyroxine 50 mcg", "pharmacy": "Spring Garden Pharmacy"})
     run_all_local(hub, log=quiet)
     hub.engine.decide(amara, item_for(hub, run, "decide"), "renew", "")
@@ -107,7 +107,7 @@ def test_a_renewal_not_on_the_chart_is_written_signed_as_written_sent_and_the_pa
 
 def test_a_renewal_not_on_the_chart_not_written_closes_and_tells_the_patient(hub):
     amara = M(hub, "dr-amara")
-    run = hub.engine.start(M(hub, "jo"), "prescription-renewal", record=_pat(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-prescription-renewal", record=_pat(hub),
                            inputs={"medication": "Levothyroxine 50 mcg", "pharmacy": "Spring Garden Pharmacy"})
     run_all_local(hub, log=quiet)
     hub.engine.decide(amara, item_for(hub, run, "decide"), "renew", "")
@@ -123,7 +123,7 @@ def test_a_renewal_not_on_the_chart_not_written_closes_and_tells_the_patient(hub
 @pytest.mark.parametrize("outcome", ["decline", "book-visit"])
 def test_a_renewal_not_given_closes_its_request(hub, worked, outcome):
     pat = _pat(hub)
-    run = run_of(hub, "prescription-renewal")
+    run = run_of(hub, "clinic-prescription-renewal")
     asked_for = ("requested", "reading", "callback")  # asked for, not booked yet (read by a nurse, or called back)
     visits = len([v for v in hub.records.search("Encounter", limit=None) if v["status"] in asked_for])
     hub.engine.decide(M(hub, "dr-amara"), item_for(hub, run, "decide"), outcome, "see me first")
@@ -140,15 +140,15 @@ def test_a_renewal_not_given_closes_its_request(hub, worked, outcome):
 def test_a_second_renewal_for_the_same_drug_is_flagged_to_the_physician(hub, worked):
     """The pharmacy asked for Ramipril; the patient asks again on the portal later (not the same submission, so its
     own request). Its preparation names the other open request, and an answer that leaves it out is refused."""
-    first = run_of(hub, "prescription-renewal")
+    first = run_of(hub, "clinic-prescription-renewal")
     hub.db.runs.set(first["id"], {"created_at": "2000-01-01T00:00:00"})  # asked a while ago
-    second =hub.engine.start(M(hub, "jo"), "prescription-renewal", record=_pat(hub),
+    second =hub.engine.start(M(hub, "jo"), "clinic-prescription-renewal", record=_pat(hub),
                               inputs={"medication": "Ramipril 5 mg", "pharmacy": "Quinpool Pharmacy"})
     assert second["record"] != first["record"]
     run_all_local(hub, log=quiet)
     prep = hub.engine.run(second["id"])["ctx"]["prepare"]
     assert any(first["record"] in c and "open" in c for c in prep["concerns"]), prep["concerns"]
-    guard = hub.pack.guards["renewal-prep"]
+    guard = hub.pack.guards["clinic-renewal-prep"]
     ctxview = hub.engine.context(M(hub, "dr-amara"), item_for(hub, second, "decide"))
     ctxview["context"]["record:clinical"] = [hub.records.read(*first["record"].split("/", 1)) | {
         "resourceType": "MedicationRequest", "id": first["record"].split("/", 1)[1]}]
@@ -161,7 +161,7 @@ def test_a_second_renewal_for_the_same_drug_is_flagged_to_the_physician(hub, wor
 def test_a_renewal_request_marked_entered_in_error_stops_its_run(hub, worked):
     """The request was filed on the wrong patient: marked entered in error, its run stops (the physician's decision
     goes with it) and the track says who stopped it; nothing renews it afterwards."""
-    run = run_of(hub, "prescription-renewal")
+    run = run_of(hub, "clinic-prescription-renewal")
     iid = item_for(hub, run, "decide")
     hub.update_record(M(hub, "noor"), run["record"], {"status": "entered-in-error"})
     assert hub.engine.run(run["id"])["status"] == "cancelled"
@@ -179,7 +179,7 @@ def test_a_new_renewal_request_made_by_hand_starts_its_workflow(hub):
         "medicationCodeableConcept": {"text": "Metformin 500 mg"}})
     ref = f"MedicationRequest/{rx['id']}"
     (run,) = hub.engine.runs(record=ref, status="running")
-    assert run["workflow_id"] == "prescription-renewal" and run["ctx"]["input"]["medication"] == "Metformin 500 mg"
+    assert run["workflow_id"] == "clinic-prescription-renewal" and run["ctx"]["input"]["medication"] == "Metformin 500 mg"
 
 
 # ------------------------------------------------------------------------------------------------ lab result review
@@ -198,7 +198,7 @@ def test_a_result_sent_for_the_patient_is_filed_and_walked_from_to_sort_to_close
     """The lab sends a result for the patient: the run files it and walks it: to sort, in review, closed by the
     physician's decision, with one item. The review is the result's own state; the lab's status is the lab's."""
     pat = _pat(hub)
-    run = hub.engine.run(hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=pat, inputs=LAB)["id"])
+    run = hub.engine.run(hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=pat, inputs=LAB)["id"])
     ref = run["record"]
     assert ref.startswith("Observation/") and run["subject"] == pat
     ob = _read(hub, ref)
@@ -220,7 +220,7 @@ def test_an_agent_s_choice_that_differs_from_an_allowed_value_only_in_case_is_ta
     """Claude's structured output may change the case of a value it chooses: the agent's ``Normal `` is the step's
     ``normal``, which is what is stored; a value that is none of them is still refused."""
     pat = _pat(hub)
-    run = hub.engine.run(hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=pat, inputs=LAB)["id"])
+    run = hub.engine.run(hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=pat, inputs=LAB)["id"])
     item = item_for(hub, run, "sort")
     with pytest.raises(Invalid):
         hub.engine.complete(M(hub, "clinical-admin-agent"), item, {"category": "Norm", "rationale": "in range"})
@@ -234,7 +234,7 @@ def test_a_result_the_lab_files_starts_its_review_and_the_lab_still_corrects_it(
     pat = _pat(hub)
     ref = _lab_obs(hub, pat)
     (run,) = hub.engine.runs(record=ref, status="running")
-    assert run["workflow_id"] == "lab-result-review" and run["subject"] == pat
+    assert run["workflow_id"] == "clinic-lab-result-review" and run["subject"] == pat
     same = {**LAB, "value": "131", "flag": "abnormal", "observation": ref}  # the result as filed, sent again
     hub.engine.emit(M(hub, "lab-feed"), "lab.result", record=pat, data=same)
     assert len(hub.engine.runs(record=ref)) == 1
@@ -253,13 +253,13 @@ def test_a_result_named_for_another_patient_is_refused(hub):
     other = next(p for p in hub.records.search("Patient", limit=None) if p["name"][0]["family"] != "MacLeod")
     ref = _lab_obs(hub, f"Patient/{other['id']}")
     with pytest.raises(Invalid) as refused:
-        hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs={**LAB, "observation": ref})
+        hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub), inputs={**LAB, "observation": ref})
     assert any("someone else" in p for p in refused.value.problems)
 
 
 def _flagged_review(hub, outcome, comment=""):
     """An abnormal sodium the physician has reviewed with ``outcome``: (run, result ref)."""
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "abnormal", "rationale": "low"})
@@ -276,13 +276,13 @@ def _follow_ups(hub, ref):
 def test_an_abnormal_result_is_never_offered_as_normal(hub):
     """Filing as normal is an edge offered only when the lab, the sort and the range check all call it normal: for
     an abnormal result the physician is not offered it, and choosing it anyway is refused."""
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "abnormal", "rationale": "low"})
     run_all_local(hub, log=quiet)
     run = hub.engine.run(run["id"])
-    wf, _ = hub.workflow("lab-result-review")
+    wf, _ = hub.workflow("clinic-lab-result-review")
     step = wf.step("review")
     assert hub.engine.open_outcomes(run, step) == ["no-action-needed", "call-patient", "book-visit"]
     with pytest.raises(Exception):
@@ -305,7 +305,7 @@ def test_a_reviewed_result_closes_once_what_follows_is_set_going(hub, outcome, t
         assert call["businessStatus"]["text"] == "to-call" and call["priority"] == "routine"
         assert call["note"][0]["text"] == "please call about the sodium"
         (fu,) = hub.engine.runs(record=f"Task/{call['id']}", status="running")
-        assert fu["workflow_id"] == "patient-follow-up"
+        assert fu["workflow_id"] == "clinic-patient-follow-up"
 
 
 @pytest.mark.parametrize("action", ["reached-the-patient", "letter-sent", "called-emergency-contact",
@@ -327,7 +327,7 @@ def test_a_follow_up_nobody_reached_is_done_by_the_physicians_choice(hub, action
 
 def _visit_asked_about(hub, ref):
     """The appointment request asked for because of ``ref``: its run."""
-    (run,) = [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "appointment-request"
+    (run,) = [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "clinic-appointment-request"
               and r["ctx"]["input"].get("because_of") == ref]
     return run
 
@@ -351,7 +351,7 @@ def test_every_visit_a_clinician_asks_for_says_who_asked_and_what_for(hub, worke
     asked = _visit_asked_about(hub, other)["ctx"]["input"]
     assert asked["asked_by"] == "dr-liam"
     # instead of a renewal: about the renewal request, which the visit names
-    renewal = run_of(hub, "prescription-renewal")
+    renewal = run_of(hub, "clinic-prescription-renewal")
     hub.engine.decide(M(hub, "dr-amara"), item_for(hub, renewal, "decide"), "book-visit", "due for a review")
     run_all_local(hub, log=quiet)
     visit = _visit_asked_about(hub, renewal["record"])
@@ -364,7 +364,7 @@ def test_a_result_in_review_is_its_own_work_and_a_visit_booked_from_it_names_it(
     """A result's review is the result's work: it reads "To sort", its work is named for the result (the test and
     its value), not for the workflow. The physician asking to see the patient asks for a visit that names the result
     it was asked for, and the result's page lists it."""
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     ref = hub.engine.run(run["id"])["record"]
     rt = hub.record_type("Observation")
@@ -404,7 +404,7 @@ def test_a_reviewed_result_the_lab_corrects_is_reviewed_again(hub, outcome):
 def test_a_critical_result_skips_the_sort_and_its_call_is_urgent(hub):
     """A critical potassium pages the physicians and goes straight to an urgent review; asked to call, the result
     closes and the follow-up is urgent."""
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={"test": "Potassium", "value": "6.9", "unit": "mmol/L", "range": "3.5-5.0",
                                    "flag": "critical"})
     ref = hub.engine.run(run["id"])["record"]
@@ -425,7 +425,7 @@ def test_a_late_critical_review_reaches_the_medical_director_by_name_and_a_chase
     hears too. With the practice manager away it still reaches the director: never nobody. Told again, each person
     keeps one notice row, which counts the repeats."""
     from datetime import datetime, timedelta, timezone
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs={**LAB, "value": "118"})
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub), inputs={**LAB, "value": "118"})
     iid = item_for(hub, run, "review-critical")
     hub.db.items.set(iid, {"due_at": "2000-01-01T01:00:00Z", "created_at": "2000-01-01T00:00:00Z"})
     now = datetime.now(timezone.utc) + timedelta(minutes=1)
@@ -435,7 +435,7 @@ def test_a_late_critical_review_reaches_the_medical_director_by_name_and_a_chase
         return hub.db.items.find({"kind": "notice", "run_id": run["id"], "escalates": iid})
     first = notes()
     assert {(n["assignee"], n["role"]) for n in first} >= {("dr-amara", None)}
-    assert any(n["role"] == "practice-manager" or n["assignee"] == "rana" for n in first)
+    assert any(n["role"] == "clinic-practice-manager" or n["assignee"] == "rana" for n in first)
     assert all(n["assignee"] != "dr-liam" for n in first)  # the pool is not told it is late, the director is
     hub.db.members.set("rana", {"status": "inactive"})
     for hours in (2, 4):
@@ -451,7 +451,7 @@ def test_a_physician_takes_over_a_late_critical_call_from_its_notice(hub):
     from datetime import datetime, timezone
 
     from nova.web.server import App, Redirect
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={"test": "Potassium", "value": "6.9", "unit": "mmol/L", "range": "3.5-5.0",
                                    "flag": "critical"})
     hub.engine.decide(M(hub, "dr-amara"), item_for(hub, run, "review-critical"), "call-patient", "call now")
@@ -486,13 +486,13 @@ def test_a_patients_message_is_filed_and_walked_from_received_to_closed(hub):
     paperwork question goes to an agent's draft), the reply checked, answered when it goes, closed. One run, one item;
     the patient is the message's subject."""
     pat = _pat(hub)
-    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "patient-question", record=pat,
+    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "clinic-patient-question", record=pat,
                                           inputs={"question": "What are your hours on Saturday?"})["id"])
     ref = run["record"]
     assert ref.startswith("Communication/") and run["subject"] == pat
     msg = _read(hub, ref)
-    assert msg["payload"][0]["contentString"] == "What are your hours on Saturday?"
-    assert msg["subject"]["reference"] == pat and _handling(hub, ref) == "drafting"
+    assert msg["body"] == "What are your hours on Saturday?" and msg["direction"] == "in" and msg["channel"] == "portal"
+    assert msg["owned_by"]["reference"] == pat and _handling(hub, ref) == "drafting"
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "draft"),
                         {"reply": "We are open 9 to 12 on Saturdays.", "needs_clinician": False})
     hub.engine.decide(M(hub, "jo"), item_for(hub, run, "review"), "send", "")
@@ -509,11 +509,11 @@ def test_a_new_question_is_its_own_message_but_the_same_one_twice_is_one(hub):
     never refused or folded in); only the same words sent twice a moment ago are refused, naming the first."""
     from nova.hub import Duplicate
     jo, pat = M(hub, "jo"), _pat(hub)
-    first = hub.engine.start(jo, "patient-question", record=pat, inputs={"question": "Can I book a physical?"})
+    first = hub.engine.start(jo, "clinic-patient-question", record=pat, inputs={"question": "Can I book a physical?"})
     with pytest.raises(Duplicate) as exc:
-        hub.engine.start(jo, "patient-question", record=pat, inputs={"question": "Can I book a physical?"})
+        hub.engine.start(jo, "clinic-patient-question", record=pat, inputs={"question": "Can I book a physical?"})
     assert exc.value.run["id"] == first["id"]
-    urgent = hub.engine.run(hub.engine.start(jo, "patient-question", record=pat, inputs={
+    urgent = hub.engine.run(hub.engine.start(jo, "clinic-patient-question", record=pat, inputs={
         "question": "Crushing chest pain since this morning"})["id"])
     assert urgent["record"] != hub.engine.run(first["id"])["record"] and urgent["ctx"]["screen"]["red_flag"] is True
     # the patient's chart shows every open message, the urgent one marked as such
@@ -528,7 +528,7 @@ def test_a_new_question_is_its_own_message_but_the_same_one_twice_is_one(hub):
 @pytest.mark.parametrize("action,want", [("reached-the-patient", ["to-call", "not-reached", "answered", "closed"]),
                                          ("welfare-check", ["to-call", "not-reached", "closed"])])
 def test_a_red_flag_nobody_reached_is_answered_only_if_the_physician_reaches_them(hub, action, want):
-    run = hub.engine.start(M(hub, "jo"), "patient-question", record=_pat(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-patient-question", record=_pat(hub),
                            inputs={"question": "I have had crushing chest pain since this morning"})
     ref = hub.engine.run(run["id"])["record"]
     hub.engine.complete(M(hub, "noor"), item_for(hub, run, "urgent"),
@@ -541,13 +541,14 @@ def test_a_red_flag_nobody_reached_is_answered_only_if_the_physician_reaches_the
 
 def test_a_message_filed_by_hand_for_handling_starts_its_workflow_and_a_letter_does_not(hub):
     jo, pat = M(hub, "jo"), _pat(hub)
-    msg = hub.create_record(jo, "Communication", {"status": "in-progress", "subject": {"reference": pat},
-                                                  "payload": [{"contentString": "Please call me about my forms"}],
-                                                  "handling": "received"})
+    msg = hub.create_record(jo, "Communication", {"status": "in-progress", "owned_by": {"reference": pat},
+                                                  "direction": "in", "channel": "phone", "subject": "Forms",
+                                                  "body": "Please call me about my forms", "handling": "received"})
     (run,) = hub.engine.runs(record=f"Communication/{msg['id']}")
-    assert run["workflow_id"] == "patient-question" and run["ctx"]["input"]["question"] == "Please call me about my forms"
-    letter = hub.create_record(jo, "Communication", {"status": "completed", "subject": {"reference": pat},
-                                                     "payload": [{"contentString": "Letter from the hospital"}]})
+    assert run["workflow_id"] == "clinic-patient-question" and run["ctx"]["input"]["question"] == "Please call me about my forms"
+    letter = hub.create_record(jo, "Communication", {"status": "completed", "owned_by": {"reference": pat},
+                                                     "direction": "in", "channel": "letter", "subject": "Hospital letter",
+                                                     "body": "Letter from the hospital"})
     assert not hub.engine.runs(record=f"Communication/{letter['id']}")
     with pytest.raises(Denied):
         hub.update_record(jo, f"Communication/{msg['id']}", {"handling": "closed"})  # its run closes it
@@ -567,7 +568,7 @@ def test_a_privacy_request_is_a_directive_walked_from_requested_to_in_force(hub)
     privacy officer reviews it and puts it in force, on that same record. One run, one item."""
     pat = _pat(hub)
     obs = _results_of(hub, pat)
-    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "privacy-request", record=pat, inputs=REQUEST)["id"])
+    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "clinic-privacy-request", record=pat, inputs=REQUEST)["id"])
     ref = run["record"]
     assert ref.startswith("Consent/") and run["subject"] == pat
     c = _read(hub, ref)
@@ -576,11 +577,11 @@ def test_a_privacy_request_is_a_directive_walked_from_requested_to_in_force(hub)
     with pytest.raises((Denied, Invalid)):
         hub.update_record(M(hub, "rana"), ref, {"status": "active"})  # its review puts it in force
     hub.engine.complete(M(hub, "rana"), item_for(hub, run, "directive"), {
-        "outcome": "put-in-force", "withhold": ["clinical"], "allow_roles": ["physician"],
+        "outcome": "put-in-force", "withhold": ["clinic-clinical"], "allow_roles": ["clinic-physician"],
         "told": "Nurses will not see your results; your physician still does."})
     run_all_local(hub, log=quiet)
     c = _read(hub, ref)
-    assert c["status"] == "active" and c["withhold_classes"] == ["clinical"]
+    assert c["status"] == "active" and c["withhold_classes"] == ["clinic-clinical"]
     assert "valueQuantity" not in hub.read_record(M(hub, "noor"), obs)
     assert hub.engine.run(run["id"])["status"] == "completed"
     assert len([i for i in _items(hub, run) if i["parent_id"] is None]) == 1
@@ -591,7 +592,7 @@ def test_a_privacy_request_is_a_directive_walked_from_requested_to_in_force(hub)
 
 def test_a_privacy_request_the_officer_refuses_is_refused_and_the_patient_told(hub):
     pat = _pat(hub)
-    run = hub.engine.start(M(hub, "jo"), "privacy-request", record=pat, inputs=REQUEST)
+    run = hub.engine.start(M(hub, "jo"), "clinic-privacy-request", record=pat, inputs=REQUEST)
     ref = hub.engine.run(run["id"])["record"]
     hub.engine.complete(M(hub, "rana"), item_for(hub, run, "directive"), {
         "outcome": "refuse", "told": "The request came from someone who is not you or your decision-maker."})
@@ -607,7 +608,7 @@ REFERRAL = {"specialty": "Cardiology", "reason": "Palpitations on exertion", "ur
 
 def _referral_signed(hub, outcome="send"):
     amara = M(hub, "dr-amara")
-    run = hub.engine.run(hub.engine.start(amara, "referral", record=_pat(hub), inputs=REFERRAL)["id"])
+    run = hub.engine.run(hub.engine.start(amara, "clinic-referral", record=_pat(hub), inputs=REFERRAL)["id"])
     run_all_local(hub, log=quiet)  # the assistant drafts the letter
     hub.engine.complete(amara, item_for(hub, run, "finalize"), {"letter": "Dear colleague, please see this patient."})
     hub.engine.decide(amara, item_for(hub, run, "sign"), outcome, "")
@@ -660,7 +661,7 @@ def test_a_referral_whose_work_is_cancelled_before_it_is_sent_is_cancelled_and_a
     """Its stage is where the work is; its FHIR status follows: cancelled unsent, it is revoked (the workflow's
     on_cancel); cancelled once sent, the specialist has it, so it stays sent (active)."""
     amara = M(hub, "dr-amara")
-    run = hub.engine.run(hub.engine.start(amara, "referral", record=_pat(hub), inputs=REFERRAL)["id"])
+    run = hub.engine.run(hub.engine.start(amara, "clinic-referral", record=_pat(hub), inputs=REFERRAL)["id"])
     hub.engine.cancel(amara, run["id"], "asked for by mistake")
     rec = _read(hub, run["record"])
     assert rec["stage"] == "cancelled" and rec["status"] == "revoked"
@@ -674,30 +675,30 @@ def test_the_call_a_decision_starts_goes_to_the_nurse_chosen_in_it(hub):
     """Work goes to a person, chosen where the move is made: "Call the patient" asks the physician which nurse
     calls, offering only active people who hold the role. A page refuses the decision without that choice, and
     the call is then that nurse's, not the whole nurses' group."""
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "abnormal", "rationale": "low"})
     run_all_local(hub, log=quiet)
     run = hub.engine.run(run["id"])
-    step = hub.workflow("lab-result-review")[0].step("review")
+    step = hub.workflow("clinic-lab-result-review")[0].step("review")
     (need,) = hub.engine.assignments_needed(run, step, "call-patient")
-    assert need["key"] == "patient-follow-up/call" and need["role"] == "nurse"
+    assert need["key"] == "clinic-patient-follow-up/call" and need["role"] == "clinic-nurse"
     nurses = {m["id"] for m in need["people"]}
     assert "noor" in nurses and all(M(hub, n)["kind"] == "person" for n in nurses)
     assert hub.engine.assignments_needed(run, step, "no-action-needed") == []
     iid = item_for(hub, run, "review")
     with pytest.raises(Invalid, match="choose who does"):
         hub.engine.decide(M(hub, "dr-amara"), iid, "call-patient", "", assign_required=True)
-    with pytest.raises(Invalid, match="holds nurse"):
-        hub.engine.decide(M(hub, "dr-amara"), iid, "call-patient", "", assign={"patient-follow-up/call": "dr-amara"})
-    hub.engine.decide(M(hub, "dr-amara"), iid, "call-patient", "", assign={"patient-follow-up/call": "noor"},
+    with pytest.raises(Invalid, match="holds clinic-nurse"):
+        hub.engine.decide(M(hub, "dr-amara"), iid, "call-patient", "", assign={"clinic-patient-follow-up/call": "dr-amara"})
+    hub.engine.decide(M(hub, "dr-amara"), iid, "call-patient", "", assign={"clinic-patient-follow-up/call": "noor"},
                       assign_required=True)
     run_all_local(hub, log=quiet)
     (call,) = _follow_ups(hub, hub.engine.run(run["id"])["record"])
     (fu,) = hub.engine.runs(record=f"Task/{call['id']}", status="running")
     item = hub.engine.item(item_for(hub, fu, "call"))
-    assert item["assignee"] == "noor" and item["role"] == "nurse"
+    assert item["assignee"] == "noor" and item["role"] == "clinic-nurse"
 
 
 def test_reviewing_a_result_again_asks_which_physician(hub):
@@ -705,13 +706,13 @@ def test_reviewing_a_result_again_asks_which_physician(hub):
     physician chosen on the move's screen, never to the physicians' group."""
     _, ref = _flagged_review(hub, "no-action-needed")
     needs = hub.move_assignments(ref, "received")
-    assert [n["key"] for n in needs] == ["lab-result-review/review"]
+    assert [n["key"] for n in needs] == ["clinic-lab-result-review/review"]
     assert {m["id"] for m in needs[0]["people"]} >= {"dr-amara"}
     with pytest.raises(Invalid, match="choose who does"):
         hub.move_record(M(hub, "dr-amara"), ref, "received", assign={}, assign_required=True)
     (move,) = [m for m in hub.transition_screen(M(hub, "dr-amara"), ref)["may"] if m["to"] == "received"]
     assert move["assign"] == needs
-    hub.move_record(M(hub, "dr-amara"), ref, "received", assign={"lab-result-review/review": "dr-amara"},
+    hub.move_record(M(hub, "dr-amara"), ref, "received", assign={"clinic-lab-result-review/review": "dr-amara"},
                     assign_required=True)
     run_all_local(hub, log=quiet)
     (again,) = hub.engine.runs(record=ref, status="running")

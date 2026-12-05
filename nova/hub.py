@@ -1948,6 +1948,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if fragment is None:
             return src
         fragment = schema.links_as_tables(fragment)  # a [links] table is added as [[link]]: the type may have its own
+        # a type's [also] (keys it leaves unset) is filed under the module's id: [also.<module>], so two modules never
+        # open the same table
+        fragment = _re.sub(r"(?m)^(\[\[?)also(?=[\].])", rf"\1also.{mid}", fragment)
         return f"{src}\n{begin}\n{fragment.strip()}\n{end}\n"
 
     def _own_text(self, src: str, mid: str) -> str:

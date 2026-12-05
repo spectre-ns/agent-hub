@@ -31,8 +31,8 @@ def test_every_file_the_core_reads_from_beside_its_code_is_installed_with_it():
 def _critical_potassium_for_locked_ellen(hub):
     """Ellen keeps her clinical information to Dr. Liam; a critical result then pages the physicians."""
     ref, obs = _ellen_and_her_result(hub)
-    _lockbox(hub, ref, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-liam"}])
-    run = hub.engine.start(M(hub, "dr-liam"), "lab-result-review", record=ref,
+    _lockbox(hub, ref, withhold_classes=["clinic-clinical"], allow_members=[{"reference": "Practitioner/dr-liam"}])
+    run = hub.engine.start(M(hub, "dr-liam"), "clinic-lab-result-review", record=ref,
                            inputs={"test": "Potassium", "value": "7.2", "unit": "mmol/L", "range": "3.5-5.0",
                                    "flag": "critical", "observation": obs})
     return ref, run
@@ -134,7 +134,7 @@ def test_a_directive_keeps_a_restricted_files_hash_from_opening_it_elsewhere(hub
     """Dr. Amara reads clinical records, but Ellen keeps hers to Dr. Liam: knowing the tracing's hash does not let
     Dr. Amara attach it to another patient's result and read it there."""
     ref, obs, blob = _a_file_on_ellens_result(hub)
-    _lockbox(hub, ref, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-liam"}])
+    _lockbox(hub, ref, withhold_classes=["clinic-clinical"], allow_members=[{"reference": "Practitioner/dr-liam"}])
     amara = M(hub, "dr-amara")
     other = next(r for r in hub.records.search("Encounter")
                  if hub.subject_of(r) != ref and not hub.restrictions.of_subject(hub.subject_of(r)))
@@ -222,7 +222,7 @@ def test_an_agent_changes_records_only_through_the_work_it_is_given(hub):
     from nova import mcp
     body, charge = _sams_charge(hub)
     agent = M(hub, "billing-agent")
-    assert hub.can(agent, "writer", "data_class:billing") and not agent["profile"].get("direct_writes")
+    assert hub.can(agent, "writer", "data_class:clinic-billing") and not agent["profile"].get("direct_writes")
     assert not hub.may_write(agent, "ChargeItem")
     with pytest.raises(Denied, match="through the work it is given"):
         hub.update_record(agent, charge, {"code": {"text": "9999"}})
@@ -236,7 +236,7 @@ def test_an_agent_changes_records_only_through_the_work_it_is_given(hub):
     assert hub.db.events.find_one({"action": "access.denied", "actor": "billing-agent",
                                    "data.why": "an agent without direct writes"})
     # a tool-using harness is not offered what it may not do
-    offered = {t["name"] for t in mcp.tools(hub, "practice", agent)}
+    offered = {t["name"] for t in mcp.tools(hub, "clinic", agent)}
     assert not {n for n in offered if n.startswith(("create_", "update_", "move_"))}, offered
     assert {"read_chargeitem", "search_chargeitem"} <= offered
 
@@ -272,7 +272,7 @@ def test_an_event_a_workflow_refuses_to_start_on_reaches_the_escalation_role(hub
         hub.engine.emit(M(hub, "lab-feed"), "lab.result", record=ref, data={"value": "9.1", "unit": "mmol/L"})
     (ev,) = [e for e in hub.track.list(limit=20) if e["action"] == "event.unhandled"]
     assert ev["data"]["type"] == "lab.result"
-    assert ev["data"]["refused"][0]["workflow"] == "lab-result-review"
+    assert ev["data"]["refused"][0]["workflow"] == "clinic-lab-result-review"
     assert ev["data"]["refused"][0]["problems"] == refusal.value.problems
     (notice,) = [i for i in hub.db.items.find({"kind": "notice"}) if i["id"] not in before]
     assert notice["role"] == hub.practice.get("escalation_role") and notice["priority"] == "urgent"

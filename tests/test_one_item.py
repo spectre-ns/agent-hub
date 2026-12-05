@@ -11,7 +11,7 @@ FIELD = '[[state.work.fields]]\nname = "done"\ntype = "boolean"\n'
 
 
 def _task(sid, title, extra=""):
-    return f'[[state.work]]\nid = "{sid}"\ntitle = "{title}"\nkind = "task"\nrole = "physician"\n{extra}{FIELD}'
+    return f'[[state.work]]\nid = "{sid}"\ntitle = "{title}"\nkind = "task"\nrole = "clinic-physician"\n{extra}{FIELD}'
 
 
 def _walk(*stops):
@@ -24,7 +24,7 @@ def _walk(*stops):
 
 
 def _install(hub, wid, steps, inputs=""):
-    src = f'id = "{wid}"\ntitle = "Walk check"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\n{inputs}{steps}'
+    src = f'id = "{wid}"\ntitle = "Walk check"\nrecord = "Patient"\n[trigger]\nstarters = ["clinic-front-desk"]\n{inputs}{steps}'
     p = hub.propose_workflow(M(hub, "jo"), src, "one item")
     hub.approve_workflow(M(hub, "rana"), wid, p["version"])
     return wid
@@ -50,7 +50,7 @@ def test_one_item_walks_the_steps_keeping_its_key_and_history(hub):
     first = item_for(hub, run, "a")
     assert first == hub.engine.run(run["id"])["item"]
     it = _item(hub, first)
-    assert it["title"] == run["title"] and it["step_title"] == "Write it" and it["role"] == "physician"
+    assert it["title"] == run["title"] and it["step_title"] == "Write it" and it["role"] == "clinic-physician"
     amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
     hub.engine.claim(amara, first)
     hub.engine.complete(amara, first, {"done": True})

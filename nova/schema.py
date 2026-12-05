@@ -688,7 +688,7 @@ KEYS = {
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
          "part_of", "owner", "hidden", "slug", "link", "links", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
-         "period", "closing", "check", "contact", "followers", "keep", "adds", "adds_when", "members", "access"},
+         "period", "closing", "check", "contact", "followers", "keep", "adds", "adds_when", "members", "access", "also"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
               "tones", "max_length", "min",
               "max", "above", "list", "show", "advanced", "with", "fact", "match", "by", "live", "data_class", "pin",
@@ -1190,8 +1190,37 @@ def revising_states(states: list, trans: list, in_use, final=()) -> list:
     return [x for x in states if x in reach and x != in_use]
 
 
+# The type-level keys a module's ``extends/types/<Type>.toml`` may give a type that leaves them unset (``[also]``): what
+# a type says about itself as a whole, which a list of tables cannot carry. Never a key the type already has.
+ALSO_KEYS = ("standard", "active", "date", "workflow", "lifecycle", "flag", "flag_tones")
+
+
+def _with_also(doc: dict, problems: list) -> dict:
+    """``[also.<module>]``: what modules add to the type's own keys (``hub._extended_source`` files each module's
+    ``[also]`` under its id). A key is added only where the type leaves it unset: one the type already says, or two
+    modules both add, is a problem, and the type's own is kept."""
+    also = doc.pop("also", None)
+    if also is None:
+        return doc
+    if not (isinstance(also, dict) and all(isinstance(v, dict) for v in also.values())):
+        problems.append("also: a module's additions to the type's own keys: [also] standard = ..., [also.lifecycle] ...")
+        return doc
+    doc = dict(doc)
+    for mid, keys in also.items():
+        for k, v in keys.items():
+            if k not in ALSO_KEYS:
+                problems.append(f"also.{k}: a module may add {', '.join(ALSO_KEYS)} to a type, not {k}")
+            elif k in doc:
+                problems.append(f"also.{k}: {k} is the type's own (or another module's already); a module only adds "
+                                f"what the type leaves unset (the {mid} module)")
+            else:
+                doc[k] = v
+    return doc
+
+
 def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | None) -> RecordType:
     problems: list[str] = _unknown("top level", doc, "")
+    doc = _with_also(doc, problems)
     doc = fold_links_table(doc, problems)
     tid = str(doc.get("id", ""))
     if not TYPE_ID.fullmatch(tid) or tid.lower() == "new":

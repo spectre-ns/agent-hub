@@ -15,11 +15,11 @@ from nova.records import LocalRecordStore
 
 CLIENT = """id = "Client"
 label = "Client"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{name}"
 [members]
 field = "people"
-override = ["nurse"]
+override = ["clinic-nurse"]
 restricted = "private"
 [[field]]
 name = "name"
@@ -37,7 +37,7 @@ type = "boolean"
 ENGAGEMENT = """id = "Engagement"
 label = "Engagement"
 abstract = true
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{title}"
 key = "ENG"
 [access]
@@ -63,7 +63,7 @@ type = "markdown"
 AUDIT = 'id = "Audit"\nextends = "Engagement"\nlabel = "Audit"\n'
 MEMO = """id = "Memo"
 label = "Memo"
-data_class = "clinical"
+data_class = "clinic-clinical"
 part_of = "audit"
 title = "{text}"
 [[field]]
@@ -77,7 +77,7 @@ required = true
 """
 PLAIN = """id = "Plain"
 label = "Plain"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{title}"
 [[field]]
 name = "title"
@@ -412,7 +412,7 @@ def test_an_agent_not_in_the_list_gets_a_stub_and_one_in_it_the_record(hub):
     assert hub.redact(scribe, rec)["title"] == "Audit of acme"
     assert hub.redact(admin, rec)["meta"]["withheld"]["scope"] is True
     hub.add_member(M(hub, "rana"), {"id": "sweeper", "kind": "agent", "name": "Sweeper", "sponsor": "noor",
-                                    "roles": ["nurse"]})
+                                    "roles": ["clinic-nurse"]})
     hub.approve_roles(M(hub, "dr-amara"), "sweeper")
     assert hub.redact(M(hub, "sweeper"), rec)["title"] == "Audit of acme"
 
@@ -435,7 +435,7 @@ def test_a_type_change_with_no_scope_hides_nothing_and_a_limited_scope_limits_at
     limits it at once; a column that disagrees with its record is a problem of ``verify`` until ``give_scopes``
     writes it again."""
     amara, liam = M(hub, "dr-amara"), M(hub, "dr-liam")
-    plain_client = CLIENT.replace('[members]\nfield = "people"\noverride = ["nurse"]\nrestricted = "private"\n', "")
+    plain_client = CLIENT.replace('[members]\nfield = "people"\noverride = ["clinic-nurse"]\nrestricted = "private"\n', "")
     plain_engagement = ENGAGEMENT.replace('[access]\nscope = "client"\n', "")
     for src in (plain_client, plain_engagement, AUDIT, MEMO):
         _in_force(hub, src)
@@ -510,9 +510,9 @@ def test_a_scope_lists_its_members_in_a_member_field_that_holds_a_list(hub):
         "members.field: name the field that lists its members ('crowd' is not one of its fields")
     assert _parse_refused(CLIENT.replace('restricted = "private"', 'restricted = "name"')) == [
         "members.restricted: name is string; it is a yes or no (boolean) of one value"]
-    assert _parse_refused(CLIENT.replace('override = ["nurse"]', 'override = "nurse"')) == [
+    assert _parse_refused(CLIENT.replace('override = ["clinic-nurse"]', 'override = "clinic-nurse"')) == [
         'members.override: a list of the roles that reach every record of the type, each once, e.g. ["auditor"]']
-    assert _refused(hub, CLIENT.replace('["nurse"]', '["nurse", "ghost"]')) == ["members.override: there is no role 'ghost'"]
+    assert _refused(hub, CLIENT.replace('["clinic-nurse"]', '["clinic-nurse", "ghost"]')) == ["members.override: there is no role 'ghost'"]
 
 
 def test_a_scope_is_never_under_a_scope_and_a_part_takes_its_owners_scope(hub):
@@ -566,7 +566,7 @@ def test_without_a_restricted_field_every_scope_is_limited_and_none_may_list_nob
     """Check: a scope type with no ``restricted`` field limits every record; making a type that way is refused while
     a record of it lists no member (it would be seen only by an override role)."""
     amara = M(hub, "dr-amara")
-    plain_client = CLIENT.replace('[members]\nfield = "people"\noverride = ["nurse"]\nrestricted = "private"\n', "")
+    plain_client = CLIENT.replace('[members]\nfield = "people"\noverride = ["clinic-nurse"]\nrestricted = "private"\n', "")
     _in_force(hub, plain_client)
     hub.create_record(amara, "Client", {"name": "Nobody's", "people": []})
     hub.create_record(amara, "Client", {"name": "Somebody's", "people": ["dr-amara"]})
@@ -579,7 +579,7 @@ def test_without_a_restricted_field_every_scope_is_limited_and_none_may_list_nob
 
 TICKET = """id = "Ticket"
 label = "Ticket"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{code}: {summary}"
 unique = ["code"]
 [access]
@@ -624,7 +624,7 @@ def test_a_clash_on_a_unique_value_names_the_other_record_only_to_who_reaches_it
 # ------------------------------------------------------------------------------ write checks name no record out of reach
 SQUAD = """id = "Squad"
 label = "Squad"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{name}"
 [members]
 field = "people"
@@ -705,7 +705,7 @@ def test_a_claim_on_a_code_a_scope_out_of_reach_holds_says_only_that_it_is_taken
 
 CRATE = """id = "Crate"
 label = "Crate"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{name}"
 [[field]]
 name = "name"
@@ -715,7 +715,7 @@ name = "site"
 """
 PARCEL = """id = "Parcel"
 label = "Parcel"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{name}"
 [access]
 scope = "squad"
@@ -769,7 +769,7 @@ def test_a_shared_field_held_by_records_out_of_reach_does_not_name_them(hub):
 
 NODE = """id = "Node"
 label = "Node"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{name}"
 [access]
 scope = "squad"

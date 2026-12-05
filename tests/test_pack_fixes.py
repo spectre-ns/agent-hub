@@ -10,7 +10,8 @@ def _served(tmp_path, monkeypatch):
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     mods = tmp_path / "modules"
-    shutil.copytree(packmod.MODULES_DIR / "dms", mods / "dms", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("dms", "clinic", "correspondence"):  # the module under test, and the ones the practice runs
+        shutil.copytree(packmod.MODULES_DIR / name, mods / name, ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
     served = Hub(tmp_path / "served", pack="general-practice")
     served.install("general-practice", demo=True)

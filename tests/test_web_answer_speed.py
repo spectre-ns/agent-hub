@@ -23,7 +23,7 @@ def web(hub):
 
 
 NOTE = {"subjective": "Sore throat 4 days", "objective": "", "assessment": "Viral pharyngitis", "plan": "Fluids, rest",
-        "diagnosis_codes": "462", "assign:appointment-request/sign": "dr-amara"}
+        "diagnosis_codes": "462", "assign:clinic-appointment-request/sign": "dr-amara"}
 
 
 def sign_in(hub, web):

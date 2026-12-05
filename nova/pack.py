@@ -45,7 +45,7 @@ Everything here is a first version: once installed, the practice owns it and cha
 ``nova pack plan`` shows how a newer pack differs from what the practice runs, and ``pack upgrade`` turns the
 differences into proposals for a policy owner to approve.
 
-The core knows nothing about medicine; everything clinical is in the general-practice pack.
+The core knows no trade: what a practice does is in its modules and packs.
 """
 
 from __future__ import annotations
@@ -571,8 +571,10 @@ def _extensions(d: Path) -> dict:
             def link_table(k, v):  # a type's [links]: links.budget = ["Document"], or one with its own table
                 return kind == "type" and k == "links" and isinstance(v, dict) and v and all(
                     isinstance(x, dict) or (isinstance(x, list) and all(isinstance(t, str) for t in x)) for x in v.values())
+            def also_table(k, v):  # a type's [also]: keys the type leaves unset (standard, active, workflow, lifecycle...)
+                return kind == "type" and k == "also" and isinstance(v, dict) and bool(v)
             bad = [k for k, v in doc.items()
-                   if not (additions(v) or link_table(k, v)
+                   if not (additions(v) or link_table(k, v) or also_table(k, v)
                            or (isinstance(v, dict) and v and all(additions(x) for x in v.values())))]
             if kind == "workflow":
                 bad += [k for k in doc if k not in ("state", "edge") and k not in bad]

@@ -116,7 +116,7 @@ body = "Your renewal was cancelled: {{cancel.reason}}"
 
 ## States and edges
 
-`packs/general-practice/workflows/lab-result-review.toml` and `patient-follow-up.toml` are worked examples.
+`modules/clinic/workflows/clinic-lab-result-review.toml` and `clinic-patient-follow-up.toml` are worked examples.
 
 - **`[start]`** is the edge a record enters by: `to` (the state it enters), an optional `label`, and automations of
   its own (`[[start.do]]`). A run that starts on its record again (a corrected result) enters by it too. `open = "<id>"`
@@ -1056,7 +1056,7 @@ work reads `<id>.<output>` as usual.
 ```toml
 [[edge.do]]
 id = "assess"
-block = "missed-appointment-fee"      # a python or engine block: an automation
+block = "clinic-missed-appointment-fee"      # a python or engine block: an automation
 [edge.do.params]
 notice_hours = "{{input.notice_hours}}"
 fee = 50
@@ -1098,7 +1098,7 @@ tone = "warm"
   HTTP service that does a block's work with a local model through Ollama (`--model`, default `qwen3.5:4b`).
   Start it, then serve Nova with `NOVA_ENGINE_WEBHOOK_URL=http://127.0.0.1:8215/hook`. A block's
   `target` names a flow there (what the model is asked, and the shape of its answer); the pack's
-  `post-claim-to-erp` has one built in, and `--flows` adds more. It posts nothing anywhere: it is for seeing an
+  `clinic-post-claim-to-erp` has one built in, and `--flows` adds more. It posts nothing anywhere: it is for seeing an
   engine block queued, under way and done with a call that really takes time, not a back office.
 - A job cut short (its worker stopped, or it ran past twice its engine's time limit) fails saying so when it was
   on an engine: whether it finished there is not known, so it is never run again by itself; a policy owner checks

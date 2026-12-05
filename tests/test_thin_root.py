@@ -147,7 +147,7 @@ def test_each_setting_of_the_root_that_names_a_module_s_thing_is_checked_against
         broken(lambda t: t.replace('type = "Widget"\nlabel', 'type = "Gadget"\nlabel'))
 
 
-def test_a_subject_naming_a_type_nobody_defines_is_refused_as_the_practice_loads(tmp_path):
+def test_a_subject_naming_a_type_nobody_defines_is_refused_as_the_practice_loads(tmp_path, monkeypatch):
     """A practice's ``[[subjects]]`` name types, each defined by the practice itself or by a module it requires or
     names: one that nobody defines is refused when the practice loads, naming it, not only when the first page of it
     is asked for. (Here the portal names no workflow of the subject, so nothing else would catch it.)"""
@@ -170,6 +170,8 @@ def test_a_subject_naming_a_type_nobody_defines_is_refused_as_the_practice_loads
     (tmp_path / "northside").mkdir()
     (tmp_path / "northside" / "pack.toml").write_text(
         'base = "general-practice"\n[[subjects]]\ntype = "Patient"\n[[subjects]]\ntype = "Boat"\n')
+    real = Path(__file__).resolve().parent.parent / "modules"   # general-practice runs the clinic module
+    monkeypatch.setattr(packmod, "MODULES_DIR", real)
     with pytest.raises(ValueError, match="Boat: no record type"):
         packmod.load(str(tmp_path / "northside"), run_code=False, run_modules=False)
 

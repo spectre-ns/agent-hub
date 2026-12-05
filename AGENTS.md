@@ -13,7 +13,7 @@ Notes for anyone, human or agent, changing this code.
 - **The runtime is the standard library, pymongo and pypdf.** pypdf reads a PDF's words, in `nova/filetext.py`
   only. The database is MongoDB only (a replica set, for
   transactions; files in GridFS); there is no SQLite, not even for tests. pytest is for tests only.
-- **The core knows nothing about any one practice.** Anything medical belongs in `packs/general-practice`, anything
+- **The core knows nothing about any one practice.** Anything medical belongs in `modules/clinic`, anything
   of another trade in its own pack or module. `tests/test_core_is_neutral.py` fails if the core's code, or any page
   it renders for a practice that is none of the shipped ones (`tests/packs/neutral`, a boatyard), says a word of a
   shipped pack: the banned words are read from the packs and modules themselves. What the core may still say is in

@@ -1,0 +1,41 @@
+# What the clinic adds to the correspondence module's Communication (a message to or from the patient whose file it is
+# on: owned_by, direction, channel, subject line, body, when). It adds a status, the handling of a patient's message
+# from received to closed, and the clinic-patient-question workflow that walks it; nothing of the module's is replaced
+# or changed. A letter or a fax the practice files (completed) starts no workflow, and may be filed closed straight
+# away. The channel of a fax is a letter: the outbox's own channel (fax, page, portal) is on the outbox message.
+#
+# What a type says about itself as a whole (its workflow, its lifecycle, when it is still active) is not a list of
+# tables, so it goes under [also]: the correspondence module's Communication leaves them unset.
+[also]
+active = "not record.status in ['completed', 'entered-in-error', 'not-done', 'stopped']"
+# A patient's message (one received for handling) is walked by its own workflow from received to closed: its
+# handling is where that work is.
+workflow = { id = "clinic-patient-question", when = "record.handling == 'received' and record.status == 'in-progress'" }
+
+# The handling: its states and the moves between them are the clinic-patient-question workflow's (written as states and
+# edges), not listed here. A message no run walks (one entered as received by hand) stays waiting to be read until
+# someone closes it: a patient's message is never closed unread.
+[also.lifecycle]
+field = "handling"
+initial = "received"
+starts = ["closed"]
+labels = { received = "Waiting to be read" }
+abandoned = { to-call = "closed", not-reached = "closed", drafting = "closed", to-check = "closed", with-nurse = "closed", answered = "closed" }
+[[also.lifecycle.transition]]
+from = ["received"]
+to = "closed"
+label = "No answer needed"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["preparation", "in-progress", "not-done", "on-hold", "stopped", "completed", "entered-in-error", "unknown"]
+required = true
+
+[[field]]
+name = "handling"
+label = "Handling"
+type = "choice"
+choices = ["received", "to-call", "not-reached", "drafting", "to-check", "with-nurse", "answered", "closed"]
+help = "where the practice's handling of a patient's message is"

@@ -1,7 +1,7 @@
 # Packs: setting up another kind of practice
 
 A pack is a directory that makes a Nova install a particular kind of practice: a family clinic, a dental office, a law firm,
-an accountancy. `packs/general-practice` is the full example. `tests/packs/accounting` is a minimal one, about 300
+an accountancy. `packs/general-practice` (a thin root over the `modules/clinic` module) is the example. `tests/packs/accounting` is a minimal one, about 300
 lines in all.
 
 [Customizing Nova](customizing.md) says when to write a pack, and when an overlay (your own practice on a
@@ -104,9 +104,12 @@ with `nova module install`.
 
 Two shared modules: `correspondence` brings `Communication` (a message to or from the subject it is about, owned by
 it: `owner = "Subject"`) and the data class `correspondence`, so a practice names the class once whatever its trade; a
-trade adds fields to it in `extends/types/Communication.toml`. A trade whose messages need type-level rules an
-extension cannot add (a FHIR standard, a lifecycle of its own, a workflow) replaces the type by id in its own types
-(the clinic pack does), keeping the module's data class. `crm` brings `Client` (a core `Subject`) and `crm-client-setup`.
+trade adds fields to it in `extends/types/Communication.toml`, and what a type says about itself as a whole when the
+type leaves it unset: under `[also]` a module may add `standard`, `active`, `date`, `workflow`, `lifecycle`, `flag` or
+`flag_tones` (never one the type already has; two modules never open the same table: the hub files each module's
+`[also]` as `[also.<module id>]`). The clinic does this: it gives `Communication` a status, a handling lifecycle and
+the `clinic-patient-question` workflow, and nothing replaces the module's type (a clinic message is not a FHIR
+resource: it takes the shared shape, `direction`, `channel`, `subject` line, `body`, owned by the patient). `crm` brings `Client` (a core `Subject`) and `crm-client-setup`.
 
 ### A practice's words for a module's type (`[types.<TypeId>]`)
 
@@ -1535,7 +1538,7 @@ with that pack or module takes no answer until it does (its guard cannot run, so
 An agent's answer a guard (or the step's fields, or a check) refuses is on the track as `item.answer_refused`, with
 the step, which answer it was and Nova's reasons, never the answer itself; Nova writes it, so an agent on a
 remote runner has it too, and the record's History says "Nova refused … first answer: …" above the answer taken.
-In the general-practice pack:
+In the clinic module:
 
 - a claim's amount must match the fee schedule;
 - lab triage never downgrades the lab's own abnormal flag;

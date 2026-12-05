@@ -9,7 +9,7 @@ HEAD = '''id = "w"
 title = "W"
 record = "Observation"
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 '''
 
 
@@ -31,7 +31,7 @@ id = "open"
 [[state.work]]
 id = "decide"
 kind = "gate"
-role = "physician"
+role = "clinic-physician"
 meaning = "I decided"
 [[edge]]
 id = "yes"
@@ -40,14 +40,14 @@ to = "done"
 when = "input.ok == true"
 [[edge.do]]
 id = "tell"
-action = "notice.send"
-params = { role = "physician", text = "yes" }
+action = "clinic.notice-send"
+params = { role = "clinic-physician", text = "yes" }
 [[edge.do]]
 id = "escalate"
-action = "notice.send"
+action = "clinic.notice-send"
 when = "input.big == true"
 to = "held"
-params = { role = "physician", text = "big" }
+params = { role = "clinic-physician", text = "big" }
 [[edge]]
 id = "no"
 from = "open"
@@ -84,7 +84,7 @@ id = "checking"
 [[state.work]]
 id = "check"
 kind = "automation"
-action = "clock.now"
+action = "clinic.clock-now"
 [[edge]]
 id = "hot"
 from = "checking"
@@ -115,12 +115,12 @@ id = "a"
 [[state.work]]
 id = "w"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 ''')
     assert "says when it diverts" in problems(PICK.replace('when = "input.big == true"\n', ""))
     assert "not as a list of [[steps]]" in problems(PICK + '[[steps]]\nid = "x"\ntitle = "x"\nkind = "task"\n')
     assert "worked by people or automated" in problems(PICK.replace(
-        '[[state.work]]\nid = "decide"', '[[state.work]]\nid = "auto"\nkind = "automation"\naction = "clock.now"\n'
+        '[[state.work]]\nid = "decide"', '[[state.work]]\nid = "auto"\nkind = "automation"\naction = "clinic.clock-now"\n'
         '[[state.work]]\nid = "decide"'))
     assert "give edge first its when" in problems('''
 [start]
@@ -130,7 +130,7 @@ id = "a"
 [[state.work]]
 id = "w"
 kind = "automation"
-action = "clock.now"
+action = "clinic.clock-now"
 [[edge]]
 id = "first"
 from = "a"
@@ -163,7 +163,7 @@ def test_an_edge_automation_may_say_where_the_record_goes_if_it_fails():
     to the state named; it lands there like any move (that state's work follows it)."""
     wf = parse(PICK.replace('id = "tell"\n', 'id = "tell"\non_fail = "held"\n').replace(
         '[[state]]\nid = "held"\n', '[[state]]\nid = "held"\n[[state.work]]\nid = "look"\nkind = "task"\n'
-        'role = "physician"\nskill = "x"\n') + '''
+        'role = "clinic-physician"\nskill = "x"\n') + '''
 [[edge]]
 id = "looked"
 from = "held"
@@ -189,7 +189,7 @@ id = "open"
 [[state.work]]
 id = "write"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 [[edge]]
 id = "written"
 from = "open"
@@ -209,7 +209,7 @@ ROUTED = '''id = "routed"
 title = "Routed"
 record = "Patient"
 [trigger]
-starters = ["front-desk"]
+starters = ["clinic-front-desk"]
 [start]
 to = "checking"
 [[state]]
@@ -268,7 +268,7 @@ ACTS = '''id = "acts"
 title = "Acts"
 record = "Patient"
 [trigger]
-starters = ["front-desk"]
+starters = ["clinic-front-desk"]
 [start]
 label = "Swept"
 [[start.do]]
@@ -380,13 +380,13 @@ def test_a_key_a_workflow_does_not_have_is_refused_not_ignored():
     task with no ``due``). Each table of a workflow takes the keys it has; any other is named, with the nearest."""
     for old, new, says in (
             ('title = "W"\n', 'title = "W"\nsumary = "S"\n', 'workflow: unknown key "sumary" (did you mean "summary"?)'),
-            ('starters = ["physician"]\n', 'starters = ["physician"]\nscedule = "daily 07:00"\n',
+            ('starters = ["clinic-physician"]\n', 'starters = ["clinic-physician"]\nscedule = "daily 07:00"\n',
              'trigger: unknown key "scedule" (did you mean "schedule"?)'),
             ('[start]\nto = "open"\n', '[start]\nto = "open"\nlable = "In"\n',
              'start: unknown key "lable" (did you mean "label"?)'),
             ('meaning = "I decided"\n', 'meaning = "I decided"\ndue_in = "2d"\n',
              'state open: work decide: unknown key "due_in"'),
-            ('id = "tell"\n', 'id = "tell"\nparms = { role = "physician" }\n',
+            ('id = "tell"\n', 'id = "tell"\nparms = { role = "clinic-physician" }\n',
              'edge yes: automation tell: unknown key "parms" (did you mean "params"?)')):
         text = (HEAD + PICK).replace(old, new, 1)
         assert text != HEAD + PICK

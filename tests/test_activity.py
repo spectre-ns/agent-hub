@@ -53,7 +53,7 @@ def test_needs_a_call_lists_its_edges_automations_and_the_follow_up_it_started(h
 
 
 def test_a_critical_result_is_one_cascade_and_its_page_shows_its_status(hub):
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs=CRITICAL)
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub), inputs=CRITICAL)
     ref = hub.engine.run(run["id"])["record"]
     amara = M(hub, "dr-amara")
     moves = hub.record_activity(amara, ref)
@@ -75,7 +75,7 @@ def test_an_automation_that_fails_holds_what_waits_on_it_until_it_is_retried(hub
         raise ValueError("pager network down")
     send = engmod.CORE_ACTIONS["message.send"]
     monkeypatch.setitem(engmod.CORE_ACTIONS, "message.send", down)
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs=CRITICAL)
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub), inputs=CRITICAL)
     ref = hub.engine.run(run["id"])["record"]
     amara = M(hub, "dr-amara")
     m = _move(hub.record_activity(amara, ref), "critical")
@@ -97,7 +97,7 @@ def test_an_automation_that_fails_holds_what_waits_on_it_until_it_is_retried(hub
 def test_a_member_without_the_clinical_class_sees_automations_folded_with_nothing_named(hub):
     jo, amara = M(hub, "jo"), M(hub, "dr-amara")
     ref = visit_run(hub)["record"]
-    assert hub.may_read(jo, ref.split("/", 1)[0]) and not hub.can(jo, "reader", "data_class:clinical")
+    assert hub.may_read(jo, ref.split("/", 1)[0]) and not hub.can(jo, "reader", "data_class:clinic-clinical")
     seen = [r for m in hub.record_activity(amara, ref) for r in m["ran"]]
     assert seen and any(not r["hidden"] and r["title"] for r in seen)
     folded = [r for m in hub.record_activity(jo, ref) for r in m["ran"]]

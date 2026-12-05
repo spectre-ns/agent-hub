@@ -96,11 +96,11 @@ accepts only forms posted from that address.
 
 ## What it does, as whom
 
-The portal acts as the `[portal] member`. In the clinic, that member holds `patient-portal`, which writes contact
+The portal acts as the `[portal] member`. In the clinic, that member holds `clinic-patient-portal`, which writes contact
 details, intake, messages and visits, and reads no clinical record. It makes only five kinds of change:
 
 - **A booking or a request** starts the kind's workflow about the person (`hub.engine.start`). In the clinic, both
-  kinds start the practice's own `appointment-request`. It makes the visit (an Encounter) and screens the reason
+  kinds start the practice's own `clinic-appointment-request`. It makes the visit (an Encounter) and screens the reason
   for red flags, as it does for a request from the desk.
 - **A cancellation** moves the visit to `cancel_to` (`cancelled`) through `hub.update_record`. Nova allows the
   move only where the visit's lifecycle has it as a move made by people (`planned → cancelled`) and the workflow is
@@ -161,7 +161,7 @@ delivers them, and that provider must keep the data in Canada.
 
 - The record is made with `[portal.register] pending` (`active = false` in the clinic), so nobody can sign in as it
   or book for it.
-- `new-patient-intake` starts about it. Someone at the front desk accepts the patient (`accept`), and only then does
+- `clinic-new-patient-intake` starts about it. Someone at the front desk accepts the patient (`accept`), and only then does
   the `activate` step set `active = true`.
 - Registration is counted per address and against the per-minute ceiling.
 - Duplicates are not detected online; the intake review catches them.
@@ -283,13 +283,13 @@ Each `[portal.kinds.<id>]` takes these keys.
 - `max_upcoming`: how many open bookings or requests of this kind a person may have (default 2). Their page and
   the form say so up front (`at_limit`), and the form then offers no times. What they write is still screened, with
   the kind's `screen`, before the limit is applied: anything not plainly routine starts `[portal.over_limit]`'s
-  workflow with their words in its `input` (the clinic's `patient-question`, which screens them again and sends a red
+  workflow with their words in its `input` (the clinic's `clinic-patient-question`, which screens them again and sends a red
   flag to a nurse), and the page shows the screen's advice, loudly on a red flag. Plainly routine words, or no
   `over_limit`, are refused (`too_many`). Every refusal page says what to do in an emergency (`safety`).
 - `cancel_to`, `cancel_before_hours`: cancelling online moves the visit to this state, at least this many hours
   ahead. It must be a state the record type's lifecycle reaches by a move people make.
 
-The clinic has two kinds. Both go through `appointment-request`:
+The clinic has two kinds. Both go through `clinic-appointment-request`:
 
 - **A new concern** is a request. Its reason is screened, and the screen's advice is on the page.
 - **Forms or paperwork** asks for a time. It is booked in that time at once (`book-chosen`) only when the screen

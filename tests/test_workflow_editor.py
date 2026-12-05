@@ -16,19 +16,19 @@ from test_web import call, server, token  # noqa: F401
 # false checkboxes) included
 MODEL = {
     "id": "built-in-editor", "title": "Built in the editor", "record": "Patient", "summary": "",
-    "trigger": {"starters": ["front-desk"], "event": "", "schedule": ""},
+    "trigger": {"starters": ["clinic-front-desk"], "event": "", "schedule": ""},
     "input": [{"name": "reason", "type": "text", "required": True, "label": "Reason"}],
     "start": {"to": "checking", "label": "Filed", "do": []},
     "state": [
         {"id": "checking", "label": "Checking", "tone": "active", "work": [
             {"id": "wait-a-day", "title": "Wait a day", "kind": "wait", "for": "1d", "until": "", "when": ""}]},
         {"id": "sorting", "label": "To sort", "tone": "waiting", "help": "", "work": [
-            {"id": "sort", "title": "Sort it", "kind": "task", "role": "front-desk", "risk": "low",
+            {"id": "sort", "title": "Sort it", "kind": "task", "role": "clinic-front-desk", "risk": "low",
              "persons_only": False, "not_by": [], "context": ["input"],
              "fields": [{"name": "urgent", "type": "boolean", "label": "Urgent", "required": False},
                         {"name": "note", "type": "text", "required": True}]}]},
         {"id": "deciding", "label": "To decide", "work": [
-            {"id": "decide", "title": "Decide", "kind": "gate", "role": "practice-manager", "signer": "person",
+            {"id": "decide", "title": "Decide", "kind": "gate", "role": "clinic-practice-manager", "signer": "person",
              "meaning": "I approve this"}]},
         {"id": "closed", "label": "Closed", "tone": "done", "work": []},
     ],
@@ -36,10 +36,10 @@ MODEL = {
         {"id": "checked", "label": "Checked", "from": "checking", "to": "sorting", "when": "", "do": []},
         {"id": "sorted", "label": "Sorted", "from": "sorting", "to": "deciding", "do": [
             {"id": "tell", "title": "Tell the manager", "action": "message.send",
-             "params": {"channel": "internal", "to": "role:practice-manager", "body": "Sorted: {{sort.note}}"},
+             "params": {"channel": "internal", "to": "role:clinic-practice-manager", "body": "Sorted: {{sort.note}}"},
              "when": "sort.urgent == true", "after": []},
             {"id": "straight-to-close", "title": "Close the trivial ones", "action": "message.send",
-             "params": {"channel": "internal", "to": "role:front-desk", "body": "Closed"},
+             "params": {"channel": "internal", "to": "role:clinic-front-desk", "body": "Closed"},
              "when": "sort.note == 'nothing'", "to": "closed", "on_fail": "sorting", "after": ["tell"]}]},
         {"id": "approve", "label": "Approve", "from": "deciding", "to": "closed", "when": "", "do": []},
         {"id": "send-back", "label": "Send it back", "from": "deciding", "to": "sorting",
@@ -117,7 +117,7 @@ def test_the_editor_opens_a_workflow_as_states(hub, server):  # noqa: F811
 OLD = '''id = "old-form"
 title = "Old form"
 [trigger]
-starters = ["front-desk"]
+starters = ["clinic-front-desk"]
 [[steps]]
 id = "do-it"
 title = "Do it"

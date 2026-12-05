@@ -1,0 +1,205 @@
+# Clinic: a family medicine practice's clinical work. Its record types are FHIR R4 resources (Patient, Encounter,
+# Observation...), so they can move to Medplum unchanged; its workflows walk those records (a visit from booking to
+# the claim, a lab result from the lab's feed to the patient, a renewal, a referral, a patient's question, a new
+# patient's intake, a privacy request); its agents (intake, scheduling, scribe, clinical admin, billing) do the
+# administrative work and a clinician decides and signs. It knows no one clinic: the practice's name, people, hours,
+# portal and demo are an overlay's or a pack's.
+#
+# Version 1 is the clinical content of the general-practice pack as it stood at its version 5.6 (the pack's history is in
+# git); the pack is now the thin root of one practice.
+
+[module]
+requires_core = "1.1"
+id = "clinic"
+name = "Clinic"
+version = "1"
+changes = """First version of the module. The clinical content of the general-practice pack: nineteen FHIR types, nine
+workflows, eight skills, five blocks, the roles and data classes they name (every id carries the clinic- prefix), and
+the module's code (actions clinic.*, guards, stand-ins, summaries). The practice's own settings (name, people, hours,
+portal, demo) stay with the practice. A patient's message is the correspondence module's Communication, which the
+clinic gives a status, a handling lifecycle and the clinic-patient-question workflow ([also]), where the pack replaced
+it before."""
+summary = "A family medicine practice: patients, visits, results, prescriptions, referrals, messages, claims, and the agents that prepare them."
+requires = ["correspondence"]
+
+# ------------------------------------------------------------------------------------------------------------ roles
+# A role is held by people, agents or both. Workflows name roles, never people.
+
+[[roles]]
+id = "clinic-physician"
+name = "Physician"
+description = "Sees patients, writes and signs notes, prescribes, reviews results, refers."
+
+[[roles]]
+id = "clinic-nurse"
+name = "Nurse"
+description = "Triage, follow-up calls, patient education."
+
+[[roles]]
+id = "clinic-front-desk"
+name = "Front desk"
+description = "Registers patients, accepts new patients, books and changes appointments."
+
+[[roles]]
+id = "clinic-scheduler"
+name = "Scheduler"
+description = "Finds and books appointment slots. Sees contact details and the calendar, never clinical notes."
+
+[[roles]]
+id = "clinic-intake-coordinator"
+name = "Intake coordinator"
+description = "Checks new-patient paperwork is complete and flags what a person should look at."
+
+[[roles]]
+id = "clinic-documentation-assistant"
+name = "Documentation assistant"
+description = "Drafts visit notes from the visit transcript for the physician to edit and sign."
+
+[[roles]]
+id = "clinic-clinical-assistant"
+name = "Clinical assistant"
+description = "Prepares renewals, sorts incoming results and drafts referral letters for a physician's decision."
+
+[[roles]]
+id = "clinic-billing"
+name = "Billing"
+description = "Codes visits and submits claims."
+
+[[roles]]
+id = "clinic-practice-manager"
+name = "Practice manager"
+description = "Runs the practice: owns its workflows and policies, manages the team, handles what goes wrong."
+
+[[roles]]
+id = "clinic-medical-director"
+name = "Medical director"
+description = """Owns clinical policy with the practice manager: approves workflow and block changes that touch clinical
+work, so no change waits on a single policy owner."""
+
+[[roles]]
+id = "clinic-patient-portal"
+name = "Patient portal"
+description = "The online portal: registers patients, takes their requests. A service, not a worker."
+
+[[roles]]
+id = "clinic-lab-interface"
+name = "Lab interface"
+description = "The laboratory feed: files results and starts their review. A service, not a worker."
+
+# ----------------------------------------------------------------------------------------------------- data classes
+# Permissions are granted per data class. Record types are FHIR R4 resources, so they can move to Medplum unchanged.
+
+[[data_classes]]
+id = "clinic-demographics"
+name = "Demographics and contact"
+record_types = ["Patient", "RelatedPerson", "Coverage"]
+
+[[data_classes]]
+id = "clinic-intake"
+name = "Intake forms"
+record_types = ["QuestionnaireResponse"]
+
+[[data_classes]]
+id = "clinic-visits"
+name = "Visits: bookings, and what billing needs"
+record_types = ["Encounter"]
+
+[[data_classes]]
+id = "clinic-clinical"
+name = "Clinical record"
+record_types = ["Composition", "Observation", "Condition", "AllergyIntolerance", "MedicationRequest",
+                "MedicationStatement", "ServiceRequest", "DiagnosticReport", "Immunization", "Task"]
+
+[[data_classes]]
+id = "clinic-billing"
+name = "Billing"
+record_types = ["ChargeItem", "Claim"]
+
+[[data_classes]]
+id = "clinic-privacy"
+name = "Consent directives (what a patient asked to have withheld)"
+record_types = ["Consent"]
+
+# ----------------------------------------------------------------------------------------------------------- grants
+# Writing a class implies reading it.
+
+[grants.clinic-physician]
+write = ["clinic-clinical", "clinic-visits", "correspondence"]
+read = ["clinic-demographics", "clinic-intake", "clinic-billing"]
+break_glass = true               # may open what a patient asked to withhold, in an emergency, with a reason (reviewed)
+
+[grants.clinic-nurse]
+write = ["clinic-clinical", "clinic-visits", "correspondence", "clinic-intake"]   # a nurse checks patients in and triages
+read = ["clinic-demographics"]
+break_glass = true
+
+[grants.clinic-front-desk]
+write = ["clinic-demographics", "clinic-visits", "correspondence"]
+read = ["clinic-intake"]
+
+[grants.clinic-scheduler]
+write = ["clinic-visits"]
+read = ["clinic-demographics"]          # never clinical: a scheduling agent does not read notes
+
+[grants.clinic-intake-coordinator]
+write = ["clinic-intake"]
+read = ["clinic-demographics", "clinic-visits"]
+
+[grants.clinic-documentation-assistant]
+read = ["clinic-clinical", "clinic-intake", "clinic-demographics", "clinic-visits"]   # drafts go back to the physician, never into the chart
+
+[grants.clinic-clinical-assistant]
+read = ["clinic-clinical", "clinic-demographics", "clinic-intake", "clinic-visits"]
+write = ["correspondence"]
+
+[grants.clinic-billing]
+write = ["clinic-billing"]
+read = ["clinic-visits", "clinic-demographics"]
+
+[grants.clinic-practice-manager]
+read = ["clinic-demographics", "clinic-billing", "clinic-visits"]
+write = ["clinic-privacy"]              # the privacy officer: records and changes a patient's consent directive
+
+[grants.clinic-medical-director]
+read = ["clinic-clinical", "clinic-visits", "clinic-demographics", "clinic-privacy"]
+
+[grants.clinic-patient-portal]
+# visits: written, never read, and only by a move the visit's own workflow waits on (a patient cancelling online)
+write = ["clinic-demographics", "clinic-intake", "correspondence", "clinic-visits"]
+
+[grants.clinic-lab-interface]
+write = ["clinic-clinical"]
+
+# ----------------------------------------------------------------------------------------------------------- events
+# Every event the practice's workflows listen for, with the fields it carries (they become the run's input).
+
+[[events]]
+id = "patient.registered"
+label = "A patient registered (desk or portal)"
+fields = []
+
+[[events]]
+id = "appointment.requested"
+label = "A patient asked for an appointment"
+fields = ["reason", "urgency", "preferences", "kind", "slot"]
+
+[[events]]
+id = "lab.result"
+label = "A lab result arrived"
+fields = ["test", "value", "unit", "range", "flag", "observation"]
+
+[[events]]
+id = "renewal.requested"
+label = "A patient or pharmacy asked for a prescription renewal"
+fields = ["medication", "pharmacy"]
+
+[[events]]
+id = "patient.question"
+label = "A patient sent a question through the portal"
+fields = ["question"]
+
+[[events]]
+id = "visit.ended"
+label = "A visit ended"
+fields = ["appointment", "visit_type", "minutes", "start", "end", "transcript"]
+

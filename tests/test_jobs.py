@@ -14,7 +14,7 @@ from test_clinic_records import LAB, _pat
 def _lab(hub, **more):
     """A lab result filed while a worker runs jobs: its run, its record, and the range check waiting in the queue."""
     hub.jobs_async = True
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs={**LAB, **more})
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub), inputs={**LAB, **more})
     run = hub.engine.run(run["id"])
     return run, run["record"]
 
@@ -49,7 +49,7 @@ def test_a_job_is_queued_then_running_then_done_with_its_events_in_order(hub):
     seqs = [e["seq"] for e in _events(hub, run)]
     assert acts[1][1] == seqs[0] and acts[2][1] == seqs[1]  # each follows from the one before
     ran = _events(hub, run)[-1]["data"]
-    assert ran["block"] == "lab-range-check" and ran["engine"] == "local" and ran["ms"] == ms and ran["attempt"] == 1
+    assert ran["block"] == "clinic-lab-range-check" and ran["engine"] == "local" and ran["ms"] == ms and ran["attempt"] == 1
     # the run went on from it: the next state's work is open
     assert item_for(hub, run, "sort")
 
@@ -57,7 +57,7 @@ def test_a_job_is_queued_then_running_then_done_with_its_events_in_order(hub):
 def test_what_waits_on_a_job_stays_put_and_the_run_goes_on_once_it_is_done(hub):
     hub.jobs_async = True
     jo = M(hub, "jo")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub),
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub),
                            inputs={"reason": "my knee hurts when I run", "kind": "new-concern"})
     steps = hub.engine.run(run["id"])["steps"]
     assert steps["screen"]["state"] == "queued"
@@ -184,7 +184,7 @@ def test_a_caller_that_reads_what_a_block_found_runs_it_in_place(hub):
     """``Engine.jobs_inline``: the portal answers a patient from the screen of their message in the same request."""
     hub.jobs_async = True
     with hub.engine.jobs_inline():
-        run = hub.engine.start(M(hub, "jo"), "appointment-request", record=_pat(hub),
+        run = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_pat(hub),
                                inputs={"reason": "my knee hurts when I run", "kind": "new-concern"})
     row = hub.engine.run(run["id"])
     assert row["steps"]["screen"]["state"] == "done" and "queued_at" not in row["steps"]["screen"]
@@ -194,7 +194,7 @@ def test_a_caller_that_reads_what_a_block_found_runs_it_in_place(hub):
 
 def test_without_a_worker_a_block_runs_where_it_becomes_ready(hub):
     assert hub.jobs_async is False
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs=dict(LAB))
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub), inputs=dict(LAB))
     row = hub.engine.run(run["id"])
     assert row["steps"]["check"] == {"state": "done", "by": row["steps"]["check"]["by"]} and row.get("jobs") is None
 
@@ -218,7 +218,7 @@ def test_the_page_shows_a_job_in_the_queue_under_way_and_done(hub):
     assert check(j)["status"] == "done" and not j["busy"]
     # an edge's own block: the move is told while it is still under way
     hub.jobs_async = True
-    run = hub.engine.start(M(hub, "jo"), "appointment-request", record=_pat(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_pat(hub),
                            inputs={"reason": "my knee hurts when I run", "kind": "new-concern"})
     visit = hub.engine.run(run["id"])["record"]
     (move,) = hub.record_activity(amara, visit)

@@ -25,7 +25,7 @@ from test_wiki_editor import _chrome
 
 JOB = '''id = "Job"
 key = "JOB"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "title"
 [[field]]

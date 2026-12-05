@@ -73,9 +73,9 @@ def _notices(hub, to, words):
 # -------------------------------------------------------------------------------------------------- asked to read it
 def test_a_revision_coming_into_force_asks_each_person_it_names_and_never_an_agent_or_a_service(dms):
     hub = dms
-    ref = _in_force(hub, "Cold chain", ["billing", "noor", "lab-interface", "intake-agent", "no-such-one"])
+    ref = _in_force(hub, "Cold chain", ["clinic-billing", "noor", "clinic-lab-interface", "intake-agent", "no-such-one"])
     got = _trainings(hub, ref)
-    # billing is held by sam and by the billing agent; lab-interface by the lab feed (a service); intake-agent is an
+    # billing is held by sam and by the billing agent; clinic-lab-interface by the lab feed (a service); intake-agent is an
     # agent named by name: only the people are asked, each once
     assert sorted(got) == ["noor", "sam"]
     today = hub.engine.now().date()
@@ -104,7 +104,7 @@ def test_the_documents_page_says_who_was_asked_in_the_modules_words_and_links_ea
     from nova.web.server import App
     hub = dms
     rana = M(hub, "rana")
-    ref = _in_force(hub, "Cold chain", ["billing", "noor"])
+    ref = _in_force(hub, "Cold chain", ["clinic-billing", "noor"])
     made = [rows[0]["ref"] for _, rows in sorted(_trainings(hub, ref).items())]
     (asked,) = [r for m in hub.record_activity(rana, ref) for r in m["ran"] if r["step"] == "ask-trainees"]
     assert asked["state"] == "done" and asked["said"] == "Asked 2 people to read it."
@@ -214,7 +214,7 @@ def test_no_page_offers_new_training_record_since_document_control_makes_them(dm
 # ----------------------------------------------------------------------------------------- done by their signature
 def test_only_the_trainee_completes_their_training_and_only_by_their_own_signature(dms):
     hub = dms
-    ref = _in_force(hub, "Needle stick", ["billing"])
+    ref = _in_force(hub, "Needle stick", ["clinic-billing"])
     rec = _one(hub, ref, "sam")
     run = open_run(hub, "dms-training", rec["ref"])
     item = item_for(hub, run, "read")
@@ -242,7 +242,7 @@ def test_only_the_trainee_completes_their_training_and_only_by_their_own_signatu
 
 def test_signing_the_document_itself_as_read_completes_the_readers_training_for_that_revision(dms):
     hub = dms
-    ref = _in_force(hub, "Hand hygiene", ["nurse"])
+    ref = _in_force(hub, "Hand hygiene", ["clinic-nurse"])
     rec = _one(hub, ref, "noor")
     seq = hub.sign_record(M(hub, "noor"), ref, READ)["event"]
     done = hub.records.read(*rec["ref"].split("/", 1))
@@ -275,7 +275,7 @@ def test_a_signature_made_otherwise_completes_no_training(dms):
 def test_a_new_revision_withdraws_what_was_not_read_and_asks_everyone_to_read_it(dms):
     hub = dms
     rana = M(hub, "rana")
-    ref = _in_force(hub, "Autoclave", ["billing", "noor"])
+    ref = _in_force(hub, "Autoclave", ["clinic-billing", "noor"])
     first = {who: rows[0] for who, rows in _trainings(hub, ref).items()}
     hub.sign_record(M(hub, "noor"), ref, READ)   # noor read revision 0; sam did not
     hub.update_record(rana, ref, {"status": "draft"})   # revision 1 is written: revision 0 is still in force
@@ -382,14 +382,14 @@ def test_an_overdue_readings_notices_are_done_once_it_is_read_or_withdrawn(dms):
 def test_whoever_is_given_a_role_later_is_asked_the_next_morning_unless_they_signed_it(dms):
     hub = dms
     rana = M(hub, "rana")
-    ref = _in_force(hub, "Triage", ["nurse"])
+    ref = _in_force(hub, "Triage", ["clinic-nurse"])
     assert sorted(_trainings(hub, ref)) == ["noor"]
     hub.sign_record(M(hub, "dr-liam"), ref, READ)   # he read it before he was a nurse
     for who in ("jo", "dr-liam"):
-        hub.set_roles(rana, who, [*M(hub, who)["roles"], "nurse"])
+        hub.set_roles(rana, who, [*M(hub, who)["roles"], "clinic-nurse"])
         if hub.role_request(who):   # beyond the practice manager's own reach: a second policy owner gives it
             hub.approve_roles(M(hub, "dr-amara"), who)
-        assert "nurse" in M(hub, who)["roles"]
+        assert "clinic-nurse" in M(hub, who)["roles"]
     hub.engine.tick(_morning(hub, 1))
     got = _trainings(hub, ref)
     assert sorted(got) == ["jo", "noor"]   # dr-liam signed this revision already; an agent is never asked
@@ -419,7 +419,7 @@ def test_the_asking_says_whom_it_asked_to_read_what_never_counting_a_document_th
                    if hub.engine.run(r)["workflow_id"] == "dms-training-ask"]
         return said
 
-    autoclave = _in_force(hub, "Autoclave", ["billing", "noor"])
+    autoclave = _in_force(hub, "Autoclave", ["clinic-billing", "noor"])
     hub.sign_record(M(hub, "noor"), autoclave, READ)   # noor read revision 0; sam did not
     hub.update_record(rana, autoclave, {"status": "draft"})
     _approve(hub, autoclave)
@@ -430,15 +430,15 @@ def test_the_asking_says_whom_it_asked_to_read_what_never_counting_a_document_th
     assert approvals(sharps) == [f"Asked {jo} to read it."]
     # every document in force has asked its readers: the morning asks nobody, and counts none of them
     assert morning(1) == "Asked nobody to read a document in force."
-    triage = _in_force(hub, "Triage", ["nurse"])   # noor, asked on its approval
-    hub.set_roles(rana, "jo", [*M(hub, "jo")["roles"], "nurse"])
+    triage = _in_force(hub, "Triage", ["clinic-nurse"])   # noor, asked on its approval
+    hub.set_roles(rana, "jo", [*M(hub, "jo")["roles"], "clinic-nurse"])
     if hub.role_request("jo"):
         hub.approve_roles(M(hub, "dr-amara"), "jo")
     assert morning(2) == f"Asked {jo} to read 1 document in force."   # four in force: one asked her
     assert sorted(_trainings(hub, triage)) == ["jo", "noor"]
-    _in_force(hub, "Masks", ["nurse"])
+    _in_force(hub, "Masks", ["clinic-nurse"])
     for who in ("sam", "dr-liam"):
-        hub.set_roles(rana, who, [*M(hub, who)["roles"], "nurse"])
+        hub.set_roles(rana, who, [*M(hub, who)["roles"], "clinic-nurse"])
         if hub.role_request(who):
             hub.approve_roles(M(hub, "dr-amara"), who)
     assert morning(3) == "Asked 2 people to read 2 documents in force: 4 readings."
@@ -447,7 +447,7 @@ def test_the_asking_says_whom_it_asked_to_read_what_never_counting_a_document_th
 # ---------------------------------------------------------------------------------------------------- the view
 def test_the_training_view_shows_what_is_still_to_read_by_person_document_and_role(dms):
     hub = dms
-    ref = _in_force(hub, "Masks", ["billing", "noor"])
+    ref = _in_force(hub, "Masks", ["clinic-billing", "noor"])
     hub.sign_record(M(hub, "noor"), ref, READ)
     from nova import views as viewmod
     w = {x["title"]: x for x in viewmod.compute(hub, M(hub, "rana"), hub.view("dms-training"))}

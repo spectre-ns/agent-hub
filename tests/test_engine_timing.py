@@ -36,7 +36,7 @@ def _install(hub, src):
 
 
 def _wf(wid, steps, *, extra="", inputs=""):
-    return (f'id = "{wid}"\ntitle = "Timing check"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\n'
+    return (f'id = "{wid}"\ntitle = "Timing check"\nrecord = "Patient"\n[trigger]\nstarters = ["clinic-front-desk"]\n'
             f'{extra}{inputs}{steps}')
 
 
@@ -50,7 +50,7 @@ def _walk(*works):
     return out + '[[state]]\nid = "done"\n'
 
 
-TASK = 'kind = "task"\nrole = "front-desk"\n[[state.work.fields]]\nname = "done"\ntype = "boolean"\n'
+TASK = 'kind = "task"\nrole = "clinic-front-desk"\n[[state.work.fields]]\nname = "done"\ntype = "boolean"\n'
 
 
 def _pat(hub):
@@ -79,8 +79,8 @@ def test_a_wait_waits_for_one_thing_and_says_how():
 
 def test_a_deadline_is_a_duration_and_a_role():
     src = STEP + 'for = "1d"\n'
-    wf = parse(TOP + '[deadline]\nwithin = "5d"\nescalate_to = "practice-manager"\n' + src)
-    assert (wf.deadline, wf.deadline_escalate_to) == ("5d", "practice-manager")
+    wf = parse(TOP + '[deadline]\nwithin = "5d"\nescalate_to = "clinic-practice-manager"\n' + src)
+    assert (wf.deadline, wf.deadline_escalate_to) == ("5d", "clinic-practice-manager")
     assert parse(TOP + '[deadline]\n' + src).deadline is None  # an empty table (the diagram's, say) is no deadline
     assert any("within is how long a run may take" in p for p in _problems(TOP + '[deadline]\nwithin = "soon"\n' + src))
     assert any("deadline: takes within" in p for p in _problems(TOP + '[deadline]\nwithin = "1d"\nby = "x"\n' + src))
@@ -228,7 +228,7 @@ def test_a_wait_that_ends_in_time_has_not_timed_out(hub):
 
 
 # ------------------------------------------------------------------------------------------------ run deadlines
-DEADLINE = '[deadline]\nwithin = "1d"\nescalate_to = "practice-manager"\n'
+DEADLINE = '[deadline]\nwithin = "1d"\nescalate_to = "clinic-practice-manager"\n'
 ONE_TASK = _walk(("do", TASK))
 
 
@@ -242,7 +242,7 @@ def test_a_run_past_its_deadline_is_flagged_once_and_counted(hub):
     assert run["id"] in hub.engine.tick(_utc(2026, 11, 24, 12, 1))["deadlines_missed"]
     assert hub.db.runs.get(run["id"])["deadline_missed_at"] == "2026-11-24T12:01:00Z"
     assert hub.db.events.count({"action": "run.deadline_missed", "run_id": run["id"]}) == 1
-    notes = list(hub.db.items.find({"run_id": run["id"], "kind": "notice", "role": "practice-manager"}))
+    notes = list(hub.db.items.find({"run_id": run["id"], "kind": "notice", "role": "clinic-practice-manager"}))
     assert len(notes) == 1 and notes[0]["title"].startswith("Not done in time: Timing check")
     assert run["id"] not in hub.engine.tick(_utc(2026, 11, 25, 12, 0))["deadlines_missed"]  # once
     assert hub.db.events.count({"action": "run.deadline_missed", "run_id": run["id"]}) == 1
@@ -286,7 +286,7 @@ def test_the_workflow_page_shows_its_schedule_deadline_and_timers_in_words(hub):
     from http.server import ThreadingHTTPServer
     from test_web import call, token
     from nova.web.server import App, make_handler
-    src = ('id = "timed"\ntitle = "Timed"\nrecord = "Patient"\n[trigger]\nstarters = ["front-desk"]\nschedule = "weekly mon,wed,fri 08:00"\n'
+    src = ('id = "timed"\ntitle = "Timed"\nrecord = "Patient"\n[trigger]\nstarters = ["clinic-front-desk"]\nschedule = "weekly mon,wed,fri 08:00"\n'
            + DEADLINE + _walk(("chase", 'kind = "wait"\nuntil = "false"\ntimeout = "2d"\n'),
                              ("pause", 'kind = "wait"\nfor = "3d"\n')))
     wid = _install(hub, src)
@@ -310,7 +310,7 @@ def test_work_s_due_badge_reads_the_time_it_was_given_as_it_opens_and_says_when_
     from nova.web.server import App
     start = _utc(2026, 11, 23, 15, 0)
     hub.engine._now = start
-    wid = _install(hub, _wf("badge", _walk(("two", 'kind = "task"\nrole = "front-desk"\ndue = "2d"\n'
+    wid = _install(hub, _wf("badge", _walk(("two", 'kind = "task"\nrole = "clinic-front-desk"\ndue = "2d"\n'
                                                    '[[state.work.fields]]\nname = "done"\ntype = "boolean"\n'))))
     run = hub.engine.start(M(hub, "jo"), wid, record=_pat(hub))
     iid = item_for(hub, run, "two")

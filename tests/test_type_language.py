@@ -11,7 +11,7 @@ from nova.hub import Invalid
 from nova.workflows import DefinitionError
 
 ROOT = Path(__file__).parent.parent
-HEAD = 'id = "Part"\ndata_class = "clinical"\n'
+HEAD = 'id = "Part"\ndata_class = "clinic-clinical"\n'
 STATUS = ('[[field]]\nname = "status"\ntype = "choice"\nchoices = ["draft", "final"]\n'
           '[lifecycle]\nfield = "status"\ninitial = "draft"\n'
           '[[lifecycle.transition]]\nfrom = ["draft"]\nto = "final"\n')
@@ -102,7 +102,7 @@ def test_title_placeholders_date_and_flag_name_its_fields():
     rt = ok('title = "{sku}[ ({period})]"\ndate = "period.start"\nflag = "sku"\n' + base)
     assert rt.date == "period.start"
     # a base field counts: Subject's name is the record's name, whatever field holds it
-    sub = ('id = "Client"\ndata_class = "clinical"\nextends = "Subject"\ntitle = "{name} {identifier}"\n'
+    sub = ('id = "Client"\ndata_class = "clinic-clinical"\nextends = "Subject"\ntitle = "{name} {identifier}"\n'
            '[base]\nname = "full"\n[[field]]\nname = "full"\n')
     assert ok(sub).title
 
@@ -189,7 +189,7 @@ def test_two_fields_of_one_type_do_not_share_a_label():
     assert "field state: status has the same label 'status'; give one a label of its own" in ps
 
 
-OWNED = ('id = "Allergy"\nlabel = "Allergy"\nplural = "Allergies"\ndata_class = "clinical"\n'
+OWNED = ('id = "Allergy"\nlabel = "Allergy"\nplural = "Allergies"\ndata_class = "clinic-clinical"\n'
          '[[field]]\nname = "patient"\ntype = "reference"\ntarget = ["Patient"]\nrequired = true\n'
          '[[field]]\nname = "substance"\ntype = "string"\n')
 
@@ -270,7 +270,7 @@ def test_every_shipped_type_has_a_key_no_other_shipped_type_has():
 
 def test_two_types_with_one_key_are_refused(hub):
     with pytest.raises(Invalid) as e:
-        hub.propose("type", M(hub, "rana"), 'id = "Pet"\nkey = "PAT"\ndata_class = "clinical"\n')
+        hub.propose("type", M(hub, "rana"), 'id = "Pet"\nkey = "PAT"\ndata_class = "clinic-clinical"\n')
     assert any("already has the key 'PAT'" in p for p in e.value.problems)
 
 
@@ -522,7 +522,7 @@ max = 100
 name = "lead"
 type = "reference"
 target = ["Practitioner"]
-roles = ["clinician", "nurse"]
+roles = ["clinician", "clinic-nurse"]
 [[field]]
 name = "tags"
 type = "string"
@@ -551,7 +551,7 @@ def test_a_type_under_another_is_read_under_it():
     names = [f["name"] for f in rt.fields]
     assert names == ["code", "grade", "weight", "lead", "tags", "status", "colour",
                      "name", "identifier", "contact", "responsible"]  # the parent's, its own, then the base's
-    assert (rt.key, rt.data_class, rt.label, rt.plural, rt.abstract) == ("KIT", "clinical", "Part", "Parts", False)
+    assert (rt.key, rt.data_class, rt.label, rt.plural, rt.abstract) == ("KIT", "clinic-clinical", "Part", "Parts", False)
     assert (rt.extends, rt.ancestors, rt.base) == ("Kit", ("Kit", "Subject"), "Subject")
     assert rt.field("grade")["choices"] == ["a", "b"] and rt.field("grade")["required"]
     assert rt.lifecycle["initial"] == "open" and [s["meaning"] for s in rt.signatures] == ["Checked"]
@@ -572,7 +572,7 @@ def test_a_type_under_another_names_a_workflow_of_its_own_and_its_siblings_keep_
 
 
 @pytest.mark.parametrize("src, want", [
-    ('data_class = "demographics"\n', "data_class is Kit's: a type under it adds to it, never changes it"),
+    ('data_class = "clinic-demographics"\n', "data_class is Kit's: a type under it adds to it, never changes it"),
     ('[lifecycle]\nfield = "status"\ninitial = "shut"\n', "lifecycle is Kit's"),
     ('[[field]]\nname = "code"\ntype = "number"\n', "field code: its type is Kit's"),
     ('[[field]]\nname = "tags"\nlist = false\n', "field tags: its list is Kit's"),
@@ -582,10 +582,10 @@ def test_a_type_under_another_names_a_workflow_of_its_own_and_its_siblings_keep_
     ('[[field]]\nname = "grade"\nchoices = ["a", "z"]\n', "a type under Kit gives fewer of its choices, never others ('z')"),
     ('[[field]]\nname = "weight"\nmin = -1\n', "field weight: min is 0 at Kit"),
     ('[[field]]\nname = "weight"\nmax = 101\n', "field weight: max is 100 at Kit"),
-    ('[[field]]\nname = "lead"\nroles = ["clinician", "admin"]\n', "field lead: Kit lets members of clinician, nurse"),
+    ('[[field]]\nname = "lead"\nroles = ["clinician", "admin"]\n', "field lead: Kit lets members of clinician, clinic-nurse"),
     ('[[field]]\nname = "status"\nchoices = ["open"]\n', "its choices are the states of Kit's lifecycle"),
     ('[[field]]\nname = "name"\nlabel = "Kit name"\n', "field name: it is Subject's, as Kit has it"),
-    ('[[signature]]\nmeaning = "Checked"\nroles = ["nurse"]\n', "signature 'Checked' is Kit's"),
+    ('[[signature]]\nmeaning = "Checked"\nroles = ["clinic-nurse"]\n', "signature 'Checked' is Kit's"),
 ])
 def test_a_type_under_another_narrows_and_never_changes_it(src, want):
     assert any(want in p for p in under_problems(src)), under_problems(src)
@@ -595,9 +595,9 @@ def test_narrowing_a_field_keeps_what_it_does_not_say():
     """A field named again gives only what it changes: the rest is its parent's. Fewer choices keep their labels and
     their tones."""
     rt = under('[[field]]\nname = "code"\nlabel = "Part code"\nmax_length = 8\n'
-               '[[field]]\nname = "weight"\nmin = 5\nmax = 50\n[[field]]\nname = "lead"\nroles = ["nurse"]\n')
+               '[[field]]\nname = "weight"\nmin = 5\nmax = 50\n[[field]]\nname = "lead"\nroles = ["clinic-nurse"]\n')
     assert rt.field("code")["required"] and rt.field("code")["max_length"] == 8 and rt.field("code")["label"] == "Part code"
-    assert (rt.field("weight")["min"], rt.field("weight")["max"]) == (5, 50) and rt.field("lead")["roles"] == ["nurse"]
+    assert (rt.field("weight")["min"], rt.field("weight")["max"]) == (5, 50) and rt.field("lead")["roles"] == ["clinic-nurse"]
     toned = schema.parse(PARENT.replace('choices = ["a", "b", "c"]\n',
                                         'choices = ["a", "b", "c"]\ntones = { a = "done", c = "attention" }\n'))
     fewer = schema.parse(UNDER + '[[field]]\nname = "grade"\nchoices = ["a", "b"]\n', parent=toned)
@@ -618,7 +618,7 @@ def test_types_read_together_resolve_their_own_chains():
 
 def _extended(hub):
     """A type under the core base, and two types under it (both read their parent when they are read)."""
-    for tid, src in (("Household", 'id = "Household"\nextends = "Subject"\nkey = "HHX"\ndata_class = "clinical"\n'),
+    for tid, src in (("Household", 'id = "Household"\nextends = "Subject"\nkey = "HHX"\ndata_class = "clinic-clinical"\n'),
                      ("Family", 'id = "Family"\nextends = "Household"\n'),
                      ("Lodger", 'id = "Lodger"\nextends = "Household"\n')):
         hub.approve(M(hub, "dr-amara"), "type", tid, hub.propose("type", M(hub, "rana"), src)["version"])
@@ -660,7 +660,7 @@ def test_a_type_under_another_is_read_the_same_while_others_read_it_in_other_thr
 
 
 # ------------------------------------------------------------------------------------------ the core's Page base
-PAGE = 'id = "Memo"\nextends = "Page"\ndata_class = "clinical"\n'
+PAGE = 'id = "Memo"\nextends = "Page"\ndata_class = "clinic-clinical"\n'
 PAGE_STATUS = ('[[field]]\nname = "status"\ntype = "choice"\nchoices = ["live", "gone"]\n[lifecycle]\nfield = "status"\n'
                'initial = "live"\n[[lifecycle.transition]]\nfrom = ["live"]\nto = "gone"\n')
 
@@ -676,7 +676,7 @@ def test_a_type_under_the_page_base_has_its_tree_its_text_and_its_layout():
     assert rt.base_map["body"] == {"fields": ["body"]} and rt.field("parent")["target"] == ["Page"]
     assert ok(PAGE + 'layout = "record"\n').layout == "record"
     assert ok(HEAD).layout == "record" and schema.tree_base(ok(HEAD)) is None      # a type under no base keeps its own
-    noted = ok('id = "Memo"\nextends = "Page"\ndata_class = "clinical"\n[base]\nbody = false\n')
+    noted = ok('id = "Memo"\nextends = "Page"\ndata_class = "clinic-clinical"\n[base]\nbody = false\n')
     assert noted.layout == "record"                                                 # no text, so nothing to lay out
     # the tree field is the one that holds the base's parent, whatever it is called
     under = ok(PAGE + '[base]\nparent = "up"\n[[field]]\nname = "up"\ntype = "reference"\ntarget = ["Memo"]\n')
@@ -686,7 +686,7 @@ def test_a_type_under_the_page_base_has_its_tree_its_text_and_its_layout():
 def test_a_parent_field_may_point_at_another_kind_only_under_a_base_that_names_a_tree():
     elsewhere = '[[field]]\nname = "parent"\ntype = "reference"\ntarget = ["Elsewhere"]\n'
     assert ok(PAGE + elsewhere).parent == "parent"           # another kind of page (the catalog says which exist)
-    own = 'id = "Folder"\ndata_class = "clinical"\nparent = "up"\n[[field]]\nname = "up"\ntype = "reference"\n'
+    own = 'id = "Folder"\ndata_class = "clinic-clinical"\nparent = "up"\n[[field]]\nname = "up"\ntype = "reference"\n'
     assert any("is not a field that refers to one other Folder" in p
                for p in problems(own + 'target = ["Elsewhere"]\n'))   # a tree of no base is still its own kind's
 
@@ -715,12 +715,12 @@ def test_only_one_type_in_a_tree_of_kinds_gives_its_tops_and_a_parent_points_onl
     assert hub.tree_types("Memo") == ["Memo", "Leaflet"] and hub.record_type("Leaflet").navigator["says_tops"] is False
     # a parent field pointing at a type that is not under the base, or not there, is refused in words
     for target, why in (("Practitioner", "not a Page type"), ("Nowhere", "there is no record type")):
-        src = ('id = "Slip"\nextends = "Page"\ndata_class = "clinical"\n[[field]]\nname = "parent"\ntype = "reference"\n'
+        src = ('id = "Slip"\nextends = "Page"\ndata_class = "clinic-clinical"\n[[field]]\nname = "parent"\ntype = "reference"\n'
                f'target = ["{target}"]\n')
         if target == "Practitioner":
-            _page_types(hub, 'id = "Practitioner"\ndata_class = "clinical"\n')
+            _page_types(hub, 'id = "Practitioner"\ndata_class = "clinic-clinical"\n')
         with pytest.raises(Invalid) as e:
             hub.propose("type", M(hub, "rana"), src)
         assert any(why in p for p in e.value.problems), e.value.problems
-    _page_types(hub, 'id = "Slip"\nextends = "Page"\ndata_class = "clinical"\n[[field]]\nname = "parent"\n'
+    _page_types(hub, 'id = "Slip"\nextends = "Page"\ndata_class = "clinic-clinical"\n[[field]]\nname = "parent"\n'
                 'type = "reference"\ntarget = ["Memo", "Leaflet"]\n')                       # across kinds: fine

@@ -22,11 +22,11 @@ from test_web import call, server, token  # noqa: F401 - server is a fixture
 CLIENT = '''id = "Client"
 label = "Client"
 key = "CLT"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{name}"
 [members]
 field = "members"
-override = ["nurse"]
+override = ["clinic-nurse"]
 restricted = "private"
 [[field]]
 name = "name"
@@ -42,7 +42,7 @@ type = "boolean"
 MATTER = '''id = "Matter"
 label = "Matter"
 key = "MTR"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{title}"
 [access]
 scope = "client"
@@ -73,7 +73,7 @@ type = "attachment"
 MEMO = '''id = "Memo"
 label = "Memo"
 key = "MEM"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{title}"
 [[field]]
 name = "title"
@@ -385,7 +385,7 @@ def test_an_import_matches_only_what_the_importer_reaches(hub):
 NOTE = '''id = "Note"
 label = "Note"
 key = "NOT"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{subject}"
 unique = ["ref"]
 [access]

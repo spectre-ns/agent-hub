@@ -44,7 +44,7 @@ def test_starting_a_request_makes_the_requested_visit_on_the_chart(hub):
     from nova.web.server import App
     jo = M(hub, "jo")
     pat = _pat(hub, "MacLeod")
-    run = hub.engine.start(jo, "appointment-request", record=pat, inputs={"reason": "my knee hurts when I run",
+    run = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={"reason": "my knee hurts when I run",
                                                                           "kind": "new-concern"})
     run = hub.engine.run(run["id"])
     ref = run["record"]
@@ -70,9 +70,9 @@ def test_a_request_another_workflow_starts_makes_its_visit_with_no_one_named_as_
     """Intake accepting a new patient starts their first-visit request: a workflow, not a person, so the visit names
     no one as having asked for it (a workflow is not a member) and is still made."""
     pat = _pat(hub, "MacLeod")
-    actor = {"id": "workflow:new-patient-intake@v1", "kind": "automation", "name": "New patient intake",
+    actor = {"id": "workflow:clinic-new-patient-intake@v1", "kind": "automation", "name": "New patient intake",
              "status": "active"}
-    run = hub.engine.start(actor, "appointment-request", record=pat,
+    run = hub.engine.start(actor, "clinic-appointment-request", record=pat,
                            inputs={"reason": "First visit (new patient)", "urgency": "routine"}, via_automation=True)
     run = hub.engine.run(run["id"])
     assert run["record"].startswith("Encounter/")
@@ -83,7 +83,7 @@ def test_a_request_another_workflow_starts_makes_its_visit_with_no_one_named_as_
 def test_a_routine_request_from_a_slot_books_the_same_visit(hub):
     jo = M(hub, "jo")
     pat = _pat(hub, "MacLeod")
-    run = hub.engine.start(jo, "appointment-request", record=pat, inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-liam"})
     run = hub.engine.run(run["id"])
     ref = run["record"]
@@ -98,7 +98,7 @@ def test_a_routine_request_from_a_slot_books_the_same_visit(hub):
 
 def test_cancelling_the_request_cancels_the_visit(hub):
     jo = M(hub, "jo")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"),
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"),
                            inputs={"reason": "my knee hurts when I run", "kind": "new-concern"})
     ref = hub.engine.run(run["id"])["record"]
     assert _status(hub, ref) == "reading"
@@ -110,7 +110,7 @@ def test_a_request_handled_on_the_phone_is_completed_not_cancelled(hub):
     """The urgent branch: the nurse calls, advises and books nothing; the contact took place, so the request is
     completed (handled on the phone), not cancelled."""
     jo, noor = M(hub, "jo"), M(hub, "noor")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"),
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"),
                            inputs={"reason": "my knee hurts when I run", "urgency": "urgent"})
     ref = hub.engine.run(run["id"])["record"]
     assert _status(hub, ref) == "callback"
@@ -125,7 +125,7 @@ def test_a_physicians_call_that_reaches_the_patient_completes_the_request(hub, a
     """Nobody reached by the nurse, the physician decides: reaching the patient themselves completes the request
     (it was handled on the phone); no further action cancels it."""
     jo, noor = M(hub, "jo"), M(hub, "noor")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"),
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"),
                            inputs={"reason": "my knee hurts when I run", "urgency": "urgent"})
     ref = hub.engine.run(run["id"])["record"]
     hub.engine.complete(noor, item_for(hub, run, "nurse-call"), {"outcome": "could-not-reach", "advice": "no answer"})
@@ -137,7 +137,7 @@ def test_a_physicians_call_that_reaches_the_patient_completes_the_request(hub, a
 
 def test_the_nurse_books_an_urgent_request_on_the_same_visit(hub):
     jo, noor = M(hub, "jo"), M(hub, "noor")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"),
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"),
                            inputs={"reason": "my knee hurts when I run", "urgency": "urgent"})
     ref = hub.engine.run(run["id"])["record"]
     hub.engine.complete(noor, item_for(hub, run, "nurse-call"), {"outcome": "book-a-visit", "advice": "seen today"})
@@ -156,12 +156,12 @@ def test_the_same_request_twice_is_refused_but_a_new_concern_is_its_own_screened
     from nova.hub import Duplicate
     jo, noor = M(hub, "jo"), M(hub, "noor")
     pat = _pat(hub, "MacLeod")
-    first = hub.engine.start(jo, "appointment-request", record=pat, inputs={"reason": "my knee hurts when I run"})
+    first = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={"reason": "my knee hurts when I run"})
     with pytest.raises(Duplicate) as exc:  # the same call taken twice: refused, pointing at the first
-        hub.engine.start(noor, "appointment-request", record=pat, inputs={"reason": "my knee hurts when I run"})
+        hub.engine.start(noor, "clinic-appointment-request", record=pat, inputs={"reason": "my knee hurts when I run"})
     assert exc.value.run["id"] == first["id"]
     # a new complaint while the knee waits: its own visit, screened for red flags like any request
-    chest = hub.engine.start(noor, "appointment-request", record=pat,
+    chest = hub.engine.start(noor, "clinic-appointment-request", record=pat,
                              inputs={"reason": "crushing chest pain since this morning", "urgency": "urgent"})
     chest = hub.engine.run(chest["id"])
     assert chest["record"] != hub.engine.run(first["id"])["record"]
@@ -169,7 +169,7 @@ def test_the_same_request_twice_is_refused_but_a_new_concern_is_its_own_screened
     assert _status(hub, chest["record"]) == "callback" and _status(hub, hub.engine.run(first["id"])["record"]) == \
         "reading"
     # the patient's chart keeps both pieces of work, each with its own item
-    runs = list(hub.db.runs.find({"workflow_id": "appointment-request", "subject": pat, "status": "running"}))
+    runs = list(hub.db.runs.find({"workflow_id": "clinic-appointment-request", "subject": pat, "status": "running"}))
     assert {r["id"] for r in runs} >= {first["id"], chest["id"]}
     assert len({r["item"] for r in runs}) == len(runs)
     from nova.web.server import App
@@ -181,7 +181,7 @@ def test_the_same_request_twice_is_refused_but_a_new_concern_is_its_own_screened
     assert "Urgent" in panel  # the urgent one is marked urgent there
     # once the first is closed, the same words again are a new request
     hub.engine.cancel(jo, first["id"], "asked twice")
-    hub.engine.start(jo, "appointment-request", record=pat, inputs={"reason": "my knee hurts when I run"})
+    hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={"reason": "my knee hurts when I run"})
     # a visit booked straight on the calendar is never refused, and does not block a request
     hub.create_record(jo, "Encounter", {
         "status": "planned", "subject": {"reference": pat}, "plannedStartDate": "2027-03-10T09:00",
@@ -193,7 +193,7 @@ def test_one_visit_walks_from_requested_to_completed_with_one_item(hub):
     completed. One run, one item, one record; its status says where the work is at each step."""
     jo, amara = M(hub, "jo"), M(hub, "dr-amara")
     pat = _pat(hub, "MacLeod")
-    run = hub.engine.start(jo, "appointment-request", record=pat, inputs={"reason": "a form for work",
+    run = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={"reason": "a form for work",
                                                                           "kind": "forms"})
     rid = run["id"]
     ref = hub.engine.run(rid)["record"]
@@ -244,7 +244,7 @@ def test_one_visit_walks_from_requested_to_completed_with_one_item(hub):
 
 def test_a_no_show_applies_the_policy_and_closes_the_run(hub):
     jo = M(hub, "jo")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
     ref = hub.engine.run(run["id"])["record"]
     _at_the_visit(hub, ref, 5)
@@ -262,7 +262,7 @@ def test_a_visit_is_checked_in_from_two_hours_before_and_marked_a_no_show_only_o
     from nova.hub import Invalid
     from nova.web.server import App
     jo = M(hub, "jo")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
     ref = hub.engine.run(run["id"])["record"]
     page = lambda: App(hub, dev=False).page_record({"me": jo, "query": {}, "path": "/records/" + ref},
@@ -295,7 +295,7 @@ def test_cancelling_a_visit_asks_who_cancelled_and_works_out_the_notice(hub, who
     the missed-appointment policy, from the visit's own run. One the practice made tells the patient, with no fee."""
     from nova.web.server import App
     jo = M(hub, "jo")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
     ref = hub.engine.run(run["id"])["record"]
     _at_the_visit(hub, ref, -hours * 60)
@@ -324,7 +324,7 @@ def test_a_visit_cancelled_after_check_in_is_a_late_cancellation(hub):
     late cancellation (the run no longer ends with nothing applied); one the practice cancels tells the patient."""
     jo = M(hub, "jo")
     for who, late_tell in (("patient", "tell-late-cancel"), ("practice", "tell-practice-cancelled")):
-        run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
+        run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"), inputs={
             "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
         ref = hub.engine.run(run["id"])["record"]
         _at_the_visit(hub, ref, -20)
@@ -349,7 +349,7 @@ def test_the_policy_counts_the_patients_earlier_missed_appointments(hub):
     pat = _pat(hub, "MacLeod")
 
     def missed(slot, status, **more):
-        run = hub.engine.start(jo, "appointment-request", record=pat, inputs={
+        run = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={
             "reason": "a form for work", "kind": "forms", "slot": slot})
         ref = hub.engine.run(run["id"])["record"]
         _at_the_visit(hub, ref, 5 if status == "noshow" else -60)
@@ -364,7 +364,7 @@ def test_the_policy_counts_the_patients_earlier_missed_appointments(hub):
     again = missed("2027-03-09T11:00|dr-amara", "noshow")
     assert again["ctx"]["missed-before"]["count"] == 2 and again["ctx"]["no-show"]["amount"] == 50
     # another patient's missed visits are not this one's
-    other = hub.engine.start(jo, "appointment-request", record=_pat(hub, "Rahimi"), inputs={
+    other = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "Rahimi"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-10T11:00|dr-amara"})
     ref = hub.engine.run(other["id"])["record"]
     _at_the_visit(hub, ref, 5)
@@ -383,14 +383,14 @@ def _follow_ups(hub, about):
 def _visit_asked_for_after_a_result(hub, by="dr-liam"):
     """A low haemoglobin that ``by`` reviews with "Book a visit": the result closes, and the scheduling agent books
     the visit it asked for. Returns (the result, the visit's run)."""
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub, "MacLeod"), inputs={
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub, "MacLeod"), inputs={
         "test": "Haemoglobin", "value": "88", "unit": "g/L", "range": "120-160", "flag": "abnormal"})
     run_all_local(hub, log=quiet)
     hub.engine.decide(M(hub, by), item_for(hub, run, "review"), "book-visit", "needs an iron workup")
     run_all_local(hub, log=quiet)
     result = hub.engine.run(run["id"])["record"]
     assert hub.records.read(*result.split("/", 1))["review"] == "closed"
-    (visit,) = [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "appointment-request"
+    (visit,) = [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "clinic-appointment-request"
                 and r["ctx"]["input"].get("because_of") == result]
     assert _status(hub, visit["record"]) == "planned" and not _follow_ups(hub, result)
     return result, hub.engine.run(visit["id"])
@@ -422,13 +422,13 @@ def test_a_visit_a_clinician_asked_for_that_is_not_held_goes_back_to_them(hub, s
     assert hub.record_type("Task").state_label("visit-missed") == "Visit not held"
     (fu,) = hub.engine.runs(record=f"Task/{call['id']}", status="running")
     item = hub.engine.item(item_for(hub, fu, "visit-missed"))
-    assert (item["assignee"], item["role"]) == ("dr-liam", "physician") and item["due_at"]
+    assert (item["assignee"], item["role"]) == ("dr-liam", "clinic-physician") and item["due_at"]
     assert hub.engine.eligibility(M(hub, "dr-amara"), item) == (False, "it is assigned to someone else")
     hub.engine.complete(M(hub, "dr-liam"), item["id"], {"outcome": "book-again", "notes": "still needs the workup"})
     run_all_local(hub, log=quiet)
     assert hub.engine.run(fu["id"])["status"] == "completed"
     assert hub.records.read("Task", call["id"])["businessStatus"]["text"] == "done"
-    (again,) = [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "appointment-request"
+    (again,) = [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "clinic-appointment-request"
                 and r["id"] != vrun["id"] and r["ctx"]["input"].get("because_of") == result]
     assert again["ctx"]["input"]["asked_by"] == "dr-liam"
     assert again["ctx"]["input"]["reason"] == "Follow-up on Haemoglobin result"  # what it was for, not "not held: ..."
@@ -443,9 +443,9 @@ def test_a_visit_not_held_with_no_clinician_named_goes_to_the_physicians_and_an_
     result = next(f"Observation/{o['id']}" for o in hub.records.search("Observation", limit=None)
                   if o["subject"]["reference"] == pat)
     jo, noor = M(hub, "jo"), M(hub, "noor")
-    plain = hub.engine.start(jo, "appointment-request", record=pat, inputs={
+    plain = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
-    asked = hub.engine.start(M(hub, "dr-amara"), "appointment-request", record=pat, inputs={
+    asked = hub.engine.start(M(hub, "dr-amara"), "clinic-appointment-request", record=pat, inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-10T11:00|dr-amara", "because_of": result,
         **({"asked_by": asked_by} if asked_by else {})})
     for run in (plain, asked):
@@ -459,13 +459,13 @@ def test_a_visit_not_held_with_no_clinician_named_goes_to_the_physicians_and_an_
     assert call["focus"]["reference"] == result
     (fu,) = hub.engine.runs(record=f"Task/{call['id']}", status="running")
     item = hub.engine.item(item_for(hub, fu, "visit-missed"))
-    assert item["assignee"] is None and item["role"] == "physician" and item["due_at"]  # timed, and escalated if late
-    assert hub.workflow("patient-follow-up")[0].step("visit-missed").escalate_to == "medical-director"
-    step = hub.workflow("patient-follow-up")[0].step("visit-missed")
+    assert item["assignee"] is None and item["role"] == "clinic-physician" and item["due_at"]  # timed, and escalated if late
+    assert hub.workflow("clinic-patient-follow-up")[0].step("visit-missed").escalate_to == "clinic-medical-director"
+    step = hub.workflow("clinic-patient-follow-up")[0].step("visit-missed")
     (need,) = hub.engine.assignments_needed(fu, step, "call-the-patient")  # the call is a named nurse's
-    assert need["key"] == "patient-follow-up/call" and [m["id"] for m in need["people"]] == ["noor"]
+    assert need["key"] == "clinic-patient-follow-up/call" and [m["id"] for m in need["people"]] == ["noor"]
     hub.engine.complete(M(hub, "dr-amara"), item["id"], {"outcome": "call-the-patient", "notes": "please call"},
-                        assign={"patient-follow-up/call": "noor"})
+                        assign={"clinic-patient-follow-up/call": "noor"})
     run_all_local(hub, log=quiet)
     assert hub.records.read("Task", call["id"])["businessStatus"]["text"] == "to-call"
     assert hub.engine.item(item_for(hub, fu, "call"))["assignee"] == "noor"
@@ -478,19 +478,19 @@ def test_an_urgent_visit_not_held_is_urgent_for_the_clinician_who_asked(hub):
     """How soon the visit was wanted carries over: an urgent visit that is not held is the asking physician's urgent
     work, due within the hour; a visit wanted soon or routinely is ordinary work, due within a day."""
     pat = _pat(hub, "MacLeod")
-    booked = hub.engine.start(M(hub, "jo"), "appointment-request", record=pat, inputs={
+    booked = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=pat, inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
     ref = hub.engine.run(booked["id"])["record"]
-    how = hub.pack.actions["visit.not_held"]
+    how = hub.pack.actions["clinic.visit-not-held"]
     assert how(hub.engine, booked, None, {"visit": ref, "urgency": "urgent"}, None)["urgency"] == "urgent"
     assert how(hub.engine, booked, None, {"visit": ref, "urgency": "soon"}, None)["urgency"] == "routine"
-    fu = hub.engine.start(M(hub, "dr-amara"), "patient-follow-up", record=pat, inputs={
+    fu = hub.engine.start(M(hub, "dr-amara"), "clinic-patient-follow-up", record=pat, inputs={
         "what": "Visit not held (the patient did not come): Follow-up on Potassium result", "urgency": "urgent",
         "visit": ref, "asked_by": "dr-liam"})
     item = hub.engine.item(item_for(hub, fu, "visit-missed-now"))
     assert (item["assignee"], item["priority"]) == ("dr-liam", "urgent")
-    assert hub.workflow("patient-follow-up")[0].step("visit-missed-now").due == "1h"
-    assert hub.workflow("patient-follow-up")[0].step("visit-missed").due == "1d"
+    assert hub.workflow("clinic-patient-follow-up")[0].step("visit-missed-now").due == "1h"
+    assert hub.workflow("clinic-patient-follow-up")[0].step("visit-missed").due == "1d"
 
 
 def test_a_visit_a_clinician_asked_for_whose_request_is_cancelled_goes_back_to_them(hub):
@@ -515,7 +515,7 @@ def test_a_visit_booked_on_the_calendar_starts_its_workflow_booked(hub):
         "serviceType": [{"concept": {"text": "forms"}}]})
     ref = f"Encounter/{visit['id']}"
     (run,) = hub.engine.runs(record=ref)
-    assert run["workflow_id"] == "appointment-request" and run["subject"] == pat
+    assert run["workflow_id"] == "clinic-appointment-request" and run["subject"] == pat
     assert run["ctx"]["input"]["kind"] == "forms"  # the start form is what the record says
     assert run["steps"]["screen"]["state"] == "skipped" and run["steps"]["checked-in"]["state"] == "waiting"
     hub.update_record(jo, ref, {"status": "cancelled"})
@@ -534,7 +534,7 @@ def test_the_run_page_and_the_visit_show_the_one_item_and_where_it_is(hub):
     from nova.web.server import App
     jo, amara, app = M(hub, "jo"), M(hub, "dr-amara"), App(hub, dev=False)
     pat = _pat(hub, "MacLeod")
-    run = hub.engine.start(jo, "appointment-request", record=pat, inputs={"reason": "a form for work",
+    run = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={"reason": "a form for work",
                                                                           "kind": "forms"})
     run = hub.engine.run(run["id"])
     ref = run["record"]
@@ -544,7 +544,7 @@ def test_the_run_page_and_the_visit_show_the_one_item_and_where_it_is(hub):
     with pytest.raises(Redirect) as went:  # the run's page is the record's: there its work is worked on
         app.page_run(req(f"/runs/{run['id']}"), run["id"])
     assert went.value.to == f"{app.record_href(ref)}#work"
-    step = hub.workflow("appointment-request")[0].step(hub.engine.item(run["item"])["step_id"])
+    step = hub.workflow("clinic-appointment-request")[0].step(hub.engine.item(run["item"])["step_id"])
     visit = app.page_record(req(f"/records/{ref}"), *ref.split("/", 1))
     head = visit.split('class="rec-status"', 1)[1].split("</div>", 1)[0]
     assert "Requested" in head and f"<b>{step.title}</b>" in head  # where it is now, in words, beside the title
@@ -557,7 +557,7 @@ def test_the_run_page_and_the_visit_show_the_one_item_and_where_it_is(hub):
 def _to_the_visit(hub, by):
     """A visit asked for, booked, checked in and started, its run at the physician's "end the visit"."""
     jo = M(hub, "jo")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
     ref = hub.engine.run(run["id"])["record"]
     _at_the_visit(hub, ref, -10)
@@ -604,7 +604,7 @@ def test_only_its_workflow_moves_the_visit_and_a_person_only_through_a_move_it_w
     page = app.page_record({"me": amara, "query": {}, "path": "/records/" + ref}, *ref.split("/", 1))
     assert 'name="to" value="onleave"' not in page
     # nor does another workflow's run, whoever runs it
-    other = hub.engine.start(M(hub, "jo"), "appointment-request", record=_pat(hub, "MacLeod"),
+    other = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_pat(hub, "MacLeod"),
                              inputs={"reason": "another thing"})
     with pytest.raises(Invalid, match="does not move from 'drafting'"):
         hub.update_record(amara, ref, {"status": "onleave"}, run_id=other["id"])
@@ -613,7 +613,7 @@ def test_only_its_workflow_moves_the_visit_and_a_person_only_through_a_move_it_w
 
 def test_a_move_its_workflow_waits_on_and_the_step_it_takes_are_one_transaction(hub, monkeypatch):
     jo = M(hub, "jo")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
     ref = hub.engine.run(run["id"])["record"]
     _at_the_visit(hub, ref)
@@ -670,7 +670,7 @@ def test_the_record_page_says_who_holds_it_what_is_next_and_when_it_is_due_even_
     assert "Due" in panel or "due within" in panel
     assert ">Next<" in panel  # what comes after it
     # a step that stopped keeps saying who is fixing it, and why it stopped
-    other = hub.engine.start(jo, "appointment-request", record=_pat(hub, "MacLeod"), inputs={
+    other = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, "MacLeod"), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T14:00|dr-amara"})
     vref = hub.engine.run(other["id"])["record"]
 
@@ -769,7 +769,7 @@ def test_referrals_written_in_the_note_are_records_of_their_own_walked_by_the_re
         assert sr["status"] == "draft" and sr["reasonCode"][0]["text"]
         assert sr["stage"] == "finalizing"  # its letter drafted, for the physician to finalize
         child = kid["run"]
-        assert child["workflow_id"] == "referral" and child["record"] == kid["ref"] and child["subject"] == pat
+        assert child["workflow_id"] == "clinic-referral" and child["record"] == kid["ref"] and child["subject"] == pat
         assert child["ctx"]["run"]["parent"] == run["id"]
         made = hub.db.events.find_one({"action": "record.child", "data.child": kid["ref"]})
         assert made["subject"] == ref and made["run_id"] == run["id"]

@@ -19,7 +19,7 @@ from nova.hub import Invalid
 from test_projects import begin_epic, do, firm, issue, project, run_of, state  # noqa: F401 - firm is a fixture
 
 PARCEL = '''id = "Parcel"
-data_class = "visits"
+data_class = "clinic-visits"
 title = "{title}"
 {top}
 [[field]]
@@ -62,7 +62,7 @@ PARCEL_FLOW = '''id = "parcel-flow"
 title = "Parcel"
 record = "Parcel"
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 [start]
 to = "open"
 [[state]]
@@ -72,7 +72,7 @@ label = "Open"
 id = "pack"
 title = "Pack it"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 [[state.work.fields]]
 name = "tag"
 type = "text"
@@ -119,7 +119,7 @@ label = "Dropped"
 CLOSER = '''id = "{wid}"
 title = "Close parcels"
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 [[input]]
 name = "target"
 type = "string"

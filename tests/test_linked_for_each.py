@@ -8,13 +8,13 @@ from tests.conftest import M, item_for
 
 CRATE = '''id = "Crate"
 key = "CRT"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "name"
 '''
 PARCEL = '''id = "Parcel"
 key = "PRC"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "name"
 [[field]]
@@ -29,7 +29,7 @@ MARK_ALL = '''id = "mark-parcels"
 title = "Mark the parcels"
 record = "Crate"
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 [start]
 to = "packing"
 [[edge]]
@@ -52,7 +52,7 @@ id = "packing"
 id = "pack"
 title = "Pack"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 [[state.work.fields]]
 name = "ok"
 type = "boolean"
@@ -129,7 +129,7 @@ def test_a_workflow_names_a_type_and_a_reference_field_it_has(hub):
         with pytest.raises(Invalid) as exc:
             hub.propose_workflow(rana, MARK_ALL.replace("{{linked.Parcel.crate}}", bad), "bad")
         assert any(says in p for p in exc.value.problems), (bad, exc.value.problems)
-    task = MARK_ALL.replace('kind = "task"\nrole = "physician"', 'kind = "task"\nrole = "physician"\n'
+    task = MARK_ALL.replace('kind = "task"\nrole = "clinic-physician"', 'kind = "task"\nrole = "clinic-physician"\n'
                                                                   'for_each = "{{linked.Parcel.crate}}"')
     with pytest.raises(Invalid) as exc:
         hub.propose_workflow(rana, task, "bad")
@@ -141,7 +141,7 @@ WAIT_ALL = '''id = "wait-parcels"
 title = "Wait for the parcels"
 record = "Crate"
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 [start]
 to = "sealing"
 [[state]]

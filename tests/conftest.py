@@ -437,14 +437,14 @@ def run_of(hub, workflow_id):
 
 def visit_run(hub):
     """The demo's documented visit (Priya's): the appointment run whose visit has ended and is being written up."""
-    runs = [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "appointment-request"
+    runs = [r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "clinic-appointment-request"
             and r["steps"].get("end", {}).get("state") == "done"]
     assert runs, "no visit being documented"
     return runs[-1]
 
 
 def claim_run(hub, run):
-    """The visit's charge (a ChargeItem the signed visit made) and its visit-claim run: billing works on it."""
+    """The visit's charge (a ChargeItem the signed visit made) and its clinic-visit-claim run: billing works on it."""
     ref = hub.engine.run(run["id"])["record"]
     kids = [k for k in hub.engine.children_of(ref) if k["ref"].startswith("ChargeItem/")]
     assert kids and kids[-1]["run"], f"no charge for {ref}"
@@ -459,7 +459,7 @@ def item_for(hub, run, step_id, status=("open", "claimed")):
 
 
 def follow_up_run(hub, run):
-    """The follow-up (a Task, walked by patient-follow-up) a lab result's review asked for: its run."""
+    """The follow-up (a Task, walked by clinic-patient-follow-up) a lab result's review asked for: its run."""
     ref = hub.engine.run(run["id"])["record"]
     tasks = [t for t in hub.records.search("Task", limit=None) if (t.get("focus") or {}).get("reference") == ref]
     assert tasks, f"no follow-up for {ref}"
@@ -490,11 +490,11 @@ id = "kits"
 name = "Kits"
 description = "Kits and what they are made of."
 
-[grants.practice-manager]
+[grants.clinic-practice-manager]
 read = ["kits"]
 write = ["kits"]
 
-[grants.nurse]
+[grants.clinic-nurse]
 read = ["kits"]
 '''
 

@@ -16,7 +16,7 @@ from test_view_numbers import _lockbox, _patients
 from test_web import call, server, token  # noqa: F401 - server is a fixture
 
 CHORE = """id = "Chore"
-data_class = "visits"
+data_class = "clinic-visits"
 title = "{title}"
 [[field]]
 name = "title"
@@ -52,7 +52,7 @@ list = true
 name = "cost"
 type = "decimal"
 scale = 2
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "patient"
 type = "reference"
@@ -64,7 +64,7 @@ type = "string"
 """
 
 DOSSIER = """id = "Dossier"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "title"
 required = true
@@ -279,7 +279,7 @@ def test_a_value_a_restriction_withholds_from_the_reader_is_not_matched(chores):
     p1, p2 = _patients(chores)
     chores.create_record(amara, "Chore", {"title": "P1", "memo": "hers", "patient": {"reference": p1}})
     chores.create_record(amara, "Chore", {"title": "P2", "memo": "his", "patient": {"reference": p2}})
-    _lockbox(chores, p1, withhold_classes=["visits"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    _lockbox(chores, p1, withhold_classes=["clinic-visits"], allow_members=[{"reference": "Practitioner/dr-amara"}])
     assert found(chores, {"f.memo": "hers"}, who="dr-amara") == ["P1"]
     assert found(chores, {"f.memo": "hers"}, who="dr-liam") == []
     assert found(chores, {"f.memo": "his"}, who="dr-liam") == ["P2"]
@@ -443,7 +443,7 @@ CLIENT_T = """id = "Client"
 label = "Client"
 plural = "Clients"
 key = "CLT"
-data_class = "visits"
+data_class = "clinic-visits"
 title = "{name}"
 [[field]]
 name = "name"
@@ -457,7 +457,7 @@ ENGAGEMENT_T = """id = "Engagement"
 label = "Engagement"
 plural = "Engagements"
 abstract = true
-data_class = "visits"
+data_class = "clinic-visits"
 key = { from = "client.code" }
 title = "{title}"
 [[field]]
@@ -558,7 +558,7 @@ MATTER_T = """id = "Matter"
 label = "Matter"
 plural = "Matters"
 key = "MTR"
-data_class = "visits"
+data_class = "clinic-visits"
 title = "{name}"
 [[field]]
 name = "name"
@@ -576,7 +576,7 @@ rel = "subject"
 VAULT_T = """id = "Vault"
 label = "Vault"
 plural = "Vaults"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{name}"
 [[field]]
 name = "name"
@@ -585,7 +585,7 @@ required = true
 BRIEF_T = """id = "Brief"
 label = "Brief"
 plural = "Briefs"
-data_class = "visits"
+data_class = "clinic-visits"
 title = "{title}"
 [[field]]
 name = "title"
@@ -615,7 +615,7 @@ def sealed(hub):
     ids["VAULT"] = f"Vault/{hub.create_record(amara, 'Vault', {'name': 'Strongroom'})['id']}"
     for title, code in (("Sealed brief", "SEAL"), ("Open brief", "OPEN")):
         hub.create_record(amara, "Brief", {"title": title, "matter": {"reference": ids[code]}, "vault": {"reference": ids["VAULT"]}})
-    _lockbox(hub, p1, withhold_classes=["visits"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    _lockbox(hub, p1, withhold_classes=["clinic-visits"], allow_members=[{"reference": "Practitioner/dr-amara"}])
     hub.ids = ids
     return hub
 

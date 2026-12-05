@@ -9,7 +9,7 @@ from nova.hub import Denied, Invalid
 
 FOLDER = '''id = "Folder"
 title = "{name}"
-data_class = "visits"
+data_class = "clinic-visits"
 [[field]]
 name = "name"
 required = true
@@ -27,7 +27,7 @@ initial = "draft"
 from = ["draft"]
 to = "filed"
 label = "File"
-only_by = { fields = ["owner"], roles = ["physician"] }
+only_by = { fields = ["owner"], roles = ["clinic-physician"] }
 [[lifecycle.transition]]
 from = ["draft"]
 to = "dropped"
@@ -72,8 +72,8 @@ def test_only_by_is_checked_when_the_type_is_proposed(hub):
         with pytest.raises(Invalid) as e:
             _folder(hub, src)
         return " ".join(e.value.problems)
-    assert "only_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["physician"] }', '"owner"'))
-    assert "only_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["physician"] }', "{}"))
+    assert "only_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["clinic-physician"] }', '"owner"'))
+    assert "only_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["clinic-physician"] }', "{}"))
     assert "only_by: there is no field 'nobody'" in refused(FOLDER.replace('fields = ["owner"]', 'fields = ["nobody"]'))
     assert "only_by: name is string" in refused(FOLDER.replace('fields = ["owner"]', 'fields = ["name"]'))
-    assert "only_by: there is no role 'nobody'" in refused(FOLDER.replace('"physician"', '"nobody"'))
+    assert "only_by: there is no role 'nobody'" in refused(FOLDER.replace('"clinic-physician"', '"nobody"'))
