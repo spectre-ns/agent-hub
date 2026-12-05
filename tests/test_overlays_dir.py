@@ -28,8 +28,9 @@ def _overlay(where: Path, name: str = "northside", base: str | None = str(PACK))
 
 
 def test_a_name_is_found_among_the_packs_and_among_the_overlays(monkeypatch):
-    monkeypatch.setattr(packmod, "PACKS_DIR", PACK.parent)
-    assert packmod.find("neutral") == PACK
+    with monkeypatch.context() as m:
+        m.setattr(packmod, "PACKS_DIR", PACK.parent)
+        assert packmod.find("neutral") == PACK
     for name in ("harbourview", "tidewater-crm", "openteams"):
         assert packmod.find(name) == ROOT / "overlays" / name
         assert not (ROOT / "packs" / name).exists()

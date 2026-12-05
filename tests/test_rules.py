@@ -1602,7 +1602,7 @@ def _practice_bundling_dms_site(mods, tmp_path):
     d.mkdir(parents=True)
     (d / "pack.toml").write_text('base = "base"\nrequires = ["clinic>=1", "correspondence>=1"]\nmodules = ["dms-site", "dms"]\n'
                                  '[practice]\nname = "Northside"\ntimezone = "America/Halifax"\n'
-                                 '[[subjects]]\ntype = "Patient"\n')
+                                 'member_types = ["Practitioner"]\n[[subjects]]\ntype = "Patient"\n')
     return d
 
 
@@ -13966,7 +13966,7 @@ def test_a_view_of_one_record_counts_only_what_is_about_it_over_the_period_it_is
     hub.approve(M(hub, "dr-amara"), "view", "patient-books", p["version"])
     amara, noor = M(hub, "dr-amara"), M(hub, "noor")
     v = hub.view("patient-books")
-    assert v not in hub.views_for(amara) and [x.id for x in hub.record_views(amara, "Patient")] == ["patient-books"]
+    assert v not in hub.views_for(amara) and [x.id for x in hub.record_views(amara, "Patient") if not x.generated] == ["patient-books"]
     feb = viewmod.compute(hub, amara, v, viewmod.context(hub, amara, v, p2, "2026-02-01", "2026-02-28"))
     assert feb[0]["counts"] == {"Account (ACX-1)": Decimal("1.50"), "Account (ACX-2)": Decimal("-1.50")}
     assert feb[1]["number"] == Decimal("2.50") and len(feb[2]["rows"]) == 1
