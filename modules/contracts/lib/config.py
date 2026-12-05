@@ -1,15 +1,15 @@
-"""What the practice says about SBIR (``[practice.sbir]``), checked, and the small clean-ups every other part uses.
+"""What the practice says about SBIR (``[practice.contracts]``), checked, and the small clean-ups every other part uses.
 
 The practice's table, as an overlay sets it::
 
-    [practice.sbir]
+    [practice.contracts]
     stand_in = false                                  # true in a demo: no network, invented topics
     api = "https://api.www.sbir.gov/public/api"       # SBIR.gov's public API (no key)
     agencies = ["DOE", "NSF", "NASA"]                 # asked of the API one at a time; an export is kept to them too
     programs = ["SBIR", "STTR"]                       # empty: both
     keywords = ["open-source", "python", "machine learning"]   # a topic must name one of them; empty: every topic
     max_topics = 30                                   # the most a batch holds
-    lead = "priya"                                    # the member who leads each month's review (a person who holds sbir-lead)
+    lead = "priya"                                    # the member who leads each month's review (a person who holds contracts-lead)
     space = "SBIR opportunities"                      # the wiki page (title or key) each month's batch goes under; made, published, when not there
     company_pages = ["Capability statement", "Past performance: ..."]   # the published wiki pages (titles or keys) the review measures against
 
@@ -63,26 +63,26 @@ def _words(raw, key: str) -> list[str]:
     if isinstance(rows, str):
         rows = [rows]
     if not isinstance(rows, list) or not all(isinstance(r, str) for r in rows):
-        raise ValueError(f"[practice.sbir] {key} is a list of words, such as [\"DOE\", \"NSF\"]")
+        raise ValueError(f"[practice.contracts] {key} is a list of words, such as [\"DOE\", \"NSF\"]")
     return [" ".join(r.split()) for r in rows if r.strip()]
 
 
 def settings(hub) -> dict:
     """The practice's SBIR settings, checked and filled in. Raises ValueError, in words, for one that cannot work."""
-    raw = (hub.practice or {}).get("sbir") or {}
+    raw = (hub.practice or {}).get("contracts") or {}
     if not isinstance(raw, dict):
-        raise ValueError("[practice.sbir] is a table")
+        raise ValueError("[practice.contracts] is a table")
     api = str(raw.get("api") or DEFAULT_API).strip().rstrip("/")
     parts = urlsplit(api)
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.query:
-        raise ValueError(f"[practice.sbir] api is the https address of SBIR.gov's public API, such as {DEFAULT_API}, "
+        raise ValueError(f"[practice.contracts] api is the https address of SBIR.gov's public API, such as {DEFAULT_API}, "
                          f"with no credentials or query in it, not {api[:60]!r}")
     try:
         most = int(DEFAULT_TOPICS if raw.get("max_topics") is None else raw.get("max_topics"))
     except (TypeError, ValueError):
-        raise ValueError("[practice.sbir] max_topics is a whole number, from 1") from None
+        raise ValueError("[practice.contracts] max_topics is a whole number, from 1") from None
     if not 1 <= most <= MAX_TOPICS:
-        raise ValueError(f"[practice.sbir] max_topics is a whole number from 1 to {MAX_TOPICS}")
+        raise ValueError(f"[practice.contracts] max_topics is a whole number from 1 to {MAX_TOPICS}")
     lead = str(raw.get("lead") or "").strip()
     return {"api": api, "stand_in": raw.get("stand_in") is True, "agencies": _words(raw, "agencies"),
             "programs": [p.upper() for p in _words(raw, "programs")], "keywords": _words(raw, "keywords"),

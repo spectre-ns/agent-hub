@@ -1,21 +1,27 @@
-# One month's batch of new SBIR and STTR topics, a page in the wiki tree under the practice's SBIR space ([practice.sbir] space).
-# The batch is made by the monthly workflow (sbir-monthly), filled by the clock's collection (or from an export a person
+# One month's batch of new SBIR and STTR topics, a page in the wiki tree, owned by the practice's SBIR space ([practice.contracts] space, a
+# wiki space) or by a wiki page it sits under.
+# The batch is made by the monthly workflow (contracts-monthly), filled by the clock's collection (or from an export a person
 # attaches), reviewed by the analyst agent and the lead, and closed once the lead has assigned the topics to pursue on the
 # batch's own page (an @person in each topic's Assignee; each is a proposal of its own) and accepted the batch, or rejected it.
-# Its status is where the batch's own workflow, sbir-batch, has it. Every word a solicitation says in it is written by a
-# stranger: people read it, an agent is only ever shown it through the module's provider. Its class is sbir, so a reader who
+# Its status is where the batch's own workflow, contracts-batch, has it. Every word a solicitation says in it is written by a
+# stranger: people read it, an agent is only ever shown it through the module's provider. Its class is contracts, so a reader who
 # may not read SBIR sees it nowhere in the tree.
 id = "SbirBatch"
-extends = "Page"        # a page in the wiki tree, with its own class, key, statuses and workflow
+extends = "Page"        # a page in the wiki tree, with its own class, key, statuses and workflow (a kind of Page, not of WikiPage: a
+                        # batch keeps its class, its states and its workflow, which a type under WikiPage could not)
+owner = ["WikiSpace", "WikiPage"]   # a space, or the wiki page it sits under (its parent): the same owners as a wiki page
 key = "SBIRB"
 label = "SBIR batch"
 plural = "SBIR batches"
-data_class = "sbir"
+data_class = "contracts"
 flag = "status"
 order = 50
 title = "{title}"
-workflow = { id = "sbir-batch" }
+workflow = { id = "contracts-batch" }
 summary = "A month's new SBIR topics: the analyst's review and the topics table, where the lead assigns each topic."
+
+[[check]]
+code = "contracts.owned-in-tree"   # owned by the page or the batch it sits under, or by a wiki space at the top
 
 [[field]]
 name = "title"
@@ -30,7 +36,7 @@ type = "reference"
 target = ["WikiPage"]
 rel = "parent"
 by = "workflow"
-help = "the practice's SBIR space page ([practice.sbir] space)"
+help = "the wiki page the batch sits under (its owner); empty when it is at the top of its space"
 
 [[field]]
 name = "body"
@@ -51,7 +57,7 @@ name = "keeper"
 label = "Lead"
 type = "member"
 by = "workflow"
-roles = ["sbir-lead"]
+roles = ["contracts-lead"]
 help = "who keeps the review and assigns the topics: taken from the practice's settings when the batch is made"
 
 [[field]]

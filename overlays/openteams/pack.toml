@@ -24,7 +24,7 @@
 #    review of a pull request a repository has opted in. What it says is a comment a person reads, or the one comment the
 #    github module posts; it also has internet access and so writes nothing in Nova.
 #
-# SBIR opportunities (sbir): once a month the hub checks SBIR.gov's open solicitations for new topics (the demo's connection is a
+# SBIR opportunities (contracts): once a month the hub checks SBIR.gov's open solicitations for new topics (the demo's connection is a
 # stand-in with invented ones), and the SBIR analyst, an agent that only drafts, measures them against the company's capability
 # statement and past-performance pages. The lead keeps its review as a wiki page, ticks the topics worth pursuing and picks an
 # SME for each; every pick becomes a proposal whose application the analyst drafts and the SME keeps, which then goes through SME
@@ -37,8 +37,8 @@
 # move with their review and merge), and an epic closes by itself when everything under it is done.
 base = "project-management"
 
-# each listed after what it builds on: wiki-epic needs projects and the wiki, wiki-research and sbir the wiki, github projects
-modules = ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+# each listed after what it builds on: wiki-epic needs projects and the wiki, wiki-research and contracts the wiki, github projects
+modules = ["projects", "wiki", "contracts", "dms", "crm", "wiki-epic", "wiki-research", "github"]
 
 # The practice decided to run the researcher (which plans too), the assistant and the pull request reviewer on
 # Anthropic's Opus (Claude, hosted outside Canada). The table names exactly the agents that use it. The
@@ -50,7 +50,7 @@ modules = ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research
 provider = "Anthropic"
 region = "outside Canada"
 models = ["anthropic/claude-opus-5-5"]
-agents = ["projects-researcher", "projects-assistant", "pr-reviewer", "sbir-analyst"]
+agents = ["projects-researcher", "projects-assistant", "pr-reviewer", "contracts-analyst"]
 
 [practice]
 id = "openteams"
@@ -135,7 +135,7 @@ olivia-ot = "olivia"
 # allow_domains is empty: any public host (never one on this network); it applies to every agent listed here. The search
 # is the company's own SearXNG, self-hosted (docker run -p 127.0.0.1:8260:8080 searxng/searxng).
 [internet]
-agents = ["projects-researcher", "pr-reviewer", "sbir-analyst"]
+agents = ["projects-researcher", "pr-reviewer", "contracts-analyst"]
 allow_domains = []
 
 [internet.search]
@@ -150,7 +150,7 @@ url = "http://127.0.0.1:8260"
 # must be one (web_access.plain_role_problems); being one, it only drafts and writes nothing.
 [internet.only]
 pr-reviewer = ["mcp:github"]
-sbir-analyst = ["fetch"]
+contracts-analyst = ["fetch"]
 
 # [internet.comments] lets a web agent answer a person's @ of it with a comment in that thread, and do nothing else. The owner wants
 # people to @ the SBIR analyst on the review and application pages and have it answer there. It reads the topics' words, so what
@@ -159,7 +159,7 @@ sbir-analyst = ["fetch"]
 # thread do not already hold is refused (core 1.18). The agent must also be in [internet] agents above. It reads only the wiki,
 # so an @ of it on an SBIR batch or a proposal is refused as before.
 [internet.comments]
-agents = ["sbir-analyst"]
+agents = ["contracts-analyst"]
 
 # An outside MCP server is approved here, by name, for the agents that may use it, and its tools reach the agent only as
 # mcp_<id>_<tool>. The tools are always listed, by name (an empty list is refused): an outside server may have tools
@@ -272,32 +272,32 @@ read = ["projects", "project-work"]
 id = "sophie"
 name = "Sophie Tremblay"
 title = "Managing director"
-roles = ["director", "project-admin", "wiki-owner", "document-controller", "sbir-manager"]
+roles = ["director", "project-admin", "wiki-owner", "document-controller", "contracts-manager"]
 owner = true
 
 [[members]]
 id = "ethan"
 name = "Ethan Bouchard"
 title = "Senior engineer"
-roles = ["team-member", "project-member", "wiki-editor", "document-author", "github-reader", "sbir-sme"]
+roles = ["team-member", "project-member", "wiki-editor", "document-author", "github-reader", "contracts-sme"]
 
 [[members]]
 id = "chloe"
 name = "Chloe Campbell"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor", "github-reader", "sbir-sme"]
+roles = ["team-member", "project-member", "wiki-editor", "github-reader", "contracts-sme"]
 
 [[members]]
 id = "noah"
 name = "Noah Wilson"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor", "github-reader", "sbir-sme"]
+roles = ["team-member", "project-member", "wiki-editor", "github-reader", "contracts-sme"]
 
 [[members]]
 id = "hannah"
 name = "Hannah Roy"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor", "github-reader", "sbir-sme"]
+roles = ["team-member", "project-member", "wiki-editor", "github-reader", "contracts-sme"]
 
 [[members]]
 id = "jacob"
@@ -309,7 +309,7 @@ roles = ["account-manager", "team-member", "relationship-manager", "enquiry-read
 id = "daniel"
 name = "Daniel MacDonald"
 title = "Director of delivery"
-roles = ["director", "team-member", "project-lead", "project-member", "wiki-owner", "wiki-editor", "document-author", "github-reader", "sbir-manager"]
+roles = ["director", "team-member", "project-lead", "project-member", "wiki-owner", "wiki-editor", "document-author", "github-reader", "contracts-manager"]
 
 [[members]]
 id = "olivia"
@@ -321,7 +321,7 @@ roles = ["team-member", "project-lead", "project-member", "wiki-editor", "docume
 id = "priya"
 name = "Priya Singh"
 title = "Engagement lead"
-roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author", "github-reader", "sbir-lead"]
+roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author", "github-reader", "contracts-lead"]
 
 [[members]]
 id = "projects-assistant"
@@ -375,17 +375,17 @@ roles = ["projects-researcher", "wiki-researcher"]
 profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["projects-researcher", "wiki-research"], thinking = "high", max_thinking = "max", settle = true }
 
 # The SBIR analyst: drafts a month's review of new SBIR topics against the company's capability and past-performance pages, and
-# an application for each topic picked (role sbir-analyst, skills sbir-review and sbir-application: the sbir module's). It
+# an application for each topic picked (role contracts-analyst, skills contracts-review and contracts-application: the contracts module's). It
 # reads words strangers wrote (the topics), so it is one of the practice's web agents and only drafts: its role reads the wiki and
 # nothing of a batch or a proposal, and a person reads each draft and keeps it, asks for another, or drops it. Thinking high.
 [[members]]
-id = "sbir-analyst"
+id = "contracts-analyst"
 kind = "agent"
 name = "SBIR analyst"
 title = "Reviews each month's new SBIR topics against what the company has done, and drafts applications"
 sponsor = "sophie"
-roles = ["sbir-analyst"]
-profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["sbir-review", "sbir-application"], thinking = "high" }
+roles = ["contracts-analyst"]
+profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["contracts-review", "contracts-application"], thinking = "high" }
 
 # The pull request reviewer: reads a pull request through GitHub's own server ([[internet.mcp]] above) when a person asks
 # about one in a chat, and (github-reviewer, github-review) reviews a pull request a repository has opted in to, when a
@@ -400,7 +400,7 @@ sponsor = "daniel"
 roles = ["pr-reviewer", "github-reviewer"]
 profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["github-review", "pr-reviewer"] }
 
-# ------------------------------------------------------------------------------------------------------ the sbir module
+# ------------------------------------------------------------------------------------------------------ the contracts module
 # SBIR.gov's open solicitations, checked once a month. THE DEMO FAKES THE CONNECTION: with stand_in = true Nova makes no call to
 # SBIR.gov; the module makes invented topics (their numbers start DEMO, none is a real solicitation) through the code the real
 # collection uses. A real practice sets stand_in = false (or leaves it out): SBIR.gov's public API needs no key, and when it does
@@ -410,7 +410,7 @@ profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["gi
 # max_topics: the most a batch holds; lead: who keeps each month's review and picks the topics; space: the wiki page each month's batch
 # goes under (its proposals go under the batch; the company's pages go under it too); company_pages: the published wiki pages (by title or key) the analyst measures a topic against.
 # The pages named here are made by the demo, with sample text in general terms about invented projects for invented clients.
-[practice.sbir]
+[practice.contracts]
 stand_in = true
 api = "https://api.www.sbir.gov/public/api"
 agencies = ["DOE", "NSF", "NASA"]

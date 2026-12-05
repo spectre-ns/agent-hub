@@ -1,4 +1,4 @@
-id = "sbir-batch"
+id = "contracts-batch"
 title = "Review a month's SBIR topics"
 summary = """A month's batch of new SBIR topics, from collected to closed. The clock collects the topics (or, when SBIR.gov does not
 answer, the lead attaches the month's export and loads it); the analyst agent drafts a review of them against what the company
@@ -12,7 +12,7 @@ record = "SbirBatch"
 # order a pass goes through them: an edge back to an earlier state ends the pass, so the redraft is a second round forward
 # (redrafting, then to-keep-again), never a loop.
 #
-# The analyst's steps (review, redo) read words strangers wrote (the provider sbir-batch is listed in OUTSIDE), so the core
+# The analyst's steps (review, redo) read words strangers wrote (the provider contracts-batch is listed in OUTSIDE), so the core
 # checks this workflow's shape (web_access.work_problems): each is a low-risk plain skill task whose state has exactly one way
 # out, with no condition and nothing on it, to a state that is none of the batch's statuses and whose work is a person's alone,
 # shown the draft (context). Only that decision and the edges out of it read what the agent wrote and make a page or a move.
@@ -46,7 +46,7 @@ when = "collect.timed_out or record.fetch_error != null"
 [[edge.do]]
 id = "stop"
 title = "Stop asking SBIR.gov for this batch"
-action = "sbir.stop-collecting"
+action = "contracts.stop-collecting"
 
 [[edge]]
 id = "none"
@@ -80,12 +80,12 @@ tone = "attention"
 id = "load"
 title = "Attach the month's export to the batch, then load it"
 kind = "task"
-role = "sbir-lead"
+role = "contracts-lead"
 persons_only = true
 assign_to = "{{record.keeper}}"
-skill = "sbir-review"   # for its guard: loading is refused, in words, when no export is attached or it holds nothing new
+skill = "contracts-review"   # for its guard: loading is refused, in words, when no export is attached or it holds nothing new
 due = "3d"
-escalate_to = "sbir-manager"
+escalate_to = "contracts-manager"
 instructions = """SBIR.gov could not be read by the clock (the batch says why). Export the month's open solicitations from SBIR.gov
 (JSON, or a CSV with a topic on each row), attach the file in the batch's Export field, then choose Load the export. Or choose
 Close without topics."""
@@ -109,7 +109,7 @@ to = "drafting"
 [[edge.do]]
 id = "load-export"
 title = "Read the export attached to the batch"
-action = "sbir.load-export"
+action = "contracts.load-export"
 
 [[edge]]
 id = "close"
@@ -139,14 +139,14 @@ tone = "active"
 id = "review"
 title = "Review the month's topics against what the company has done"
 kind = "task"
-role = "sbir-analyst"
-skill = "sbir-review"
+role = "contracts-analyst"
+skill = "contracts-review"
 risk = "low"
 # no `internet`: the company's pages are in the context and must not leave in a search
-context = ["provider:sbir-batch", "provider:sbir-pages"]
+context = ["provider:contracts-batch", "provider:contracts-pages"]
 due = "2h"
-escalate_to = "sbir-lead"
-people_role = "sbir-lead"   # the clock started this run, so there is no starter to fall back to
+escalate_to = "contracts-lead"
+people_role = "contracts-lead"   # the clock started this run, so there is no starter to fall back to
 instructions = """Measure each topic against the company's capability and past-performance pages and say which are worth a
 proposal. You only draft: the lead reads your review and keeps it, asks for another, or drops it."""
 
@@ -166,13 +166,13 @@ tone = "attention"
 id = "look"
 title = "Read the review, then keep it, ask for another draft, or drop it"
 kind = "task"
-role = "sbir-lead"
+role = "contracts-lead"
 persons_only = true
 assign_to = "{{record.keeper}}"
-skill = "sbir-review"   # for its guard: keeping is refused once the batch's body is kept
+skill = "contracts-review"   # for its guard: keeping is refused once the batch's body is kept
 context = ["review"]
 due = "3d"
-escalate_to = "sbir-manager"
+escalate_to = "contracts-manager"
 instructions = """Read the review: an agent wrote it after reading the agencies' words, and no person has checked it. Keep it to
 write it on this page (its table, "Assign the topics", lists every topic with the analyst's fit and recommendation, and you
 assign the topics in it next), or ask for another draft (once) and say what to change, or drop it to go on with the table alone."""
@@ -197,7 +197,7 @@ to = "under-review"
 [[edge.do]]
 id = "file"
 title = "Write the review on this page, with the topics table"
-action = "sbir.keep-review"
+action = "contracts.keep-review"
 [edge.do.params]
 title = "{{review.title}}"
 body = "{{review.body}}"
@@ -224,7 +224,7 @@ to = "under-review"
 [[edge.do]]
 id = "table"
 title = "Write the topics table on this page, to assign from"
-action = "sbir.keep-review"
+action = "contracts.keep-review"
 [edge.do.params]
 blank = true
 
@@ -238,13 +238,13 @@ tone = "active"
 id = "redo"
 title = "Review the month's topics again, with what the lead asked to change"
 kind = "task"
-role = "sbir-analyst"
-skill = "sbir-review"
+role = "contracts-analyst"
+skill = "contracts-review"
 risk = "low"
-context = ["provider:sbir-batch", "provider:sbir-pages", "look.changes"]
+context = ["provider:contracts-batch", "provider:contracts-pages", "look.changes"]
 due = "2h"
-escalate_to = "sbir-lead"
-people_role = "sbir-lead"
+escalate_to = "contracts-lead"
+people_role = "contracts-lead"
 instructions = """The lead read a first review and asked for another. Their note is in your context (changes): write the review
 again with it in mind. You are not shown the first draft."""
 
@@ -263,13 +263,13 @@ tone = "attention"
 id = "look-again"
 title = "Read the second review, then keep it or drop it"
 kind = "task"
-role = "sbir-lead"
+role = "contracts-lead"
 persons_only = true
 assign_to = "{{record.keeper}}"
-skill = "sbir-review"
+skill = "contracts-review"
 context = ["redo"]
 due = "3d"
-escalate_to = "sbir-manager"
+escalate_to = "contracts-manager"
 instructions = """The second draft: keep it to write it on this page, or drop it to go on with the table alone. There is no third."""
 [[state.work.fields]]
 name = "comment"
@@ -285,7 +285,7 @@ to = "under-review"
 [[edge.do]]
 id = "file-again"
 title = "Write the review on this page, with the topics table"
-action = "sbir.keep-review"
+action = "contracts.keep-review"
 [edge.do.params]
 title = "{{redo.title}}"
 body = "{{redo.body}}"
@@ -306,7 +306,7 @@ to = "under-review"
 [[edge.do]]
 id = "table-again"
 title = "Write the topics table on this page, to assign from"
-action = "sbir.keep-review"
+action = "contracts.keep-review"
 [edge.do.params]
 blank = true
 
@@ -320,12 +320,12 @@ tone = "active"
 id = "assign"
 title = "Assign the topics on this page, then accept the batch"
 kind = "task"
-role = "sbir-lead"
+role = "contracts-lead"
 persons_only = true
 assign_to = "{{record.keeper}}"
-skill = "sbir-review"   # for its guard: at least one topic assigned on this page, each to an SME, none twice
+skill = "contracts-review"   # for its guard: at least one topic assigned on this page, each to an SME, none twice
 due = "7d"
-escalate_to = "sbir-manager"
+escalate_to = "contracts-manager"
 instructions = """In the table at the end of this page ("Assign the topics"), type an @person in Assignee for each topic worth a proposal (an SME). Then
 Accept the batch: each assigned topic becomes a proposal of its own, with that person as its SME, and the analyst drafts its
 application. Or reject the whole batch and say why."""
@@ -351,7 +351,7 @@ to = "closed"
 [[edge.do]]
 id = "make"
 title = "Make a proposal for each topic assigned on this page"
-action = "sbir.accept-batch"
+action = "contracts.accept-batch"
 
 [[edge.do]]
 id = "made-said"

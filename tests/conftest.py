@@ -381,6 +381,15 @@ def M(hub, mid):
     return hub.member(mid)
 
 
+def a_space(hub) -> str:
+    """The reference (``WikiSpace/<id>``) of a wiki space for a page to be owned by: the first one there is, or one made."""
+    found = hub.records.search("WikiSpace", limit=1)
+    if found:
+        return f"WikiSpace/{found[0]['id']}"
+    made = hub.create_record({"id": "hub", "kind": "automation", "name": "Nova", "status": "active"}, "WikiSpace", {"name": "Notes"})
+    return f"WikiSpace/{made['id']}"
+
+
 def run_of(hub, workflow_id):
     runs = [r for r in hub.engine.runs() if r["workflow_id"] == workflow_id]
     assert runs, f"no {workflow_id} run"

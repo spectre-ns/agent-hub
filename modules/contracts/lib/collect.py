@@ -5,12 +5,12 @@ The tick is the only place that reaches SBIR.gov, and it runs outside any databa
 a workflow's actions run inside one, so none of them calls out. An outside error never raises out of it: a failed read is
 counted on the batch and tried again at the next tick, and after three in a row the batch says so in words
 (``fetch_error``), which ends its wait and asks the lead for the month's export. What is read so far is kept between ticks
-(the ``sbir_collect`` setting), a page at a time."""
+(the ``contracts_collect`` setting), a page at a time."""
 
 import json
 
-ACTOR = {"id": "tick:sbir.collect", "kind": "automation", "name": "SBIR.gov", "status": "active"}
-STATE = "sbir_collect"
+ACTOR = {"id": "tick:contracts.collect", "kind": "automation", "name": "SBIR.gov", "status": "active"}
+STATE = "contracts_collect"
 MAX_FOUND = 400          # topics held between ticks: more than any batch keeps (the table's own limit is 200)
 
 
@@ -76,7 +76,7 @@ def write(hub, actor: dict, ref: str, built: dict) -> dict:
     rec = hub.records.read(*ref.split("/", 1))
     period = str(rec.get("period") or "month")
     att = hub.add_file(actor, "SbirBatch", json.dumps(built["snapshot"], indent=1).encode(),
-                       name=f"sbir-{period}-topics.json", content_type="application/json")
+                       name=f"contracts-{period}-topics.json", content_type="application/json")
     hub.update_record(actor, ref, {**rec, "topics": built["rows"], "topic_count": len(built["rows"]),
                                    "left_out": built["left_out"], "narrowed_to": built["narrowed"],
                                    "snapshot": att, "fetch_failures": 0})
@@ -110,12 +110,12 @@ def from_export(hub, batch: dict) -> dict:
 
 
 def act_load_export(engine, run, step, params, actor):
-    """``sbir.load-export``: the batch's ``loaded`` edge. Reads the attached export from the file store (a local read, so it
+    """``contracts.load-export``: the batch's ``loaded`` edge. Reads the attached export from the file store (a local read, so it
     is safe inside the transaction) and writes the same rows, counts and snapshot the clock's collection writes."""
     hub, ref = engine.hub, str(run.get("record") or "")
     batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
     if not batch:
-        raise ValueError("sbir.load-export: the run is about an SBIR batch")
+        raise ValueError("contracts.load-export: the run is about an SBIR batch")
     out = write(hub, actor, ref, from_export(hub, batch))
     return {**out, "reference": ref, "summary": f"Read the export: {out['topics']} new topic(s)"
                                                 f"{', ' + str(out['left_out']) + ' left out' if out['left_out'] else ''}."}
@@ -253,7 +253,7 @@ def _step(hub, cfg: dict, batch: dict, now) -> dict:
 
 
 def collect(hub, now) -> dict:
-    """``TICKS["sbir.collect"]``: for the oldest batch that is waiting (pending, nothing read, no error), the next page from
+    """``TICKS["contracts.collect"]``: for the oldest batch that is waiting (pending, nothing read, no error), the next page from
     SBIR.gov, or (a demo's ``stand_in``) the invented topics at once."""
     try:
         cfg = _lb().config.settings(hub)
@@ -274,9 +274,9 @@ def collect(hub, now) -> dict:
 
 # ------------------------------------------------------------------------------------------------ opening the month
 def act_open_batch(engine, run, step, params, actor):
-    """``sbir.open-batch``: the monthly workflow's one automation. Makes this month's batch ("SBIR topics: December 2026", keeper:
+    """``contracts.open-batch``: the monthly workflow's one automation. Makes this month's batch ("SBIR topics: December 2026", keeper:
     the lead the practice's settings name, when they hold the lead role; else whoever started the run, when that is a lead; else a
-    lead) under the practice's SBIR space page (found by its title or key, or made published when it is not there), and does
+    lead) in the practice's SBIR space (a wiki space found by its name or key, or made when it is not there), and does
     nothing when the month already has one. The batch's own workflow starts with it, and the clock's collection fills it."""
     hub, cf = engine.hub, _lb().config
     cfg = cf.settings(hub)
@@ -285,28 +285,28 @@ def act_open_batch(engine, run, step, params, actor):
     if have:
         ref = f"SbirBatch/{have['id']}"
         return {"reference": ref, "made": False, "summary": f"{cf.month_words(period)} already has its batch: nothing was made."}
-    leads = {m["id"] for m in hub.active_holders("sbir-lead") if m.get("kind") == "person"}
+    leads = {m["id"] for m in hub.active_holders("contracts-lead") if m.get("kind") == "person"}
     started = str(run.get("started_by") or "")
     owner = next((w for w in (cfg["lead"], started) if w in leads), None) or (sorted(leads)[0] if leads else None)
     if owner is None:
         raise ValueError("no one holds the SBIR lead role, so there is no one to review the month's topics: give someone the "
-                         "role (and name them as lead in [practice.sbir])")
+                         "role (and name them as lead in [practice.contracts])")
     space = _lb().pages.ensure_space(hub, actor, cfg, owner)
     made = hub.create_record(actor, "SbirBatch", {"title": f"SBIR topics: {cf.month_words(period)}", "period": period, "keeper": owner,
-                                                  "parent": {"reference": f"WikiPage/{space['id']}"}}, run_id=run.get("id"))
+                                                  **_lb().pages.under(space)}, run_id=run.get("id"))
     ref = f"SbirBatch/{made['id']}"
     return {"reference": ref, "made": True, "summary": f"Opened the batch for {cf.month_words(period)}."}
 
 
 def act_stop_collecting(engine, run, step, params, actor):
-    """``sbir.stop-collecting``: the batch's ``unread`` edge (the wait ended with nothing read, or with an error). The clock's
+    """``contracts.stop-collecting``: the batch's ``unread`` edge (the wait ended with nothing read, or with an error). The clock's
     collection works on a pending batch with no snapshot and no error, so a batch with none of those is given a true one: it
     stops asking, and a page that comes in late can no longer write topics on a batch the lead is about to load or close."""
     hub, cf = engine.hub, _lb().config
     ref = str(run.get("record") or "")
     batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
     if not batch:
-        raise ValueError("sbir.stop-collecting: the run is about an SBIR batch")
+        raise ValueError("contracts.stop-collecting: the run is about an SBIR batch")
     _save(hub, {k: v for k, v in _load(hub).items() if k != batch["id"]})
     if batch.get("fetch_error") or batch.get("snapshot"):
         return {"summary": "Nothing more is asked of SBIR.gov for this batch."}

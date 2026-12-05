@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import item_for, quiet, snapshot_hub
+from conftest import a_space, item_for, quiet, snapshot_hub
 from nova import keep, web_access, workflows
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid, member_ref
@@ -113,7 +113,7 @@ def internet(monkeypatch):
 
 
 def a_page(h, who="kim", title="Hand washing", **more):
-    return f"WikiPage/{h.create_record(h.member(who), 'WikiPage', {'title': title, 'keeper': who, **more})['id']}"
+    return f"WikiPage/{h.create_record(h.member(who), 'WikiPage', {'title': title, 'keeper': who, 'owned_by': a_space(h), **more})['id']}"
 
 
 def ask(h, who, ref, question=QUESTION):

@@ -1,5 +1,5 @@
 """The hard rules on what an agent hands in (a review, an application) and on a person's decision on a draft, and the start's
-own words. A guard reads and never writes. The two skills' guards (``GUARDS["sbir-review"]``, ``["sbir-application"]``) are
+own words. A guard reads and never writes. The two skills' guards (``GUARDS["contracts-review"]``, ``["contracts-application"]``) are
 given every answer of every step that names the skill, so they tell the steps apart by the step's id."""
 
 import re
@@ -83,7 +83,7 @@ def _text_problems(body: str, allowed: set, pages: list[dict], limit: int, what:
 
 
 def _pages(ctx) -> list[dict]:
-    got = ((ctx or {}).get("context") or {}).get("provider:sbir-pages") or {}
+    got = ((ctx or {}).get("context") or {}).get("provider:contracts-pages") or {}
     return [p for p in got.get("pages") or [] if isinstance(p, dict)]
 
 
@@ -113,7 +113,7 @@ def review_draft(values, ctx, hub) -> list[str]:
     problems += _text_problems(title, _lb().collect.snapshot_links(hub, batch), _pages(ctx), MAX_BODY, "the headline")
     rows = batch.get("topics") or []
     ids = _lb().source.row_ids(rows)   # a topic's number, or SOLICITATION/TOPIC where two rows share a number
-    shown = (((ctx.get("context") or {}).get("provider:sbir-batch") or {}).get("shown"))
+    shown = (((ctx.get("context") or {}).get("provider:contracts-batch") or {}).get("shown"))
     wanted = [i for i in ids if shown is None or i in shown]   # what the agent was shown: it assesses these, and no others
     seen: dict = {}
     for line in assessment_lines(values.get("assessments")):
@@ -212,14 +212,14 @@ def keep_application(values, ctx, hub) -> list[str]:
 
 
 def guard_review(values, ctx, hub=None):
-    """``GUARDS["sbir-review"]``: the agent's review (steps ``review`` and ``redo``), or the person's decisions on the batch."""
+    """``GUARDS["contracts-review"]``: the agent's review (steps ``review`` and ``redo``), or the person's decisions on the batch."""
     if _step(ctx) in AGENT_REVIEW and "outcome" not in values and hub is not None:
         return review_draft(values, ctx, hub)
     return decision(values, ctx, hub)
 
 
 def guard_application(values, ctx, hub=None):
-    """``GUARDS["sbir-application"]``: the agent's application (steps ``draft`` and ``redo``), or the SME's decision on it."""
+    """``GUARDS["contracts-application"]``: the agent's application (steps ``draft`` and ``redo``), or the SME's decision on it."""
     if _step(ctx) in AGENT_APPLICATION and "outcome" not in values and hub is not None:
         return application_draft(values, ctx, hub)
     return keep_application(values, ctx, hub)

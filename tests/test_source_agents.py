@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from conftest import M, snapshot_hub
+from conftest import M, a_space, snapshot_hub
 from nova import filetext, mcp, sources
 from nova.chat import chat_of
 from nova.hub import Denied, Invalid, NotFound, member_ref
@@ -35,7 +35,7 @@ def team(monkeypatch):
 
 
 def page(hub, title, body, by=SOPHIE):
-    return f"WikiPage/{hub.create_record(hub.member(by), 'WikiPage', {'title': title, 'body': body})['id']}"
+    return f"WikiPage/{hub.create_record(hub.member(by), 'WikiPage', {'title': title, 'body': body, 'owned_by': a_space(hub)})['id']}"
 
 
 def handbook(hub, pages=None, by=SOPHIE):

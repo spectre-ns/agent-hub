@@ -365,6 +365,13 @@ required = true
   one of the parent's means is refused.
 - **Its owner is inherited and may be narrowed.** `owner = "..."` (a type or a list) is its parent's unless it names some of
   the parent's owners (a subset), never others; its `owned_by` reference narrows with it.
+- **An owned record in a tree is owned by what it sits under.** A type with an `owner` that may be a record of its own tree
+  (`owner = ["WikiSpace", "WikiPage"]` and a `parent` that targets pages) has its owner and its parent as one record when it
+  sits under a page: naming the page as the parent makes it the owner (and the owner, the parent); a record moved to an owner
+  outside the tree (a space) sits at the top. Both given and different is the type's own check's to refuse (the wiki's
+  `wiki.page-tree`). The tree's navigator lists the records outside it that own its pages (the wiki's spaces), in place of its top
+  pages. A type under another keeps the parent's data class, lifecycle and parent field, so a kind of page with a class and states
+  of its own (the contracts module's SBIR batch) extends `Page` and says the same owners itself.
 - **Links are permitted by the type.** A type lists the link kinds it permits and the types each may point at:
   `[links]` with `links.blocks = ["Story", "Bug"]` (or `links.blocks = { to = [...], many = false, back = "Blocked by" }`),
   or `[[link]]` with `rel`, `to`, `many`, `label`, `help`, `back`; both are one list. A type under another has its

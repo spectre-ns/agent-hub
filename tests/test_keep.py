@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from conftest import snapshot_hub
+from conftest import a_space, snapshot_hub
 from nova import keep, schema, web_access
 from nova.chat import CHAT_EXTENSIONS, chat_of
 from nova.hub import Invalid, NotFound
@@ -307,7 +307,7 @@ def test_the_answer_starts_the_person_s_own_form_and_create_makes_a_draft_page_b
     assert seeded["title"] == "Nova handbook" and seeded["keeper"] == ETHAN and seeded["body"].startswith("> Kept from")
     assert not wiki_pages(h) or all(p["title"] != "Nova handbook" for p in wiki_pages(h))   # nothing made by looking
     st, hd, out = _post(app, "/records/WikiPage", ETHAN, h,
-                        {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "_answer": mid})
+                        {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "owned_by": a_space(h), "_answer": mid})
     assert st in (302, 303), out[:300]
     (made,) = [p for p in wiki_pages(h) if p["title"] == "Nova handbook"]
     assert made["status"] == "draft" and made["keeper"] == ETHAN and "How we work." in made["body"]
@@ -334,11 +334,11 @@ def test_a_refused_create_keeps_the_answer_to_try_again_and_adds_no_part(team):
     app = App(h)
     cid, mid = _kept_answer(h)
     before = len(wiki_pages(h))
-    st, _, out = _post(app, "/records/WikiPage", ETHAN, h, {"title": "", "body": "Words", "_answer": mid})
+    st, _, out = _post(app, "/records/WikiPage", ETHAN, h, {"title": "", "body": "Words", "owned_by": a_space(h), "_answer": mid})
     assert st in (409, 422) and f'name="_answer" value="{mid}"' in out and "Words" in out
     assert len(wiki_pages(h)) == before and kept_events(h) == []
     assert not h.db.chat_messages.get(mid).get("parts")
-    st, _, out = _post(app, "/records/WikiPage", ETHAN, h, {"title": "Second try", "body": "Words", "_answer": mid})
+    st, _, out = _post(app, "/records/WikiPage", ETHAN, h, {"title": "Second try", "body": "Words", "owned_by": a_space(h), "_answer": mid})
     assert st in (302, 303) and len(kept_events(h)) == 1 and len(h.db.chat_messages.get(mid)["parts"]) == 1
 
 
@@ -353,7 +353,7 @@ def test_an_answer_that_is_not_theirs_or_not_one_never_fails_the_create_and_is_n
     assert _get(app, f"/records/WikiPage/new?answer={person['id']}", ETHAN, h)[0] >= 400
     assert _get(app, f"/records/Story/new?kind=Story&answer={answer_of(msgs)['id']}", ETHAN, h)[0] >= 400   # a type with no [keep]
     # a form that carries someone else's message still makes the record the person typed, and says nothing of the chat
-    st, _, out = _post(app, "/records/WikiPage", ETHAN, h, {"title": "Mine", "body": "Mine.", "_answer": mid})
+    st, _, out = _post(app, "/records/WikiPage", ETHAN, h, {"title": "Mine", "body": "Mine.", "owned_by": a_space(h), "_answer": mid})
     assert st in (302, 303) and any(p["title"] == "Mine" for p in wiki_pages(h))
     assert kept_events(h) == [] and not h.db.chat_messages.get(mid).get("parts")
     assert keep.kept(h, chat_of(h), h.member(ETHAN), "cm-0000000000000000", "WikiPage/x", "WikiPage") is None
@@ -375,7 +375,7 @@ def test_a_web_agent_s_answer_is_kept_by_the_person_with_the_warning_and_the_age
     assert st == 200 and "It read pages on the web, so check what it says" in body and "https://example.org/nova" in body
     seeded = keep.seed(h, chat_of(h), h.member(ETHAN), mid, h.record_type("WikiPage"))
     assert _post(app, "/records/WikiPage", ETHAN, h, {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN,
-                                                      "_answer": mid})[0] in (302, 303)
+                                                      "owned_by": a_space(h), "_answer": mid})[0] in (302, 303)
     (made,) = [p for p in wiki_pages(h) if p["title"] == "What Nova is"]
     assert WARNING in made["body"] and "## Sources" in made["body"] and "- [example.org/nova](https://example.org/nova)" in made["body"]
     (ev,) = kept_events(h)
@@ -527,7 +527,7 @@ def test_a_35000_character_answer_is_kept_as_a_page_through_the_form_with_nothin
     seeded = keep.seed(h, chat_of(h), h.member(ETHAN), mid, h.record_type("WikiPage"))
     assert seeded["body"].endswith(" END") and len(seeded["body"]) > 34_900
     st, _, out = _post(app, "/records/WikiPage", ETHAN, h,
-                       {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "_answer": mid})
+                       {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "owned_by": a_space(h), "_answer": mid})
     assert st in (302, 303), out[:300]
     (made,) = [p for p in wiki_pages(h) if p["title"] == "Long plan"]
     assert made["body"] == seeded["body"] and made["body"].endswith(" END")

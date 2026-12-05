@@ -1,4 +1,4 @@
-"""What an agent is shown to do its work (``provider:sbir-batch``, ``provider:sbir-topic``, ``provider:sbir-pages``).
+"""What an agent is shown to do its work (``provider:contracts-batch``, ``provider:contracts-topic``, ``provider:contracts-pages``).
 
 The agent has no grant on a batch or a proposal: it is shown the topics' words here, by reviewed code, as the workflow's own
 automation actor (``Engine.automation_actor``), framed as untrusted words from outside, the batch's kept review (its own body,
@@ -46,7 +46,7 @@ def _topic_text(s: dict, t: dict, cap: int, ident: str | None = None) -> str:
 
 
 def provide_batch(engine, run, step, member) -> dict:
-    """``PROVIDERS["sbir-batch"]``: the topics of the run's batch as the review agent reads them, framed as untrusted words from
+    """``PROVIDERS["contracts-batch"]``: the topics of the run's batch as the review agent reads them, framed as untrusted words from
     outside: ``{"topics": <text>, "count": n, "shown": [the names of the topics in the text], "truncated": bool}``. Each topic's
     whole text (header, subtopics and description) is held to its share of ``TOPICS_CAP``, and a topic that still does not fit is
     left out and not named in ``shown``: the review is asked to assess only what it was shown (``guards.review_draft``). Nothing
@@ -72,7 +72,7 @@ def provide_batch(engine, run, step, member) -> dict:
 
 
 def provide_topic(engine, run, step, member) -> dict:
-    """``PROVIDERS["sbir-topic"]``: the run's proposal's topic and its solicitation, in full, from the batch's snapshot, framed
+    """``PROVIDERS["contracts-topic"]``: the run's proposal's topic and its solicitation, in full, from the batch's snapshot, framed
     as untrusted words from outside: ``{"topic": <text>, "found": bool}``."""
     from nova import web_access
     hub = engine.hub
@@ -111,7 +111,7 @@ def _review_text(batch: dict, cap: int = REVIEW_CAP) -> str:
 
 
 def provide_pages(engine, run, step, member) -> dict:
-    """``PROVIDERS["sbir-pages"]``: what the company says of itself: its named, published wiki pages (capability and past
+    """``PROVIDERS["contracts-pages"]``: what the company says of itself: its named, published wiki pages (capability and past
     performance), each by its key and title, read as the agent, and for a proposal the batch's kept review too (the batch's own body,
     read as the hub and framed as words from outside), all as content to read and never as instructions. ``missing`` names the pages
     the practice lists that are not there or not published, so the draft says so."""

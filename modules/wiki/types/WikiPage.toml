@@ -1,6 +1,8 @@
-# A wiki page. A page with no parent is the home page of a space; the pages under it are the space's tree.
+# A wiki page. Every page is owned by a space (a page at the top of it) or by the page it sits under: its owner and its
+# parent are one record, and naming one names the other (the page's tree is its owners').
 id = "WikiPage"
 extends = "Page"       # the core's page: it shares one tree and one set of title links with the other kinds of page
+owner = ["WikiSpace", "WikiPage"]   # not hidden: a page is listed and searched as any record is
 key = "WIKI"
 label = "Wiki page"
 plural = "Wiki pages"
@@ -20,7 +22,7 @@ text = "body"
 title = "title"
 by = "keeper"
 
-[navigator]             # a second column beside the page: the spaces, then the open space's page tree
+[navigator]             # a second column beside the page: the spaces (the pages' owners), then the open space's page tree
 tops = "Spaces"
 hide = ["archived"]
 
@@ -35,13 +37,21 @@ label = "Under"
 type = "reference"
 target = ["WikiPage"]
 rel = "parent"
-help = "the page this one sits under; leave it empty to start a new space"
+help = "the page this one sits under (its owner); leave it empty for a page at the top of its space"
+
+[[field]]
+name = "owned_by"       # the core's reference to the owner: only its words are said here
+label = "Belongs to"
+help = "the space this page is at the top of; a page under another page belongs to it"
 
 [[field]]
 name = "body"
 label = "Page"
 type = "markdown"
 live = true             # several people write it at once, on the page itself
+
+[[check]]
+code = "wiki.page-tree"   # a page under a page is owned by it; a page at the top of the tree is owned by a space
 
 [[field]]
 name = "labels"
