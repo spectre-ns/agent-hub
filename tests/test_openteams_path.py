@@ -16,7 +16,7 @@ import json
 
 import pytest
 
-from conftest import item_for, openteams_demo, quiet
+from conftest import a_space, item_for, openteams_demo, quiet
 from nova import keep
 from nova import pack as packmod
 from nova import web_access
@@ -72,9 +72,9 @@ def tool_lines(h, who, cid):
 # ----------------------------------------------------------------------------------------------- the overlay loads
 def test_the_overlay_loads_with_every_module_it_names_and_the_hub_installs_them():
     p = packmod.load("openteams")  # the code runs: the review's rule on unread words reads the github module's table
-    assert [m.id for m in p.modules] == ["wiki", "project-management", "sbir", "dms", "crm", "github"]
+    assert [m.id for m in p.modules] == ["wiki", "project-management", "contracts", "dms", "crm", "github"]
     assert p.modules[-1].module is not None and hasattr(p.modules[-1].module, "demo_pulls")
-    assert set(p.internet["agents"]) == {RESEARCHER, REVIEWER, "sbir-analyst"}
+    assert set(p.internet["agents"]) == {RESEARCHER, REVIEWER, "contracts-analyst"}
     assert RESEARCHER not in p.internet.get("only", {})   # the researcher has both web tools, search and fetch
     assert p.practice["github"]["stand_in"] is True and p.practice["github"]["repo"][0]["project"] == "COMM"
 
@@ -87,7 +87,7 @@ def test_there_is_one_researcher_on_opus_and_no_planner_as_a_member_a_role_a_ski
     assert not [m for m in p.members if gone in (m.get("roles") or []) or gone in (m.get("profile") or {}).get("skills", [])]
     assert not [t for t in p.models["hosted"] if gone in t["agents"]]
     on = {a: t["models"][0] for t in p.models["hosted"] for a in t["agents"]}
-    assert on == {a: "anthropic/claude-opus-5-5" for a in ("projects-researcher", "project-management-assistant", "pr-reviewer", "sbir-analyst")}
+    assert on == {a: "anthropic/claude-opus-5-5" for a in ("projects-researcher", "project-management-assistant", "pr-reviewer", "contracts-analyst")}
     (researcher,) = [m for m in p.members if m["id"] == RESEARCHER]
     assert researcher["profile"]["model"] == "anthropic/claude-opus-5-5" and researcher["sponsor"] == "jacob"
     assert sorted(researcher["roles"]) == sorted([RESEARCHER, "project-management-researcher"])
@@ -103,7 +103,7 @@ def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_b
         "config-assistant": "Explains how the organisation is set up and drafts changes to it",
         "projects-researcher": "Looks things up on the web and in Nova, plans work with you, and answers here",
         "pr-reviewer": "Reads a pull request you name and says what it found",
-        "sbir-analyst": "Reviews each month's new SBIR topics against what the company has done, and drafts applications"}
+        "contracts-analyst": "Reviews each month's new SBIR topics against what the company has done, and drafts applications"}
     assert len(set(titles.values())) == len(titles)
     words = {k: v.instructions for k, v in p.all_skills().items()}
     assert 'choose "Comment on this pull request"' in words["pr-reviewer"] and '"Send to GitHub"' in words["pr-reviewer"]
@@ -112,13 +112,13 @@ def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_b
 
 
 def test_the_hub_has_the_modules_their_types_and_workflows(team):
-    assert [m.id for m in team.pack.modules] == ["wiki", "project-management", "sbir", "dms", "crm", "github"]
+    assert [m.id for m in team.pack.modules] == ["wiki", "project-management", "contracts", "dms", "crm", "github"]
     assert team.record_type("PullRequest") is not None
     for wid in ("project-management-epic-plan", "project-management-research-page", "github-follow", "github-review", "github-comment",
                 "project-management-epic-close"):
         assert team.workflow(wid)[0].id == wid, wid
     # the two web agents hold the roles of the steps that read outside words, and the check of their workflows passes
-    assert {"project-management-researcher", "github-reviewer", "sbir-analyst"} <= team.web_roles()
+    assert {"project-management-researcher", "github-reviewer", "contracts-analyst"} <= team.web_roles()
     for wid in ("project-management-research-page", "github-review"):
         assert web_access.checked(team, team.workflow(wid)[0]) == [], wid
 
@@ -222,7 +222,7 @@ def test_the_researcher_plans_reading_the_web_and_its_last_answer_is_the_page_a_
     seeded = keep.seed(team, chat, team.member(ETHAN), mid, team.record_type("WikiPage"))
     assert seeded["title"] == "Plan: a status page" and seeded["keeper"] == ETHAN
     st, _, out = _post(App(team), "/records/WikiPage", ETHAN, team,
-                       {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "_answer": mid})
+                       {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "owned_by": a_space(team), "_answer": mid})
     assert st in (302, 303), out[:300]
     page = one(team, "WikiPage", title="Plan: a status page")
     assert page["status"] == "draft" and page["keeper"] == ETHAN
@@ -339,7 +339,7 @@ def test_an_agent_that_writes_directly_makes_a_draft_and_changes_it_while_it_is_
     team = writer
     home = ref_of(one(team, "WikiPage", title=RESEARCH))
     made, = _writer_says(team, ETHAN, ("create", {"type": "WikiPage", "fields": {
-        "title": "Plan: search", "body": "## Goal\n\nFind things.", "keeper": ETHAN}}))
+        "title": "Plan: search", "body": "## Goal\n\nFind things.", "keeper": ETHAN, "owned_by": a_space(team)}}))
     assert not made.get("error"), made["body"]
     ref = made["refs"][0]
     version = json.loads(made["body"])["version"]
@@ -723,7 +723,7 @@ def test_a_tool_result_is_cut_at_4000_characters_for_a_model_here_and_24000_for_
     from nova import chat as chatmod
     monkeypatch.delenv("OLLAMA_URL", raising=False)
     assert (chatmod.RESULT_CHARS, chatmod.HOSTED_RESULT_CHARS) == (4000, 24000)
-    long = team.create_record(team.member(ETHAN), "WikiPage", {"title": "A long page", "keeper": ETHAN,
+    long = team.create_record(team.member(ETHAN), "WikiPage", {"title": "A long page", "keeper": ETHAN, "owned_by": a_space(team),
                                                                 "body": "word " * 8000})   # 40000 characters
     scripted(team, {"calls": [{"name": "read", "args": {"ref": ref_of(long)}}]}, {"text": "Read it."})
     chat = chat_of(team)

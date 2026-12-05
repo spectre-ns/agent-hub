@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import item_for, quiet, snapshot_hub
+from conftest import a_space, item_for, quiet, snapshot_hub
 from nova.agents.runner import run_all_local
 from nova.hub import Invalid, member_ref
 from nova.web.server import App, make_handler
@@ -48,7 +48,7 @@ def page(h, title="Checkout plan", body="- Take card payments at checkout\n- Kee
          publish=True):
     """A page of Lee's, published (an epic is planned only from a published page) unless ``publish`` is false."""
     lee = h.member("lee")
-    ref = f"WikiPage/{h.create_record(lee, 'WikiPage', {'title': title, 'body': body, 'keeper': 'lee'})['id']}"
+    ref = f"WikiPage/{h.create_record(lee, 'WikiPage', {'title': title, 'body': body, 'keeper': 'lee', 'owned_by': a_space(h)})['id']}"
     if publish:
         h.move_record(lee, ref, "published")
     return ref

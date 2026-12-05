@@ -407,12 +407,15 @@ policy owner reviews a module's code and another installs it (`nova module revie
 `nova module install --as <another policy owner> wiki`, or from the Modules page). These ship in `modules/`:
 
 - **dms**, document control: every controlled document (policies, SOPs, forms).
-  - **Its text is its file:** an OpenDocument file (.odt, .ods, .odp) is written together in Collabora Online while the
-    document is a draft, and opens read-only once it is sent for review (see Office documents). A PDF is kept as filed.
-  - **Its status is its workflow's:** each revision is walked from draft to in review to approved by `dms-review`. A
-    document controller who did not write it signs the approval, or returns it with the reason. Revising an approved
-    document numbers the next revision; making it obsolete is a controller's signed decision.
-  - **Periodic review:** a year after approval, `dms-periodic-review` asks its owner to sign that it is still right
+  - **A page in the page tree:** a `Document` extends the core's `Page` (title, body, parent, keeper), so it sits in the
+    one tree with wiki pages and is linked by `[[Title]]`. dms needs only the core.
+  - **Its text is its file:** an OpenDocument file (.odt, .ods, .odp) in its `file` field (`office = true`) is written
+    together in Collabora Online while the document is a draft, each save a new version, and opens read-only once it is
+    sent for review (see Office documents). A PDF is kept as filed.
+  - **Its status is its workflow's:** each revision is walked from draft to review to released by `dms-document`. A
+    document controller who did not write it signs the release, or returns it with the reason. Revising a released
+    document numbers the next revision; superseding it is a controller's signed decision.
+  - **Periodic review:** a year after release, `dms-periodic-review` asks its keeper to sign that it is still right
     or to ask for a revision, which the document's own workflow opens. Staff sign that they have read it.
   - **Training:** a document may name who must read it (`trainees`: roles, or people). When a revision comes into
     force, each active person it names who has not signed that revision gets a training record (TRN) of their own,
@@ -470,7 +473,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
     has records, or a workflow with work under way, is refused.
   - **From version 7:** requirements and verifications are added. An upgrade from 6 keeps its change orders and their
     work as they are.
-- **wiki**: pages of formatted text in a tree. A page with nothing above it is a space's home page.
+- **wiki**: pages of formatted text in a tree. A space is a record of its own that owns the pages at the top of its tree; every page is owned by a space or by the page it sits under.
   - **Links:** a page links another by its title (`[[On-call guide]]`), any record as `[[Type/id]]`, and a piece of
     work as `[[work:<id>]]`. The record shows the page on its Linked tab, so a controlled document or a CAPA lists the
     pages that explain it.
@@ -483,21 +486,21 @@ policy owner reviews a module's code and another installs it (`nova module revie
     through wiki-sop.
 - **wiki-sop**: makes a wiki page a controlled document. A document author starts **Make a controlled document** on
   the page and gives it a number. A PDF of the page as it is then (standard library, base-14 fonts: Latin-1 text) is
-  filed in document control as a new draft that links back to the page, and `dms-review` walks it from there. The
+  filed in document control as a new draft that links back to the page, and `dms-document` walks it from there. The
   page is not changed. It needs dms and wiki.
 - **github**: the pull requests of a project's repositories, read from GitHub by polling with tokens held in the server's
   environment. Each is linked to the stories it names, and a story follows its review and merge: it is finished when no pull
   request for it is open and at least one is merged. A member can send a comment to a pull request, and a repository may opt
   in to a review by an agent, posted as one comment, checked twice and with a token of its own; Nova never approves or
   merges. A stand-in for GitHub serves demos. See [docs/github.md](docs/github.md). It needs project-management.
-- **sbir**: SBIR and STTR opportunities. Once a month a batch of the new topics of SBIR.gov's open solicitations is collected
+- **contracts**: contract workflows, SBIR and STTR opportunities among them (SBIR.gov is one source it reads). Once a month a batch of the new topics of SBIR.gov's open solicitations is collected
   (a page at a time by the clock, or from an export the lead attaches when the API does not answer; a stand-in serves demos),
   and an analyst agent drafts a review of them against the company's own wiki pages (a capability statement and
-  past-performance pages). The batch and each proposal are kinds of page, in the wiki's tree (the batches under the practice's "SBIR opportunities" page, seen
-  only by the SBIR roles). The lead keeps the review as the batch's own page, types an @person (the SME) in the Assignee of each topic worth pursuing in its
+  past-performance pages). The batch and each proposal are kinds of page, in the wiki's tree (the batches in the practice's own wiki space, "SBIR opportunities" say, seen
+  only by the contracts roles; the practice chooses the record keys, SBIR-1 say, and the words). The lead keeps the review as the batch's own page, types an @person (the SME) in the Assignee of each topic worth pursuing in its
   table, and accepts the batch; each assigned topic becomes a proposal page under the batch: the analyst drafts its application, the SME keeps it on that page, and it goes through SME review,
   management review (send back with a note, kept as a comment, or submit) and the agency's answer, or is withdrawn. The agent only drafts, and no agent reads a
-  batch or a proposal. See [docs/sbir.md](docs/sbir.md). It needs wiki.
+  batch or a proposal. See [docs/contracts.md](docs/contracts.md). It needs the wiki.
 - **crm**, relationships: organisations and contacts outside the practice, their interactions, follow-ups and
   enquiries, with consent to commercial messages (CASL). Business data only. It installs alone.
   - **Enquiries come in** by hand, through the portal's enquiry form (offered once the practice gives its portal's
@@ -864,8 +867,8 @@ packs/                practice packs (general-practice, accounting-office, proje
 overlays/             examples and demos of custom overlays on them (harbourview, openteams, tidewater-crm);
                       a client's own overlay normally lives in its own repository
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      inventory, crm, project-management, github, sbir
+                      inventory, crm, project-management, github, contracts
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
-docs/                 getting started, customizing, workflows, packs, project-management, github, sbir, the booking portal, inventory compliance
+docs/                 getting started, customizing, workflows, packs, project-management, github, contracts, the booking portal, inventory compliance
 ```

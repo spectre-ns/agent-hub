@@ -1,0 +1,42 @@
+id = "crm-client-setup"
+title = "Set up a client"
+record = "Client"
+summary = "A new client, internal team or community is set up: an account manager is named and says what the work for them will be."
+
+[trigger]
+starters = ["relationship-manager"]
+event = "client.registered"
+
+[start]
+to = "setting-up"
+label = "Set up"
+
+[[state]]
+id = "setting-up"
+label = "Being set up"
+tone = "active"
+
+[[state.work]]
+id = "set-up"
+title = "Set up the client"
+kind = "task"
+role = "relationship-manager"
+due = "5d"
+escalate_to = "relationship-manager"
+instructions = "Name who here answers for them and their main contact, and say what the first piece of work is."
+[[state.work.fields]]
+name = "first_work"
+label = "The first piece of work"
+type = "text"
+required = true
+
+[[edge]]
+id = "done"
+label = "Set up"
+from = "setting-up"
+to = "ready"
+
+[[state]]
+id = "ready"
+label = "Ready"
+tone = "done"

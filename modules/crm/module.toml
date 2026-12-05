@@ -56,8 +56,14 @@ name = "Relationships"
 #  message.
 # 13: "Find the owner and whom to write to" says what it found (who follows the interaction up, and with whom), not
 #  the interaction's summary, which its output carries as interaction_summary for the draft.
-version = "13"
-changes = """A follow-up's "Find the owner and whom to write to" says what it found on the interaction's page and in
+# 14: Client (who the work is for: a client, an internal team, a community), the general client a trade adds to, and its
+#  set-up workflow (crm-client-setup), came from the project-management pack. A client is under the data class
+#  crm-clients (was clients); who answers for them is Subject's responsible (was account_manager). A relationship
+#  manager sets one up.
+version = "14"
+changes = """Clients: a client (a core Subject: name, client number, kind, main contact, email, phone, address, who answers
+for them, notes) and its set-up workflow (crm-client-setup, a relationship manager's), which a practice's trade adds to.
+A follow-up's "Find the owner and whom to write to" says what it found on the interaction's page and in
 its History ("Anne Saulnier, CPA follows it up with Ines Arsenault."), where it showed the interaction's own summary
 as if that were what it did; the drafting agent reads that summary as interaction_summary (a follow-up found before
 this version is drafted from its summary, as it was)."""
@@ -91,6 +97,12 @@ name = "Business directory"
 description = "Organisations and contacts outside the practice, and their consent to commercial messages. Business data; no health information."
 
 [[data_classes]]
+id = "crm-clients"
+name = "Clients"
+description = "Who the work is done for: clients, the organisation's own teams and communities. Business data; no health information."
+record_types = ["Client"]
+
+[[data_classes]]
 id = "relationships"
 name = "Relationships"
 description = "Interactions with organisations and contacts, and enquiries. Business data; no health information."
@@ -108,8 +120,13 @@ read = ["directory", "relationships"]
 write = ["relationships"]
 
 [grants.relationship-manager]
-read = ["directory", "relationships"]
-write = ["directory", "relationships"]
+read = ["directory", "relationships", "crm-clients"]
+write = ["directory", "relationships", "crm-clients"]
+
+[[events]]
+id = "client.registered"
+label = "A client was set up"
+fields = []
 
 # The portal's enquiry form, for a practice with a portal ([portal] in its pack): anyone may send it, without signing
 # in. Each one is filed as an Enquiry, written as the portal's member, so its workflow (crm-enquiry) starts on it. It

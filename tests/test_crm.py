@@ -14,7 +14,7 @@ from nova.expr import shift_date
 from nova.hub import Denied, Invalid, member_ref
 
 ROOT = Path(__file__).parent.parent
-PACK = str(Path(__file__).parent / "packs" / "accounting")
+PACK = str(Path(__file__).parent / "packs" / "accounting-crm")   # the accounting fixture, with crm installed with it
 INSTALLER = {"id": "installer", "kind": "installer", "name": "Installer", "status": "active"}
 
 
@@ -24,12 +24,11 @@ def firm(monkeypatch):
 
     def build(h):
         h.install(PACK)
-        h.install_module(INSTALLER, "crm")
         h.authz.write([("role:relationship-manager", "assignee", member_ref("lee"))])
-    return snapshot_hub("crm:firm", PACK, build, modules=["crm"])
+    return snapshot_hub("crm:firm", PACK, build)
 
 
-OFFICE = str(ROOT / "packs" / "accounting-office")
+OFFICE = str(ROOT / "overlays" / "tidewater-crm")   # the accounting office with crm installed with it
 
 
 @pytest.fixture
@@ -40,9 +39,8 @@ def office(monkeypatch):
 
     def build(h):
         h.install(OFFICE)
-        h.install_module(INSTALLER, "crm")
         h.authz.write([("role:relationship-manager", "assignee", member_ref("anne"))])
-    return snapshot_hub("crm:office", OFFICE, build, modules=["crm"])
+    return snapshot_hub("crm:office", OFFICE, build)
 
 
 def make(h, actor, rtype, values):

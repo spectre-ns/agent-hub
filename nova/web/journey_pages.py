@@ -282,7 +282,7 @@ class JourneyPages:
                    f'{e(self.outside_words(ln["outside"], (ln.get("by") or {}).get("name"), said=True))}</span>'
                    if ln.get("outside") else "")
         if status in ("open", "taken", "held") and said:
-            title += ":"  # the work, then where it stands: "Review the topics: to do, for the SBIR analyst role"
+            title += ":"  # the work, then where it stands: "Review the topics: to do, for the analyst role"
         return (f'<li class="jr-line jr-work jr-{cls} jr-{e(status)}{going}">{mark}{title} '
                 f'<span class="jr-said">{said}</span> <span class="jr-who">{who}</span>{at}{passed}{outside}{refused}'
                 f'{thoughts}</li>')

@@ -1,0 +1,76 @@
+# A message, a letter or a call to or from the subject it is about. It is part of that subject's file (owner = "Subject":
+# a client, a patient, whoever the practice's [[subjects]] name), so it is reached through the subject and takes its
+# scope. What a practice sends is also queued on the outbox for delivery; this is the record of what was said.
+#
+# Domain modules add what their trade keeps of a message through extends/types/Communication.toml (fields, additions
+# only), and walk it with their own workflows.
+id = "Communication"
+extends = "Record"
+owner = "Subject"
+hidden = true
+key = "MSG"
+label = "Message"
+plural = "Messages"
+data_class = "correspondence"
+strict = true
+title = "{subject}"
+date = "at"
+order = 50
+summary = "A message, letter or call to or from the subject it is about."
+
+# the core's reference to the owner, said in the subject's own words so a search "about this subject" finds it
+[[field]]
+name = "owned_by"
+label = "On the file of"
+help = "the client, patient or other subject this message is on the file of"
+rel = "subject"
+
+[[field]]
+name = "direction"
+label = "Direction"
+type = "choice"
+choices = ["out", "in"]
+labels = { out = "Sent by us", in = "Received by us" }
+required = true
+
+[[field]]
+name = "channel"
+label = "Channel"
+type = "choice"
+choices = ["email", "portal", "phone", "letter"]
+required = true
+
+[[field]]
+name = "subject"
+label = "Subject"
+type = "string"
+required = true
+
+[[field]]
+name = "body"
+label = "Message"
+type = "text"
+
+[[field]]
+name = "about"
+label = "About"
+type = "reference"
+target = ["Record"]
+rel = "about"
+
+[[field]]
+name = "at"
+label = "When"
+type = "datetime"
+
+[[field]]
+name = "drafted_by"
+label = "Drafted by"
+type = "member"
+help = "The member who wrote it: an agent's drafts say so"
+
+[[field]]
+name = "outbox"
+label = "Outbox message"
+type = "string"
+advanced = true

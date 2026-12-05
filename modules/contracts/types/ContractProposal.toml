@@ -1,0 +1,178 @@
+# A proposal for one solicitation topic (an SBIR or STTR one, for instance) the lead picked from a batch, a page in the wiki tree under that batch. Its application is
+# drafted by the analyst agent, kept by its SME as the page's own body, reviewed by the SME and a manager, submitted to the
+# agency and closed by the agency's answer, or withdrawn. Its status is where the proposal's own workflow, contracts-proposal, has it. The
+# topic's words are copied from the batch's row as they were read: written by a stranger, shown to people, and to an agent only
+# through the module's provider. Its class is contracts, so a reader who may not read the contracts class sees it nowhere in the tree.
+id = "ContractProposal"
+extends = "Page"        # a kind of Page, not of WikiPage: it keeps its own class, states and workflow
+owner = "ContractBatch"     # the batch it was picked from owns it; it sits under it
+key = "CP"             # the practice chooses its own (the overlay says [types.ContractProposal] key = "SBIR", say)
+label = "Contract proposal"   # and its own words, in the overlay: [types.ContractProposal] label, plural, summary
+plural = "Contract proposals"
+data_class = "contracts"
+flag = "status"
+order = 51
+title = "{topic_number} {title}"
+parent = "batch"        # it sits under the batch it was picked from
+workflow = { id = "contracts-proposal" }
+summary = "A proposal for one solicitation topic: its application, SME and management review, submission and the agency's answer."
+
+[base]
+parent = "batch"
+keeper = "sme"
+
+[navigator]
+hide = ["withdrawn"]    # its own states only: the wiki gives the tops
+
+[[check]]
+code = "contracts.owned-in-tree"   # owned by the batch it sits under
+
+[[field]]
+name = "batch"
+label = "Batch"
+type = "reference"
+target = ["ContractBatch"]
+required = true
+rel = "from batch"
+back = "Proposals picked from it"
+
+[[field]]
+name = "body"
+label = "Application"
+type = "markdown"
+live = true
+help = "the application as the SME kept it, then wrote it on this page"
+
+[[field]]
+name = "topic_number"
+label = "Topic"
+required = true
+max_length = 60
+
+[[field]]
+name = "title"
+required = true
+max_length = 300
+
+[[field]]
+name = "solicitation_number"
+label = "Solicitation"
+max_length = 80
+
+[[field]]
+name = "agency"
+max_length = 80
+
+[[field]]
+name = "branch"
+max_length = 120
+
+[[field]]
+name = "program"
+max_length = 20
+
+[[field]]
+name = "phase"
+max_length = 40
+
+[[field]]
+name = "close_date"
+label = "Closes"
+type = "date"
+
+[[field]]
+name = "link"
+label = "Topic page"
+max_length = 400
+
+[[field]]
+name = "fit"
+type = "choice"
+choices = ["strong", "possible", "weak"]
+help = "the analyst's assessment when the batch was reviewed"
+
+[[field]]
+name = "reason"
+label = "Why"
+type = "text"
+
+[[field]]
+name = "sme"
+label = "SME"
+type = "member"
+roles = ["contracts-sme"]
+help = "answers for the proposal: keeps and improves the application and records the agency's answer"
+
+[[field]]
+name = "manager"
+label = "Manager"
+type = "member"
+by = "workflow"
+roles = ["contracts-manager"]
+help = "who reviewed it for management: the one picked when it was sent to management review"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["open", "redrafting", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"]
+
+[[field]]
+name = "submitted_on"
+label = "Submitted on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "confirmation"
+label = "Agency's confirmation"
+by = "workflow"
+max_length = 200
+help = "the confirmation number or note the agency's portal gave"
+
+[[field]]
+name = "result_on"
+label = "Answer received on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "result_note"
+label = "The agency's answer"
+type = "text"
+by = "workflow"
+show = true
+
+[[field]]
+name = "withdrawn_reason"
+label = "Why it was withdrawn"
+type = "text"
+by = "workflow"
+show = true
+
+# The ids stay (accepted, rejected), so data and expressions keep working; the words are the agency's and the owner's.
+[lifecycle]
+field = "status"
+initial = "open"
+final = ["accepted", "rejected", "withdrawn"]
+abandoned = { open = "open", redrafting = "redrafting", "sme-review" = "sme-review", "management-review" = "management-review", submitted = "submitted" }
+
+# Every stop of the proposal's workflow is a status but the two where the SME reads an agent's draft (to-keep, to-keep-again), which
+# must not be one (web_access.work_problems: the edge out of the agent's work may not move the record). The proposal stays Open or
+# Being redrafted while the SME reads, and the edges out of those stops are made by the workflow from where it is.
+[[lifecycle.transition]]
+from = ["open"]
+to = "redrafting"
+by = "workflow"
+label = "Another draft asked for"
+
+[[lifecycle.transition]]
+from = ["open", "redrafting"]
+to = "sme-review"
+by = "workflow"
+label = "Application kept or dropped"
+
+[[lifecycle.transition]]
+from = ["open", "redrafting"]
+to = "withdrawn"
+by = "workflow"
+label = "Withdraw the proposal"

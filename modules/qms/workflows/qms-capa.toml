@@ -88,7 +88,7 @@ title = "Open the affected documents for revision"
 action = "record.update"
 after = ["record-plan"]             # the documents the investigation named, written on the CAPA
 for_each = "{{record.documents}}"   # the first pass: every document it names
-where = "each_record.status == 'approved'"  # a draft or one already in review is left as it is
+where = "each_record.status == 'released'"  # a draft or one already in review is left as it is
 [edge.do.params]
 ref = "{{each}}"
 [edge.do.params.set]
@@ -143,7 +143,7 @@ id = "revise-named"
 title = "Open the documents the further action changes"
 action = "record.update"
 for_each = "{{act.reopen}}"   # a later pass: only the ones its action names
-where = "each in record.documents and each_record.status == 'approved'"
+where = "each in record.documents and each_record.status == 'released'"
 [edge.do.params]
 ref = "{{each}}"
 [edge.do.params.set]
@@ -156,13 +156,13 @@ tone = "active"
 
 [[state.work]]
 id = "documents-approved"
-title = "Wait until every affected document is approved"
+title = "Wait until every affected document is released"
 kind = "wait"
 role = "document-controller"
 for_each = "{{record.documents}}"
-until = "each_record.status == 'approved' or each_record.status == 'obsolete'"
-instructions = """Each affected document is listed with where it is and who holds it: its owner revises it and a
-document controller approves it, in its own work."""
+until = "each_record.status == 'released' or each_record.status == 'superseded'"
+instructions = """Each affected document is listed with where it is and who holds it: its keeper revises it and a
+document controller releases it, in its own work."""
 
 [[edge]]
 id = "ready"

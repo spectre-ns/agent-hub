@@ -297,7 +297,7 @@ CHECKS = {"qms.review-inputs": check_review_inputs}
 # ------------------------------------------------------------------------------------------- a CAPA's documents
 def provide_documents(engine, run, step, member):
     """The controlled documents a CAPA's investigation may name as affected: each one the member reads, by its title,
-    but one taken out of use (obsolete). Those the CAPA names already are always offered, so none is dropped."""
+    but one taken out of use (superseded). Those the CAPA names already are always offered, so none is dropped."""
     hub = engine.hub
     rtype, _, rid = str(run.get("record") or "").partition("/")
     named = [_ref(v) for v in ((hub.records.read(rtype, rid) if rid else None) or {}).get("documents") or []]
@@ -306,7 +306,7 @@ def provide_documents(engine, run, step, member):
         if hub.may_read(member, t):
             out += [{"value": f"{t}/{d['id']}", "label": hub.title(d)}
                     for d in sorted(hub.records.search(t, limit=None), key=hub.title)
-                    if d.get("status") != "obsolete" or f"{t}/{d['id']}" in named]
+                    if d.get("status") != "superseded" or f"{t}/{d['id']}" in named]
     have = {c["value"] for c in out}
     return out + [{"value": r, "label": r} for r in named if r and r not in have]
 

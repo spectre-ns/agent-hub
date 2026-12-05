@@ -1,0 +1,228 @@
+# One month's batch of new solicitation topics (SBIR and STTR ones, for instance), a page in the wiki tree, owned by the practice's contracts space ([practice.contracts] space, a
+# wiki space) or by a wiki page it sits under.
+# The batch is made by the monthly workflow (contracts-monthly), filled by the clock's collection (or from an export a person
+# attaches), reviewed by the analyst agent and the lead, and closed once the lead has assigned the topics to pursue on the
+# batch's own page (an @person in each topic's Assignee; each is a proposal of its own) and accepted the batch, or rejected it.
+# Its status is where the batch's own workflow, contracts-batch, has it. Every word a solicitation says in it is written by a
+# stranger: people read it, an agent is only ever shown it through the module's provider. Its class is contracts, so a reader who
+# may not read the contracts class sees it nowhere in the tree.
+id = "ContractBatch"
+extends = "Page"        # a page in the wiki tree, with its own class, key, statuses and workflow (a kind of Page, not of WikiPage: a
+                        # batch keeps its class, its states and its workflow, which a type under WikiPage could not)
+owner = ["WikiSpace", "WikiPage"]   # a space, or the wiki page it sits under (its parent): the same owners as a wiki page
+key = "CB"             # the practice chooses its own (the overlay says [types.ContractBatch] key = "SBIRB", say)
+label = "Contract batch"   # and its own words, in the overlay: [types.ContractBatch] label, plural, summary
+plural = "Contract batches"
+data_class = "contracts"
+flag = "status"
+order = 50
+title = "{title}"
+workflow = { id = "contracts-batch" }
+summary = "A month's new solicitation topics: the analyst's review and the topics table, where the lead assigns each topic."
+
+[[check]]
+code = "contracts.owned-in-tree"   # owned by the page or the batch it sits under, or by a wiki space at the top
+
+[[field]]
+name = "title"
+by = "workflow"
+max_length = 200
+help = "Contract topics: December 2026 (the practice's own name for its contracts, then the month), written when the batch is made"
+
+[[field]]
+name = "parent"
+label = "Under"
+type = "reference"
+target = ["WikiPage"]
+rel = "parent"
+by = "workflow"
+help = "the wiki page the batch sits under (its owner); empty when it is at the top of its space"
+
+[[field]]
+name = "body"
+label = "Review"
+type = "markdown"
+live = true
+help = "the review as the lead kept it, with the table where each topic to pursue gets an @person in Assignee"
+
+[[field]]
+name = "period"
+label = "Month"
+by = "workflow"
+max_length = 7
+help = "the month the batch was opened for (2026-12)"
+
+[[field]]
+name = "keeper"
+label = "Lead"
+type = "member"
+by = "workflow"
+roles = ["contracts-lead"]
+help = "who keeps the review and assigns the topics: taken from the practice's settings when the batch is made"
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["pending", "to-load", "drafting", "redrafting", "under-review", "closed"]
+
+[[field]]
+name = "narrowed_to"
+label = "Narrowed to"
+type = "string"
+by = "workflow"
+max_length = 400
+help = "the agencies, programs and words the practice follows, as they were applied when the topics were read: a topic outside them is not in the table"
+
+[[field]]
+name = "topic_count"
+label = "New topics found"
+type = "number"
+min = 0
+by = "workflow"
+
+[[field]]
+name = "left_out"
+label = "Left out (already in an earlier batch, or over the limit)"
+type = "number"
+min = 0
+by = "workflow"
+help = "topics that matched but were left out: an earlier batch already held them, or the batch was full"
+
+[[field]]
+name = "topics"
+label = "New topics"
+type = "table"
+by = "workflow"
+max_rows = 200
+show = "record.body == null or record.body == ''"
+help = "what was collected this month, as a record: the topics are assigned in the table on this page once the review is kept or dropped, not here. The hub and the review write every cell. Shown only until the page holds its own table"
+
+[[field.column]]
+name = "topic_number"
+label = "Topic"
+row_key = true
+by = "workflow"
+max_length = 60
+
+[[field.column]]
+name = "title"
+label = "Title"
+by = "workflow"
+max_length = 300
+
+[[field.column]]
+name = "fit"
+label = "Fit"
+type = "choice"
+choices = ["strong", "possible", "weak"]
+by = "workflow"
+help = "the analyst's assessment of the topic against the company's capability and past performance, once its review is kept"
+
+[[field.column]]
+name = "reason"
+label = "Why"
+type = "text"
+by = "workflow"
+
+[[field.column]]
+name = "agency"
+label = "Agency"
+by = "workflow"
+max_length = 80
+
+[[field.column]]
+name = "branch"
+label = "Branch"
+by = "workflow"
+max_length = 120
+
+[[field.column]]
+name = "program"
+label = "Program"
+by = "workflow"
+max_length = 20
+
+[[field.column]]
+name = "phase"
+label = "Phase"
+by = "workflow"
+max_length = 40
+
+[[field.column]]
+name = "close_date"
+label = "Closes"
+type = "date"
+by = "workflow"
+
+[[field.column]]
+name = "link"
+label = "Topic page"
+by = "workflow"
+max_length = 400
+help = "the address the agency gave for the topic"
+
+[[field.column]]
+name = "solicitation_number"
+label = "Solicitation"
+by = "workflow"
+max_length = 80
+
+[[field]]
+name = "fetch_failures"
+label = "Failed reads in a row"
+type = "number"
+min = 0
+by = "workflow"
+show = "record.fetch_failures != null and record.fetch_failures > 0"   # the collector's count: said only once a read has failed
+
+[[field]]
+name = "fetch_error"
+label = "Why the topics were not read"
+type = "text"
+by = "workflow"
+show = true
+help = "said in words when SBIR.gov could not be read three times in a row: attach the month's export instead"
+
+[[field]]
+name = "export"
+label = "The month's export"
+type = "attachment"
+help = "when the API does not answer: the solicitations exported from SBIR.gov (JSON, or CSV with a topic on each row). Attach it, then choose Load the export"
+
+[[field]]
+name = "snapshot"
+label = "What was read"
+type = "attachment"
+by = "workflow"
+show = false      # the collector's own copy, kept on the record for checking the month later; not a thing a reader needs on the page
+help = "the solicitations and topics kept, as they were read, so the month can be checked later"
+
+[[field]]
+name = "outcome"
+label = "What the batch ended with"
+type = "text"
+by = "workflow"
+show = true
+
+[lifecycle]
+field = "status"
+initial = "pending"
+final = ["closed"]
+# a batch's moves are its workflow's edges; a run stopped leaves the batch where it is
+abandoned = { pending = "pending", "to-load" = "to-load", drafting = "drafting", redrafting = "redrafting", "under-review" = "under-review" }
+
+# Every stop of the batch's workflow is a status but one kind: the two where the lead reads an agent's draft (to-keep, to-keep-again).
+# Those must not be a status (web_access.work_problems: the edge out of the agent's work may not move the record), so the batch
+# stays in Being reviewed (drafting) or Being redrafted (redrafting) while the lead reads, and the edges out of them are made by the
+# workflow from where the batch is.
+[[lifecycle.transition]]
+from = ["drafting"]
+to = "redrafting"
+by = "workflow"
+label = "Another draft asked for"
+
+[[lifecycle.transition]]
+from = ["drafting", "redrafting"]
+to = "under-review"
+by = "workflow"
+label = "Review kept or dropped"

@@ -102,6 +102,38 @@ therefore shows nothing to change. Because the additions come after every defini
 and views cannot use a field or widget that another module installed with it adds; install such a module afterwards
 with `nova module install`.
 
+Two shared modules: `correspondence` brings `Communication` (a message to or from the subject it is about, owned by
+it: `owner = "Subject"`) and the data class `correspondence`, so a practice names the class once whatever its trade; a
+trade adds fields to it in `extends/types/Communication.toml`. A trade whose messages need type-level rules an
+extension cannot add (a FHIR standard, a lifecycle of its own, a workflow) replaces the type by id in its own types
+(the clinic pack does), keeping the module's data class. `crm` brings `Client` (a core `Subject`) and `crm-client-setup`.
+
+### A practice's words for a module's type (`[types.<TypeId>]`)
+
+A module's record types are general: their keys are neutral and their words are the module's own. A practice that
+builds on the module chooses its own, in its pack.toml, without replacing the type:
+
+```toml
+[types.ContractProposal]
+key = "SBIR"                     # the "ID": the prefix of its records' keys (SBIR-1, SBIR-2...)
+label = "SBIR proposal"
+plural = "SBIR proposals"
+summary = "A proposal for one SBIR topic."
+```
+
+Only `key`, `label`, `plural` and `summary` may be said; the type is the module's text with those lines set, nothing
+else changes. It is installed as the overlay's replacement of the module's type (the same machinery as a type of the
+same id in the overlay's own `types/`): the type gets a version of the practice's own, the module's later upgrades
+leave it alone and `nova overlay status` flags it as overridden ("the module has a newer version" when the module's
+text moved on; the overlay's own upgrade then brings the module's new text in, with the words kept, because the
+overlay's text is always the module's current one with its words). Refused in words: a type no module the practice
+builds on brings (a near name is offered), a type the practice defines itself in `types/` (change it there), a word
+other than those four, a key that is not one to eight capital letters and digits starting with a letter, and the same
+key given to two types. The core refuses the rest when the type goes in, as for any type: a key another type family
+has (or ever gave its records), the practice's own code, and a **change of key once records exist** (a type keeps the
+key its records were given; it says which one to write). So a practice sets its key before its first record, and an
+existing practice that adopts a module's renamed type writes the key its records already have.
+
 ### Models off the premises (`[[models.hosted]]`)
 
 Some models send what they are given off the premises:
@@ -305,6 +337,25 @@ Sources section for the addresses the text does not hold, each web address (http
 when they press Create, by the same write as any record is, under their grants. The track has `chat.answer_kept` (ids and
 counts, never words). See docs/customizing.md, "Talking to an agent".
 
+### A file edited in the office suite
+
+An attachment field that says `office = true` holds a file edited in the browser, together, in the office suite
+(Collabora Online, over WOPI): an OpenDocument file (`.odt`, `.ods`, `.odp`). The capability is the field's, not the
+type's (a core type names no module):
+
+```toml
+[[field]]
+name = "file"
+type = "attachment"
+office = true
+```
+
+A person who may write the record, while its lifecycle does not lock it, sees **Edit together** beside the file and
+**New document** (a blank text document, spreadsheet or presentation) in the field; a file saved in the editor is a new
+blob, so each save is a new version of the record (its signatures, which cover the file, then no longer hold). A file in
+an attachment field without `office` still opens to be read in the suite, never edited. `office` is for an attachment
+field only. A type with a lifecycle `locked` state (a document in review or released) opens its file read-only.
+
 ### Words read from a file
 
 A text field may hold the words of an attachment field's file, read by Nova when the file is attached:
@@ -368,6 +419,13 @@ required = true
   A family may make its owners its tree (`parent = "owned_by"` on the type that every kind of the family extends): an epic's stories and
   their subtasks are then one tree, the types of the family walk it together, and a widget's `via = "owned_by"` reads every record below
   the one it is of. The owner's scope (`[access]`, `[members]`) reaches every record it owns, listed or hidden, to any depth.
+- **An owned record in a tree is owned by what it sits under.** A type with an `owner` that may be a record of its own tree
+  (`owner = ["WikiSpace", "WikiPage"]` and a `parent` that targets pages) has its owner and its parent as one record when it
+  sits under a page: naming the page as the parent makes it the owner (and the owner, the parent); a record moved to an owner
+  outside the tree (a space) sits at the top. Both given and different is the type's own check's to refuse (the wiki's
+  `wiki.page-tree`). The tree's navigator lists the records outside it that own its pages (the wiki's spaces), in place of its top
+  pages. A type under another keeps the parent's data class, lifecycle and parent field, so a kind of page with a class and states
+  of its own (the contracts module's SBIR batch) extends `Page` and says the same owners itself.
 - **Links are permitted by the type.** A type lists the link kinds it permits and the types each may point at:
   `[links]` with `links.blocks = ["Story", "Bug"]` (or `links.blocks = { to = [...], many = false, back = "Blocked by" }`),
   or `[[link]]` with `rel`, `to`, `many`, `label`, `help`, `back`; both are one list. A type under another has its
@@ -1294,6 +1352,10 @@ A reference in a condition (`record.client == 'Client/7f3a'`) is the record it n
 or with its display, in a list widget and in a number worked out in the database alike.
 
 ## Skills
+
+The base organization (`base/skills/`) carries skills every practice has (the configuration assistant's, `config-assistant`
+and `config-drafting`): a practice on the base has them as its first layer, and a pack, or an overlay on a pack, is given
+them under its own (a skill of the same id in the pack replaces the base's).
 
 ```toml
 id = "return-prep"

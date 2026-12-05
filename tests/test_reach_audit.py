@@ -44,6 +44,17 @@ MODULES = {
 
 # (module, function) -> why that raw read is right.
 FUNCTIONS = {
+    ("nova/live.py", "_framed"): "reads only the record's own kept mark to frame its words for an agent the "
+                                 "caller already checked for reach; nothing of the record is returned",
+    ("nova/owners.py", "owner_chain"): "follows owner references to compute a key, a workflow choice or a loop "
+                                       "check; only refs come back, never a member's view of the records",
+    ("nova/owners.py", "owner_scope"): "finds the owner whose code starts a key or whose choice picks a workflow, "
+                                       "for the core's own writes; nothing is shown to a member",
+    ("nova/owners.py", "owned_directly"): "lists the refs owned by a record to hand them over with it; the core's "
+                                          "own bookkeeping, no content returned",
+    ("nova/owners.py", "_owned_follow"): "hands owned records over to the owner's new workflow, all or none; the "
+                                         "core's own write, no content shown",
+    ("nova/owners.py", "_check_owner_kept"): "reads the new owner's chain to refuse a loop; only refs are compared",
     ("nova/keep.py", "framed_history"): "reads only the record's own kept mark (meta.kept) to frame the versions "
                                         "Hub.record_history already gave the member, after its reach and redact",
     ("nova/views_history.py", "_reached"): "the query carries the member's own reach condition (Hub.reach_filter); "

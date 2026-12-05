@@ -5,14 +5,14 @@
 # 3: Returned documents say why: the controller's comment is written on the document (Returned because) and shown on
 #  the next revision. Writing a revision is a task for the document's owner, due in 14 days and escalated to a
 #  document controller. Every revision after approval is numbered by the document's own workflow, including one
-#  revised by hand. Making a document obsolete is a proposal with a reason, decided and signed by a document
+#  revised by hand. Superseding a document is a proposal with a reason, decided and signed by a document
 #  controller (the new Retiring state).
 # 4: The document review is written as its states and edges; approving, returning, retiring and keeping a document are
-#  its edges. An obsolete document or procedure is no longer brought back into use by hand: it is revised as a new
+#  its edges. A superseded document or procedure is no longer brought back into use by hand: it is revised as a new
 #  document. Versions approved before keep running as they were.
 
 [module]
-requires_core = "1.0"
+requires_core = "1.18"
 id = "dms"
 name = "Document control"
 # 5: each record is keyed in its type, as an issue is in its project (DOC...): DOC-12 is the 12th, and work on
@@ -20,7 +20,7 @@ name = "Document control"
 # 6: Training records (ISO 13485 6.2): a document says who must read it (roles, or people by name). When a revision
 #  comes into force each of them is asked to read it, a training record per person per revision (TRN...), done by
 #  their own signature, on that record or on the document; due in 30 days unless the document says, then overdue and
-#  its owner told. A role given later asks the next morning; a revision replaced or made obsolete before it was read
+#  its owner told. A role given later asks the next morning; a revision replaced or superseded before it was read
 #  withdraws what was waiting. A new Training view. Documents that name nobody stay as they were.
 # 7: a document is named by its number as well as its key: [[SOP-014]] in a wiki page or any formatted text links the
 #  document (shown on its Linked tab), the link box offers it, and the search box opens it.
@@ -28,26 +28,27 @@ name = "Document control"
 #  still owed: it says when each was read, or why it was withdrawn; when one is due stays on the boards of what is
 #  still to read.
 # 9: A revision is in force from the day it is approved, and due for review a year after that, not from the day its
-#  review began. "Who must read it" names the roles and people by name. "Why make it obsolete" is asked only by the
+#  review began. "Who must read it" names the roles and people by name. "Why supersede it" is asked only by the
 #  move that proposes it, never on the edit form. A withdrawn training record says why, with no due date. The Training
 #  view keeps a document's number as written (SOP-110) and says a card's revision ("Revision 5").
 # 10: a document's Revision and Effective from are written by its workflow alone (on no form; refused if typed), and
 #  a first issue is revision 0. A reading is due by its training record's Due date, and an overdue reading's notices
 #  are done once it is read or withdrawn; the morning's asking names whom it asked to read what. A periodic review
-#  ends when its document is made obsolete. A pin names a document by its revision. The review dates and requests a
+#  ends when its document is superseded. A pin names a document by its revision. The review dates and requests a
 #  workflow keeps on a document are notes, so writing them leaves its approval on its version.
-version = "10"
-changes = """A document's Revision and Effective from are written by its workflow alone: neither is on the edit or
-create form any longer, and either one typed by hand or through the API is refused (an importer that is an automation
-still brings a document in at its revision and date). A document approved for the first time is revision 0, as its
-training records already said, and its next revision is 1. Reading a document is due by its training record's Due
-date, so Your work and the Urgent band say when; an overdue reading's notices, to its reader and to the document's
-owner, are done once it is read or withdrawn. The morning's asking says whom it asked to read what ("Asked Ken
-Boudreau to read 1 document in force"), and an approval says what it withdrew. A periodic review still open when its
-document is made obsolete ends, and leaves its owner's work. A record that pins a document names it by its revision
-("revision 4 (now 5)"), not by Nova's count of its writes. Review by, and the review and the revision a workflow
-asked for, are notes: writing them no longer takes a document's approval off its version. Versions approved before
-keep running as they were."""
+# 11: a Document is a page: it extends the core's Page (title, body, parent, keeper), so it is in the one page tree
+#  with every other kind of page and is linked by [[Title]]. Its own owner member field is the page's keeper (the one
+#  who writes its revisions). Its file is edited in the office suite because its field says ``office = true``; each
+#  save is a new version. Its workflow is dms-document (it replaces dms-review) and its states are draft, review,
+#  released and superseded (a proposal to supersede it is retiring): in-review is review, approved is released and
+#  obsolete is superseded. The upgrade renames stored statuses and owners and takes each document up in its workflow.
+version = "11"
+replaces = ["dms-review"]
+changes = """A controlled document is now a page in the page tree: it has a keeper (who it was owned by) and may sit under
+any page. Its states are Draft, In review, Released and Superseded (a proposal to retire it is Proposed for retirement);
+what was in review, approved or obsolete is now in review, released or superseded, and its workflow is Control a
+document (dms-document). Its file is edited in the browser because the field is an office file; each save is a new
+version. The module's upgrade carries each document across. Versions approved before keep running as they were."""
 summary = "Controlled documents (policies, SOPs, forms) written in OpenDocument, approved, reviewed yearly, read and signed by those who must."
 shortcuts = ["Document"]
 

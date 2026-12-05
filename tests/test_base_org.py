@@ -169,9 +169,10 @@ def test_an_overlay_can_not_stand_on_itself_as_the_base(tmp_path, monkeypatch):
         packmod.load(str(base), run_code=False)
 
 
-def test_base_as_a_pack_name_is_still_a_pack_when_one_is_named_so(tmp_path):
+def test_base_as_a_pack_name_is_still_a_pack_when_one_is_named_so(tmp_path, monkeypatch):
     """``base = "<pack>"`` is as it was: a pack on the packs directory is the base, and a base that is an overlay is
     refused."""
+    monkeypatch.setattr(packmod, "MODULES_DIR", ROOT / "modules")  # the pack requires a shipped module
     d = tmp_path / "client" / "northside"
     d.mkdir(parents=True)
     (d / "pack.toml").write_text('base = "general-practice"\n[practice]\nname = "Northside"\n')

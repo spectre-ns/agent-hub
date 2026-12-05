@@ -6,7 +6,7 @@
 # signature: on this record ("Read and understood", stamped with who signed and when, and refused to anyone but the
 # trainee), or on the document itself (its "I have read and understood this document" signature completes their open
 # record for that revision, by that signature). Not read by its due date, it is overdue and the document's owner (or a
-# document controller) is told. A revision replaced or made obsolete before they read it withdraws the record; they are
+# document controller) is told. A revision replaced or superseded before they read it withdraws the record; they are
 # asked to read the new revision instead. Completed and withdrawn records are final: the evidence is kept as it is.
 id = "TrainingRecord"
 key = "TRN"
@@ -126,5 +126,5 @@ message = "only the person asked to read it signs their own training record: nob
 from = ["assigned", "overdue"]
 to = "withdrawn"
 label = "Withdraw"
-by = "workflow"   # the revision was replaced, or the document made obsolete, before it was read
+by = "workflow"   # the revision was replaced, or the document superseded, before it was read
 requires = ["withdrawn_because"]

@@ -74,7 +74,7 @@ def demo(hub) -> None:
             ("community", "Sandpiper open-source community", "community", "The maintainers' list",
              "maintainers@sandpiper.example")):
         client[key] = make("Client", {"name": name, "kind": kind, "contact_name": contact, "email": email,
-                                      "account_manager": keeper, "active": True})
+                                      "responsible": keeper, "active": True})
     made = {}
     if _runs(hub, "project-management"):
         made = _projects(hub, make, people, owners, client)
@@ -473,10 +473,14 @@ def _wiki(hub, people, owners) -> None:
     me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
     owner = owners[0]["id"]
 
+    handbook = hub.create_record(me, "WikiSpace", {"name": "Delivery", "description": "How we deliver, for everyone who works here."})
+
     def page(title, body, parent=None, status="published", labels=()):
         data = {"title": title, "body": body.strip(), "status": status, "keeper": owner, "labels": list(labels)}
         if parent:
-            data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
+            data["parent"] = {"reference": f"WikiPage/{parent['id']}"}   # the page it sits under owns it
+        else:
+            data["owned_by"] = {"reference": f"WikiSpace/{handbook['id']}"}
         return hub.create_record(me, "WikiPage", data)
 
     home = page("Delivery handbook", """
@@ -572,7 +576,9 @@ def _path(hub, owners, made) -> None:
         if body:
             data["body"] = body
         if home:
-            data["parent"] = {"reference": f"WikiPage/{home['id']}"}
+            data["parent"] = {"reference": f"WikiPage/{home['id']}"}   # the page it sits under owns it
+        else:
+            data["owned_by"] = {"reference": f"WikiSpace/{hub.records.search('WikiSpace', limit=1)[0]['id']}"}
         return hub.create_record(actor, "WikiPage", data)
 
     research = None
@@ -711,8 +717,8 @@ def _documents(hub, owners) -> None:
             ("POL-001", "Handling client data", 1,
              "Client data stays in the client's own environment. Work on copies only with the client's written "
              "agreement, and remove them when the work ends.")):
-        hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev, "status": "approved",
-                                           "owner": owners[0]["id"], "effective": "2026-09-01", "body": body})
+        hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev, "status": "released",
+                                           "keeper": owners[0]["id"], "effective": "2026-09-01", "body": body})
 
 
 def _contacts(hub, make, owners, keeper) -> None:

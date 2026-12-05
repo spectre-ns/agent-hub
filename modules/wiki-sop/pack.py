@@ -5,7 +5,7 @@ from nova import pdf, schema
 
 def file_page(engine, run, step, params, actor):
     """``wiki-sop.file-page``: a PDF of the page (``page``, a WikiPage reference) at its version now, as a new
-    Document (in its type's first state: a draft) numbered ``number``, titled ``title`` (else the page's), owned by
+    Document (in its type's first state: a draft) numbered ``number``, titled ``title`` (else the page's), kept by
     ``owner``. Refused while another document in use has that number: one its type's own workflow still walks, as
     the Document type says (never a list of states kept here). Returns the new document's reference."""
     hub = engine.hub
@@ -34,7 +34,7 @@ def file_page(engine, run, step, params, actor):
     data = pdf.render(f"{number} {title}", str(page.get("body") or ""), footer)
     att = hub.add_file(actor, "Document", data, f"{number} {title}.pdf", "application/pdf")
     doc = hub.create_record(actor, "Document", {
-        "title": title, "number": number, "owner": params.get("owner") or page.get("keeper"),
+        "title": title, "number": number, "keeper": params.get("owner") or page.get("keeper"),
         "file": att,
         "change_summary": f"First issue, made from the wiki page {name}.",
         "body": (f"Made from the wiki page [[{ref}|{name}]] (version {version}) on {today}. The controlled text is "

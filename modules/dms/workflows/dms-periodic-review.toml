@@ -4,16 +4,16 @@ summary = """A controlled document in force past its review date goes to its own
 ask for a revision."""
 record = "Document"
 
-# A companion, started by the clock: the document's status belongs to dms-review, which walks it. This never moves
+# A companion, started by the clock: the document's status belongs to dms-document, which walks it. This never moves
 # the status; choosing revise sets revise_asked, and the document's own workflow opens the revision and numbers it.
 # Written as states and edges (nova/states.py) whose states are none of the document's statuses: they are this
 # run's own stops (the run keeps where it is), and the document stays as it is. The review is asked only while the
-# document is in force: revised or made obsolete before it is decided, the review is withdrawn and the run ends.
+# document is in force: revised or superseded before it is decided, the review is withdrawn and the run ends.
 
 [trigger]
 schedule = "daily 07:00"
 for_each = "Document"
-where = "record.status == 'approved' and record.review_by != '' and record.review_by < run.today and record.review_asked != record.review_by"
+where = "record.status == 'released' and record.review_by != '' and record.review_by < run.today and record.review_asked != record.review_by"
 
 [start]
 to = "review-due"
@@ -37,9 +37,9 @@ tone = "attention"
 id = "review"
 title = "Review the document"
 kind = "gate"
-when = "record.status in ['approved', 'retiring']"   # in force (a proposal to make it obsolete may be kept)
+when = "record.status in ['released', 'retiring']"   # in force (a proposal to supersede it may be kept)
 role = "document-author"
-assign_to = "{{record.owner}}"
+assign_to = "{{record.keeper}}"
 signer = "person"
 meaning = "I have reviewed this document and it is still right"
 meanings = { revise = "I ask for a revision of this document" }

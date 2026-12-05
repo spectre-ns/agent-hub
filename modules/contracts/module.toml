@@ -1,0 +1,96 @@
+# Contracts: workflows for the work a practice does to win and carry out contracts. It knows no one kind of contract: the first
+# workflows in it are for solicitations that come in a month's batch of topics (SBIR and STTR ones, say).
+#
+# Opportunities: once a month the practice looks at the open solicitations it follows (the module reads SBIR.gov's public API, or an
+# export a person attaches), and an analyst agent measures each new topic against what the company has already done (named wiki
+# pages: a capability statement and past-performance pages). A person keeps the review as the body of the month's batch, whose last
+# part is a table listing every topic; they type an @person (the SME who answers for it) in the Assignee of each topic worth
+# pursuing and accept the batch; every assigned topic becomes a proposal of its own, a page under the batch, with an application
+# drafted from the topic, the review and the company's pages, and the proposal walks SME review, management review and
+# submission to the agency's answer. The batch and each proposal are kinds of page (the core's Page): they sit in the wiki's
+# tree, each owned by a wiki space (or the page it sits under) and each proposal by its batch, and only the contracts roles see them.
+# It is an overlay module that builds on the wiki and knows nothing about any one practice: which agencies, which programs,
+# which words, who leads, which space and which pages are the practice's own settings ([practice.contracts]), and what the
+# practice calls them is its own to say in the overlay: [types.ContractBatch] and [types.ContractProposal] set the key (the
+# "ID": SBIR-1), the label and the plural without replacing the type (docs/packs.md, "A practice's words for a module's type").
+#
+# The words of a solicitation and its topics are text a stranger wrote. The agent that reads them only drafts: the
+# person who keeps a draft is shown it, above the buttons, and nothing is saved, started or moved before they say so. No
+# agent reads a batch or a proposal as a record: the class below is given to the module's people roles only, and the agent
+# is shown a topic's text, and the kept review, through the module's provider (OUTSIDE in pack.py), framed as untrusted. The
+# agent's role reads only the wiki (the company's own pages, which it is shown framed too).
+#
+# NO SECRETS HERE: the government's API answers without a key, and no token is asked for. NO PERSONAL INFORMATION: a
+# solicitation, a topic and a company's own capability are about the work, never about a person it serves.
+
+# 2: the batch and each proposal are kinds of page. The review and the application are the record's own body, written live
+#  by whoever keeps them, and no wiki page is made for either; the batches sit under the space page in the wiki tree.
+[module]
+requires_core = "1.18"
+id = "contracts"
+name = "Contracts"
+version = "7"
+changes = """7: the types, roles and words are general, and the practice chooses its own record keys. The types are ContractBatch (it was SbirBatch) and ContractProposal (it was SbirProposal), keyed CB and CP and labelled Contract batch and Contract proposal until an overlay says its own: [types.ContractProposal] key = "SBIR" gives SBIR-1, [types.ContractBatch] key = "SBIRB" gives SBIRB-1, with label, plural and summary the same way (docs/packs.md). The roles are named Contracts lead, Contracts manager, Subject-matter expert and Contracts analyst (their ids are unchanged); the data class is Contract opportunities (id unchanged); a batch's title begins with the practice's own name for its contracts ([practice.contracts] name, "Contract" when none; "SBIR" gives "SBIR topics: December 2026") and so does the space made when none exists (the name and " opportunities"); the workflows, skills and views are worded for solicitations in general. SBIR.gov stays the source the module reads. There is no upgrade of stored records from 6: the core refuses an upgrade that drops a record type that holds records, so a hub that has SbirBatch and SbirProposal records is rebuilt (the stored-data upgrade of the architecture rebuild's last phase carries them, keys included, with the overlay saying its old keys first).
+6: the module is Contracts (it was SBIR opportunities): the SBIR monthly review and proposals are the first contract workflows in it. Its ids carry the module's name: the workflows, views, skills and roles are contracts-... (contracts-batch, contracts-lead), the actions contracts.... , the data class contracts, and the settings are [practice.contracts] (space names a wiki space, made when it is not there). A batch is owned by a wiki space or a wiki page and a proposal by its batch; a record's Owner (its keeper, the person who keeps the page) is its Keeper. It needs the wiki 14 (wiki spaces). The upgrade gives each batch and proposal its owner and its keeper.
+5: the proposals view's summary now names every board column: it leaves out nothing (being redrafted and withdrawn were missing).
+4: the batch's page and line no longer show the collector's bookkeeping ("Failed reads in a row" is said only once a read has failed, and "What was read" is kept on the record but not shown); the notice step of a withdrawal or an answer now says "Sent a notice to Priya Singh, Daniel MacDonald and Sophie Tremblay." where it said "Told ... on the board."; a proposal withdrawn at "To keep or drop" (or at the second draft) now holds the draft on its page, headed as a draft that was never kept and marked like any outside draft, so the sealed page shows what was there.
+3: when a batch is accepted, the Proposal column of its table shows each proposal by its key ("SBIR-1", written [[SBIR-1|SBIR-1]]) and no longer by its topic and title, which widened the table. A page already accepted under version 2 keeps its links as they were.
+2: The SBIR batch and each SBIR proposal are now kinds of page, in the wiki's tree. The batch sits under the practice's SBIR
+space page ([practice.contracts] space, a wiki page found by its title or key, or made, published and owned by the lead, when it is not there)
+and is titled "SBIR topics: December 2026"; each proposal sits under the batch it was picked from. The review and the application are no
+longer wiki pages of their own: keeping a draft ("Keep it") writes it as the record's own body, marked as made of an agent's words that
+read what strangers wrote; dropping a review writes the topics table alone and dropping an application writes an outline to write in.
+The batch's body ends with "Assign the topics", a table where the lead types an @person in Assignee for each topic to pursue; accepting
+the batch (action contracts.accept-batch) reads that body as it stands, live session included, and makes a proposal for each assigned topic.
+The actions contracts.file-review and contracts.file-application are now contracts.keep-review and contracts.keep-application; the batch's review_page and
+the proposal's application_page fields, and the setting parent_page, are gone. The batch's table of collected topics is not shown a second
+time once the page holds the table. A closed batch, and a proposal that is Selected for award, Not selected or Withdrawn, are sealed, their
+page included. The analyst reads the batch's body through the provider contracts-pages as words from outside, not as an agent who may read the
+class. Needs core 1.16 (the core's Page). There is no upgrade from version 1, which has run on demonstration data only: rebuild a demo
+under a new database name."""
+summary = "Contract workflows: a monthly review of new solicitation topics (SBIR ones, say) against what the company has done, and the proposals picked from it, through SME and management review to the agency's answer."
+requires = ["wiki>=14"]
+shortcuts = ["ContractBatch", "ContractProposal"]
+
+[[roles]]
+id = "contracts-lead"
+name = "Contracts lead"
+description = "Runs the monthly review: attaches an export when the API does not answer, keeps the analyst's review, assigns the topics to pursue (and who answers for each) on its page, and accepts the batch. Give it to people only: it reads what strangers wrote."
+
+[[roles]]
+id = "contracts-manager"
+name = "Contracts manager"
+description = "Reviews a proposal after its SME and submits it to the agency, or sends it back with a note. Give it to people only."
+
+[[roles]]
+id = "contracts-sme"
+name = "Subject-matter expert"
+description = "Keeps the application the analyst drafted, reviews and improves it, and records the agency's answer. Give it to people only."
+
+[[roles]]
+id = "contracts-analyst"
+name = "Contracts analyst"
+description = "For the agent that drafts a month's review and an application. It reads the company's wiki pages and, through the module's provider, a topic's words framed as untrusted; it reads no batch or proposal record and writes nothing: a person reads each draft and decides. Give it only to an agent that is listed in the practice's [internet] agents (a role whose steps read an OUTSIDE provider's words may be held only by a web agent: nova/web_access.py plain_role_problems), never to a person's account. A practice may limit such an agent's tools with [internet.only]; fetch alone is the smallest grant it allows, and it leaves the agent unable to search with words from the company's pages."
+
+[[data_classes]]
+id = "contracts"
+name = "Contract opportunities"
+description = "A month's new solicitation topics and the proposals made from them: the government's own words (written by strangers: read by people only, never given to an agent), our fit and reasons, who answers for each, and the agency's answer. Nothing about the people the practice serves."
+
+# the class is read and written by PEOPLE: the core cannot limit a grant to people, so it is given to roles of the module's
+# own that a pack gives to people only. No role an agent holds reads it, the analyst's included: it is shown a topic through
+# the module's provider (OUTSIDE), framed as untrusted words.
+[grants.contracts-lead]
+read = ["contracts"]
+write = ["contracts"]
+
+[grants.contracts-manager]
+read = ["contracts"]
+write = ["contracts"]
+
+[grants.contracts-sme]
+read = ["contracts"]
+write = ["contracts"]
+
+[grants.contracts-analyst]   # the company's own pages only: what it was told of the company, never a batch or a proposal
+read = ["wiki"]

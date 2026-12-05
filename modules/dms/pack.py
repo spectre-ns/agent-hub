@@ -4,7 +4,7 @@ data.
 Training (ISO 13485 6.2): a document says who must read it (``trainees``: roles, or people by member id). When a
 revision comes into force, each active person it names, or who holds a role it names, and has not signed that
 revision is asked to read it: one TrainingRecord per person per revision, walked by the dms-training workflow and
-done by their own signature. Agents and services are never asked. A revision replaced, or a document made obsolete,
+done by their own signature. Agents and services are never asked. A revision replaced, or a document superseded,
 before someone read it withdraws their record; they are asked to read the new revision instead."""
 
 from __future__ import annotations
@@ -137,7 +137,7 @@ def _asked_words(people: dict[str, str], documents: int, readings: int, withdraw
 
 def act_ask_trainees(engine, run, step, params, actor):
     """dms.ask-trainees: ask the people a document names to read its revision in force (``document``: the run's own
-    record when it is a document, as on dms-review's approve edge, where it is still in review until the edge's move);
+    record when it is a document, as on dms-document's approve edge, where it is still in review until the edge's move);
     with no document (dms-training-ask, each morning), every document in force that names anyone, so a person given
     a role since is asked too. ``days``: the module's time to read one (30), unless a document says otherwise. The
     output lists the training records made and says how many were withdrawn (a revision replaced before it was read);
@@ -153,12 +153,12 @@ def act_ask_trainees(engine, run, step, params, actor):
         doc = hub.records.read(*one.split("/", 1)) if "/" in one else None
         if doc is None:
             raise ValueError(f"dms.ask-trainees: there is no document {one}")
-        if doc.get("status") not in ("in-review", "approved"):
+        if doc.get("status") not in ("review", "released"):
             return {"asked": [], "withdrawn": 0, "summary": "The document is not in force: nobody was asked."}
         docs = [(one, doc)]
     else:
         docs = [(f"{d['resourceType']}/{d['id']}", d) for d in hub.records.search(hub.family("Document"), limit=None)
-                if d.get("status") == "approved" and d.get("trainees")]
+                if d.get("status") == "released" and d.get("trainees")]
     asked, withdrawn, people, read = [], 0, {}, 0
     for ref, doc in docs:
         got = ask(hub, engine, run, actor, ref, doc, days)
@@ -172,7 +172,7 @@ def act_ask_trainees(engine, run, step, params, actor):
 
 def act_withdraw_training(engine, run, step, params, actor):
     """dms.withdraw-training: withdraw every training record on the document that is still waiting to be read
-    (``document``: the run's record), saying ``reason`` (the document was made obsolete)."""
+    (``document``: the run's record), saying ``reason`` (the document was superseded)."""
     hub = engine.hub
     one = _ref(params.get("document")) or str(run.get("record") or "")
     why = str(params.get("reason") or "").strip() or "the document is no longer in force"
@@ -204,7 +204,7 @@ def act_training_overdue(engine, run, step, params, actor):
     who = rec.get("trainee_name") or rec.get("trainee")
     trainee = str(rec.get("trainee") or "")
     engine.alert(run, step, f"Training overdue: {who} has not read {what} (due {rec['due_on']})",
-                 assignee=str(doc.get("owner") or "") or None, role="document-controller", besides=trainee or None,
+                 assignee=str(doc.get("keeper") or "") or None, role="document-controller", besides=trainee or None,
                  about=ref)
     m = hub.db.members.get(trainee) if trainee else None
     if m and m.get("kind") == "person" and m.get("status") == "active":  # their reading is still theirs: reminded
@@ -232,12 +232,60 @@ def act_open_training(engine, run, step, params, actor):
     return {"training": "", "summary": f"They had no training record waiting for revision {revision}."}
 
 
+# What a Document held before module 11, and what it holds now: its status words (it is a Page now, with a keeper)
+STATUS_WORDS = {"in-review": "review", "approved": "released", "obsolete": "superseded"}
+
+
+def upgrade_documents_to_pages(hub, actor):
+    """Module 11: a controlled document is a Page. Each stored document's status is renamed (in-review is review,
+    approved is released, obsolete is superseded) and its own ``owner`` member field is the page's ``keeper``; the
+    document's workflow, now dms-document, takes it up where it is (the workflow it replaces, dms-review, had its
+    runs stopped). Idempotent: a document already as the module has it is left alone. None until the Document type
+    and the workflow are in force (the owner approves the changed definitions), then a batch of documents a call,
+    in id order from where the last stopped."""
+    doc = hub.record_type("Document")
+    if doc is None or hub._active_workflow("dms-document") is None or not doc.lifecycle \
+            or (doc.workflow or {}).get("id") != "dms-document" or doc.field("keeper") is None \
+            or "released" not in set((doc.field("status") or {}).get("choices") or []):
+        return None
+    kinds = [t for t in hub.record_types() if hub.is_a(t, "Document")]
+    rows = hub.db.records.find({"type": {"$in": kinds}, "_id": {"$gt": hub.upgrade_state.get("after") or ""}},
+                               sort="_id", limit=hub.UPGRADE_BATCH, fields=["_id"])
+    moved, taken = [], []
+    for row in rows:
+        hub.upgrade_state["after"] = row["_id"]
+        ref = row["_id"]
+        rec = hub.records.read(*ref.split("/", 1)) or {}
+        was, to = rec.get("status"), STATUS_WORDS.get(rec.get("status"), rec.get("status"))
+        converted = was != to or "owner" in rec   # one an older version left; any other is as the module has it
+        if converted:
+            new = {k: v for k, v in rec.items() if k != "owner"}
+            if rec.get("owner") and not rec.get("keeper"):
+                new["keeper"] = rec["owner"]
+            new["status"] = to
+            why = "The dms module 11 made a document a page: its status words and its keeper changed"
+            rt = hub.type_for(hub.record_type(rec["resourceType"]), rec)
+            new = hub.records.update(rec["resourceType"], rec["id"], new)
+            hub._write_version(rt, new, actor, None, comment=why)
+            ev = hub.track.append(actor, "record.updated", ref, data={"changed": ["status", "keeper"], "comment": why})
+            if was != to:
+                hub.track.append(actor, "record.transitioned", ref, cause=ev, data={"from": was, "to": to, "comment": why})
+            moved.append(f"{ref}: {to}")
+        if converted and to in ("draft", "review", "released", "retiring") and not hub.db.runs.find_one(
+                {"record": ref, "workflow_id": "dms-document", "status": "running"}):
+            hub.engine.start(actor, "dms-document", record=ref, via_automation=True, on_create=True, at_state=to)
+            taken.append(ref)
+    return {"documents_moved": moved, "documents_taken_up": taken, "more": len(rows) == hub.UPGRADE_BATCH}
+
+
+UPGRADES = {"dms-documents-are-pages": upgrade_documents_to_pages}
+
 ACTIONS = {"dms.ask-trainees": act_ask_trainees, "dms.withdraw-training": act_withdraw_training,
            "dms.training-overdue": act_training_overdue, "dms.open-training": act_open_training}
 
 
 def demo(hub) -> None:
-    """Demo only: the practice's policy owners hold the module's roles, and there is one approved procedure."""
+    """Demo only: the practice's policy owners hold the module's roles, and there is one released procedure."""
     from nova.hub import member_ref
 
     owners = [m for m in hub.members("person") if hub.is_policy_owner(m)]
@@ -247,6 +295,6 @@ def demo(hub) -> None:
                      for r in ("document-controller", "document-author")])
     installer = {"id": "module:dms", "kind": "automation", "name": "Document control demo", "status": "active"}
     hub.create_record(installer, "Document", {
-        "title": "Handling a critical lab result", "number": "SOP-014", "revision": 3, "status": "approved",
-        "owner": owners[0]["id"], "effective": "2026-09-01",
+        "title": "Handling a critical lab result", "number": "SOP-014", "revision": 3, "status": "released",
+        "keeper": owners[0]["id"], "effective": "2026-09-01",
         "body": "Call the patient the same day. If the physician is away, the covering physician decides."})

@@ -1,7 +1,7 @@
 """What a click on a workflow's graph says (nova/web/flow_details.py): the details of a state, of a way out and of where a
 record enters, built on the server from the compiled workflow, for shipped workflows: one with an agent's work
 (the Drafting stories state of project-management-epic), one whose automations go through a table's rows, one whose way out is taken with no one's click
-and one with a signed decision (dms-review), and one that sends an agent's words unread (github-review).
+and one with a signed decision (dms-document), and one that sends an agent's words unread (github-review).
 
 The page puts these in the workflow's page and its proposed versions, and puts nothing there the page does not
 already carry (the workflow's text) or the Team pages do not say of an agent to every member."""
@@ -119,8 +119,8 @@ def test_an_action_a_pack_adds_is_said_by_its_own_first_line_and_named_small(fir
 
 
 def test_a_way_out_of_an_automated_state_is_taken_with_no_click_and_says_what_decides_it(firm):
-    d = details(firm, "dms-review")
-    wf = firm.workflow("dms-review")[0]
+    d = details(firm, "dms-document")
+    wf = firm.workflow("dms-document")[0]
     autos = [s["id"] for s in wf.shape["states"] if s["automated"]]
     assert autos
     state = d["states"][autos[0]]
@@ -137,8 +137,8 @@ def test_a_way_out_of_an_automated_state_is_taken_with_no_click_and_says_what_de
 
 
 def test_a_signed_decision_says_who_signs_what_signing_says_and_what_it_decides_between(firm):
-    d = details(firm, "dms-review")
-    wf = firm.workflow("dms-review")[0]
+    d = details(firm, "dms-document")
+    wf = firm.workflow("dms-document")[0]
     gate = next(s for s in wf.steps if s.kind == "gate")
     state = next(s for s in wf.shape["states"] if gate.id in s["work"])
     panel = d["states"][state["id"]]

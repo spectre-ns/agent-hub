@@ -132,7 +132,8 @@ def cmd_init(args):
     if overlay:
         args.pack = _resolve_overlay(overlay)
     elif not args.pack:
-        raise SystemExit("name what to set up: --overlay <path or example name> (or --pack, until it is removed)")
+        print("name what to set up: --overlay <path or example name> (or --pack, until it is removed)", file=sys.stderr)
+        raise SystemExit(2)
     try:
         packmod.find(args.pack)  # refused (not found, in two places, kept in the wrong one) before anything is dropped
     except (FileNotFoundError, ValueError) as exc:

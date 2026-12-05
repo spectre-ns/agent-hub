@@ -144,7 +144,7 @@ def _communication(engine, run, actor, client_ref, *, channel, subject, body, ab
         sent = act_message_send(engine, run, step, {"channel": channel, "to": to, "subject": subject, "body": body,
                                                     **({"files": list(files)} if files else {})}, actor)
         out["message_id"] = sent.get("message_id")
-    data = {"client": client_ref, "direction": direction, "channel": channel, "subject": subject[:200] or "(no subject)",
+    data = {"owned_by": client_ref, "direction": direction, "channel": channel, "subject": subject[:200] or "(no subject)",
             "body": body, "at": engine.now().replace(microsecond=0).isoformat()}
     if about:
         data["about"] = about

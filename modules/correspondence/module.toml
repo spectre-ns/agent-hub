@@ -1,0 +1,27 @@
+# Correspondence: what passed between the practice and the one it is about (a client, a patient, a member, whoever the
+# practice's subject is): a message, a letter, a call, in or out, on the subject's own file. It is the shared home of
+# the one record type, Communication, and of its data class, correspondence, so a practice's handling of a message (who
+# may read it, who may write it, what the outbox shows) is said once, whichever trade it is in. It knows no trade: a
+# domain module adds its own fields to Communication (extends/types/Communication.toml, additions only) or its own
+# kind of it, and its own workflows over it.
+#
+# A message is owned by the subject it is about (owner = "Subject"): it is reached through that subject's file, takes its
+# scope, and never exists without one. What the practice sends is also queued on the outbox for delivery; the record is
+# what was said.
+[module]
+requires_core = "1.1"
+id = "correspondence"
+name = "Correspondence"
+version = "1"
+changes = """First version. Communication, a message to or from the subject it is about (direction, channel, subject
+line, text, when, who drafted it, the outbox message that delivered it), and the data class correspondence. It
+comes from the two practice packs that each had their own: the reference to the client (accounting) or the patient
+(clinic) is the core's owned_by, one reference to the subject that owns the message."""
+summary = "Messages and letters to or from the subject they are about, and the data class that guards them."
+requires = []
+
+[[data_classes]]
+id = "correspondence"
+name = "Messages and letters"
+description = "Messages, letters and calls to or from a subject of the practice's work (a client, a patient): what was said, when, and by whom."
+record_types = ["Communication"]
