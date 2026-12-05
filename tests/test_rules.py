@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from bson import json_util
 
-from conftest import M, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
+from conftest import M, a_space, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from device_maker import company  # noqa: F401 - company is a fixture: the device maker's hub (tests/device_maker.py)
 from nova.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
@@ -4408,7 +4408,7 @@ def test_a_page_links_a_record_by_its_key_or_the_number_people_call_it_and_only_
     outsider = M(hub, "scribe-agent")
     assert not hub.may_read(outsider, "Document")
     assert hub.find_key(outsider, "SOP-014") is None
-    page = hub.create_record(sam, "WikiPage", {"title": "Critical results", "body":
+    page = hub.create_record(sam, "WikiPage", {"title": "Critical results", "owned_by": a_space(hub), "body":
                              f"Follow [[sop-014]] (or [[{key.lower()}|the procedure]]); the form is [[FRM-900]]."})
     pref = f"WikiPage/{page['id']}"
     assert hub.mention_links(hub.record_type("WikiPage"), page) == [("mentions", sref)]
@@ -4471,9 +4471,9 @@ def test_everyone_reads_the_wiki_and_only_wiki_editors_write_in_it(wiki):
     noor = M(hub, "noor")
     assert hub.may_read(noor, "WikiPage") and not hub.may_write(noor, "WikiPage")
     with pytest.raises(Denied):
-        hub.create_record(noor, "WikiPage", {"title": "Notes"})
+        hub.create_record(noor, "WikiPage", {"title": "Notes", "owned_by": a_space(hub)})
     assert not hub.may_read(M(hub, "scribe-agent"), "WikiPage")  # an agent is not given the wiki unless a role says
-    page = hub.create_record(M(hub, "sam"), "WikiPage", {"title": "Notes", "body": "See [[On-call guide]]."})
+    page = hub.create_record(M(hub, "sam"), "WikiPage", {"title": "Notes", "owned_by": a_space(hub), "body": "See [[On-call guide]]."})
     assert page["status"] == "draft"
 
 
@@ -4510,7 +4510,7 @@ def test_only_a_pages_check_says_when_it_was_last_checked(wiki):
     with pytest.raises(Denied, match="Last checked changes only through a workflow"):
         hub.update_record(sam, ref, {"checked": "2026-01-01"})
     with pytest.raises(Denied, match="Last checked changes only through a workflow"):
-        hub.create_record(sam, "WikiPage", {"title": "Notes", "checked": "2026-01-01"})
+        hub.create_record(sam, "WikiPage", {"title": "Notes", "owned_by": a_space(hub), "checked": "2026-01-01"})
     assert not hub.records.read("WikiPage", page["id"]).get("checked")
 
     hub.update_record(sam, ref, {"status": "needs-check"})
@@ -7008,8 +7008,8 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
         never = set(lc["states"]) - reached
         assert never == STANDARD_CODES.get(tid, set()), f"{tid}: nothing reaches {sorted(never)}"
     assert walked >= 20 and set(STANDARD_CODES) <= {tid for tid, _, _ in types}
-    # the exception is that narrow: in the sbir workflows only the two stops where a person reads an agent's draft qualify
-    for wid, stops in (("sbir-batch", {"to-keep", "to-keep-again"}), ("sbir-proposal", {"to-keep", "to-keep-again"})):
+    # the exception is that narrow: in the contracts workflows only the two stops where a person reads an agent's draft qualify
+    for wid, stops in (("contracts-batch", {"to-keep", "to-keep-again"}), ("contracts-proposal", {"to-keep", "to-keep-again"})):
         wf = flows[wid]
         states = {st["id"] for st in wf.shape["states"]}
         assert _stops_that_decide_on_a_draft(wf, packs[wid], states) == stops, wid

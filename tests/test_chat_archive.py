@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from conftest import snapshot_hub
+from conftest import a_space, snapshot_hub
 from nova import web_access
 from nova.chat import ARCHIVED, chat_of
 from nova.hub import Invalid, NotFound
@@ -65,7 +65,7 @@ def test_the_person_archives_their_conversation_and_nothing_of_it_is_deleted(tea
                      {"text": "# Zebrafinch handbook\n\nPlan first, then build."})
     mid = [m for m in msgs if m["role"] == "agent"][-1]["id"]
     st, _, out = _post(app, "/records/WikiPage", ETHAN, h, {"title": "Zebrafinch handbook", "body": "Plan first.",
-                                                            "keeper": ETHAN, "_answer": mid})
+                                                            "keeper": ETHAN, "owned_by": a_space(h), "_answer": mid})
     assert st in (302, 303), out[:300]
     (made,) = [p for p in h.records.search("WikiPage", limit=None) if p["title"] == "Zebrafinch handbook"]
     mark = h.records.read("WikiPage", made["id"])["meta"]["kept"]

@@ -1,7 +1,7 @@
-id = "sbir-batches"
+id = "contracts-batches"
 title = "SBIR batches"
 summary = "The month's batches of new SBIR topics: where each is, how many topics it found, and the page in the wiki tree where its review and topics table are."
-roles = ["sbir-lead", "sbir-manager", "sbir-sme"]
+roles = ["contracts-lead", "contracts-manager", "contracts-sme"]
 
 [[widget]]
 kind = "board"
@@ -15,6 +15,6 @@ grid = { x = 0, y = 0, w = 12, h = 5 }
 kind = "table"
 title = "Batch work open"
 source = "items"
-workflow = "sbir-batch"
+workflow = "contracts-batch"
 status = ["open", "claimed"]
 grid = { x = 0, y = 5, w = 12, h = 4 }

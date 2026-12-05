@@ -3642,7 +3642,7 @@ def fold_links_table(doc: dict, problems: list[str]) -> dict:
         return doc
     table, doc = doc["links"], {k: v for k, v in doc.items() if k != "links"}
     if not isinstance(table, dict):
-        problems.append("links: a table of rel = [the record types it may point at] (links.blocks = [\"Story\"])")
+        problems.append("links: a table of rel = [the record types it may point at] (links.<rel> = [\"<Type>\"])")
         return doc
     mine = list(doc["link"]) if isinstance(doc.get("link"), list) else []
     have = {x.get("rel") for x in mine if isinstance(x, dict)}

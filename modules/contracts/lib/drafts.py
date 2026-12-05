@@ -1,4 +1,4 @@
-"""Model-free agents: ``STANDINS["sbir-review"]`` and ``["sbir-application"]``, so the tests and a demo run with no model. They
+"""Model-free agents: ``STANDINS["contracts-review"]`` and ``["contracts-application"]``, so the tests and a demo run with no model. They
 write a draft from what the step was shown (the topics' text and the company's pages) by counting the words a topic and a page
 share: a plain, honest scripted draft that says it was written without a model, built to pass the same hard rules a model's must."""
 
@@ -20,7 +20,7 @@ def _words(text: str) -> set:
 
 def _topics(ctx) -> list[dict]:
     """The topics the step was shown: number, title, and the words of the block that follows its heading."""
-    shown = ((ctx.get("context") or {}).get("provider:sbir-batch") or (ctx.get("context") or {}).get("provider:sbir-topic") or {})
+    shown = ((ctx.get("context") or {}).get("provider:contracts-batch") or (ctx.get("context") or {}).get("provider:contracts-topic") or {})
     text = str(shown.get("topics") or shown.get("topic") or "")
     marks = list(TOPIC.finditer(text))
     out = []
@@ -33,7 +33,7 @@ def _topics(ctx) -> list[dict]:
 
 
 def _pages(ctx) -> list[dict]:
-    got = ((ctx.get("context") or {}).get("provider:sbir-pages") or {})
+    got = ((ctx.get("context") or {}).get("provider:contracts-pages") or {})
     return [p for p in got.get("pages") or [] if isinstance(p, dict)]
 
 

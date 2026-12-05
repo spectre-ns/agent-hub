@@ -1,6 +1,6 @@
 """The module's demo: the SBIR space page, the company's own sample pages under it (a capability statement and three
 past-performance pages, general terms and invented projects for invented clients, no real agency, contract or award number) and
-two batches under the space: last month's, closed (SBIRB-1), and this month's, collected from the stand-in (SBIRB-2). Made only where the practice says ``stand_in = true`` in ``[practice.sbir]`` (nothing is read from SBIR.gov then),
+two batches under the space: last month's, closed (SBIRB-1), and this month's, collected from the stand-in (SBIRB-2). Made only where the practice says ``stand_in = true`` in ``[practice.contracts]`` (nothing is read from SBIR.gov then),
 and only for what a practice has: it reaches its people by role and returns when it cannot."""
 
 from nova.hub import member_ref
@@ -85,7 +85,7 @@ def _earlier_batch(hub, cfg: dict, lead: dict) -> None:
     collection writes the topics the same way, the module's model-free analyst drafts a review the lead drops (the batch's page then
     holds the topics table alone), and the lead rejects the batch ("No topic picked"). It needs the analyst agent a practice with the module has; without one nothing is made."""
     lb, engine = lib, hub.engine   # noqa: F821
-    analyst = next((m for m in hub.members("agent") if m.get("status") == "active" and "sbir-analyst" in (m.get("roles") or [])
+    analyst = next((m for m in hub.members("agent") if m.get("status") == "active" and "contracts-analyst" in (m.get("roles") or [])
                     and hub.is_web_agent(m)), None)
     if analyst is None:
         return
@@ -94,13 +94,13 @@ def _earlier_batch(hub, cfg: dict, lead: dict) -> None:
     was = engine._now
     engine._now = then.replace(year=year, month=month, day=min(then.day, 28))
     try:
-        engine.start(lead, "sbir-monthly")
+        engine.start(lead, "contracts-monthly")
         batch = next(b for b in hub.records.search("SbirBatch", limit=None) if b.get("period") == lb.config.month_of(hub))
         ref = f"SbirBatch/{batch['id']}"
         lb.collect.write(hub, lb.collect.ACTOR, ref, lb.collect.build(hub, cfg, batch, lb.standin.earlier(then.date()), by_agency=False))
 
         def item(step):
-            run = next(r for r in engine.runs(record=ref, limit=10) if r["workflow_id"] == "sbir-batch")
+            run = next(r for r in engine.runs(record=ref, limit=10) if r["workflow_id"] == "contracts-batch")
             return hub.db.items.find_one({"run_id": run["id"], "step_id": step, "kind": {"$ne": "notice"},
                                           "status": {"$in": ["open", "claimed"]}}, sort="n")["id"]
         review = item("review")
@@ -115,7 +115,7 @@ def _earlier_batch(hub, cfg: dict, lead: dict) -> None:
 
 def make(hub) -> None:
     lb = lib   # noqa: F821
-    if "sbir" not in (hub.db.get_setting("modules") or []):
+    if "contracts" not in (hub.db.get_setting("modules") or []):
         return
     try:
         cfg = lb.config.settings(hub)
@@ -127,22 +127,20 @@ def make(hub) -> None:
     owners = [m for m in people if hub.is_policy_owner(m)] or people[:1]
     if not owners:
         return
-    for role in ("sbir-lead", "sbir-manager", "sbir-sme", "wiki-editor"):
-        _grant(hub, role, owners if role != "sbir-sme" else people)
-    lead = next((m for m in _holders(hub, "sbir-lead") if m["id"] == cfg["lead"]), None) or _holders(hub, "sbir-lead")[0]
-    me = {"id": "pack:sbir", "kind": "automation", "name": "Demo", "status": "active"}
+    for role in ("contracts-lead", "contracts-manager", "contracts-sme", "wiki-editor"):
+        _grant(hub, role, owners if role != "contracts-sme" else people)
+    lead = next((m for m in _holders(hub, "contracts-lead") if m["id"] == cfg["lead"]), None) or _holders(hub, "contracts-lead")[0]
+    me = {"id": "pack:contracts", "kind": "automation", "name": "Demo", "status": "active"}
     pages = {p["title"]: p for p in hub.records.search("WikiPage", limit=None)}
 
-    def page(title, body, parent=None):
+    def page(title, body, parent):
         if title in pages:
             return pages[title]
-        data = {"title": title, "body": body.strip(), "status": "published", "keeper": lead["id"]}
-        if parent:
-            data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
+        data = {"title": title, "body": body.strip(), "status": "published", "keeper": lead["id"], **lb.pages.under(parent)}
         pages[title] = hub.create_record(me, "WikiPage", data)
         return pages[title]
 
-    home = lb.pages.ensure_space(hub, me, cfg, lead["id"])   # the practice's SBIR space: each month's batch goes under it
+    home = lb.pages.ensure_space(hub, me, cfg, lead["id"])   # the practice's SBIR space: each month's batch goes in it
     who = " ".join(str((hub.practice or {}).get("name") or "").split()) or "We"
     for title, body in pages_as(who).items():
         if title in cfg["company_pages"]:
@@ -150,5 +148,5 @@ def make(hub) -> None:
     if hub.records.search("SbirBatch", limit=1):   # a batch is made already
         return
     _earlier_batch(hub, cfg, lead)
-    hub.engine.start(lead, "sbir-monthly")
+    hub.engine.start(lead, "contracts-monthly")
     lb.collect.collect(hub, hub.engine.now())

@@ -1,4 +1,4 @@
-id = "sbir-application"
+id = "contracts-application"
 title = "Draft the application for an SBIR topic"
 practice_rules = false   # a grant application is in no trade's words: the practice's own rules for its agents are about its trade
 instructions = """

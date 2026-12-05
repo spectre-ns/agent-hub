@@ -709,10 +709,14 @@ def _wiki(hub):
                     + [("role:wiki-editor", "assignee", member_ref(m["id"])) for m in hub.members("person")
                        if m["status"] == "active"])
 
+    space = hub.create_record(IMPORTER, "WikiSpace", {"name": "Company"})
+
     def page(title, body, parent=None, status="published", labels=()):
-        data = {"title": title, "body": body.strip(), "status": status, "owner": owners[0], "labels": list(labels)}
+        data = {"title": title, "body": body.strip(), "status": status, "keeper": owners[0], "labels": list(labels)}
         if parent:
             data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
+        else:
+            data["owned_by"] = {"reference": f"WikiSpace/{space['id']}"}
         return hub.create_record(IMPORTER, "WikiPage", data)
 
     home = page("Company handbook", """

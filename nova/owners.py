@@ -25,6 +25,34 @@ class OwnersMixin:
             return None
         return self.resolve_ref(schema.ref_of(schema.first(rec, rt.owner["path"])))
 
+    def owner_follows_parent(self, rt, before: dict | None, data: dict) -> dict:
+        """A type that is owned and in a tree, whose owner may be a record of the tree (``owner = ["WikiSpace",
+        "WikiPage"]``, ``parent`` a page): a record under another of the tree sits in that record's tree and is owned by
+        it, so the two are one record and naming one names the other. Under a record of the tree and no new owner: the
+        owner is that record. Owned by a record of the tree and no new parent: it sits under it. Moved to an owner
+        outside the tree (a space), it sits at the top. Both changed, or an owner and a parent given that disagree, is left
+        as it is: the type's own check refuses what does not fit."""
+        if not (rt.owner and rt.parent and not rt.part_of) or rt.parent == rt.owner["field"]:
+            return data
+        pf, op = rt.field(rt.parent), rt.owner["path"]
+        pp = pf["path"]
+        up_before = schema.ref_of(schema.first(before, pp)) if before else None
+        own_before = schema.ref_of(schema.first(before, op)) if before else None
+        up, own = schema.ref_of(schema.first(data, pp)), schema.ref_of(schema.first(data, op))
+
+        def tree_kind(ref):  # whether the record is of a type that sits in this tree and may own this type
+            ort = self.record_type_for_reading((ref or "").split("/", 1)[0])
+            return ort is not None and any(ort.is_a(x) for x in pf["target"]) and any(ort.is_a(x) for x in rt.owner["target"])
+        if up != up_before and own == own_before:
+            if up and tree_kind(up):
+                return schema.set_in(data, op.split("."), schema.first(data, pp))
+        elif own != own_before and up == up_before:
+            if own and tree_kind(own):
+                return schema.set_in(data, pp.split("."), schema.first(data, op))
+            if up_before and up_before == own_before:  # it sat under its old owner: it sits at the top of the new one
+                return schema.set_in(data, pp.split("."), None)
+        return data
+
     def owner_chain(self, rec: dict | None, rt=None) -> list[str]:
         """The records that own ``rec``, its owner first and the root last. It stops where a type has no owner, a record
         names none that exists, or an owner is met twice."""

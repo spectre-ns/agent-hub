@@ -5306,6 +5306,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         record is in. Records in their type's hidden states are left out, but the open one and those above it
         never. Opened from any type in the tree, it is the tree of the first type in it that has a navigator."""
         rt = self.record_type(rtype)
+        if rt and not rt.navigator and not rt.parent:  # a record that owns a tree's pages (a space): the tree's navigator
+            host = next((t for t in self.record_types().values() if t.navigator and t.navigator.get("says_tops") and t.owner
+                         and not t.part_of and any(rt.is_a(x) for x in t.owner["target"])), None)
+            if host is not None and rt.id not in self.tree_types(host.id):
+                rtype, rt = host.id, host
         if rt and (not rt.navigator or (schema.tree_base(rt) and not rt.navigator["says_tops"])):
             # the type that gives the tree's tops: in a tree of several types by one base, the one that says them
             # (the others only hide their own states); else the first with a navigator
@@ -5330,6 +5335,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             hide = set((trt.navigator or ({"hide": []} if schema.tree_base(trt) else rt.navigator))["hide"])
             return schema.first(r, trt.lifecycle["path"]) not in hide
         rows = self.tree(member, rtype, where=shown)
+        spaces = self._navigator_spaces(rt, rtype)
+        if spaces:  # the tree's pages are owned by records outside it (a wiki's spaces): they are its tops
+            return self._space_navigator(member, rt, rtype, ref, rows, above, spaces, keep)
         tops = [r for d, r in rows if d == 0]
         top = next((refof(a) for a in above), ref) if ref else None
         tree, inside = [], False
@@ -5339,6 +5347,38 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             if inside and d > 0:
                 tree.append((d - 1, r))
         return {"label": rt.navigator["tops"], "type": rtype, "tops": tops, "top": top, "tree": tree, "open": keep}
+
+    def _navigator_spaces(self, rt: schema.RecordType, rtype: str) -> list[str]:
+        """The types that own the pages of a tree and are not in it (a wiki's spaces, ``owner = ["WikiSpace",
+        "WikiPage"]``): what the navigator lists as tops when a type has some, in place of its top pages."""
+        if not rt.owner or rt.part_of:
+            return []
+        tree = set(self.tree_types(rtype))
+        return [t for t in self.concrete(rt.owner["target"]) if t not in tree]
+
+    def _space_navigator(self, member: dict, rt, rtype: str, ref: str | None, rows: list, above: list[dict],
+                         space_types: list[str], keep: set) -> dict:
+        """The navigator of a tree whose pages are owned by spaces: the spaces the member may read, then the pages of
+        the open space (a page's space is its top page's owner, up its owner chain)."""
+        refof = lambda r: f"{r['resourceType']}/{r['id']}"
+        tops = [self.redact(member, r) for t in space_types if self.may_read(member, t)
+                for r in self.records.search(t, limit=None, **self._reach_arg(member, [t]))]
+        tops = sorted(self.reachable(tops), key=lambda r: natural_key(self.title(r)))
+        known = {refof(r) for r in tops}
+        top = None
+        if ref and ref.split("/", 1)[0] in space_types:
+            top = ref
+        elif ref:
+            root = refof(above[0]) if above else ref
+            top = next((o for o in self.owner_chain(self.records.read(*root.split("/", 1))) if o in known), None)
+        tree, mine = [], False
+        for d, r in rows:
+            if d == 0:
+                mine = self.direct_owner(r) == top if top else False
+            if mine:
+                tree.append((d, r))
+        return {"label": rt.navigator["tops"], "type": rtype, "tops": tops, "top": top, "tree": tree, "open": keep,
+                "spaces": True}
 
     def _member_ids(self) -> set[str]:
         return set(self.db.members.distinct("_id"))
@@ -6480,6 +6520,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             self.require_writer(member, rt, f"write {self.records_words(rtype)}", run_id=run_id)
         data = schema.exact(rt, dict(data))  # its decimals exact, at their places
         data = schema.with_references_held(rt, data)  # its references held as {reference}, whoever wrote them
+        data = self.owner_follows_parent(rt, None, data)  # a page under a page is owned by it
         data = self._fill_from_files(rt, None, data, self._file_words(rt, data))
         lc = rt.lifecycle
         if lc:
@@ -6734,6 +6775,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             after = {k: v for k, v in after.items() if v is not None}  # None clears a field
             after = schema.exact(rt, after)
             after = schema.with_references_held(rt, after)
+            after = {k: v for k, v in self.owner_follows_parent(rt, before, after).items() if v is not None}
             after = self._fill_from_files(rt, before, after, words)
             self._check_number_kept(rt, before, after)
             self._check_stamps_kept(rt, before, after)

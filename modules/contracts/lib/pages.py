@@ -47,24 +47,44 @@ def company_pages(hub, cfg: dict) -> tuple[list[dict], list[str]]:
 
 
 # ---------------------------------------------------------------------------------------------------- the space
-SPACE_LINE = "Each month's SBIR batches sit under this page, and the proposals picked from them under each batch. Everyone sees this page; only the SBIR roles see what is under it."
+SPACE_LINE = "Each month's SBIR batches sit in this space, and the proposals picked from them under each batch. Everyone sees this space; only the SBIR roles see what is in it."
 
 
 def space_of(hub, cfg: dict) -> dict | None:
-    """The practice's SBIR space page ([practice.sbir] space, by title or key), or None when it is not there."""
-    return find_page(hub, cfg["space"])
+    """The practice's SBIR space ([practice.contracts] space: a wiki space by its name or key, else a wiki page by its title or
+    key, so a practice that names a page keeps it), or None when it is not there."""
+    text = " ".join(str(cfg["space"] or "").split())
+    if not text:
+        return None
+    found = hub.find_key(None, text)
+    if found and str(found.get("ref", "")).startswith("WikiSpace/"):
+        return hub.records.read(*found["ref"].split("/", 1))
+    for sp in sorted(hub.records.search("WikiSpace", limit=None), key=lambda r: str(r.get("id"))):
+        if " ".join(str(sp.get("name") or "").split()).casefold() == text.casefold():
+            return sp
+    return find_page(hub, text)
 
 
-def ensure_space(hub, actor, cfg: dict, owner: str) -> dict:
-    """The space page: found, or made published as a WikiPage owned by ``owner`` (the lead) with one line saying the batches sit
-    under it for the SBIR roles. A name that is a key and finds nothing cannot be made: said in words."""
+def ensure_space(hub, actor, cfg: dict, owner: str = "") -> dict:
+    """The space: found, or made as a wiki space with one line saying the batches sit in it for the SBIR roles. A name that is a
+    key and finds nothing cannot be made: said in words. ``owner`` is not used any more (a space has no keeper); it stays so a
+    caller that gives it still works."""
     found = space_of(hub, cfg)
     if found is not None:
         return found
     name = cfg["space"]
     if re.fullmatch(r"[A-Z]+-\d+", name):
-        raise ValueError(f"[practice.sbir] space names {name!r}, a page key that is not there: name the page by its title, or make it")
-    return hub.create_record(actor, "WikiPage", {"title": name[:MAX_TITLE], "keeper": owner, "status": "published", "body": SPACE_LINE})
+        raise ValueError(f"[practice.contracts] space names {name!r}, a key that is not there: name the space by its name, or make it")
+    return hub.create_record(actor, "WikiSpace", {"name": name[:100], "description": SPACE_LINE})
+
+
+def under(space: dict) -> dict:
+    """What puts a record in the space ``space`` names: owned by it when it is a wiki space, else owned by the wiki page and under
+    it (a page's owner is the page it sits under)."""
+    if space.get("resourceType") == "WikiSpace":
+        return {"owned_by": {"reference": f"WikiSpace/{space['id']}"}}
+    ref = {"reference": f"WikiPage/{space['id']}"}
+    return {"owned_by": ref, "parent": ref}
 
 
 # ---------------------------------------------------------------------------------------------------- what is kept
@@ -131,10 +151,10 @@ def _body_is_kept(hub, ref: str, rec: dict) -> bool:
 
 
 def act_keep_review(engine, run, step, params, actor):
-    """``sbir.keep-review``: the keep edges (and, with ``blank``, the drop edge) of the batch. The analyst's draft (its headline, text,
+    """``contracts.keep-review``: the keep edges (and, with ``blank``, the drop edge) of the batch. The analyst's draft (its headline, text,
     assessments and what it could not establish) is written as the batch's own body, with "Assign the topics" last: a table with a
     row for each topic of the batch, the analyst's fit and recommendation, and an empty Assignee for the lead to fill
-    (``sbir.accept-batch`` reads it). The body is marked as made of an agent's words when the hub marked the draft
+    (``contracts.accept-batch`` reads it). The body is marked as made of an agent's words when the hub marked the draft
     (``params["outside"]``). Each topic's row on the batch gets the analyst's fit and reason. A dropped review writes the table
     alone. Nothing is written once the body holds words."""
     from nova import keep
@@ -142,7 +162,7 @@ def act_keep_review(engine, run, step, params, actor):
     ref = str(run.get("record") or "")
     batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
     if not batch:
-        raise ValueError("sbir.keep-review: the run is about an SBIR batch")
+        raise ValueError("contracts.keep-review: the run is about an SBIR batch")
     blank = params.get("blank") is True
     if _body_is_kept(hub, ref, batch):
         if blank:   # a dropped draft leaves words already on the page as they are
@@ -229,7 +249,7 @@ OUTLINE = ("## Technical objectives\n\n## Approach and work plan\n\n## Relevant 
 
 
 def act_keep_application(engine, run, step, params, actor):
-    """``sbir.keep-application``: the keep edges (and, with ``blank``, the drop edges) of a proposal. The analyst's draft, or an
+    """``contracts.keep-application``: the keep edges (and, with ``blank``, the drop edges) of a proposal. The analyst's draft, or an
     outline to write in when ``blank``, is written as the proposal's own body, marked as made of an agent's words when the hub
     marked the draft. Nothing is written once the body holds words."""
     from nova import keep
@@ -237,7 +257,7 @@ def act_keep_application(engine, run, step, params, actor):
     ref = str(run.get("record") or "")
     prop = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirProposal/") else None
     if not prop:
-        raise ValueError("sbir.keep-application: the run is about an SBIR proposal")
+        raise ValueError("contracts.keep-application: the run is about an SBIR proposal")
     blank = params.get("blank") is True
     withdrawn = params.get("withdrawn") is True
     if _body_is_kept(hub, ref, prop):

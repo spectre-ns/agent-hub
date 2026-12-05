@@ -1,4 +1,4 @@
-id = "sbir-review"
+id = "contracts-review"
 title = "Review a month's SBIR topics against what the company has done"
 practice_rules = false   # a grant review is in no trade's words: the practice's own rules for its agents are about its trade
 instructions = """

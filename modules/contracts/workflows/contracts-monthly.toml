@@ -1,4 +1,4 @@
-id = "sbir-monthly"
+id = "contracts-monthly"
 title = "Check SBIR.gov for new topics"
 summary = """On the first of each month the month's batch of new SBIR and STTR topics is opened, if it is not already. The batch walks
 its own workflow, “Review a month's SBIR topics”, and waits for the topics to be collected (or read from a file a person
@@ -8,9 +8,9 @@ start it by hand, from Start work; a month has one batch, so a second start is r
 # A sweep about no record (see nova/states.py): the clock starts it, and its one automation makes the month's batch. The batch
 # makes its own run. Same pattern as the accounting office's month-open and dms-training-ask.
 [trigger]
-starters = ["sbir-lead"]
+starters = ["contracts-lead"]
 schedule = "monthly 1 09:00"
-start_guard = "sbir.start"
+start_guard = "contracts.start"
 
 [start]
 label = "The month began"
@@ -18,4 +18,4 @@ label = "The month began"
 [[start.do]]
 id = "open"
 title = "Open this month's batch"
-action = "sbir.open-batch"
+action = "contracts.open-batch"

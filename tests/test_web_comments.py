@@ -3,7 +3,7 @@ nothing else: the one narrow opening in the isolation of an agent that reads wor
 that holds the isolation is shown to agree: the pack's key, who may be mentioned, the answer and its guard, the bottom of the
 isolation (``Hub.web_barred``), the HTTP gate, the notice it is given and the runner.
 
-OpenTeams as its demo leaves it: ``sbir-analyst`` is listed in ``[internet.comments]``; ``projects-researcher`` and
+OpenTeams as its demo leaves it: ``contracts-analyst`` is listed in ``[internet.comments]``; ``projects-researcher`` and
 ``pr-reviewer`` are web agents the pack does not let comment. The model is a stand-in; nothing leaves this machine."""
 
 import json
@@ -21,7 +21,7 @@ from nova.models import ModelGateway
 from nova.web.server import App
 from test_web import token as api_token
 
-ANALYST = "sbir-analyst"
+ANALYST = "contracts-analyst"
 OTHER_WEB = "projects-researcher"
 KNOWN = "https://example.org/known-page"
 
@@ -72,7 +72,7 @@ def test_the_pack_names_the_web_agents_that_comment_and_an_agent_without_interne
             web_access.parse(bad, "the practice x")
 
 
-def test_the_openteams_overlay_lets_only_the_sbir_analyst_comment(team):
+def test_the_openteams_overlay_lets_only_the_contracts_analyst_comment(team):
     assert team.pack.internet["comments"] == [ANALYST]
     assert team.web_comments(M(team, ANALYST))
     for other in (OTHER_WEB, "pr-reviewer", "scribe-agent"):
@@ -111,7 +111,7 @@ def test_the_analyst_is_still_refused_where_it_may_not_read_the_record(team):
     batch = next(iter(h.records.search("SbirBatch", limit=1)))
     ref = f"SbirBatch/{batch['id']}"
     sophie = M(h, "sophie")
-    assert h.can(sophie, "reader", "data_class:sbir")
+    assert h.can(sophie, "reader", "data_class:contracts")
     offered = {c["id"]: c for c in mentions_of(h).candidates(sophie, ref)}
     assert ANALYST in offered and not offered[ANALYST]["may_read"]  # offered with why not, as any agent that may not read
     assert ANALYST not in {m["id"] for m in mentions_of(h).answerers(ref)}
@@ -893,7 +893,7 @@ def test_a_persons_answer_that_mentions_someone_who_may_not_read_is_refused_and_
     batch = next(iter(h.records.search("SbirBatch", limit=1)))
     ref = f"SbirBatch/{batch['id']}"
     daniel, jacob = M(h, "daniel"), M(h, "jacob")
-    assert h.can(daniel, "reader", "data_class:sbir") and not h.can(jacob, "reader", "data_class:sbir")
+    assert h.can(daniel, "reader", "data_class:contracts") and not h.can(jacob, "reader", "data_class:contracts")
     c = live_of(h).comment(M(h, "sophie"), ref, "@daniel can you look at this?")
     row = h.db.mentions.find_one({"anchor": c["id"], "member": "daniel"})
     before, seq = _written(h), head(h)
@@ -920,7 +920,7 @@ def test_an_answer_refused_because_the_reader_grant_was_taken_away_is_on_the_tra
     ref = page(h)
     c, row = ask(h, ref)
     ms = mentions_of(h)
-    grant = ("role:sbir-analyst", "assignee", member_ref(ANALYST))
+    grant = ("role:contracts-analyst", "assignee", member_ref(ANALYST))
     assert h.authz.read(subject=member_ref(ANALYST)) == [grant]
     real = ms._known_words
 
@@ -945,8 +945,8 @@ def test_a_member_whose_reader_grant_was_taken_away_is_refused_the_answer_and_it
     c = live_of(h).comment(M(h, "sophie"), ref, "@daniel can you look at this?")
     row = h.db.mentions.find_one({"anchor": c["id"], "member": "daniel"})
     daniel = M(h, "daniel")
-    h.authz.delete([("role:sbir-manager", "assignee", member_ref("daniel"))])
-    assert not h.can(daniel, "reader", "data_class:sbir")
+    h.authz.delete([("role:contracts-manager", "assignee", member_ref("daniel"))])
+    assert not h.can(daniel, "reader", "data_class:contracts")
     before, seq = _written(h), head(h)
     with pytest.raises(Denied):
         mentions_of(h).reply(daniel, row["id"], "Looks fine.")

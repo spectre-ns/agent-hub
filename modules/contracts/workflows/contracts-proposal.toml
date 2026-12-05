@@ -1,4 +1,4 @@
-id = "sbir-proposal"
+id = "contracts-proposal"
 title = "Take an SBIR proposal to the agency's answer"
 summary = """A proposal for one SBIR topic, from picked to the agency's answer. The analyst agent drafts the application from the topic,
 the month's review and the company's own pages; the SME reads it and keeps it (written on the proposal's own page; or has it redrafted once, or drops
@@ -11,7 +11,7 @@ record = "SbirProposal"
 # Started when the proposal is made (the type names this workflow), in `open`: the analyst's draft. A pass that ends where it
 # came back to an earlier state (management's send-back) starts again in SME review, by the diversion below.
 #
-# The analyst's steps (draft, redo) read words strangers wrote (the provider sbir-topic is listed in OUTSIDE): each is a low-risk
+# The analyst's steps (draft, redo) read words strangers wrote (the provider contracts-topic is listed in OUTSIDE): each is a low-risk
 # plain skill task whose state has exactly one way out, with no condition and nothing on it, to a state that is none of the
 # proposal's statuses and whose work is a person's alone, shown the draft. Only that decision and the edges out of it read what
 # the agent wrote and make the page or the move (web_access.work_problems).
@@ -35,14 +35,14 @@ tone = "active"
 id = "draft"
 title = "Draft the application for the topic"
 kind = "task"
-role = "sbir-analyst"
-skill = "sbir-application"
+role = "contracts-analyst"
+skill = "contracts-application"
 risk = "low"
 # no `internet`: the company's pages are in the context and must not leave in a search
-context = ["provider:sbir-topic", "provider:sbir-pages"]
+context = ["provider:contracts-topic", "provider:contracts-pages"]
 due = "2h"
-escalate_to = "sbir-manager"
-people_role = "sbir-sme"
+escalate_to = "contracts-manager"
+people_role = "contracts-sme"
 instructions = """Draft the application for the topic, from the topic, the month's review and the company's pages. You only
 draft: the proposal's SME reads your draft and keeps it, asks for another, or drops it."""
 
@@ -62,13 +62,13 @@ tone = "attention"
 id = "read"
 title = "Read the draft application, then keep it, ask for another draft, or drop it"
 kind = "task"
-role = "sbir-sme"
+role = "contracts-sme"
 persons_only = true
 assign_to = "{{record.sme}}"
-skill = "sbir-application"   # for its guard: keeping is refused once the proposal's body is kept
+skill = "contracts-application"   # for its guard: keeping is refused once the proposal's body is kept
 context = ["draft"]
 due = "3d"
-escalate_to = "sbir-manager"
+escalate_to = "contracts-manager"
 instructions = """Read the draft: an agent wrote it after reading the agency's words, and no person has checked it. Keep it to
 write it on this page (you edit it there, with others, as any page), or ask for another draft (once) and say what to change,
 or drop it to get an outline to write in yourself. Or withdraw the proposal."""
@@ -99,7 +99,7 @@ to = "sme-review"
 [[edge.do]]
 id = "file"
 title = "Write the application on this page"
-action = "sbir.keep-application"
+action = "contracts.keep-application"
 [edge.do.params]
 title = "{{draft.title}}"
 body = "{{draft.body}}"
@@ -125,7 +125,7 @@ to = "sme-review"
 [[edge.do]]
 id = "outline"
 title = "Write an outline on this page to write in"
-action = "sbir.keep-application"
+action = "contracts.keep-application"
 [edge.do.params]
 blank = true
 person = "{{read.by_name}}"
@@ -141,7 +141,7 @@ to = "withdrawn"
 [[edge.do]]
 id = "unkept-draft"
 title = "Put the unkept draft on this page"
-action = "sbir.keep-application"
+action = "contracts.keep-application"
 [edge.do.params]
 withdrawn = true
 title = "{{draft.title}}"
@@ -165,7 +165,7 @@ withdrawn_reason = "{{read.reason}}"
 [[edge.do]]
 id = "lead-told-withdrawn-draft"
 title = "Tell the SBIR lead it was withdrawn"
-action = "sbir.tell"
+action = "contracts.tell"
 [edge.do.params]
 ref = "{{run.record}}"
 reason = "{{read.reason}}"
@@ -180,13 +180,13 @@ tone = "active"
 id = "redo"
 title = "Draft the application again, with what the SME asked to change"
 kind = "task"
-role = "sbir-analyst"
-skill = "sbir-application"
+role = "contracts-analyst"
+skill = "contracts-application"
 risk = "low"
-context = ["provider:sbir-topic", "provider:sbir-pages", "read.changes"]
+context = ["provider:contracts-topic", "provider:contracts-pages", "read.changes"]
 due = "2h"
-escalate_to = "sbir-manager"
-people_role = "sbir-sme"
+escalate_to = "contracts-manager"
+people_role = "contracts-sme"
 instructions = """The SME read a first draft and asked for another. Their note is in your context (changes): draft the application
 again with it in mind. You are not shown the first draft."""
 
@@ -205,13 +205,13 @@ tone = "attention"
 id = "read-again"
 title = "Read the second draft, then keep it or drop it"
 kind = "task"
-role = "sbir-sme"
+role = "contracts-sme"
 persons_only = true
 assign_to = "{{record.sme}}"
-skill = "sbir-application"
+skill = "contracts-application"
 context = ["redo"]
 due = "3d"
-escalate_to = "sbir-manager"
+escalate_to = "contracts-manager"
 instructions = """The second draft: keep it to write it on this page, or drop it to get an outline to write in. There is no
 third. Or withdraw the proposal."""
 [[state.work.fields]]
@@ -234,7 +234,7 @@ to = "sme-review"
 [[edge.do]]
 id = "file-again"
 title = "Write the application on this page"
-action = "sbir.keep-application"
+action = "contracts.keep-application"
 [edge.do.params]
 title = "{{redo.title}}"
 body = "{{redo.body}}"
@@ -254,7 +254,7 @@ to = "sme-review"
 [[edge.do]]
 id = "outline-again"
 title = "Write an outline on this page to write in"
-action = "sbir.keep-application"
+action = "contracts.keep-application"
 [edge.do.params]
 blank = true
 person = "{{read-again.by_name}}"
@@ -270,7 +270,7 @@ to = "withdrawn"
 [[edge.do]]
 id = "unkept-draft-again"
 title = "Put the unkept draft on this page"
-action = "sbir.keep-application"
+action = "contracts.keep-application"
 [edge.do.params]
 withdrawn = true
 title = "{{redo.title}}"
@@ -294,7 +294,7 @@ withdrawn_reason = "{{read-again.reason}}"
 [[edge.do]]
 id = "lead-told-withdrawn-again"
 title = "Tell the SBIR lead it was withdrawn"
-action = "sbir.tell"
+action = "contracts.tell"
 [edge.do.params]
 ref = "{{run.record}}"
 reason = "{{read-again.reason}}"
@@ -309,11 +309,11 @@ tone = "active"
 id = "sme"
 title = "Improve the application, then send it to management"
 kind = "task"
-role = "sbir-sme"
+role = "contracts-sme"
 persons_only = true
 assign_to = "{{record.sme}}"
 due = "{{record.close_date}} - 10d"
-escalate_to = "sbir-manager"
+escalate_to = "contracts-manager"
 instructions = """Improve the application on this page until you would put your name to it, then send it to management: you pick the
 manager. If management sent it back, their notes are in the comments on the proposal (the latest is the last). Or withdraw the proposal, with a reason."""
 [[state.work.fields]]
@@ -351,7 +351,7 @@ withdrawn_reason = "{{sme.reason}}"
 [[edge.do]]
 id = "lead-told-withdrawn-sme"
 title = "Tell the SBIR lead it was withdrawn"
-action = "sbir.tell"
+action = "contracts.tell"
 [edge.do.params]
 ref = "{{run.record}}"
 reason = "{{sme.reason}}"
@@ -366,10 +366,10 @@ tone = "attention"
 id = "manage"
 title = "Review the proposal for management, then submit it or send it back"
 kind = "task"
-role = "sbir-manager"
+role = "contracts-manager"
 persons_only = true
 due = "{{record.close_date}} - 3d"
-escalate_to = "sbir-lead"
+escalate_to = "contracts-lead"
 instructions = """Read the application on this page. Submit it to the agency (then say when and the confirmation the agency's portal gave),
 or send it back to the SME with a note saying what to change, or withdraw the proposal, with a reason."""
 [[state.work.fields]]
@@ -458,7 +458,7 @@ manager = "{{manage.by}}"
 [[edge.do]]
 id = "lead-told-withdrawn-mgmt"
 title = "Tell the SBIR lead it was withdrawn"
-action = "sbir.tell"
+action = "contracts.tell"
 [edge.do.params]
 ref = "{{run.record}}"
 reason = "{{manage.reason}}"
@@ -473,7 +473,7 @@ tone = "waiting"
 id = "answer"
 title = "Record the result when the agency tells you"
 kind = "task"
-role = "sbir-sme"
+role = "contracts-sme"
 persons_only = true
 assign_to = "{{record.sme}}"
 instructions = """The proposal is with the agency. When they answer, record it: selected for award or not selected, the day you heard,
@@ -515,7 +515,7 @@ result_note = "{{answer.result_note}}"
 [[edge.do]]
 id = "accepted-told"
 title = "Tell the SBIR lead and managers the answer"
-action = "sbir.tell"
+action = "contracts.tell"
 [edge.do.params]
 ref = "{{run.record}}"
 managers = true
@@ -540,7 +540,7 @@ result_note = "{{answer.result_note}}"
 [[edge.do]]
 id = "rejected-told"
 title = "Tell the SBIR lead and managers the answer"
-action = "sbir.tell"
+action = "contracts.tell"
 [edge.do.params]
 ref = "{{run.record}}"
 managers = true
@@ -564,7 +564,7 @@ withdrawn_reason = "{{answer.reason}}"
 [[edge.do]]
 id = "lead-told-withdrawn-submitted"
 title = "Tell the SBIR lead it was withdrawn"
-action = "sbir.tell"
+action = "contracts.tell"
 [edge.do.params]
 ref = "{{run.record}}"
 reason = "{{answer.reason}}"

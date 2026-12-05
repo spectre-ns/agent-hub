@@ -1,7 +1,7 @@
-id = "sbir-proposals"
+id = "contracts-proposals"
 title = "SBIR proposals"
 summary = "The proposals picked from the month's batches, by status: drafting, being redrafted, in SME review, in management review, submitted, the agency's answer (selected for award or not selected), or withdrawn."
-roles = ["sbir-lead", "sbir-manager", "sbir-sme"]
+roles = ["contracts-lead", "contracts-manager", "contracts-sme"]
 
 [[widget]]
 kind = "board"

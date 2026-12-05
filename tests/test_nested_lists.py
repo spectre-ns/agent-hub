@@ -15,6 +15,7 @@ import tempfile
 
 import pytest
 
+from conftest import a_space
 from nova import keep, markup
 from nova.chat import chat_of
 from nova.web.server import App
@@ -235,7 +236,7 @@ def test_keeping_a_plan_with_sub_points_stores_the_page_as_the_answer_was_writte
     got = json.loads(_run_in_page(page))
     fields = got["fields"]
     assert got["nested"] >= 5 and fields["body"] == seeded["body"] and fields["_answer"] == mid
-    st, hd, out = _post(app, "/records/WikiPage", ETHAN, h, fields)
+    st, hd, out = _post(app, "/records/WikiPage", ETHAN, h, {**fields, "owned_by": a_space(h)})
     assert st in (302, 303), out[:300]
     (made,) = [p for p in wiki_pages(h) if p["title"] == seeded["title"]]
     assert made["body"] == seeded["body"] and body_of_plan in made["body"]
@@ -253,5 +254,5 @@ def _get_form(app, mid, h):
 
 def test_a_json_post_of_the_markdown_is_stored_verbatim_and_read_nested(team):  # noqa: F811
     h = team
-    rec = h.create_record(h.member(ETHAN), "WikiPage", {"title": "Nested", "body": NESTED[0]})
+    rec = h.create_record(h.member(ETHAN), "WikiPage", {"title": "Nested", "body": NESTED[0], "owned_by": a_space(h)})
     assert h.records.read("WikiPage", rec["id"])["body"] == NESTED[0]

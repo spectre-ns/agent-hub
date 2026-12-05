@@ -465,10 +465,14 @@ def _wiki(hub, people, owners) -> None:
     me = {"id": "pack:project-management", "kind": "automation", "name": "Demo", "status": "active"}
     owner = owners[0]["id"]
 
+    handbook = hub.create_record(me, "WikiSpace", {"name": "Delivery", "description": "How we deliver, for everyone who works here."})
+
     def page(title, body, parent=None, status="published", labels=()):
         data = {"title": title, "body": body.strip(), "status": status, "keeper": owner, "labels": list(labels)}
         if parent:
-            data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
+            data["parent"] = {"reference": f"WikiPage/{parent['id']}"}   # the page it sits under owns it
+        else:
+            data["owned_by"] = {"reference": f"WikiSpace/{handbook['id']}"}
         return hub.create_record(me, "WikiPage", data)
 
     home = page("Delivery handbook", """
@@ -564,7 +568,9 @@ def _path(hub, owners, made) -> None:
         if body:
             data["body"] = body
         if home:
-            data["parent"] = {"reference": f"WikiPage/{home['id']}"}
+            data["parent"] = {"reference": f"WikiPage/{home['id']}"}   # the page it sits under owns it
+        else:
+            data["owned_by"] = {"reference": f"WikiSpace/{hub.records.search('WikiSpace', limit=1)[0]['id']}"}
         return hub.create_record(actor, "WikiPage", data)
 
     research = None

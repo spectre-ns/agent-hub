@@ -481,12 +481,12 @@ def test_a_call_by_name_does_not_get_past_the_limit(monkeypatch):
 def test_the_openteams_reviewer_has_no_web_search_or_fetch():
     pack = packmod.load("openteams", run_code=False, run_modules=False)
     # the reviewer reads only through GitHub's server; the SBIR analyst has fetch and no search (the smallest grant the table allows)
-    assert pack.internet["only"] == {"pr-reviewer": ["mcp:github"], "sbir-analyst": ["fetch"]}
+    assert pack.internet["only"] == {"pr-reviewer": ["mcp:github"], "contracts-analyst": ["fetch"]}
     assert not web_access.tool_allowed(pack, "pr-reviewer", {"kind": "search"})
     assert not web_access.tool_allowed(pack, "pr-reviewer", {"kind": "fetch"})
     assert web_access.tool_allowed(pack, "pr-reviewer", {"kind": "mcp", "server": "github"})
     assert web_access.tool_allowed(pack, "projects-researcher", {"kind": "search"})  # the researcher keeps its search
-    assert web_access.tool_allowed(pack, "sbir-analyst", {"kind": "fetch"}) and not web_access.tool_allowed(pack, "sbir-analyst", {"kind": "search"})
+    assert web_access.tool_allowed(pack, "contracts-analyst", {"kind": "fetch"}) and not web_access.tool_allowed(pack, "contracts-analyst", {"kind": "search"})
 
 
 def test_the_reviewer_is_given_only_the_github_tools_in_a_chat(team, internet_on, fakes, monkeypatch):
