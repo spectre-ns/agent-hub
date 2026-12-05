@@ -1,4 +1,4 @@
-"""The pages of the module. The company's own wiki pages (read, to measure a topic against), the SBIR space they and the month's
+"""The pages of the module. The company's own wiki pages (read, to measure a topic against), the contracts space they and the month's
 batches sit under, and what a person keeps: the month's review, written as the batch's own body, and a proposal's application,
 written as the proposal's own body. Both are written only by an edge a person chose after reading the agent's draft, through the
 hub's own calls (validated, versioned, in the History). A body made of an agent's words that read a stranger's is marked as such
@@ -47,11 +47,11 @@ def company_pages(hub, cfg: dict) -> tuple[list[dict], list[str]]:
 
 
 # ---------------------------------------------------------------------------------------------------- the space
-SPACE_LINE = "Each month's SBIR batches sit in this space, and the proposals picked from them under each batch. Everyone sees this space; only the SBIR roles see what is in it."
+SPACE_LINE = "Each month's contract batches sit in this space, and the proposals picked from them under each batch. Everyone sees this space; only the contracts roles see what is in it."
 
 
 def space_of(hub, cfg: dict) -> dict | None:
-    """The practice's SBIR space ([practice.contracts] space: a wiki space by its name or key, else a wiki page by its title or
+    """The practice's contracts space ([practice.contracts] space: a wiki space by its name or key, else a wiki page by its title or
     key, so a practice that names a page keeps it), or None when it is not there."""
     text = " ".join(str(cfg["space"] or "").split())
     if not text:
@@ -66,7 +66,7 @@ def space_of(hub, cfg: dict) -> dict | None:
 
 
 def ensure_space(hub, actor, cfg: dict, owner: str = "") -> dict:
-    """The space: found, or made as a wiki space with one line saying the batches sit in it for the SBIR roles. A name that is a
+    """The space: found, or made as a wiki space with one line saying the batches sit in it for the contracts roles. A name that is a
     key and finds nothing cannot be made: said in words. ``owner`` is not used any more (a space has no keeper); it stays so a
     caller that gives it still works."""
     found = space_of(hub, cfg)
@@ -160,9 +160,9 @@ def act_keep_review(engine, run, step, params, actor):
     from nova import keep
     hub, lb = engine.hub, _lb()
     ref = str(run.get("record") or "")
-    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
+    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("ContractBatch/") else None
     if not batch:
-        raise ValueError("contracts.keep-review: the run is about an SBIR batch")
+        raise ValueError("contracts.keep-review: the run is about a contract batch")
     blank = params.get("blank") is True
     if _body_is_kept(hub, ref, batch):
         if blank:   # a dropped draft leaves words already on the page as they are
@@ -255,9 +255,9 @@ def act_keep_application(engine, run, step, params, actor):
     from nova import keep
     hub, lb = engine.hub, _lb()
     ref = str(run.get("record") or "")
-    prop = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirProposal/") else None
+    prop = hub.records.read(*ref.split("/", 1)) if ref.startswith("ContractProposal/") else None
     if not prop:
-        raise ValueError("contracts.keep-application: the run is about an SBIR proposal")
+        raise ValueError("contracts.keep-application: the run is about a contract proposal")
     blank = params.get("blank") is True
     withdrawn = params.get("withdrawn") is True
     if _body_is_kept(hub, ref, prop):

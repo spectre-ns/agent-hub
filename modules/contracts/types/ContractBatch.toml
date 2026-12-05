@@ -1,24 +1,24 @@
-# One month's batch of new SBIR and STTR topics, a page in the wiki tree, owned by the practice's SBIR space ([practice.contracts] space, a
+# One month's batch of new solicitation topics (SBIR and STTR ones, for instance), a page in the wiki tree, owned by the practice's contracts space ([practice.contracts] space, a
 # wiki space) or by a wiki page it sits under.
 # The batch is made by the monthly workflow (contracts-monthly), filled by the clock's collection (or from an export a person
 # attaches), reviewed by the analyst agent and the lead, and closed once the lead has assigned the topics to pursue on the
 # batch's own page (an @person in each topic's Assignee; each is a proposal of its own) and accepted the batch, or rejected it.
 # Its status is where the batch's own workflow, contracts-batch, has it. Every word a solicitation says in it is written by a
 # stranger: people read it, an agent is only ever shown it through the module's provider. Its class is contracts, so a reader who
-# may not read SBIR sees it nowhere in the tree.
-id = "SbirBatch"
+# may not read the contracts class sees it nowhere in the tree.
+id = "ContractBatch"
 extends = "Page"        # a page in the wiki tree, with its own class, key, statuses and workflow (a kind of Page, not of WikiPage: a
                         # batch keeps its class, its states and its workflow, which a type under WikiPage could not)
 owner = ["WikiSpace", "WikiPage"]   # a space, or the wiki page it sits under (its parent): the same owners as a wiki page
-key = "SBIRB"
-label = "SBIR batch"
-plural = "SBIR batches"
+key = "CB"             # the practice chooses its own (the overlay says [types.ContractBatch] key = "SBIRB", say)
+label = "Contract batch"   # and its own words, in the overlay: [types.ContractBatch] label, plural, summary
+plural = "Contract batches"
 data_class = "contracts"
 flag = "status"
 order = 50
 title = "{title}"
 workflow = { id = "contracts-batch" }
-summary = "A month's new SBIR topics: the analyst's review and the topics table, where the lead assigns each topic."
+summary = "A month's new solicitation topics: the analyst's review and the topics table, where the lead assigns each topic."
 
 [[check]]
 code = "contracts.owned-in-tree"   # owned by the page or the batch it sits under, or by a wiki space at the top
@@ -27,7 +27,7 @@ code = "contracts.owned-in-tree"   # owned by the page or the batch it sits unde
 name = "title"
 by = "workflow"
 max_length = 200
-help = "SBIR topics: December 2026, written when the batch is made"
+help = "Contract topics: December 2026 (the practice's own name for its contracts, then the month), written when the batch is made"
 
 [[field]]
 name = "parent"

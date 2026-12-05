@@ -400,6 +400,19 @@ sponsor = "daniel"
 roles = ["pr-reviewer", "github-reviewer"]
 profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["github-review", "pr-reviewer"] }
 
+# The practice's own words for the contracts module's types, set without replacing them: the key is the "ID" (SBIR-1, SBIRB-1).
+[types.ContractBatch]
+key = "SBIRB"
+label = "SBIR batch"
+plural = "SBIR batches"
+summary = "A month's new SBIR topics: the analyst's review and the topics table, where the lead assigns each topic."
+
+[types.ContractProposal]
+key = "SBIR"
+label = "SBIR proposal"
+plural = "SBIR proposals"
+summary = "A proposal for one SBIR topic: its application, SME and management review, submission and the agency's answer."
+
 # ------------------------------------------------------------------------------------------------------ the contracts module
 # SBIR.gov's open solicitations, checked once a month. THE DEMO FAKES THE CONNECTION: with stand_in = true Nova makes no call to
 # SBIR.gov; the module makes invented topics (their numbers start DEMO, none is a real solicitation) through the code the real
@@ -411,6 +424,7 @@ profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["gi
 # goes under (its proposals go under the batch; the company's pages go under it too); company_pages: the published wiki pages (by title or key) the analyst measures a topic against.
 # The pages named here are made by the demo, with sample text in general terms about invented projects for invented clients.
 [practice.contracts]
+name = "SBIR"            # begins each batch's title: "SBIR topics: December 2026"
 stand_in = true
 api = "https://api.www.sbir.gov/public/api"
 agencies = ["DOE", "NSF", "NASA"]

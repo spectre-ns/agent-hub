@@ -1,12 +1,12 @@
 id = "contracts-batches"
-title = "SBIR batches"
-summary = "The month's batches of new SBIR topics: where each is, how many topics it found, and the page in the wiki tree where its review and topics table are."
+title = "Contract batches"
+summary = "The month's batches of new contract topics: where each is, how many topics it found, and the page in the wiki tree where its review and topics table are."
 roles = ["contracts-lead", "contracts-manager", "contracts-sme"]
 
 [[widget]]
 kind = "board"
 title = "Batches by status"
-type = "SbirBatch"
+type = "ContractBatch"
 group_by = "status"
 columns = ["title", "keeper", "topic_count", "parent"]
 grid = { x = 0, y = 0, w = 12, h = 5 }

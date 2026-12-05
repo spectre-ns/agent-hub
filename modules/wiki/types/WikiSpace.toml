@@ -1,4 +1,4 @@
-# A wiki space: a home for a tree of pages (a handbook, a team's notes, the SBIR work). Every page is owned by a space
+# A wiki space: a home for a tree of pages (a handbook, a team's notes, a contracts team's work). Every page is owned by a space
 # (a top page) or by the page it sits under, so a page is never loose, and the navigator lists the spaces, then the open
 # space's tree. A space says what it is for; the pages it holds are its pages, not fields of it.
 id = "WikiSpace"

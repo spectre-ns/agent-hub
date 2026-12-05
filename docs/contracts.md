@@ -11,13 +11,39 @@ evidence are the practice's own settings. It needs core 1.18 (owners): the keyle
 
 | What | Is |
 |---|---|
-| SBIR batch (`SbirBatch`, key `SBIRB`), a kind of page, owned by a wiki space or wiki page | "SBIR topics: December 2026": one month's new topics (a table, one row a topic), who leads the review, the page itself (the kept review, ending with the table where the topics are assigned) and how the month ended. It sits under the practice's SBIR space page. Collecting topics, Waiting for the export, Being reviewed, Being redrafted, Assigning topics, Closed |
-| SBIR proposal (`SbirProposal`, key `SBIR`), a kind of page | The proposal for one topic, a page under its batch: its SME, the application (its own body), its manager, when it was submitted and the agency's answer. Drafting, Being redrafted, SME review, Management review, Submitted, then Selected for award, Not selected or Withdrawn |
+| Contract batch (`ContractBatch`, key `CB` until the practice says its own), a kind of page, owned by a wiki space or wiki page | "Contract topics: December 2026" (the practice's name for its contracts, then the month): one month's new topics (a table, one row a topic), who leads the review, the page itself (the kept review, ending with the table where the topics are assigned) and how the month ended. It sits under the practice's contracts space page. Collecting topics, Waiting for the export, Being reviewed, Being redrafted, Assigning topics, Closed |
+| Contract proposal (`ContractProposal`, key `CP` until the practice says its own), a kind of page | The proposal for one topic, a page under its batch: its SME, the application (its own body), its manager, when it was submitted and the agency's answer. Drafting, Being redrafted, SME review, Management review, Submitted, then Selected for award, Not selected or Withdrawn |
 | `contracts-monthly` | The clock opens the month's batch on the first (a lead may also start it by hand, from Start work; a second batch in a month is refused, in words) |
 | `contracts-batch` | Collecting, the analyst's review, the lead keeping it, the lead assigning the topics on the batch's page and accepting the batch (a proposal for each assigned topic) or rejecting it |
 | `contracts-proposal` | The analyst's application draft, the SME keeping it on the proposal's page, SME review, management review (send back with a note that becomes a comment on the proposal, or submit), the agency's answer, withdrawal |
-| `contracts-lead`, `contracts-manager`, `contracts-sme` | The people's roles. They read and write the class `contracts`; give them to people only |
+| `contracts-lead`, `contracts-manager`, `contracts-sme` | The people's roles (Contracts lead, Contracts manager, Subject-matter expert). They read and write the class `contracts`; give them to people only |
 | `contracts-analyst`, `contracts-review`, `contracts-application` | The agent's role and skills. The role reads the wiki and nothing of a batch or a proposal |
+
+## What the practice calls them: the ID and the words
+
+The module's types are general, so a practice that follows SBIR solicitations (or any other) chooses its own record keys and words in
+its overlay, without replacing the types (`[types.<TypeId>]`, [packs.md](packs.md#a-practices-words-for-a-modules-type-typestypeid)):
+
+```toml
+[types.ContractBatch]
+key = "SBIRB"                    # SBIRB-1, SBIRB-2...
+label = "SBIR batch"
+plural = "SBIR batches"
+
+[types.ContractProposal]
+key = "SBIR"                     # SBIR-1, SBIR-2...
+label = "SBIR proposal"
+plural = "SBIR proposals"
+
+[practice.contracts]
+name = "SBIR"                    # "SBIR topics: December 2026"; the space made when none exists is "SBIR opportunities"
+```
+
+Without them the keys are `CB-1` and `CP-1`, the labels "Contract batch" and "Contract proposal", the batch is titled "Contract topics:
+December 2026" and the space made is "Contract opportunities". A key is set before the first record is made: once records hold a key the type
+keeps it (the core says which to write). The overlay `overlays/openteams` says the SBIR words above, so its demo shows SBIR-1 and SBIRB-1. SBIR.gov
+is one source the module reads (the keyless public API, or an export a person attaches); the module's roles, workflows and skills say
+"contract", "topic" and "solicitation", and the SBIR and STTR programs are the practice's `programs` setting.
 
 ## Where the topics come from
 
@@ -54,11 +80,11 @@ rejecting the batch. The hosted analyst never runs on it.
 The batch and each proposal are kinds of the core's `Page`: they sit in the wiki's tree beside wiki pages, link to them by title
 (`[[Capability statement]]`), and are laid out as a page, but keep their own class (`contracts`), key, statuses and workflow. They
 are kinds of `Page`, not of `WikiPage`, because a type under another keeps its parent's class, states and workflow, and these keep
-their own; the wiki's owners are said on them instead (`owner = ["WikiSpace", "WikiPage"]` on a batch, `owner = "SbirBatch"` on a
-proposal). The practice's space is a wiki space named by `[practice.contracts] space` (its name or key; "SBIR opportunities" when none
+their own; the wiki's owners are said on them instead (`owner = ["WikiSpace", "WikiPage"]` on a batch, `owner = "ContractBatch"` on a
+proposal). The practice's space is a wiki space named by `[practice.contracts] space` (its name or key; "<name> opportunities" when none
 is named; a wiki page of that title or key is used as it is, for a practice that has one). The monthly check finds it or, when it is not
-there, makes it as a wiki space with one line saying the month's SBIR batches sit in it for the SBIR roles. Each batch is made in it
-(owned by the space, at the top of its tree), titled "SBIR topics: December 2026", and each proposal is made under the batch it was
+there, makes it as a wiki space with one line saying the month's contract batches sit in it for the contracts roles. Each batch is made in it
+(owned by the space, at the top of its tree), titled "SBIR topics: December 2026" (the `name` setting, here "SBIR"), and each proposal is made under the batch it was
 picked from (owned by it). Everyone who reads the wiki sees the space; only someone who may read the class `contracts` (the lead,
 managers and SMEs) sees the batches and proposals in it, in the tree, in a search, in a title link or by key. The company's own pages
 (the capability statement and past performance) are wiki pages in the space too, and the analyst reads those as the wiki's agent.
@@ -115,15 +141,16 @@ The SME improves the application and sends it to management, naming the manager 
 (saying when, and the agency's confirmation) or sends it back to the SME with a note, which is added as a comment on the proposal
 (by the manager, one for each time it is sent back, so a second cycle keeps the first note) and which the SME's next work points to;
 the SME records the agency's answer, selected for award or not selected (the statuses keep the ids `accepted` and `rejected`; the
-words are the agencies' own, as a portal's "accepted" means a proposal was received). The SBIR lead and each manager are sent a notice with the answer.
+words are the agencies' own, as a portal's "accepted" means a proposal was received). The contracts lead and each manager are sent a notice with the answer.
 A proposal may be withdrawn, with a reason, from the SME's decision on a
-draft, SME review, management review or while it is submitted, and the SBIR lead is told which proposal and why (the lead
+draft, SME review, management review or while it is submitted, and the contracts lead is told which proposal and why (the lead
 `[practice.contracts] lead` names, else each person holding `contracts-lead`; a person only, never an agent). The SME's review is due ten days, and management's three days, before the topic closes.
 
 ## Setting it up
 
 ```toml
 [practice.contracts]
+name = "SBIR"                                      # what the practice calls its contracts; "Contract" when none
 stand_in = false                                   # true in a demo
 api = "https://api.www.sbir.gov/public/api"
 agencies = ["DOE", "NSF", "NASA"]
@@ -137,6 +164,10 @@ company_pages = ["Capability statement", "Past performance: Open-source data pla
 
 The overlay `overlays/openteams` runs it: the analyst `contracts-analyst` is on Anthropic's Opus (`NOVA_ALLOW_EXTERNAL_MODELS=1`, with the
 key in the server's environment) and is one of its `[internet] agents`, because an agent whose role reads an outside provider's words must be a web agent (`web_access.plain_role_problems`). It is limited with `[internet.only]` to `fetch` (the smallest grant that table allows): it can open a page by its address but has no search, so it cannot search with words from the company's pages; its demo makes the space page, the capability and past-performance pages under it
-(sample text, invented clients) and two batches under the space: last month's, closed (SBIRB-1), and this month's, collected from the stand-in with eight topics kept and two left out as already seen (SBIRB-2).
+(invented clients) and two batches under the space: last month's, closed (SBIRB-1), and this month's, collected from the stand-in with eight topics kept and two left out as already seen (SBIRB-2).
 
 Version 2 has no upgrade from version 1 (a batch's review page and a proposal's application page were wiki pages of their own): version 1 has run on demonstration data only, so rebuild a demo under a new database name.
+
+Version 7 renames the types (`SbirBatch` is `ContractBatch`, `SbirProposal` is `ContractProposal`) and makes the keys, labels and roles general. As with
+version 2, there is no in-place upgrade of stored records from 6 (the core refuses an upgrade that drops a record type still holding records): rebuild a
+demo under a new database name. An overlay that wants its old keys says them in `[types.*]` before its first record.

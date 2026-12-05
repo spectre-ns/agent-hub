@@ -1,12 +1,12 @@
 id = "contracts-proposals"
-title = "SBIR proposals"
+title = "Contract proposals"
 summary = "The proposals picked from the month's batches, by status: drafting, being redrafted, in SME review, in management review, submitted, the agency's answer (selected for award or not selected), or withdrawn."
 roles = ["contracts-lead", "contracts-manager", "contracts-sme"]
 
 [[widget]]
 kind = "board"
 title = "Proposals by status"
-type = "SbirProposal"
+type = "ContractProposal"
 group_by = "status"
 columns = ["title", "agency", "close_date", "sme", "fit"]
 grid = { x = 0, y = 0, w = 12, h = 7 }
@@ -18,13 +18,13 @@ where = "record.sme == me"
 [[widget]]
 kind = "count"
 title = "Open proposals"
-type = "SbirProposal"
+type = "ContractProposal"
 where = "record.status in ['open', 'redrafting', 'sme-review', 'management-review', 'submitted']"
 grid = { x = 0, y = 7, w = 4, h = 2 }
 
 [[widget]]
 kind = "count"
 title = "Selected for award"
-type = "SbirProposal"
+type = "ContractProposal"
 where = "record.status == 'accepted'"
 grid = { x = 4, y = 7, w = 4, h = 2 }

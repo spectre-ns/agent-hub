@@ -102,6 +102,32 @@ therefore shows nothing to change. Because the additions come after every defini
 and views cannot use a field or widget that another module installed with it adds; install such a module afterwards
 with `nova module install`.
 
+### A practice's words for a module's type (`[types.<TypeId>]`)
+
+A module's record types are general: their keys are neutral and their words are the module's own. A practice that
+builds on the module chooses its own, in its pack.toml, without replacing the type:
+
+```toml
+[types.ContractProposal]
+key = "SBIR"                     # the "ID": the prefix of its records' keys (SBIR-1, SBIR-2...)
+label = "SBIR proposal"
+plural = "SBIR proposals"
+summary = "A proposal for one SBIR topic."
+```
+
+Only `key`, `label`, `plural` and `summary` may be said; the type is the module's text with those lines set, nothing
+else changes. It is installed as the overlay's replacement of the module's type (the same machinery as a type of the
+same id in the overlay's own `types/`): the type gets a version of the practice's own, the module's later upgrades
+leave it alone and `nova overlay status` flags it as overridden ("the module has a newer version" when the module's
+text moved on; the overlay's own upgrade then brings the module's new text in, with the words kept, because the
+overlay's text is always the module's current one with its words). Refused in words: a type no module the practice
+builds on brings (a near name is offered), a type the practice defines itself in `types/` (change it there), a word
+other than those four, a key that is not one to eight capital letters and digits starting with a letter, and the same
+key given to two types. The core refuses the rest when the type goes in, as for any type: a key another type family
+has (or ever gave its records), the practice's own code, and a **change of key once records exist** (a type keeps the
+key its records were given; it says which one to write). So a practice sets its key before its first record, and an
+existing practice that adopts a module's renamed type writes the key its records already have.
+
 ### Models off the premises (`[[models.hosted]]`)
 
 Some models send what they are given off the premises:

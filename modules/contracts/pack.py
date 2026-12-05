@@ -22,10 +22,10 @@ def _act(part, name):
 
 
 def summarize(rec: dict) -> str:
-    if rec.get("resourceType") == "SbirBatch":
-        return f"SBIR batch {rec.get('period', '')}: {rec.get('topic_count') if rec.get('topic_count') is not None else 'collecting'} new topic(s)"
-    if rec.get("resourceType") == "SbirProposal":
-        return f"SBIR proposal {rec.get('topic_number', '')}: {rec.get('title', '')}"
+    if rec.get("resourceType") == "ContractBatch":
+        return f"Batch {rec.get('period', '')}: {rec.get('topic_count') if rec.get('topic_count') is not None else 'collecting'} new topic(s)"
+    if rec.get("resourceType") == "ContractProposal":
+        return f"Proposal {rec.get('topic_number', '')}: {rec.get('title', '')}"
     return ""
 
 
@@ -53,8 +53,8 @@ PROVIDERS = {"contracts-batch": _provide_batch, "contracts-topic": _provide_topi
 # What the core's check of outside work reads (nova/web_access.py): the providers whose words strangers wrote. A step an agent
 # does that reads one is outside work, so its answer is only a draft a person decides on. contracts-pages is listed too: it carries
 # the kept review, itself made of words from outside. Written as a literal table: it is read with ast, never run.
-OUTSIDE = {"contracts-batch": "the titles and descriptions of SBIR and STTR topics, written by the agencies and whoever republished them",
-           "contracts-topic": "the title and description of one SBIR or STTR topic and its solicitation, written by the agency",
+OUTSIDE = {"contracts-batch": "the titles and descriptions of solicitation topics (SBIR and STTR ones, for instance), written by the agencies and whoever republished them",
+           "contracts-topic": "the title and description of one solicitation topic (an SBIR or STTR one, for instance) and its solicitation, written by the agency",
            "contracts-pages": "the company's own wiki pages and the batch's kept review of a month's topics, made of words from outside"}
 
 
@@ -98,7 +98,7 @@ def check_owned_in_tree(record: dict, hub, before=None) -> list[str]:
     wiki space. The write of a record fills the owner from the parent (``Hub.owner_follows_parent``), so only a disagreement
     reaches here."""
     owner, kind = _ref(record.get("owned_by")), record.get("resourceType")
-    if kind == "SbirProposal":
+    if kind == "ContractProposal":
         return [] if owner == _ref(record.get("batch")) else ["A proposal is owned by the batch it sits under: change its Batch, not only its owner."]
     up = _ref(record.get("parent"))
     if up:
@@ -116,7 +116,7 @@ def _collect(hub, now):
     return lib.collect.collect(hub, now)   # noqa: F821
 
 
-TICKS = {"contracts.collect": {"every": 60, "run": _collect, "name": "SBIR collection"}}
+TICKS = {"contracts.collect": {"every": 60, "run": _collect, "name": "Contract topics collection"}}
 
 
 # ---------------------------------------------------------------------------------------------------------------- demo
@@ -129,13 +129,13 @@ def demo(hub) -> None:
 def upgrade_owners(hub, actor):
     """contracts-6-owners: each batch and proposal an older version left has its Owner (the member who keeps it) as its Keeper
     (the Page's member field was renamed), and an owner in the wiki: a batch under a wiki page is owned by it, a batch at the
-    top by the practice's SBIR space (a wiki space, made when it is not there), a proposal by its batch. Written straight to the
+    top by the practice's contracts space (a wiki space, made when it is not there), a proposal by its batch. Written straight to the
     record, sealed ones too, by Nova, to each record's History. None until the types that have an owner are in force; then a
     batch of records a call, in id order from where the last stopped."""
-    batch, prop, space = hub.record_type("SbirBatch"), hub.record_type("SbirProposal"), hub.record_type("WikiSpace")
+    batch, prop, space = hub.record_type("ContractBatch"), hub.record_type("ContractProposal"), hub.record_type("WikiSpace")
     if batch is None or prop is None or space is None or not batch.owner or not prop.owner or batch.field("keeper") is None:
         return None
-    rows = hub.db.records.find({"type": {"$in": ["SbirBatch", "SbirProposal"]}, "_id": {"$gt": hub.upgrade_state.get("after") or ""}},
+    rows = hub.db.records.find({"type": {"$in": ["ContractBatch", "ContractProposal"]}, "_id": {"$gt": hub.upgrade_state.get("after") or ""}},
                                sort="_id", limit=hub.UPGRADE_BATCH, fields=["_id"])
     done = []
     for row in rows:
@@ -152,14 +152,14 @@ def upgrade_owners(hub, actor):
                 rec["keeper"] = kept
             said.append("keeper")
         if not _ref(rec.get("owned_by")):
-            up = _ref(rec.get("parent") if rt.id == "SbirBatch" else rec.get("batch"))
+            up = _ref(rec.get("parent") if rt.id == "ContractBatch" else rec.get("batch"))
             if up and hub.records.read(*up.split("/", 1)):
                 rec["owned_by"] = {"reference": up}
             else:
                 try:
                     home = lib.pages.ensure_space(hub, actor, lib.config.settings(hub))   # noqa: F821
                 except ValueError:
-                    home = hub.create_record(actor, "WikiSpace", {"name": "SBIR opportunities"})
+                    home = hub.create_record(actor, "WikiSpace", {"name": lib.config.settings(hub)["space"]})
                 rec["owned_by"] = {"reference": f"{home['resourceType']}/{home['id']}"}
             said.append("owned_by")
         if rec == was:

@@ -10,8 +10,8 @@ TOPICS_CAP = 60000       # characters of topics shown for a review
 MIN_TOPIC = 600          # the least of one topic's text worth showing: a month with more topics than fit shows the first ones
 PAGE_CAP = 6000          # characters of one company page shown
 REVIEW_CAP = 40000       # characters of the month's review page shown whole: the review guard allows a body of 30000, then comes its table and gaps
-SOURCE = "SBIR solicitations and topics, written by the agencies and by whoever republished them"
-REVIEW_SOURCE = "the month's SBIR review, an agent's words written after it read what the agencies said, kept by the lead"
+SOURCE = "solicitations and topics, written by the agencies and by whoever republished them"
+REVIEW_SOURCE = "the month's review of new topics, an agent's words written after it read what the agencies said, kept by the lead"
 
 
 def _lb():
@@ -23,11 +23,11 @@ def _batch_of(hub, run) -> tuple[str, dict]:
     from nova import schema
     ref = str(run.get("record") or "")
     rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
-    if rec and ref.startswith("SbirProposal/"):
+    if rec and ref.startswith("ContractProposal/"):
         ref = schema.ref_of(rec.get("batch")) or ""
         rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
-    if not rec or not ref.startswith("SbirBatch/"):
-        raise ValueError(f"the run is about an SBIR batch or proposal, not {run.get('record')!r}")
+    if not rec or not ref.startswith("ContractBatch/"):
+        raise ValueError(f"the run is about a contract batch or proposal, not {run.get('record')!r}")
     return ref, rec
 
 
@@ -77,9 +77,9 @@ def provide_topic(engine, run, step, member) -> dict:
     from nova import web_access
     hub = engine.hub
     ref = str(run.get("record") or "")
-    prop = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirProposal/") else None
+    prop = hub.records.read(*ref.split("/", 1)) if ref.startswith("ContractProposal/") else None
     if not prop:
-        raise ValueError(f"the run is about an SBIR proposal, not {ref!r}")
+        raise ValueError(f"the run is about a contract proposal, not {ref!r}")
     _, batch = _batch_of(hub, run)
     number, solicitation = str(prop.get("topic_number") or ""), str(prop.get("solicitation_number") or "")
     for s in _lb().collect.snapshot_of(hub, batch):
@@ -124,7 +124,7 @@ def provide_pages(engine, run, step, member) -> dict:
         if text.strip():
             out.append({"key": hub.key_of(f"WikiPage/{rec['id']}") or rec["id"], "title": rec.get("title") or "", "text": _framed(rec, text)})
     ref = str(run.get("record") or "")
-    if ref.startswith("SbirProposal/"):
+    if ref.startswith("ContractProposal/"):
         bref, batch = _batch_of(hub, run)
         text = _review_text(batch)   # whole: the proposal's own topic may be its last section
         if text:

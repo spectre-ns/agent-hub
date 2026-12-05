@@ -1,4 +1,4 @@
-"""The sbir module, installed with the wiki in a practice that is not a clinic (the accounting firm of tests/packs/accounting, with
+"""The contracts module, installed with the wiki in a practice that is not a clinic (the accounting firm of tests/packs/accounting, with
 one analyst agent that has internet access added): the monthly batch of new SBIR topics (collected by a stand-in or a fake
 SBIR.gov, or read from an export), the analyst's review that a person keeps as a wiki page, the proposals picked from it, and
 each proposal's walk through SME and management review to the agency's answer.
@@ -35,7 +35,7 @@ NOON = datetime(2026, 12, 1, 9, 0)
 KEYWORDS = ["open-source", "python", "machine learning", "cloud", "scientific", "sensor", "software", "simulation"]
 COMPANY = ["Capability statement", "Past performance: Open-source data platform", "Past performance: Scientific workflow engine",
            "Past performance: Machine learning for sensor and image data"]
-SETTINGS = {"contracts": {"stand_in": True, "programs": ["SBIR", "STTR"], "keywords": KEYWORDS, "max_topics": 30, "lead": "lee",
+SETTINGS = {"contracts": {"name": "SBIR", "stand_in": True, "programs": ["SBIR", "STTR"], "keywords": KEYWORDS, "max_topics": 30, "lead": "lee",
                      "space": "SBIR opportunities", "company_pages": COMPANY}}
 
 INTERNET = '''
@@ -54,6 +54,17 @@ allow_domains = []
 [internet.search]
 provider = "searxng"
 url = "http://127.0.0.1:8260"
+
+# the firm chooses its own record keys and words for the module's types (nova/pack.py, _apply_type_words)
+[types.ContractBatch]
+key = "SBIRB"
+label = "SBIR batch"
+plural = "SBIR batches"
+
+[types.ContractProposal]
+key = "SBIR"
+label = "SBIR proposal"
+plural = "SBIR proposals"
 '''
 
 
@@ -61,7 +72,8 @@ url = "http://127.0.0.1:8260"
 def pack_dir(tmp_path_factory):
     copy = tmp_path_factory.mktemp("contracts") / "accounting"
     shutil.copytree(ACCOUNTING, copy, ignore=shutil.ignore_patterns("__pycache__"))
-    (copy / "pack.toml").write_text((copy / "pack.toml").read_text() + INTERNET)
+    # the practice names its modules, so its [types.*] words reach the module's types
+    (copy / "pack.toml").write_text('modules = ["wiki", "contracts"]\n' + (copy / "pack.toml").read_text() + INTERNET)
     return str(copy)
 
 
@@ -79,12 +91,10 @@ def firm(monkeypatch, pack_dir):
     web_access.forget_tools()
 
     def build(h):
-        h.install(pack_dir)
-        for name in ("wiki", "contracts"):
-            try:
-                h.install_module(INSTALLER, name)
-            except Invalid as exc:
-                raise AssertionError(f"{exc}: {exc.problems}") from None
+        try:
+            h.install(pack_dir)
+        except Invalid as exc:
+            raise AssertionError(f"{exc}: {exc.problems}") from None
         lee = h.member("lee")
         for who, name in (("mia", "Mia Wong"), ("ana", "Ana Roy"), ("pat", "Pat Doyle")):
             h._create_member(lee, {"id": who, "kind": "person", "name": name, "roles": []})
@@ -101,7 +111,7 @@ def firm(monkeypatch, pack_dir):
         for title, body in lb.demo.pages_as("Lighthouse Accounting").items():
             h.create_record(me, "WikiPage", {"title": title, "body": body.strip(), "keeper": "lee", "status": "published",
                                               "owned_by": {"reference": f"WikiSpace/{home['id']}"}})
-    h = snapshot_hub("contracts:firm", pack_dir, build, modules=["wiki", "contracts"])
+    h = snapshot_hub("contracts:firm", pack_dir, build)
     h._lib = _lib(h)
     return h
 
@@ -111,11 +121,11 @@ def settings_with(h, **changes):
 
 
 def batches(h):
-    return sorted(h.records.search("SbirBatch", limit=None), key=lambda b: b["period"])
+    return sorted(h.records.search("ContractBatch", limit=None), key=lambda b: b["period"])
 
 
 def proposals(h):
-    return sorted(h.records.search("SbirProposal", limit=None), key=lambda p: p["topic_number"])
+    return sorted(h.records.search("ContractProposal", limit=None), key=lambda p: p["topic_number"])
 
 
 def read(h, ref):
@@ -139,7 +149,7 @@ def opened(h, who="lee"):
     h.engine.start(h.member(who), "contracts-monthly")
     (b,) = batches(h)
     h._lib.collect.collect(h, NOON)
-    return ref_of("SbirBatch", b)
+    return ref_of("ContractBatch", b)
 
 
 def decide(h, who, ref, workflow, step, outcome, assign=None, **answer):
@@ -193,7 +203,7 @@ def proposal(h, number):
 
 
 def pref(h, number):
-    return ref_of("SbirProposal", proposal(h, number))
+    return ref_of("ContractProposal", proposal(h, number))
 
 
 def keep_application(h, number, who="kim"):
@@ -245,7 +255,7 @@ def standin_solicitations(h):
 
 def attach(h, ref, data: bytes, name="export.json"):
     rec = read(h, ref)
-    att = h.add_file(h.member("lee"), "SbirBatch", data, name=name, content_type="application/octet-stream")
+    att = h.add_file(h.member("lee"), "ContractBatch", data, name=name, content_type="application/octet-stream")
     h.update_record(h.member("lee"), ref, {**rec, "export": att})
 
 
@@ -307,6 +317,32 @@ def test_the_overlay_gives_the_roles_to_people_and_the_analyst_only_its_own():
 
 
 # --------------------------------------------------------------------------------------------- the module installs
+def test_the_module_names_no_one_program_in_its_types_roles_views_skills_and_workflows():
+    """The types are keyed CB and CP and labelled Contract batch and Contract proposal until a practice says its own; SBIR is a program
+    the practice follows and SBIR.gov a source the module reads, never a name its types, roles or words carry."""
+    for tid, key, label in (("ContractBatch", "CB", "Contract batch"), ("ContractProposal", "CP", "Contract proposal")):
+        doc = tomllib.loads((MODULE / "types" / f"{tid}.toml").read_text())
+        assert (doc["id"], doc["key"], doc["label"]) == (tid, key, label) and "SBIR" not in doc["plural"] + doc["summary"]
+    assert not list((MODULE / "types").glob("Sbir*"))
+    roles = tomllib.loads((MODULE / "module.toml").read_text())["roles"]
+    assert [r["name"] for r in roles] == ["Contracts lead", "Contracts manager", "Subject-matter expert", "Contracts analyst"]
+    allowed = re.compile(r"key = \"SBIRB?\"|SBIR\.gov|SBIR and STTR|SBIR or STTR|SBIR ones|SBIR export|sbir_|sbir-gov|SBIR, for instance")
+    for sub in ("types", "views", "skills", "workflows"):
+        for f in (MODULE / sub).glob("*.toml"):
+            left = [ln for ln in f.read_text().splitlines() if "SBIR" in allowed.sub("", ln)]
+            assert left == [], (f.name, left)
+
+
+def test_the_firm_chose_its_keys_and_words_in_its_own_pack_and_the_module_s_batch_is_titled_with_its_name(firm):
+    assert [(firm.record_type(t).key, firm.record_type(t).label) for t in ("ContractBatch", "ContractProposal")] == [
+        ("SBIRB", "SBIR batch"), ("SBIR", "SBIR proposal")]
+    assert {(o["kind"], o["id"]) for o in firm.overlay_overrides()} == {("type", "ContractBatch"), ("type", "ContractProposal")}
+    assert firm._lib.config.settings(firm)["name"] == "SBIR"
+    firm.db.set_setting("practice_local", {"contracts": {k: v for k, v in SETTINGS["contracts"].items() if k not in ("name", "space")}})
+    cfg = firm._lib.config.settings(firm)
+    assert cfg["name"] == "Contract" and cfg["space"] == "Contract opportunities"   # the module's own words when the practice says none
+
+
 def test_the_module_installs_with_the_wiki_and_its_workflows_pass_the_core_s_checks(firm):
     assert {m.id for m in firm.pack.modules} >= {"wiki", "contracts"}
     assert {"contracts.open-batch", "contracts.load-export", "contracts.keep-review", "contracts.keep-application"} <= set(firm.pack.actions)
@@ -341,7 +377,7 @@ def test_the_clock_opens_one_batch_a_month_and_a_start_by_hand_in_the_same_month
     firm.engine.tick(NOON + timedelta(hours=3))                 # the same slot: nothing more
     assert len(batches(firm)) == 1
     why = refused(lambda: firm.engine.start(firm.member("lee"), "contracts-monthly"))
-    assert "December 2026 already has its batch" in why[0] and firm.key_of(ref_of("SbirBatch", b)) in why[0]
+    assert "December 2026 already has its batch" in why[0] and firm.key_of(ref_of("ContractBatch", b)) in why[0]
     firm.engine.tick(datetime(2026, 12, 2, 9, 0))
     assert len(batches(firm)) == 1
     firm.engine._now = datetime(2027, 1, 1, 9, 0)
@@ -385,7 +421,7 @@ def test_the_stand_in_makes_invented_topics_with_no_network_and_the_batch_goes_o
 
 
 def test_the_topics_table_reads_topic_title_fit_why_first_and_the_agency_s_details_after_and_holds_no_assignment(firm):
-    cols = [c["name"] for c in firm.record_type("SbirBatch").field("topics")["columns"]]
+    cols = [c["name"] for c in firm.record_type("ContractBatch").field("topics")["columns"]]
     assert cols == ["topic_number", "title", "fit", "reason", "agency", "branch", "program", "phase", "close_date",
                     "link", "solicitation_number"]
 
@@ -394,10 +430,10 @@ def test_the_batch_says_what_it_was_narrowed_by_and_what_it_left_out_in_words(fi
     settings_with(firm, agencies=["DOE", "NSF"], programs=["SBIR"], keywords=["python", "cloud"], max_topics=3)
     b = read(firm, opened(firm))
     assert b["narrowed_to"] == "Agencies: DOE, NSF · Programs: SBIR · Keywords: python, cloud"
-    names = {f["name"]: f["label"] for f in firm.record_type("SbirBatch").fields}
+    names = {f["name"]: f["label"] for f in firm.record_type("ContractBatch").fields}
     assert names["narrowed_to"] == "Narrowed to" and names["topic_count"] == "New topics found"
     assert "already in an earlier batch" in names["left_out"].lower() and b["left_out"] > 0
-    order = [f["name"] for f in firm.record_type("SbirBatch").fields]
+    order = [f["name"] for f in firm.record_type("ContractBatch").fields]
     assert order.index("narrowed_to") < order.index("topic_count") < order.index("left_out") < order.index("topics")   # read before the wide table
     settings_with(firm, agencies=[], programs=[], keywords=[], max_topics=30)
     assert firm._lib.collect.narrowed_words(firm._lib.config.settings(firm)) == "Agencies: all · Programs: all · Keywords: any"
@@ -442,7 +478,7 @@ def test_it_pages_through_the_public_api_one_page_a_tick_and_asks_for_open_solic
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     for n in range(4):
         firm._lib.collect.collect(firm, NOON)
         assert not read(firm, ref).get("snapshot"), n                                # one page a tick, nothing written yet
@@ -468,7 +504,7 @@ def test_a_page_that_is_too_large_is_asked_again_smaller_and_is_not_a_failure(fi
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     firm._lib.collect.collect(firm, NOON)
     firm._lib.collect.collect(firm, NOON)
     assert [c[1]["rows"] for c in fake.calls] == [25, 12] and not read(firm, ref).get("fetch_failures")
@@ -501,7 +537,7 @@ def test_a_second_month_leaves_out_what_an_earlier_batch_held_and_an_empty_month
         firm._lib.collect.collect(firm, NOON)
     third = batches(firm)[2]
     assert third["topic_count"] == 0 and third["status"] == "closed" and third["outcome"] == "No new topics"
-    assert run_of(firm, ref_of("SbirBatch", third), "contracts-batch")["status"] == "completed"
+    assert run_of(firm, ref_of("ContractBatch", third), "contracts-batch")["status"] == "completed"
 
 
 def test_three_failed_reads_in_a_row_say_so_on_the_batch_and_ask_the_lead_for_the_export(firm, monkeypatch):
@@ -511,7 +547,7 @@ def test_three_failed_reads_in_a_row_say_so_on_the_batch_and_ask_the_lead_for_th
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     for n in (1, 2):
         firm._lib.collect.collect(firm, NOON + timedelta(hours=n))                      # counted, never raised, tried again
         assert read(firm, ref)["fetch_failures"] == n and not read(firm, ref).get("fetch_error")
@@ -534,10 +570,10 @@ def test_a_failure_that_is_not_the_service_s_is_counted_too_and_a_good_read_ends
     (b,) = batches(firm)
     fake.fail = RuntimeError("SBIR.gov's answer was not what was asked")   # not the service's own refusal
     firm._lib.collect.collect(firm, NOON)
-    assert read(firm, ref_of("SbirBatch", b))["fetch_failures"] == 1
+    assert read(firm, ref_of("ContractBatch", b))["fetch_failures"] == 1
     fake.fail = None
     firm._lib.collect.collect(firm, NOON + timedelta(hours=1))
-    assert read(firm, ref_of("SbirBatch", b))["fetch_failures"] == 0 and read(firm, ref_of("SbirBatch", b))["topic_count"] == 3
+    assert read(firm, ref_of("ContractBatch", b))["fetch_failures"] == 0 and read(firm, ref_of("ContractBatch", b))["topic_count"] == 3
 
 
 def test_nothing_read_in_three_days_goes_to_the_export_too(firm, monkeypatch):
@@ -546,7 +582,7 @@ def test_nothing_read_in_three_days_goes_to_the_export_too(firm, monkeypatch):
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     firm.engine.tick(NOON + timedelta(days=1))
     run = run_of(firm, ref, "contracts-batch")
     assert not firm.db.items.find_one({"run_id": run["id"], "step_id": "load"})
@@ -564,7 +600,7 @@ def to_load(h, monkeypatch, **settings):
     (b,) = batches(h)
     for n in range(3):
         h._lib.collect.collect(h, NOON + timedelta(hours=n))   # each after the wait the last failure asked for
-    return ref_of("SbirBatch", b)
+    return ref_of("ContractBatch", b)
 
 
 def test_the_lead_loads_a_json_export_and_the_batch_goes_on_as_if_it_was_collected(firm, monkeypatch):
@@ -620,7 +656,7 @@ def timed_out(h, monkeypatch, fake=None):
     (b,) = batches(h)
     h.engine._now = NOON + timedelta(days=4)
     h.engine.tick(NOON + timedelta(days=4))                  # the wait times out and the module's own clock work runs after it
-    return ref_of("SbirBatch", b), fake
+    return ref_of("ContractBatch", b), fake
 
 
 def test_the_export_is_read_after_the_timeout_too_and_a_page_that_comes_in_late_writes_nothing(firm, monkeypatch):
@@ -689,7 +725,7 @@ def test_the_batch_s_status_is_true_while_it_is_collected_drafted_and_read(firm,
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     assert read(firm, ref)["status"] == "pending"                           # collecting topics
     firm._lib.collect.collect(firm, NOON)
     assert read(firm, ref)["status"] == "drafting"                          # the analyst drafts
@@ -896,7 +932,7 @@ def test_accepting_is_refused_in_words_when_nothing_is_assigned_or_an_assignee_i
     say = lambda: refused(lambda: accept(firm, ref))
     assert "No topic is assigned yet" in say()[0] and "put an @person in Assignee" in say()[0]
     assign_on_page(firm, ref, {"DEMO-C01-01": "pat"})                      # a member who holds nothing
-    assert say() == ["@pat (for DEMO-C01-01) does not hold the SBIR subject-matter expert role: assign someone who does."]
+    assert say() == ["@pat (for DEMO-C01-01) does not hold the subject-matter expert role: assign someone who does."]
     assign_on_page(firm, ref, {"DEMO-C01-01": "nobody-here"})
     assert say() == ["@nobody-here (for DEMO-C01-01) is not an active member of the practice: assign a person who is."]
     pg = ref
@@ -924,7 +960,7 @@ def test_accepting_is_refused_in_words_when_nothing_is_assigned_or_an_assignee_i
     # a mention of nobody, or of a person who is not an SME, or one that is no id at all, is a clean refusal naming the row, never an error
     firm.update_record(firm.member("lee"), pg, {"body": clean})
     assign_on_page(firm, ref, {"DEMO-N02-01": "mia"})                      # a manager, not an SME
-    assert say() == ["@mia (for DEMO-N02-01) does not hold the SBIR subject-matter expert role: assign someone who does."]
+    assert say() == ["@mia (for DEMO-N02-01) does not hold the subject-matter expert role: assign someone who does."]
 
 
 def test_accept_makes_a_proposal_for_each_assigned_topic_with_its_sme_and_the_batch_closes(firm):
@@ -937,16 +973,16 @@ def test_accept_makes_a_proposal_for_each_assigned_topic_with_its_sme_and_the_ba
     assert schema.ref_of(one["batch"]) == ref and one["status"] == "open" and one["fit"] == "strong"
     assert one["title"] == "Open-source workflow tools for reproducible scientific computing" and one["agency"] == "Department of Energy"
     assert one["solicitation_number"] == "DEMO-DOE-2027-01" and one["close_date"] and one["link"].startswith("https://topics.example/")
-    assert firm.key_of(ref_of("SbirProposal", one)).startswith("SBIR-")
-    assert read(firm, ref_of("SbirProposal", one))["reason"]
+    assert firm.key_of(ref_of("ContractProposal", one)).startswith("SBIR-")
+    assert read(firm, ref_of("ContractProposal", one))["reason"]
     assert run_of(firm, ref, "contracts-batch")["status"] == "completed"
     assert refused(lambda: firm.update_record(firm.member("lee"), ref, {**b, "topics": []}), Exception)   # a closed batch changes no more
     # each proposal's own workflow started on create, and it sits under the batch in the tree
-    run = run_of(firm, ref_of("SbirProposal", one), "contracts-proposal")
+    run = run_of(firm, ref_of("ContractProposal", one), "contracts-proposal")
     assert run["status"] == "running" and run["ctx"]["draft"]["by"] == AGENT                  # the analyst drafted it on create
     assert one["status"] == "open" and not one.get("body")
     kids = firm.children(firm.member("lee"), ref)
-    assert sorted(k["id"] for k in kids) == sorted([one["id"], two["id"]]) and {k["resourceType"] for k in kids} == {"SbirProposal"}
+    assert sorted(k["id"] for k in kids) == sorted([one["id"], two["id"]]) and {k["resourceType"] for k in kids} == {"ContractProposal"}
 
 
 def test_accept_reads_the_body_as_it_stands_and_leaves_out_the_rows_with_no_assignee(firm):
@@ -976,10 +1012,10 @@ def test_the_proposals_keys_are_written_back_into_the_body_s_table_and_the_batch
     assert [ln for ln in lines if not ln.startswith("|")] == [ln for ln in before["body"].splitlines() if not ln.startswith("|")]
     # the page links to each proposal, and each proposal names its batch; the write is a version of its own, in the History
     assert proposal(firm, "DEMO-C01-01")["batch"]
-    versions = firm.db.record_versions.find({"type": "SbirBatch", "id": pg.split("/")[1]})
+    versions = firm.db.record_versions.find({"type": "ContractBatch", "id": pg.split("/")[1]})
     assert any(f"Proposals opened for the assigned topics: {one}, {two}" in str(v) for v in versions)
     # a [[SBIR-n]] link in the page reaches the proposal, and the proposal's own title links back by its key
-    assert firm.mention_ref(firm.record_type("SbirBatch"), one) == pref(firm, "DEMO-C01-01")
+    assert firm.mention_ref(firm.record_type("ContractBatch"), one) == pref(firm, "DEMO-C01-01")
 
 
 def test_a_closed_batch_is_sealed_with_its_body_and_a_live_session_on_it_ends(firm):
@@ -1066,10 +1102,10 @@ def test_the_draft_application_is_kept_as_the_proposal_s_own_body_under_the_batc
     from nova import schema
     assert prop["status"] == "sme-review" and prop["sme"] == "kim"
     assert {p["title"] for p in firm.records.search("WikiPage", limit=None)} == wiki_before   # no wiki page is made for it
-    assert schema.ref_of(prop["batch"]).startswith("SbirBatch/") and "application_page" not in prop
+    assert schema.ref_of(prop["batch"]).startswith("ContractBatch/") and "application_page" not in prop
     assert prop["meta"]["kept"]["outside"] is True and "Drafted by SBIR analyst" in prop["body"] and "kept by Kim Doucette" in prop["body"]
     assert "## Technical objectives" in prop["body"] and prop["body"].index("Drafted by") < prop["body"].index("## Technical objectives")
-    assert firm.mention_ref(firm.record_type("SbirProposal"), firm.key_of(ref)) == ref
+    assert firm.mention_ref(firm.record_type("ContractProposal"), firm.key_of(ref)) == ref
     assert refused(lambda: decide(firm, "kim", ref, "contracts-proposal", "read", "keep"), Exception)   # no second keep (the item is done)
 
 
@@ -1173,7 +1209,7 @@ def test_management_sends_it_back_with_a_note_that_is_a_comment_and_the_next_pas
     decide(firm, "mia", ref, "contracts-proposal", "manage", "send-back", note="The work plan has no test step; add one.")
     p = read(firm, ref)
     assert p["status"] == "sme-review" and p["manager"] == "mia" and "sent_back_note" not in p       # no field: a comment
-    assert "sent_back_note" not in [f["name"] for f in firm.record_type("SbirProposal").fields]
+    assert "sent_back_note" not in [f["name"] for f in firm.record_type("ContractProposal").fields]
     (c,) = comments_on(firm, ref)
     assert c["by"] == "mia" and c["body"] == "Sent back to the SME: The work plan has no test step; add one." and c["agent"] is False
     assert len(firm.db.events.find({"action": "comment.added", "subject": ref})) == 1                  # once for the send-back
@@ -1351,7 +1387,7 @@ def test_the_agency_s_answer_tells_the_lead_and_every_manager_and_no_agent(firm,
 
 
 def test_the_outcome_words_are_the_agencies_and_the_ids_stay(firm):
-    rt = firm.record_type("SbirProposal")
+    rt = firm.record_type("ContractProposal")
     assert rt.state_label("accepted") == "Selected for award" and rt.state_label("rejected") == "Not selected"
     assert {"accepted", "rejected"} <= set(rt.lifecycle["final"])
     src = (MODULE / "workflows" / "contracts-proposal.toml").read_text()
@@ -1363,9 +1399,9 @@ def test_the_outcome_words_are_the_agencies_and_the_ids_stay(firm):
     # the move dialog reads each automation's title before the person confirms
     titles = {e["id"]: [d["title"] for d in e.get("do", [])] for e in edges.values()}
     for eid in ("withdraw-draft", "withdraw-again", "withdraw-sme", "withdraw-mgmt", "withdraw-submitted"):
-        assert "Tell the SBIR lead it was withdrawn" in titles[eid]
+        assert "Tell the contracts lead it was withdrawn" in titles[eid]
     for eid in ("accept", "reject"):
-        assert "Tell the SBIR lead and managers the answer" in titles[eid]
+        assert "Tell the contracts lead and managers the answer" in titles[eid]
     view = tomllib.loads((MODULE / "views" / "contracts-proposals.toml").read_text())
     assert "Selected for award" in [w["title"] for w in view["widget"]] and "Accepted" not in [w["title"] for w in view["widget"]]
 
@@ -1446,7 +1482,7 @@ def test_the_demo_makes_the_company_s_pages_and_a_collected_batch_and_does_nothi
     assert earlier["title"] == "SBIR topics: " + cf.month_words(earlier["period"]) and b["title"] == "SBIR topics: " + cf.month_words(b["period"])
     assert earlier["body"].startswith("## Assign the topics") and not b.get("body")   # last month's was dropped to its table; this month's has no review yet
     assert not [p for p in firm.records.search("WikiPage", limit=None) if p["title"].startswith("SBIR review")]
-    assert not proposals(firm) and run_of(firm, ref_of("SbirBatch", earlier), "contracts-batch")["status"] == "completed"
+    assert not proposals(firm) and run_of(firm, ref_of("ContractBatch", earlier), "contracts-batch")["status"] == "completed"
     assert b["topic_count"] == 8 and b["left_out"] == 2 and all(r["topic_number"].startswith("DEMO-") for r in b["topics"])
     assert not {r["topic_number"] for r in b["topics"]} & {"DEMO-C00-01", "DEMO-C00-02"}
     assert {r["topic_number"] for r in b["topics"]} == {t["topic_number"] for s in standin_solicitations(firm)[:3] for t in s["solicitation_topics"]
@@ -1574,7 +1610,7 @@ def test_a_reply_of_a_shape_nobody_expected_is_counted_as_a_failed_read_and_neve
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     firm._lib.collect.collect(firm, NOON)                                                  # a list that is not a list is none
     got = read(firm, ref)
     assert [r["topic_number"] for r in got["topics"]] == ["DEMO-C01-01"] and got["fetch_failures"] == 0
@@ -1605,7 +1641,7 @@ def test_a_rate_limit_is_waited_out_without_counting_and_a_failure_backs_off_bef
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     fake.fail = outside.RateLimited(clock.utc(NOON, firm.engine.zone()) + timedelta(hours=2))
     collect = firm._lib.collect.collect
     collect(firm, NOON)
@@ -1633,7 +1669,7 @@ def test_removing_an_agency_mid_collection_starts_the_cursor_again_and_is_no_fai
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     firm._lib.collect.collect(firm, NOON)                                       # DOE read; NSF is next
     settings_with(firm, stand_in=False, agencies=["DOE"])
     firm._lib.collect.collect(firm, NOON)
@@ -1684,7 +1720,7 @@ def test_the_batch_is_no_editing_screen_its_topics_are_the_record_of_what_was_co
     assert 'data-grid="topics"' not in edit and "Pursue" not in edit                # no grid to tick or pick in
     page = call(web, "GET", f"/records/{ref}", tok)[1]
     assert "Pursue" not in page and all(r["topic_number"] in page for r in rows)     # the topics are still read there
-    assert [c["name"] for c in firm.record_type("SbirBatch").field("topics")["columns"]][:4] == ["topic_number", "title", "fit", "reason"]
+    assert [c["name"] for c in firm.record_type("ContractBatch").field("topics")["columns"]][:4] == ["topic_number", "title", "fit", "reason"]
 
 
 def test_a_page_s_history_work_and_linked_tabs_replace_its_body_and_a_sealed_one_says_so_first_and_offers_no_add_under(firm, web):
@@ -1700,7 +1736,7 @@ def test_a_page_s_history_work_and_linked_tabs_replace_its_body_and_a_sealed_one
         other = call(web, "GET", f"/records/{ref}?tab={tab}", tok)[1]
         assert 'class="page-body"' not in other, tab                    # (History keeps each version's text, in its detail)
     assert "<h2 class=\"visually-hidden\">History</h2>" in call(web, "GET", f"/records/{ref}?tab=history", tok)[1]
-    prop = ref_of("SbirProposal", proposal(firm, "DEMO-C01-01"))
+    prop = ref_of("ContractProposal", proposal(firm, "DEMO-C01-01"))
     assert 'class="page-body"' not in call(web, "GET", f"/records/{prop}?tab=history", token(firm, "kim"))[1]
 
 
@@ -1743,7 +1779,7 @@ def test_the_batch_page_hides_the_collectors_bookkeeping_until_a_read_has_failed
     firm.engine._now = NOON
     firm.engine.start(firm.member("lee"), "contracts-monthly")
     (b,) = batches(firm)
-    ref = ref_of("SbirBatch", b)
+    ref = ref_of("ContractBatch", b)
     tok = token(firm, "lee")
     firm._lib.collect.collect(firm, NOON + timedelta(hours=1))                          # one failed read: counted, said
     page = call(web, "GET", f"/records/{ref}", tok)[1]
@@ -1801,9 +1837,9 @@ def test_the_dialogs_of_the_answer_and_of_a_withdrawal_list_the_telling_in_the_a
     iid = item_for(firm, run_of(firm, ref, "contracts-proposal", status="running"), "answer")
     tok = token(firm, "kim")
     lis = lambda o: re.findall(r"<li>(.*?)</li>", call(web, "GET", f"/items/{iid}/answer?outcome={o}", tok)[1])
-    assert lis("accept") == ["Write down the answer", "Tell the SBIR lead and managers the answer", "Move to Selected for award"]
-    assert lis("reject") == ["Write down the answer", "Tell the SBIR lead and managers the answer", "Move to Not selected"]
-    assert lis("withdraw-submitted") == ["Say why it was withdrawn", "Tell the SBIR lead it was withdrawn", "Move to Withdrawn"]
+    assert lis("accept") == ["Write down the answer", "Tell the contracts lead and managers the answer", "Move to Selected for award"]
+    assert lis("reject") == ["Write down the answer", "Tell the contracts lead and managers the answer", "Move to Not selected"]
+    assert lis("withdraw-submitted") == ["Say why it was withdrawn", "Tell the contracts lead it was withdrawn", "Move to Withdrawn"]
 
 
 def test_the_pass_that_starts_again_after_a_send_back_is_named_for_the_send_back(firm, web):
@@ -1911,12 +1947,12 @@ def test_the_batch_and_each_proposal_sit_in_the_wiki_tree_owned_by_the_space_and
     proposed(firm)
     lee = firm.member("lee")
     space = space_page(firm)
-    ref = ref_of("SbirBatch", batches(firm)[0])
+    ref = ref_of("ContractBatch", batches(firm)[0])
     from nova import schema
-    assert firm.record_type("SbirBatch").extends == "Page" and firm.record_type("SbirProposal").extends == "Page"
-    assert set(firm.tree_types("WikiPage")) == set(firm.tree_types("SbirBatch")) == set(firm.tree_types("SbirProposal")) == {"WikiPage", "SbirBatch", "SbirProposal"}
+    assert firm.record_type("ContractBatch").extends == "Page" and firm.record_type("ContractProposal").extends == "Page"
+    assert set(firm.tree_types("WikiPage")) == set(firm.tree_types("ContractBatch")) == set(firm.tree_types("ContractProposal")) == {"WikiPage", "ContractBatch", "ContractProposal"}
     assert schema.ref_of(read(firm, ref)["owned_by"]) == ref_of("WikiSpace", space) and not read(firm, ref).get("parent")
-    assert {schema.ref_of(read(firm, p)["owned_by"]) for p in map(lambda r: ref_of("SbirProposal", r), proposals(firm))} == {ref}
+    assert {schema.ref_of(read(firm, p)["owned_by"]) for p in map(lambda r: ref_of("ContractProposal", r), proposals(firm))} == {ref}
     got = [(d, r["title"]) for d, r in firm.tree(lee, "WikiPage")]
     batch_title = "SBIR topics: December 2026"
     assert (0, batch_title) in got and (0, "Capability statement") in got     # the space's top pages
@@ -1924,7 +1960,7 @@ def test_the_batch_and_each_proposal_sit_in_the_wiki_tree_owned_by_the_space_and
     assert [r["title"] for r in firm.ancestors(lee, pref(firm, "DEMO-C01-01"))] == [batch_title]
     assert set(firm.owned_directly(ref_of("WikiSpace", space))) >= {ref}
     assert firm.owner_chain(read(firm, pref(firm, "DEMO-C01-01"))) == [ref, ref_of("WikiSpace", space)]
-    assert sorted(r["resourceType"] for r in firm.children(lee, ref)) == ["SbirProposal", "SbirProposal"]
+    assert sorted(r["resourceType"] for r in firm.children(lee, ref)) == ["ContractProposal", "ContractProposal"]
     # a [[Title]] in a page reaches the batch, and the key names it
     assert firm.mention_ref(firm.record_type("WikiPage"), batch_title) == ref and firm.find_key(lee, "SBIRB-1")["ref"] == ref
 
@@ -1932,7 +1968,7 @@ def test_the_batch_and_each_proposal_sit_in_the_wiki_tree_owned_by_the_space_and
 def test_a_wiki_only_reader_and_the_analyst_agent_see_neither_the_batch_nor_its_proposals(firm):
     proposed(firm)
     wes, agent = wiki_reader(firm), firm.member(AGENT)
-    ref = ref_of("SbirBatch", batches(firm)[0])
+    ref = ref_of("ContractBatch", batches(firm)[0])
     prop = pref(firm, "DEMO-C01-01")
     space = ref_of("WikiSpace", space_page(firm))
     for who in (wes, agent):
@@ -1972,7 +2008,7 @@ def test_the_wiki_s_home_lists_every_kind_of_page_the_reader_may_read_each_marke
         assert "Capability statement" in shown
         if who is lee:
             assert batch_titles <= set(shown) and {p["title"] for p in proposals(firm)} <= set(shown)
-            assert {r["resourceType"] for _, r in tree["tree"]} == {"WikiPage", "SbirBatch", "SbirProposal"}
+            assert {r["resourceType"] for _, r in tree["tree"]} == {"WikiPage", "ContractBatch", "ContractProposal"}
         else:                                  # a wiki-only reader: no SBIR page in the tree, the count or the list
             assert not (batch_titles & set(shown)) and {r["resourceType"] for _, r in tree["tree"]} == {"WikiPage"}
             assert {r["resourceType"] for r in recent["rows"]} == {"WikiPage"}
@@ -1997,7 +2033,7 @@ def test_the_wiki_s_own_search_finds_every_kind_of_page_the_reader_may_read(firm
     assert all(p["title"] in found for p in proposals(firm)) and found.count("SBIR proposal") >= 2
     for q in ("December", "SBIR topics", "DEMO"):
         got = call(web, "GET", f"/records/WikiPage?q={q.replace(' ', '+')}", wes_tok)[1]
-        assert "/records/SbirBatch/" not in got and "/records/SbirProposal/" not in got and "SBIRB" not in got
+        assert "/records/ContractBatch/" not in got and "/records/ContractProposal/" not in got and "SBIRB" not in got
     assert "No wiki pages match" in call(web, "GET", "/records/WikiPage?q=December", wes_tok)[1]
     assert "Capability statement" in call(web, "GET", "/records/WikiPage?q=capability", wes_tok)[1]
     # the list as it was without words: wiki pages only, as the type's own list
@@ -2010,12 +2046,12 @@ def test_a_tree_item_says_its_full_title_and_where_it_stands_to_whoever_may_read
     space = "WikiSpace/" + space_page(firm)["id"]
     lee_tok, wes_tok = token(firm, "lee"), token(firm, "wes")
     page = call(web, "GET", f"/records/{space}", lee_tok)[1]
-    states = {b["title"]: firm.record_type("SbirBatch").state_label(b["status"]) for b in batches(firm)}
+    states = {b["title"]: firm.record_type("ContractBatch").state_label(b["status"]) for b in batches(firm)}
     for title, state in states.items():
         assert f'title="{title} ({state})"' in page                                 # in the page's tree
     assert 'title="Capability statement (Published)"' in page
     prop = proposals(firm)[0]
-    assert f'title="{firm.title(prop)} (' in call(web, "GET", f"/records/SbirBatch/{batches(firm)[-1]['id']}", lee_tok)[1]
+    assert f'title="{firm.title(prop)} (' in call(web, "GET", f"/records/ContractBatch/{batches(firm)[-1]['id']}", lee_tok)[1]
     only = call(web, "GET", f"/records/{space}", wes_tok)[1]
     assert 'title="Capability statement (Published)"' in only
     assert "SBIR topics" not in only and "DEMO-" not in only
@@ -2028,7 +2064,7 @@ def test_every_kind_is_for_a_widget_of_records_of_a_type_in_a_tree_of_kinds(firm
     assert says(every_kind=True) == [] and says() == []
     assert "every_kind is true or false" in says(every_kind="yes")[0]
     other = next(t for t in firm.record_types() if firm.record_type(t).extends is None and not firm.record_type(t).abstract
-                 and t not in ("WikiPage", "SbirBatch", "SbirProposal") and firm.record_type(t).fields)
+                 and t not in ("WikiPage", "ContractBatch", "ContractProposal") and firm.record_type(t).fields)
     assert "is in no tree of kinds" in says(type=other, every_kind=True)[0]
 
 
@@ -2037,7 +2073,7 @@ def test_the_space_is_made_when_it_is_missing_as_a_wiki_space(firm):
     assert not [p for p in firm.records.search("WikiSpace", limit=None) if p["name"] == "SBIR files"]
     ref = opened(firm)
     space = space_page(firm, "SBIR files")
-    assert "batches sit in this space" in space["description"] and "SBIR roles" in space["description"]
+    assert "batches sit in this space" in space["description"] and "contracts roles" in space["description"]
     from nova import schema
     assert schema.ref_of(read(firm, ref)["owned_by"]) == ref_of("WikiSpace", space) and not read(firm, ref).get("parent")
     assert read(firm, ref)["title"] == "SBIR topics: December 2026"
@@ -2061,7 +2097,7 @@ def test_the_space_is_found_by_its_key_too(firm):
 def test_the_batch_s_collected_topics_are_not_shown_a_second_time_once_the_page_holds_its_table(firm, web):
     from nova import schema
     ref = reviewed(firm)
-    rt, tok = firm.record_type("SbirBatch"), token(firm, "lee")
+    rt, tok = firm.record_type("ContractBatch"), token(firm, "lee")
     assert schema.shows(rt, rt.field("topics"), read(firm, ref)) is True                   # nothing on the page yet: the record's own table is shown
     before = call(web, "GET", f"/records/{ref}", tok)[1]
     assert ">New topics<" in before
@@ -2118,23 +2154,23 @@ def test_the_words_on_screen_are_the_video_script_s_and_the_statuses_read_as_the
     assert edges["send-back"]["label"] == "Send back to the SME" and dos["send-back"][0] == "Write the note as a comment on the proposal"
     assert edges["submitted"]["label"] == "Submitted to the agency" and works["answer"]["title"] == "Record the result when the agency tells you"
     assert [edges[e]["label"] for e in ("accept", "reject")] == ["Selected for award", "Not selected"]
-    assert all(dos[e] == ["Say why it was withdrawn", "Tell the SBIR lead it was withdrawn"] or dos[e][-1] == "Tell the SBIR lead it was withdrawn"
+    assert all(dos[e] == ["Say why it was withdrawn", "Tell the contracts lead it was withdrawn"] or dos[e][-1] == "Tell the contracts lead it was withdrawn"
                for e in ("withdraw-draft", "withdraw-sme", "withdraw-mgmt", "withdraw-submitted"))
     words = lambda t, ids: [firm.record_type(t).state_label(i) for i in ids]   # noqa: E731
-    assert words("SbirProposal", ["open", "redrafting", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"]) == [
+    assert words("ContractProposal", ["open", "redrafting", "sme-review", "management-review", "submitted", "accepted", "rejected", "withdrawn"]) == [
         "Drafting", "Being redrafted", "SME review", "Management review", "Submitted", "Selected for award", "Not selected", "Withdrawn"]
-    assert words("SbirBatch", ["pending", "drafting", "redrafting", "to-load", "under-review", "closed"]) == [
+    assert words("ContractBatch", ["pending", "drafting", "redrafting", "to-load", "under-review", "closed"]) == [
         "Collecting topics", "Being reviewed", "Being redrafted", "Waiting for the export", "Assigning topics", "Closed"]
-    assert firm.record_type("SbirProposal").field("body")["label"] == "Application" and firm.record_type("SbirBatch").field("body")["label"] == "Review"
-    assert firm.record_type("SbirBatch").field("keeper")["label"] == "Lead"
+    assert firm.record_type("ContractProposal").field("body")["label"] == "Application" and firm.record_type("ContractBatch").field("body")["label"] == "Review"
+    assert firm.record_type("ContractBatch").field("keeper")["label"] == "Lead"
 
 
 
 def test_the_upgrade_gives_an_older_batch_and_proposal_their_owner_and_keeper(firm):
     proposed(firm)
     actor = {"id": "hub", "kind": "automation", "name": "Nova", "status": "active"}
-    ref = ref_of("SbirBatch", batches(firm)[0])
-    sub = [ref_of("SbirProposal", p) for p in proposals(firm)]
+    ref = ref_of("ContractBatch", batches(firm)[0])
+    sub = [ref_of("ContractProposal", p) for p in proposals(firm)]
     for r in [ref, *sub]:      # as version 5 stored them: no owner reference, the keeper called owner
         row = {k: v for k, v in read(firm, r).items() if k != "owned_by"}
         row["owner"] = row.pop("keeper", "lee")

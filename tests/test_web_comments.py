@@ -108,8 +108,8 @@ def test_the_analyst_is_offered_and_mentioned_on_a_page_it_reads_and_no_other_we
 
 def test_the_analyst_is_still_refused_where_it_may_not_read_the_record(team):
     h = team
-    batch = next(iter(h.records.search("SbirBatch", limit=1)))
-    ref = f"SbirBatch/{batch['id']}"
+    batch = next(iter(h.records.search("ContractBatch", limit=1)))
+    ref = f"ContractBatch/{batch['id']}"
     sophie = M(h, "sophie")
     assert h.can(sophie, "reader", "data_class:contracts")
     offered = {c["id"]: c for c in mentions_of(h).candidates(sophie, ref)}
@@ -890,8 +890,8 @@ def _written(h):
 
 def test_a_persons_answer_that_mentions_someone_who_may_not_read_is_refused_and_the_refusal_is_on_the_track(team):
     h = team
-    batch = next(iter(h.records.search("SbirBatch", limit=1)))
-    ref = f"SbirBatch/{batch['id']}"
+    batch = next(iter(h.records.search("ContractBatch", limit=1)))
+    ref = f"ContractBatch/{batch['id']}"
     daniel, jacob = M(h, "daniel"), M(h, "jacob")
     assert h.can(daniel, "reader", "data_class:contracts") and not h.can(jacob, "reader", "data_class:contracts")
     c = live_of(h).comment(M(h, "sophie"), ref, "@daniel can you look at this?")
@@ -940,8 +940,8 @@ def test_an_answer_refused_because_the_reader_grant_was_taken_away_is_on_the_tra
 def test_a_member_whose_reader_grant_was_taken_away_is_refused_the_answer_and_it_is_on_the_track(team):
     """A person mentioned, whose grant is revoked before they answer: the same refusal, and the same event."""
     h = team
-    batch = next(iter(h.records.search("SbirBatch", limit=1)))
-    ref = f"SbirBatch/{batch['id']}"
+    batch = next(iter(h.records.search("ContractBatch", limit=1)))
+    ref = f"ContractBatch/{batch['id']}"
     c = live_of(h).comment(M(h, "sophie"), ref, "@daniel can you look at this?")
     row = h.db.mentions.find_one({"anchor": c["id"], "member": "daniel"})
     daniel = M(h, "daniel")
