@@ -5,9 +5,17 @@ work from the same inbox as people, have an accountable sponsor and a kill switc
 trail. The organization (Nova calls it a **practice**) writes down how it works as **workflows** and changes them
 through change control.
 
-The core knows nothing about any one line of work. A **pack** makes a Nova install a particular kind of practice, and
-**modules** add capabilities to any of them. The packs in `packs/` are for unrelated kinds of business and run on the
-same core, and `tests/packs/accounting` is a small one to copy.
+The core knows nothing about any one line of work. Nova is built in layers, each written on the one before:
+
+- the **core** (`nova/`): record types, workflows, the track and change control;
+- **modules** (`modules/`): a domain or a capability, such as accounting, the clinic, project management or document
+  control, each installable on its own;
+- **connectors** (`connectors/`): what comes from outside Nova, such as GitHub, attached by an overlay;
+- the **base organization** (`base/`): the settings, roles, views and skills every practice starts from;
+- an **overlay** on the base: one practice, with its own name, people, agents and settings, that requires the modules it
+  runs. `overlays/` holds examples; a real overlay lives in its own repository.
+
+There are no packs: a kind of business is a module, and a practice is an overlay.
 
 New here? Start with **[Getting started](docs/getting-started.md)**, then **[Customizing](docs/customizing.md)**.
 
@@ -15,9 +23,9 @@ How it is built:
 
 | Idea | Here |
 |---|---|
-| Procedures are configuration | **Workflows**: TOML a manager can read; a pack ships the first versions |
+| Procedures are configuration | **Workflows**: TOML a manager can read; modules and overlays ship the first versions |
 | Agents hold roles like people | **Members**: `person`, `agent` or `service`; workflows name roles, never people |
-| Checks are deterministic | **Eligibility** (one function, `Engine.eligibility`), field validation, pack guards. No model in any guard |
+| Checks are deterministic | **Eligibility** (one function, `Engine.eligibility`), field validation, module guards. No model in any guard |
 | Decisions are e-signatures | **Gate steps**: every decision is signed with the step's meaning ("I approve this request") |
 | The audit trail is hash-chained | **The track**: a hash-chained, HMAC-signed event log; every event names the event that caused it |
 
@@ -34,7 +42,7 @@ docker run -d --name nova-mongo -p 127.0.0.1:27017:27017 mongo:7.0 --replSet rs0
 docker exec nova-mongo mongosh --quiet --eval \
   'rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:27017"}]})'
 
-nova init --pack harbourview --demo   # a demo practice, in ./state, with demo records and open work
+nova init --overlay harbourview --demo   # a demo practice, in ./state, with demo records and open work
 nova agents run --once    # the agents work their inboxes, on a local model through Ollama
 nova serve --dev --agents # http://127.0.0.1:8200/  (dev: sign in as anyone, local only;
                                  # --agents: agents take new work as soon as it appears)
@@ -68,7 +76,7 @@ A delivery connector, such as an email or SMS gateway, is a `service` member wit
 channels with `nova member channel <service> <channel> --as <member admin>`. It lists queued messages with
 `GET /api/outbox`, claims one with `POST /api/outbox/<id>/claim`, and reports it with `.../sent` or with
 `.../failed {"reason": ...}`. Run `nova tick`, or `serve`, which ticks on its own. It escalates a message
-still undelivered past its channel's deadline (`[practice.outbox.<channel>]` in pack.toml).
+still undelivered past its channel's deadline (`[practice.outbox.<channel>]` in the overlay's pack.toml).
 
 Tests: `pip install -e '.[dev]' && scripts/test-mongo.sh && python -m pytest -q` (the script starts the tests' MongoDB
 in Docker).
@@ -84,7 +92,7 @@ change them, from least effort to most:
 | Change how a running practice works | Use the pages under **Settings**: workflows, record types, views, blocks, skills, the team and its agents. Nothing to write |
 | Run your own practice | Write an **overlay** on the base organization: a `pack.toml` with `base = "base"`, the modules you run (`requires`), your practice's name and people |
 | Add a capability any practice can install | Write a **module** in `modules/<id>/`: types, views, workflows and roles |
-| Set up a different kind of business | Write a **pack** in `packs/<kind>/`: the subject, roles, data classes, workflows, skills and a small `pack.py` |
+| Set up a different kind of business | Write a **module** for the trade (its types, workflows, skills, roles and data classes, and a small `pack.py`), and an **overlay** that requires it |
 
 An overlay is a few lines:
 
@@ -114,7 +122,7 @@ writes no record: in a chat it only answers, and in a workflow it only drafts a 
 an agent" in the guide.
 
 Whichever way you choose, a change is a proposal that a second policy owner approves, and the rules below are not
-configurable: a pack decides what is high risk and who signs, never whether those rules apply.
+configurable: a module or overlay decides what is high risk and who signs, never whether those rules apply.
 
 **[docs/customizing.md](docs/customizing.md)** is the guide: each level with a worked example, how to set up agents
 (roles, skills, risk limit, model, sponsor), connecting other systems, and upgrading what is installed.
@@ -128,7 +136,7 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
 - **Kill switch.** The sponsor or a member admin can switch an agent off. Its tokens stop working at once and its
   runner stops. Only a member admin can switch it back on.
 - **No puppets.** An agent's or service's token is issued only by its sponsor. Giving an agent or service a role that
-  reads or writes restricted data (every data class, unless the pack marks it `restricted = false`), or raising an
+  reads or writes restricted data (every data class, unless the module or overlay marks it `restricted = false`), or raising an
   agent's `max_risk`, waits for a second policy owner, who is neither the one who asked nor the member. Lowering
   `max_risk`, taking skills away (nothing added) or taking a role away applies at once, as a version on the track.
 - **An agent changes records through its work.** An agent's skills, its `max_risk`, its sponsor's hold and who else
@@ -193,8 +201,8 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   `GET /api/track/verify`) checks the events since the last verify and builds on that kept, sealed result; the
   rows are read in chunks so a long track does not hold up Nova.
 - **Model output is data.**
-  - An agent's answer is validated against the step's fields and the pack's guards, exactly like a person's form.
-  - A guard lives in its pack's or module's code, which runs only as reviewed. While that code waits for review
+  - An agent's answer is validated against the step's fields and the guards of the modules, exactly like a person's form.
+  - A guard lives in its module's (or overlay's) code, which runs only as reviewed. While that code waits for review
     (it changed on disk, or the module was left out), the steps it guards take no answer: a guard fails closed, as
     an action does.
   - Nothing a model returns is executed, and conditions use a small safe expression language, not `eval`.
@@ -208,12 +216,12 @@ These rules are enforced in code and each one has a test (`tests/test_rules.py`)
   - Models run on the premises: Ollama, or vLLM behind LiteLLM. An agent added without a model is given a local
     Ollama model, written into its profile; any other model is a reviewed profile change.
   - A model off the premises (Claude, a hosted Ollama model, a LiteLLM route elsewhere) is refused unless the
-    server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice approved it for that agent: its pack lists it
-    (`[[models.hosted]]`, changed only by a reviewed pack upgrade), or, for Claude, a second policy owner approved
+    server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice approved it for that agent: its overlay lists it
+    (`[[models.hosted]]`, changed only by a reviewed overlay upgrade), or, for Claude, a second policy owner approved
     the agent's profile change. What each call sent, and to whom, is on the
     track (`item.model_used`, `chat.model_used`). A file never goes: an agent off the premises is given a
     record's values, read here from the file by an agent whose models are on the premises.
-  - A pack says what its agents must never do (`agent_rules` in `[practice]`), and every agent of the practice is
+  - An overlay says what its agents must never do (`agent_rules` in `[practice]`), and every agent of the practice is
     told so in its system prompt.
 
 ## The stack
@@ -263,7 +271,7 @@ without tz data, refuses to open.
 
 `deploy/helm/nova` is a Helm chart: Nova (one replica: one Nova process per database), MongoDB as a one-node
 replica set on a persistent volume, and the state and the track's anchors on volumes of their own. The secret comes
-from an existing Kubernetes Secret. On first start the chart sets the practice up from its pack (`init --if-new`).
+from an existing Kubernetes Secret. On first start the chart sets the practice up from its overlay (`init --if-new`).
 On Nebari, add it as a `helm_extensions` entry: `deploy/nebari/nova.nebari-config.yaml` has the entry and the
 steps before it. Put the cluster in the region the practice's data must stay in.
 
@@ -400,8 +408,8 @@ most 20,000 runs of the period and says so when there were more.
   policy owner who did not write it approves it. Files with a DOCTYPE or entities, or over 2 MB, are refused.
 - **Blocks** in the sidebar lists the blocks and the engines under Nova; create or change one there.
 - `docs/workflows.md` is the reference.
-- `docs/packs.md` explains how to set up another kind of practice: its roles, data classes, subject (whoever or
-  whatever its work is about), skills and starting workflows.
+- `docs/overlays.md` explains how to set up a practice and a module: the overlay's roles, data classes, subject (whoever or
+  whatever its work is about), skills and workflows, and the language of record types, links and views.
 
 ## Modules
 
@@ -433,7 +441,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
     reported with its findings, each graded. The lead auditor signs the report, and the auditee never does. Closing
     it opens a CAPA for each major or minor nonconformity, raised from the audit, and can plan the next one.
   - **Management reviews:** a review counts the CAPAs and audits of its period, whichever the practice has, and any
-    other records the practice names in its pack (`[[practice.qms.review_figures]]`: a type and the topic it goes
+    other records the practice names in its overlay (`[[practice.qms.review_figures]]`: a type and the topic it goes
     under, and if wanted its words, the date field that puts a record in the period, and the choice fields to count
     by), such as the complaints received and the reports filed with a regulator. Its inputs and its outputs (each
     decision with its owner and due date) are written on it, and top management signs to approve them, or sends it
@@ -454,7 +462,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
     are verified; failed, those it had verified are approved (unverified) again, and what to do about it is raised on
     its own. The Requirements view lists them by status, traces each one to where it comes from, what satisfies it
     and whether it is verified, and shows the verifications open and their sign-offs.
-  - **A pack's type checks its requirements:** a move's check reads the records that point at it
+  - **A type checks its requirements:** a move's check reads the records that point at it
     (`linked.<type>.<field>`), so a project or a part can wait for its requirements:
     `must = "count(linked.Requirement.of.*, it.record.status != 'verified' and it.record.status != 'obsolete') == 0"`
     (a part's are `linked.Requirement.product`).
@@ -610,7 +618,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
   - **Compliance:** [docs/inventory.md](docs/inventory.md) maps each control to its ISO 13485, 21 CFR 820 and Part 11
     clause, and says what the software does not satisfy alone.
 
-Each module, and the practice pack, names its **shortcuts** (`shortcuts = ["Part", "StockMove", "Build"]` in
+Each module, and the overlay, names its **shortcuts** (`shortcuts = ["Part", "StockMove", "Build"]` in
 `[module]`, or in `[practice]`). These are the record types people work in most, listed in the sidebar and first in
 Start work. An entry `"start:<workflow>"` puts that workflow on the top bar as a button.
 
@@ -799,7 +807,7 @@ The track has `chat.answer_kept`, with ids and counts, never what was said.
 **Agents that read outside words.** An agent with internet access, or one given text a stranger wrote, writes no record, sends
 nothing and starts nothing. In a chat it only answers. In a workflow it may be given a step whose answer is only a draft, and
 the workflow must lead the draft to a person's own decision before anything is saved, sent or started (checked when a workflow
-is proposed, a pack loaded, a role given and the work taken). A step reads the web only through the tools it names, at most 100
+is proposed, an overlay loaded, a role given and the work taken). A step reads the web only through the tools it names, at most 100
 calls, and only at addresses it has already seen. The one exception is an automation a module lists as sending an agent's
 words unread, which the approving owners are told of (on the module's page and in `nova module review` before they
 sign, and again at install and upgrade).
@@ -827,14 +835,14 @@ A lifecycle with `in_use = "<state>"` keeps a record's approved revision in use 
 
 ## MCP
 
-Every installed module, the practice pack's own definitions, and each member's work are Model Context Protocol
+Every installed module, the overlay's own definitions, and each member's work are Model Context Protocol
 servers (JSON-RPC 2.0, revision 2025-06-18 and later, negotiated at `initialize`), over Streamable HTTP at
 `POST /mcp/<server>`:
 
 | server     | tools |
 |------------|-------|
 | `core`     | `list_inbox`, `read_item`, `claim_item`, `complete_item`, `release_item`, `find_by_key`, and for agents `propose_decision` |
-| `practice` | the pack's record types, workflows and views |
+| `practice` | the overlay's own record types, workflows and views |
 | `<module>` | each installed module's (`/mcp/dms`, `/mcp/qms`, ...) |
 
 Tools are never written by hand. They are generated on every call from the approved, versioned definitions in force:
@@ -865,14 +873,13 @@ owner switch servers on and off, which is tracked. For clients that start a comm
 nova/          the core: hub, engine, workflows, blocks, sandbox, backends, track, authz, records, models, web, cli
   agents/runner.py    an agent's loop: inbox → context → model → answer (or escalate)
   integrations/       Keycloak; Collabora (discovery, proof keys, blank documents) and its WOPI host
-packs/                practice packs (project-management): thin roots over modules: roles,
-                      data classes, grants, members, workflows, skills, blocks, stand-in answers
-overlays/             examples and demos of custom overlays on them (harbourview, openteams, tidewater);
-                      a client's own overlay normally lives in its own repository
+base/                 the base organization: settings, roles, views and skills every overlay starts from
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      inventory, crm, correspondence, accounting, project-management, contracts
+                      inventory, crm, correspondence, accounting, clinic, project-management, contracts
+overlays/             examples and demos of overlays on the base (harbourview, openteams, tidewater);
+                      a client's own overlay normally lives in its own repository
 connectors/           what comes from outside Nova and an overlay attaches: github
-tests/                rules, web (real HTTP), a practice of another kind
+tests/                rules, web (real HTTP), a practice of another kind (tests/packs holds the test practices)
 deploy/               docker compose, Helm chart, LiteLLM config, env example
-docs/                 getting started, customizing, workflows, packs, accounting, project-management, github, contracts, the booking portal, inventory compliance
+docs/                 getting started, customizing, workflows, overlays, accounting, clinic, project-management, github, contracts, the booking portal, inventory compliance
 ```

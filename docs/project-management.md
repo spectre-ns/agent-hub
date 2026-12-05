@@ -83,7 +83,7 @@ story", with each reason in a list under it.
   Day and Who); a new issue's Reporter starts on whoever is raising it, so the issue has a follower from the start.
 - **A work log adds its hours to its issue** (`project-management-log-hours`: making a log increments the issue's Logged by its
   hours, exact to the hundredth). It does so for a log, and an issue, made on a form as for one the demo made: a
-  reference is held as `{reference}` whoever writes it (its types say `object_references`; docs/packs.md, "How a reference is held"), which is what the
+  reference is held as `{reference}` whoever writes it (its types say `object_references`; docs/overlays.md, "How a reference is held"), which is what the
   workflows' `{{record.owned_by.reference}}`, an epic's breakdown into its project and "Add … under this one" read.
 - **A daily sweep** (`project-management-due`, 07:00) marks an open issue whose due date has passed with Overdue since that date
   (`overdue_on`). It only marks: the issue never moves. A due date moved on leaves the mark behind and the issue stops
@@ -280,7 +280,7 @@ where the plan needs facts and cites each page. When they say the planning is co
 Goal, Scope, Design (with its decisions), Stages (`### Stage N: title`), Out of scope, Risks, Open questions, Verification and
 Sources. Before it answers or plans, it lists the questions it has to settle, researches each from primary sources (the web, and the
 company's code through read-only GitHub tools) and does not answer while one is open (docs/customizing.md, Settle). The person keeps it with "Keep…" under the answer, then "Keep as a wiki page": a draft in their own name, with a note that it was
-kept from the researcher after it read the web and should be checked, and the page is marked so (docs/packs.md, `[keep]`). The page stays
+kept from the researcher after it read the web and should be checked, and the page is marked so (docs/overlays.md, `[keep]`). The page stays
 a draft until its owner (the person who kept it) publishes it, or a holder of the **Wiki owner** role when the owner has left: no
 other wiki editor does, so whoever keeps an agent's answer is the one who checks its outside words first. "Plan an epic from
 this page" starts only from a published page (on a draft it is not offered, and a start is refused: "Publish the page
@@ -288,7 +288,7 @@ first"). So the path reads: research in a
 chat (kept as a page, or drafted by the module's research workflow, `project-management-research-page`), plan in a chat with the same researcher, its answer kept as a page, the epic, its
 stories, their pull requests (docs/github.md), and the epic closing by itself.
 
-A hub that was set up before the overlay had these agents does not gain them by a pack upgrade, which adds no member and
+A hub that was set up before the overlay had these agents does not gain them by an overlay upgrade, which adds no member and
 installs no module: docs/customizing.md, "Change what is already installed", gives the steps. Approve everything the
 project-management upgrade proposes (the `Issue` type and the epic view) before attaching the `github` connector.
 
@@ -416,14 +416,14 @@ github connector, tells the lead and the assignee and reopens nothing).
 
 ## Demo
 
-`nova init --pack harbourview --demo` (or `nova module install --demo projects` on a hub that has it not) makes two
+`nova init --overlay harbourview --demo` (or `nova module install --demo projects` on a hub that has it not) makes two
 projects: Website refresh (`WEB`, `project-management-simple`, triage on, open to everyone who reads projects) and Operations
 (`OPS`, `project-management-review`, **private**, with three members: its lead, a second person and the `project-management-assistant` agent,
 which drafts its epic's stories; everyone else sees only Website refresh), with
 components, an epic in progress with stories under it (one of them made from a draft) and a subtask, an epic in Reviewing stories with two drafted stories waiting for its lead, a bug past its due date, issues at every state (raised with nobody to do
 them, in progress, in review, done and won't do), hours logged, three releases (one released, two to go), four sprints
 (one completed, whose unfinished issue went on to the next, two active and one planned) and the two agents above. The
-demo is back-dated (`hub.as_of`, see `docs/packs.md`): the work began three weeks ago, Sprint 1 ran over its dates with
+demo is back-dated (`hub.as_of`, see `docs/overlays.md`): the work began three weeks ago, Sprint 1 ran over its dates with
 points on its issues and was completed 8 days ago (9 of its 13 points done), and Sprint 2 is part-way through, so the
 burndown, the velocity and the cumulative flow have a past to draw. Work still open when the history ends (the sprint's summary asked for when Sprint 1 was completed) is live: its time allowed counts from the install, so nothing is overdue at once. The agents have work waiting: a new issue to triage, a release's notes and a sprint's summary to
 draft, and an issue assigned to the agent. `nova agents run --once` lets them do it. Every person holds the role
@@ -434,7 +434,7 @@ Noor), though it is open and everyone sees it anyway; Operations lists three, as
 `nova init --overlay openteams --demo` (an overlay on the base organization that requires this module, the wiki, contracts, document control and relationships, and attaches the github connector; its demo is `scripts/demo.py`) makes three projects
 of its own instead: Lakeshore reporting migration (`LAKE`, a client engagement, **private** to its lead, two engineers and
 the assistant agent, with a review on each issue), Internal platform (`PLAT`, open, with three sprints and triage on) and
-Community release (`COMM`, open, with a release out and one on its way). The shared packs keep the module out of their
+Community release (`COMM`, open, with a release out and one on its way). The other example overlays keep the module out of their
 own files; this one is the overlay that requires it.
 
 

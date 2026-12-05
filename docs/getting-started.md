@@ -38,8 +38,8 @@ server, set `NOVA_DATABASE` to its URI. The database is named `nova` unless the 
 ## 3. Set up the demo practice
 
 ```sh
-nova init --pack harbourview --demo   # Harbourview Family Medicine, a fictional clinic, with demo patients and open work
-# the same from an overlay, by example name or path: nova init --overlay harbourview --demo (then `nova overlay status`)
+nova init --overlay harbourview --demo   # Harbourview Family Medicine, a fictional clinic, with demo patients and open work
+# an overlay by example name (from overlays/) or by path; afterwards `nova overlay status`
 nova agents run --once      # the agents take what is theirs in the inbox, then stop
 nova verify                 # check the track: its hash chain, seals and signatures
 ```
@@ -48,7 +48,7 @@ nova verify                 # check the track: its hash chain, seals and signatu
 through Ollama (`ollama/qwen3.5:4b`), written into its profile. If Ollama is not running, the agents pass their
 work to people, saying the model could not be reached. To try the demo with no model at all, set
 `NOVA_DEFAULT_MODEL=standin` before `init`: the agents then answer with **stand-ins**, fixed, deterministic
-answers that ship with the pack. `verify` should end with "chain, seals and signatures intact".
+answers that ship with the modules and the overlay. `verify` should end with "chain, seals and signatures intact".
 
 Nova also writes a `state/` directory beside you. It holds the key that signs the track (`state/.secret`) and
 the track's anchors. It is gitignored; do not commit it.
@@ -96,12 +96,13 @@ Things to try:
 
 ## 5. Try another practice
 
-The same core runs other kinds of practice. Each Nova install has its own database and its own state directory, so give a
+The same core runs other kinds of practice. Each is an overlay on the base organization that requires the modules it runs
+(the clinic, accounting, project-management modules and so on); [Customizing Nova](customizing.md) explains the layers. Each Nova install has its own database and its own state directory, so give a
 second one both:
 
 ```sh
 # a clinic with document control, quality, a wiki and stock (an overlay, in overlays/: see the customization guide)
-NOVA_DATABASE_NAME=harbourview nova --state state-harbourview init --pack harbourview --demo
+NOVA_DATABASE_NAME=harbourview nova --state state-harbourview init --overlay harbourview --demo
 
 # an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and
 # audit engagements
@@ -200,9 +201,9 @@ An agent's profile names its model as `<backend>/<model>`:
 | Model | What answers |
 |---|---|
 | `ollama/<model>` | a local model through Ollama (`OLLAMA_URL`, default `http://localhost:11434`). A new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`. Every call asks Ollama for a 32k-token window (`OLLAMA_NUM_CTX`), and asks it to refuse a prompt the window does not hold rather than cut it: that work goes to a person. Nova sets no temperature or other sampling, so each model answers with the settings it ships with: greedy decoding (temperature 0) makes a model that thinks repeat itself. A model thinks before it answers only with `OLLAMA_THINK=1`; its thinking is shown as it comes, folded under the agent's work in the record's History and under each answer in the chat, and a call whose thinking goes round in a loop is stopped |
-| `standin` | the pack's fixed answers, with no model |
+| `standin` | the fixed answers a module or overlay ships, with no model |
 | `litellm/<model>` | a model behind your LiteLLM proxy (`LITELLM_URL`, `LITELLM_API_KEY`) |
-| `anthropic/<model>` | Claude through the Anthropic API (`ANTHROPIC_API_KEY`). It sends data off the premises, so it is refused unless the server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice has approved it for that agent, by its pack or by a second policy owner ([packs.md](packs.md#models-off-the-premises-modelshosted)). It is sent words alone: a file stays on the premises, read here, and Claude is given the values read from it |
+| `anthropic/<model>` | Claude through the Anthropic API (`ANTHROPIC_API_KEY`). It sends data off the premises, so it is refused unless the server sets `NOVA_ALLOW_EXTERNAL_MODELS=1` and the practice has approved it for that agent, by its overlay or by a second policy owner ([overlays.md](overlays.md#models-off-the-premises-modelshosted)). It is sent words alone: a file stays on the premises, read here, and Claude is given the values read from it |
 
 On a GPU with 8 GB, Ollama keeps more of a model on the GPU when its context cache is 8-bit: start the Ollama server
 with `OLLAMA_KV_CACHE_TYPE=q8_0` (it needs flash attention, which Ollama turns on for the models that support it). With
@@ -230,7 +231,7 @@ the environment (`NOVA_SECRET`), not from `state/.secret`.
 
 ```sh
 cp deploy/env.example deploy/.env      # then set NOVA_SECRET in it
-docker compose -f deploy/docker-compose.yml run --rm hub init --pack harbourview
+docker compose -f deploy/docker-compose.yml run --rm hub init --overlay harbourview
 docker compose -f deploy/docker-compose.yml up hub
 ```
 
@@ -239,8 +240,8 @@ token variables `GITHUB_READ_TOKEN`, `GITHUB_WRITE_TOKEN` and `GITHUB_REVIEW_TOK
 clock or runs agents (`nova serve`, `nova tick` from cron, `nova agents run`), not only the web server; the compose file's
 `hub` and `agents` services both read `deploy/.env`.
 
-To change what is installed once the practice is running (a newer pack or module, a module or agent a pack now names), see
-"Change what is already installed" in [Customizing Nova](customizing.md): a pack upgrade adds no member and installs no module.
+To change what is installed once the practice is running (a newer overlay or module, a module or agent an overlay now names), see
+"Change what is already installed" in [Customizing Nova](customizing.md): an overlay upgrade adds no member and installs no module.
 
 The first member admin issues their own one-time setup code from the command line, and sets a passphrase with it at
 `/setup`. After that, they issue codes for everyone else from the Team page:
@@ -262,9 +263,9 @@ python -m pytest -q
 
 ## Where next
 
-- [Customizing Nova](customizing.md): make it your own practice, from the settings pages to a pack of your
-  own.
+- [Customizing Nova](customizing.md): make it your own practice, from the settings pages to an overlay and a module of
+  your own.
 - [Writing workflows](workflows.md): the reference for workflows, blocks, conditions and risk.
-- [Packs](packs.md): setting up another kind of practice.
+- [Overlays and modules](overlays.md): setting up a practice, and the language of record types, workflows and views.
 - [The booking portal](portal.md): the public pages for the people a practice serves.
 - `AGENTS.md`: ground rules for changing the core, and where each rule lives in the code.

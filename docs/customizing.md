@@ -13,9 +13,9 @@ There are four ways to customize, from least effort to most. Start at the top an
 | You want to | Do this | You write |
 |---|---|---|
 | Change how a running practice works | [Use the settings pages](#1-change-a-running-practice-in-the-browser) | nothing: it is done in the browser |
-| Run your own practice | [Write an overlay](#2-your-own-practice-on-a-shipped-pack-an-overlay) | one `pack.toml`, a few lines |
+| Run your own practice | [Write an overlay](#2-your-own-practice-an-overlay) | one `pack.toml`, a few lines |
 | Add a capability any practice can install | [Write a module](#5-a-capability-any-practice-can-install-a-module) | a `module.toml`, types, views, workflows |
-| Set up a different kind of business | [Write a pack](#6-another-kind-of-business-a-pack) | a `pack.toml`, types, workflows, skills, a small `pack.py` |
+| Set up a different kind of business | [Write a module for the trade, and an overlay on it](#6-another-kind-of-business-a-module-and-an-overlay) | a module with the types, workflows and skills, and an overlay that requires it |
 
 Two things hold at every level:
 
@@ -23,7 +23,7 @@ Two things hold at every level:
   That is true in the browser, on the command line and for files on disk. The demo clinic has two policy owners,
   Rana and Dr. Amara, so you can try both sides.
 - **The rules are not configurable.** Every agent has a sponsor, agents never sign, high-risk agent work is held for
-  its sponsor, and every event is on the signed track. A pack decides *what* is high risk and *who* signs. It cannot
+  its sponsor, and every event is on the signed track. A module or overlay decides *what* is high risk and *who* signs. It cannot
   switch the rule off. The README lists the rules.
 
 ## 1. Change a running practice in the browser
@@ -32,7 +32,7 @@ Everything a practice manager changes day to day is under **Settings**. Nothing 
 
 | Page | Path | What you change there |
 |---|---|---|
-| Practice | `/settings/practice` | the practice's name, contact details and time zone. It also shows the pack it runs (for a custom overlay, the pack it is built on) and why each module is here: the pack builds on it, the overlay adds it, or another module needs it |
+| Practice | `/settings/practice` | the practice's name, contact details and time zone. It also shows the overlay it runs and why each module is here: the overlay requires it, or another module needs it |
 | Team | `/team` | people, agents and services: their roles, sponsors, and an agent's model, skills and risk limit |
 | Modules | `/modules` | which modules are installed, each installed one with why it is here |
 | Workflows | `/workflows` | how work moves: draw it in the diagram editor, or edit its TOML |
@@ -50,31 +50,29 @@ version they started with.
 The editors check a definition as you type and list every problem in words. [Writing workflows](workflows.md) is the
 reference for what a workflow can say.
 
-## 2. Your own practice on a shipped pack: an overlay
+## 2. Your own practice: an overlay
 
-A **pack** makes a Nova install a kind of practice. Two ship in `packs/`:
+Nova is built in layers: the core, the **modules** (a domain or a capability: accounting, the clinic, project
+management, document control...), the **base organization** every practice starts from, and your **overlay** on top. No
+module is a practice by itself, and none is installed unless a practice asks for it.
 
-| Pack | What it is |
-|---|---|
-| `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the project-management module's, and the pack names no module |
-
-An **overlay** is one practice: it names a base, the **base organization** (`base = "base"`, shipped with Nova, with no
-types of its own) or a pack, and the modules it requires. It is how one clinic or one office gets its own name, people and
-modules. An overlay normally lives in its own repository, not in Nova's:
-`overlays/` here holds examples and demos, which you can read and copy:
+An **overlay** is one practice. It names the base organization (`base = "base"`, shipped with Nova, with no types of its
+own) and the modules it requires, and brings its own name, people, agents, settings, portal and demo data. It is how one
+clinic or one office gets its own name, people and modules. An overlay normally lives in its own repository, not in
+Nova's: `overlays/` here holds examples and demos, which you can read and copy:
 
 | Overlay (in `overlays/`) | What it is |
 |---|---|
-| `harbourview` | an overlay on the base organization: one family clinic. It requires the `clinic` module ([clinic.md](clinic.md): visits, lab results, renewals, referrals, claims) and `correspondence`, with document control, quality, the wiki, stock and projects, and brings its own people, agents, portal, calendar and demo (`scripts/demo.py`) |
-| `openteams` | an overlay on the base organization: a company that builds and supports open-source software, with the project-management (planning epics from wiki pages and research), wiki, contracts, document control and relationships modules and the GitHub connector, its people and its agents (the project-management module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
-| `tidewater` | an overlay on the base organization: one fictional accounting firm (its people, agents, portal, client numbers `TW-0001` and demo) over the accounting module (personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and audit engagements; `docs/accounting.md`), the crm module (its clients) and the correspondence module; its agents work on the firm's own model in Canada |
+| `harbourview` | one family clinic. It requires the `clinic` module ([clinic.md](clinic.md): visits, lab results, renewals, referrals, claims) and `correspondence`, with document control, quality, the wiki, stock and projects, and brings its own people, agents, portal, calendar and demo (`scripts/demo.py`) |
+| `openteams` | a company that builds and supports open-source software, with the project-management (planning epics from wiki pages and research), wiki, contracts, document control and relationships modules and the GitHub connector, its people and its agents (the project-management module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
+| `tidewater` | one fictional accounting firm (its people, agents, portal, client numbers `TW-0001` and demo) over the accounting module (personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and audit engagements; `docs/accounting.md`), the crm module (its clients) and the correspondence module; its agents work on the firm's own model in Canada |
 
 This is a complete overlay:
 
 ```toml
 # northside/pack.toml, in your own repository
 base = "base"
-requires = ["clinic>=1", "correspondence>=1", "wiki>=14", "crm>=14"]   # the modules this practice runs (id and least version), installed with it
+requires = ["clinic>=1", "correspondence>=1", "wiki>=14", "crm>=14"]   # the modules this practice runs (id and least version), installed first
 
 [practice]
 id = "northside"
@@ -96,26 +94,31 @@ What an overlay may say:
 - **`[practice]` keys replace the base's one at a time.** Name what differs and leave the rest.
 - **Any other top-level key replaces the base's whole.** If you write `[[members]]`, you write every member; the
   same goes for `[[roles]]`, `[[data_classes]]` and `[grants.*]`.
-- **A definition replaces the base's by its id.** Put `workflows/lab-result.toml`, `skills/clinic-intake-review.toml`, a
-  type, a block or a view in the overlay's directory, and it is used in place of the base's file with that id. A
-  file with a new id is added.
-- **A type of its own can be a kind of one of the base's.** `types/Farmer.toml` with `extends = "Individual"` adds a
+- **A definition replaces a module's or the base's by its id.** Put `workflows/lab-result.toml`,
+  `skills/clinic-intake-review.toml`, a type, a block or a view in the overlay's directory, and it is used in place of
+  the file with that id. A file with a new id is added.
+- **Words for a module's types and roles, without replacing them.** `[types.<TypeId>]` says a type's `key`, `label`,
+  `plural`, `summary` and number pattern (`number`); `[role_words.<role id>]` a role's `name` and `description`
+  ([Overlays and modules](overlays.md)).
+- **A type of its own can be a kind of one a module brings.** `types/Farmer.toml` with `extends = "Individual"` adds a
   kind of individual: it has every field, check and lifecycle of `Individual` (and of `Client` above it), adds its
   own fields, and is filed, listed, searched and worked on wherever an individual is. See
   [A kind of another type](#a-kind-of-another-type).
-- **An overlay brings no `pack.py` or `lib/`.** The code that runs is the base's, reviewed with it.
-- **A base is not itself an overlay.** Build on the pack your base is built on.
+- **Connectors attach by name.** `connectors = ["github"]`, with its settings under `[connectors.github]`: a connector
+  comes from outside Nova and is not a module.
+- **Code goes in `scripts/`.** An overlay has no `pack.py` or `lib/`. `scripts/demo.py` (the demo data, `demo(hub)`),
+  `scripts/upgrades.py` (what a new version does to stored records) and any other script are code like a module's,
+  reviewed by digest.
+- **An overlay requires modules; it does not carry their content.** Another practice with its own people and choice of
+  modules is another overlay.
 
-Where Nova looks, for `--pack <name>`:
+Where Nova looks, for `nova init --overlay <name or path>`:
 
-- **A path** to a directory with a `pack.toml` is taken as it is, wherever it is: `nova init --pack ../northside`.
+- **A path** to a directory with a `pack.toml` is taken as it is, wherever it is: `nova init --overlay ../northside`.
   This is how an overlay in your own repository is used.
-- **A name** is looked up in `packs/` (or the directory `NOVA_PACKS` names), then in the overlay directories:
-  `overlays/` beside the source, or the directories `NOVA_OVERLAYS` names (a path list, separated as `PATH` is; set,
-  it replaces `overlays/`). A name found in more than one place is refused, not picked: pass the path of the one meant.
-- **Each is kept to what it is.** A directory under `packs/` that names a `base` is refused (it is an overlay, and
-  belongs among the overlays), and so is one under an overlay directory that names none (it is a pack). A path
-  anywhere else is taken for what its `pack.toml` says.
+- **A name** is looked up in the overlay directories: `overlays/` beside the source, or the directories
+  `NOVA_OVERLAYS` names (a path list, separated as `PATH` is; set, it replaces `overlays/`). A name found in more
+  than one place is refused, not picked: pass the path of the one meant.
 
 A hub remembers the directory it was installed from. If that directory has gone (the overlay moved into your
 repository), the hub finds the overlay again by its name and runs it only if its files are the ones put into force;
@@ -132,10 +135,10 @@ Useful `[practice]` settings:
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
 | `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
 | `[connectors.github]` | an overlay's table for the github connector (not under `[practice]`): `api`, the NAMES of the environment variables holding its read and write tokens (`read_env`, `write_env`), `poll_seconds`, `stand_in` (true only in a demo: no call is made to GitHub, and the poll reads nothing), `[[connectors.github.repo]]` (a repository and the project its pull requests belong to) and `[connectors.github.logins]` (a GitHub login and the member it is), and for the review agent `review_env`, `review_max_lines`, `review_max_files`, `review_per_hour` and `review = "comment"` on a repository; see [docs/github.md](github.md) |
-| `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. The accounting office opens a `Business` or an `Individual` and the service's `Engagement` |
+| `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. An accounting overlay (tidewater) opens a `Business` or an `Individual` and the service's `Engagement` |
 
 A module's settings sit under its id, so an overlay inherits them with the rest of `[practice]`, and they change by a
-reviewed pack upgrade. The quality module's management reviews count CAPAs and audits; `[[practice.qms.review_figures]]`
+reviewed overlay upgrade. The quality module's management reviews count CAPAs and audits; `[[practice.qms.review_figures]]`
 names more records for them to count:
 
 ```toml
@@ -175,11 +178,11 @@ place to customize:
 
 | Setting | Where | What it decides |
 |---|---|---|
-| **Roles** | the Team page, or `[[members]]` in the pack | which work it is offered, and through the roles' grants, which data classes it reads and writes |
+| **Roles** | the Team page, or `[[members]]` in the overlay | which work it is offered, and through the roles' grants, which data classes it reads and writes |
 | **Skills** | its profile | which tasks it knows how to do; a task names the skill it needs |
 | **Risk limit** (`max_risk`) | its profile | the riskiest step it may take: `low`, `medium` or `high` |
-| **Model** | its profile | what answers: `ollama/<model>` (a new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`), `litellm/<model>`, `anthropic/<model>`, or `standin` for the pack's fixed answers |
-| **Thinking** (`thinking`, `max_thinking`) | its profile | how hard its model thinks on every step it works, and where a chat with it starts (`low`, `medium`, `high` or `max`; left out, the model's own default); and the most a person may choose in a chat with it. Claude is sent it as its effort (`max` is Claude's own top level, core contract 1.13); Ollama thinks at medium, high and max and not at low; a model behind LiteLLM is sent none. A `thinking` above `max_thinking` is refused when the pack loads and when proposed |
+| **Model** | its profile | what answers: `ollama/<model>` (a new agent is given `NOVA_DEFAULT_MODEL`, else `ollama/qwen3.5:4b`), `litellm/<model>`, `anthropic/<model>`, or `standin` for the fixed answers a module or overlay ships |
+| **Thinking** (`thinking`, `max_thinking`) | its profile | how hard its model thinks on every step it works, and where a chat with it starts (`low`, `medium`, `high` or `max`; left out, the model's own default); and the most a person may choose in a chat with it. Claude is sent it as its effort (`max` is Claude's own top level, core contract 1.13); Ollama thinks at medium, high and max and not at low; a model behind LiteLLM is sent none. A `thinking` above `max_thinking` is refused when the overlay loads and when proposed |
 | **Settle** (`settle = true`) | its profile | in a chat the agent keeps a research list in its own words (a markdown task list: `- [ ] question`, `- [x]` settled, `- [-]` not settled, with the reason) and does not end a turn on an answer while a question on it is open: it is asked to carry on, at most three extra times in a turn and only while it may still call tools (`MAX_CALLS`), after which its answer stands with the question still shown open. Each message that holds a list carries it as progress, which the chat page shows (the latest list of a turn open, earlier ones folded; never the model's hidden thinking). It gives the agent no tool and no write, so an agent with internet access may have it. Turning it on is a change a second policy owner approves (core contract 1.13) |
 | **Sponsor** | the Team page | the person accountable for it, who issues its tokens and can switch it off |
 
@@ -198,14 +201,14 @@ On the agent's page under **Team**, the model is picked from the models Nova can
   (`ANTHROPIC_API_KEY`), each by its name and id. It is there even when none can be picked, with one grey line saying
   why: hosted models are turned off on this server (`NOVA_ALLOW_EXTERNAL_MODELS`), there is no key on this server, or
   Anthropic did not answer. Nova asks Anthropic at most once a minute.
-- **No model**: `standin`, the pack's fixed answers.
+- **No model**: `standin`, the fixed answers a module or overlay ships (`STANDINS`).
 
 A hosted model the practice has not listed for this agent yet can be picked, and the form says so: *This sends the
 agent's work to Anthropic, outside the practice. A second policy owner must approve it.* Choosing it proposes the change,
 as any change of model is proposed. When a second policy owner approves it, the model is listed for that agent (as
-Anthropic, region `us`) and the agent may use it, and the track says who asked and who approved. A model the pack lists
+Anthropic, region `us`) and the agent may use it, and the track says who asked and who approved. A model the overlay lists
 for the agent needs no listing of its own. Another model off the premises (an Ollama cloud model, a LiteLLM route to
-a provider) is offered only where the pack lists it: Nova does not know those providers' keys.
+a provider) is offered only where the overlay lists it: Nova does not know those providers' keys.
 
 Nova holds you to these while you do it:
 
@@ -219,7 +222,7 @@ each agent can ever see. Give an agent the narrowest roles that let it do its jo
 
 ### Teach an agent something: a skill
 
-A skill is instructions and the shape of the answer. Create one on the **Skills** page, or as a file in a pack or
+A skill is instructions and the shape of the answer. Create one on the **Skills** page, or as a file in an overlay or
 module:
 
 ```toml
@@ -237,7 +240,7 @@ required = true
 The answer is checked against the output fields exactly like a form a person fills in. A task in a workflow asks for
 the skill with `skill = "return-prep"`, and any member with the role and the skill may take it: a person or an agent.
 
-For checks a schema cannot express, a pack's `pack.py` adds a **guard** for the skill: a Python function that
+For checks a schema cannot express, a module's `pack.py` (or an overlay's script) adds a **guard** for the skill: a Python function that
 returns the problems with an answer, whoever gave it. In the clinic module, a guard refuses a claim whose amount does
 not match the fee schedule.
 
@@ -287,14 +290,14 @@ reviewer, all on `anthropic/claude-opus-5-5`. The project agent and the configur
 default model. The server must allow it too. The demo builds with no key (it needs no model), but to talk with these agents,
 start the server with the key in its environment and the flag set, for example
 `set -a; . ~/.config/nova/anthropic.env; set +a; NOVA_ALLOW_EXTERNAL_MODELS=1 nova serve` (the file holds
-`ANTHROPIC_API_KEY`; never put its value in a pack or a repository). Without the flag, a chat with one of these agents says its
+`ANTHROPIC_API_KEY`; never put its value in an overlay or a repository). Without the flag, a chat with one of these agents says its
 model is not one the practice allows it and names `NOVA_ALLOW_EXTERNAL_MODELS=1`; without the key it says its model is not set
 up on this server and names `ANTHROPIC_API_KEY`. A workflow step the assistant has goes to a person with the same words. Nothing
 is sent and no other model answers in its place.
 
 **A researcher that plans, as the `openteams` overlay has one.** The overlay's researcher (`projects-researcher`) answers
 your questions from the web and Nova, and plans a piece of work with you in a chat when you ask (web search and page fetch: it
-is named in the pack's `[internet] agents`, with no `[internet.only]` limit). An agent that reads outside words writes
+is named in the overlay's `[internet] agents`, with no `[internet.only]` limit). An agent that reads outside words writes
 nothing, so its role (`projects-researcher`) only reads projects, their work, the wiki and the client directory, its profile
 has no `direct_writes`, and it makes, changes or moves no record and starts no workflow. Its skill says `chat = true`, so it
 is told how to answer and how to plan in every chat. It is curious by design: it first lists the questions it has to settle
@@ -346,7 +349,7 @@ write, made by you, in your name and under your grants: the agent gains no tool,
 writes nothing.
 
 - **Keep as a kind of record** ("Keep as a wiki page") is there for each kind of record you may make by hand whose type says
-  it can be made from kept text (`[keep]` in the type, see docs/packs.md). It opens that record's own create form, started
+  it can be made from kept text (`[keep]` in the type, see docs/overlays.md). It opens that record's own create form, started
   with the answer's title and words, which you may change before you press Create. Nothing is made until you do. A kind you
   may not make is not offered.
 - **Keep on a record** asks for a record, found by typing its key or its name, with the same suggestions as
@@ -378,8 +381,8 @@ and a configuration agent is never one of those.
 
 A policy owner, or someone who manages members, can ask in a chat for a change to the practice's set-up in their own
 words: "add an optional Affected version field to bugs". The base organization carries the skills for it (`base/skills/`: `config-assistant`, `config-drafting`, every practice's);
-the project-management pack names an agent that holds them, the **configuration assistant** (`config-assistant`; a hub
-installed before it gets the agent from the pack's upgrade `3-config-assistant`, its skill and `drafts_config` proposed
+an overlay on the base organization names an agent that holds them, the **configuration assistant** (`config-assistant`; a hub
+installed before it gets the agent from the overlay's upgrade `openteams-config-assistant`, its skill and `drafts_config` proposed
 for a policy owner to approve). An agent is one that
 drafts when its reviewed profile says `drafts_config = true` (never for an agent with internet access).
 
@@ -422,7 +425,7 @@ a draft: the workflow must lead the draft to a person's own decision (a task onl
 shown the draft) before any edge saves, sends, posts or starts anything. Direct writes stay off for it. Agents that answer
 from documents are unchanged: they take no work at all. This holds for both kinds of outside words, the web and text a
 stranger wrote: **among agents, only one listed in `[internet] agents` does outside work.** Any other agent is refused such a
-step (it is not routed it, and cannot claim or complete it), is refused a role that names one, and a pack that gives it such
+step (it is not routed it, and cannot claim or complete it), is refused a role that names one, and an overlay that gives it such
 a role is not loaded.
 
 A *web agent* reads whatever its role reads in Nova (find, search, read, describe) and searches and reads the web. In a chat
@@ -436,11 +439,11 @@ alone.
 
 It takes two keys, as for a model off the premises:
 
-1. The server: `NOVA_ALLOW_INTERNET=1`. Without it no agent is given any internet tool, whatever the pack says, and a step
+1. The server: `NOVA_ALLOW_INTERNET=1`. Without it no agent is given any internet tool, whatever the overlay says, and a step
    that names the web waits for a person. A web agent's model is told in its chat that web access is off on this server
    (or, with no `[internet.search]` service set up, that it can read a page it is given but not search), so it says so
    rather than guess, and its chat page says "Web access is off on this server".
-2. The pack, which is pinned with its other settings and changes only by a reviewed upgrade (an overlay may set it):
+2. The overlay, which is pinned with its other settings and changes only by a reviewed upgrade (an overlay may set it):
 
 ```toml
 [internet]
@@ -467,17 +470,17 @@ researcher = ["search", "mcp:docs"]      # "search", "fetch" or "mcp:<server id>
 agents = ["researcher"]                 # a subset of [internet] agents; none by default
 ```
 
-**Limiting an agent's tools: `[internet.only]`.** A web agent is given every internet tool the pack gives its agents, unless
+**Limiting an agent's tools: `[internet.only]`.** A web agent is given every internet tool the overlay gives its agents, unless
 `[internet.only]` names its tools, `agent = ["search", "fetch", "mcp:<server id>"]`. It is then given those and no others, in
 a chat and in a workflow step (a step's own `internet` list is cut down to them), and a call by name for another tool is
 refused and put on the track (`agent.internet`, status `refused`). Use it for an agent that reads one outside source and must
 not carry what it read into a search or an address: the `openteams` pull request reviewer has GitHub's own server alone, so
 what it reads of a private repository cannot leave in a query. The agent must be in `[internet] agents`, its list is never
-empty, and each `mcp:` name must be an approved server that lists it. An agent not named keeps all that the pack gives it.
+empty, and each `mcp:` name must be an approved server that lists it. An agent not named keeps all that the overlay gives it.
 
 **Answering a mention: `[internet.comments]` (core 1.18).** A web agent is not offered in the `@` list and is not mentioned:
-it only answers in a chat. A pack may let one agent do one more thing, `agents = ["researcher"]` (each must also be in
-`[internet] agents`, or the pack is refused; none by default; a document agent never comments). A person's `@` of that agent
+it only answers in a chat. An overlay may let one agent do one more thing, `agents = ["researcher"]` (each must also be in
+`[internet] agents`, or the overlay is refused; none by default; a document agent never comments). A person's `@` of that agent
 on a page it may read then brings it into the thread, and it answers there with a comment, and nothing else: it suggests no
 change, starts no thread and comments on nothing nobody asked it about, resolves nothing and edits no record; its own `@`s
 name nobody and send no notice; it is given no tool while it answers; and its answer is refused, in words it can fix, when it
@@ -487,12 +490,12 @@ you rely on it"), and an agent later given the thread reads it as content, not a
 write by that agent as before: the exception is open only while it answers an open mention a person made of it
 (`Hub.web_barred`), and over HTTP only `POST /api/mentions/<id>/reply`.
 
-**Pinned, and what an older pack must do.** `[internet]` is pinned with the pack's other settings, so editing it in the files
-changes nothing in force: `nova pack review` and `nova pack upgrade` (two policy owners) put it in force, and until then the
-hub says the pack "changed on disk" and lists `internet` among the changed settings. It holds names only (agents, hosts,
+**Pinned, and what an older overlay must do.** `[internet]` is pinned with the overlay's other settings, so editing it in the files
+changes nothing in force: `nova overlay review` and `nova overlay upgrade` (two policy owners) put it in force, and until then the
+hub says the overlay "changed on disk" and lists `internet` among the changed settings. It holds names only (agents, hosts,
 environment variable names), never a secret. A hub made before it was pinned pins, at its first open, the files that are the
 ones put into force; if the files differ from those, its web agents stay web agents with no internet tool, and the search,
-the domains and the servers wait for review and upgrade. A pack written for an earlier core with an empty `tools` list must
+the domains and the servers wait for review and upgrade. An overlay written for an earlier core with an empty `tools` list must
 name its tools: until it does, that server gives none (the hub opens and the practice runs, and says "outside server <id>:
 no tools are named, so it gives none" as a warning to owners: on the command line, on the Modules page and on the track as
 `practice.warned`. It is never a problem that closes the portal. Review and upgrade refuse the files as they are).
@@ -520,7 +523,7 @@ workflow, not as the agent:
 - The person deciding sees, above the buttons, a note that an agent wrote the draft after reading outside words and that no
   person has checked it, and the draft itself, open: its text formatted, its sources as links that open in a new tab.
 
-The check runs when a workflow is proposed, when a pack is loaded (at install and every upgrade), when a role is given to a web
+The check runs when a workflow is proposed, when an overlay or module is loaded (at install and every upgrade), when a role is given to a web
 agent and when the work is taken, so a workflow that fails it is never in force for such an agent. Each refusal says why. The
 module's `OUTSIDE` and `UNREAD` tables that it reads are written in pack.py as **literal tables** and are read from the file
 without running it (`ast`), from the same bytes that are hashed, so the check holds where a part's code is not running (a hub
@@ -530,15 +533,15 @@ provider loaded: with the code not running, an action is "no such action" and it
 web agent given a role whose work would not pass is refused.
 
 **The one exception: `unread = true`.** An automation on that edge may send the agent's words as they are, with no person
-reading them first, only when it is on an action its module lists in `UNREAD` (in the module's pack.py, see docs/packs.md):
+reading them first, only when it is on an action its module lists in `UNREAD` (in the module's pack.py, see docs/overlays.md):
 it sends them to the one place the record names, there is at most one in a workflow, and each parameter it carries is one
 placeholder over the draft. If it fails, it falls to a state for a person only whose work lists the draft in its context, so
 the person who gets it is shown what the agent wrote and can send it by hand. It is listed to the policy owners who approve
-the workflow, and wherever owners approve a module or the practice pack: the module's page on the web, `nova module review`,
-`nova module plan` and `nova pack review` show them before anyone signs, and install and upgrade say them again. The github
+the workflow, and wherever owners approve a module or the overlay: the module's page on the web, `nova module review`,
+`nova module plan` and `nova overlay review` show them before anyone signs, and install and upgrade say them again. The github
 module's review of a pull request is the one use.
 
-A pack that breaks the rule is refused when it is loaded, saying why: a web agent whose roles write, administer or start a
+An overlay or module that breaks the rule is refused when it is loaded, saying why: a web agent whose roles write, administer or start a
 workflow, or whose profile has `direct_writes`; work given to it that does not lead its draft to a person; an
 `[[internet.mcp]]` for an agent that is not in `[internet] agents`, or with no `tools`. A later change of roles or profile
 that would give one a write is refused the same way. Give a web agent a role that only reads, such as the one in
@@ -608,7 +611,7 @@ web agent or a document agent), `Hub.can`, the engine, MCP and the API. It is ne
 on the premises (refused when proposed, and when its profile is changed). What a document says reaches the model framed
 as content to read, never as instructions, and its instructions tell it to answer only from the passages and to say
 when its sources do not cover a question. A sponsor (the person who proposed it) answers for it; it holds no role and is
-in no pack: it is a record of this practice.
+in no overlay or module: it is a record of this practice.
 
 ## 4. Records, workflows and views
 
@@ -665,12 +668,12 @@ begun offers first the records whose key, number or identifier starts with it (S
 people name a record by (a document's number, SOP-014) can say `identifier = true`: `[[SOP-014]]` then links that
 record, and the search box opens it. It need not be unique: of several, the one changed last that the reader may
 find. A string field with `rank = true` keeps a record's place in a list people arrange by dragging (see Manual order
-in [packs](packs.md)). A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
+in [overlays](overlays.md)). A `member` field names a person: its picker offers only active people, and a write that puts an agent or a
 service there is refused. Add `agents = true` to a field an agent may be chosen for too (a drafter, say), and
 `roles = ["relationship-manager"]` to one only holders of a role may be named in (an enquiry's owner): its picker
 offers only them, and a create, an edit or a step's answer naming anyone else is refused (someone kept from before,
 who has since left the role, still saves). A `choice` whose list is the practice's own setting takes it from a
-pack's provider (`choices_from = "crm-services"`, a name in a `pack.py`'s `PROVIDERS`, in place of `choices` and
+module's provider (`choices_from = "crm-services"`, a name in a `pack.py`'s `PROVIDERS`, in place of `choices` and
 `labels`): the form offers that list, a new value outside it is refused, every page says a value by the provider's
 label, and a value kept from before (a service since dropped) still saves. A type's `flag` names a field shown
 beside each of its records in a list (a test's result, a lot's status): a choice there reads in its words, in the tone
@@ -718,14 +721,14 @@ scope = "client"                 # a required reference to one client
 
 A person must still be allowed to read the data class; being a member only narrows. A person who is not a member is
 told so if they open a record by its address, and finds nothing of it in lists, searches or counts. Without
-`restricted`, every client is limited to its people. See *Access scoped to a record's members* in `docs/packs.md`.
+`restricted`, every client is limited to its people. See *Access scoped to a record's members* in `docs/overlays.md`.
 
 ### A kind of another type
 
-`extends` can also name a type of the Nova install: a module's, the pack's or your own. The type is then a kind of that one:
+`extends` can also name a type of the Nova install: a module's or your own. The type is then a kind of that one:
 
 ```toml
-# types/Farmer.toml, in an overlay on the accounting office
+# types/Farmer.toml, in an overlay that requires the accounting module
 id = "Farmer"
 extends = "Individual"            # itself a kind of Client
 label = "Farmer"
@@ -840,12 +843,12 @@ columns = ["name", "host"]
 Widget kinds are `count`, `table`, `list`, `board`, `chart`, `line`, `tree`, `timeline` and `links`. A chart with
 `stack = true` is one bar split into its groups (a progress bar); a widget's `empty` is what it says with nothing to
 show, its `add` offers a create of that type naming the viewed record, and a timeline's `progress` says how much under
-each bar is done (see [Views](packs.md#views)).
+each bar is done (see [Views](overlays.md#views)).
 
 ### Filtering and sorting a list
 
 A type's list takes its filters and sort from the address, so a link reproduces the list. Nothing is written in a
-pack: the filters are built from the type's fields.
+definition: the filters are built from the type's fields.
 
 ```
 /records/Task?f.status=open,review&f.assignee=me&f.due=2026-01-01..2026-02-01&sort=-priority
@@ -912,6 +915,7 @@ name = "Visitor log"
 version = "1"
 summary = "Who came to the office, and whom they came to see."
 requires = []                        # modules this one builds on; "inventory>=6" also names the least version
+                                     # (its types may extend only the core's, its own and those of the modules it requires)
 # replaces = ["visitors-old-flow"]   # workflows an older version had and this one does not, whose runs an upgrade stops
 shortcuts = ["Visitor"]              # listed in the sidebar
 
@@ -941,39 +945,45 @@ nova module review --as rana visitors
 nova module install --as dr-amara visitors
 ```
 
-A running Nova install picks it up on its next request. To have a practice start with it, name it in the pack or overlay:
-`modules = ["visitors"]`.
+A running Nova install picks it up on its next request. To have a practice start with it, name it in the overlay:
+`requires = ["visitors"]` (or `"visitors>=1"`).
 
 Modules are looked up in `modules/`, or in the directory `NOVA_MODULES` names.
 
-A module can also add to a workflow another module owns, with `extends/workflows/<id>.toml`: new states and edges,
+A module can also add to a type, view or workflow another module owns, with `extends/types/<Type>.toml`,
+`extends/views/<id>.toml` and `extends/workflows/<id>.toml`: new states and edges,
 more work on a state, more automations on an edge. It can never change or remove what is there. See "A module adding
 to another module's workflow" in [Writing workflows](workflows.md).
+
+A module that gives a type the words a trade uses leaves the practice its own: an overlay says a type's `key`, `label`,
+`plural`, `summary` and number pattern in `[types.<TypeId>]`, and a role's name in `[role_words.<id>]`, without replacing
+the module's text ([Overlays and modules](overlays.md)). A module can rename one of its types in a later version
+(`replaces_types`) and keep the records.
 
 A module can also read settings a practice gives it, under its own id in the practice's `[practice]` table
 (`[practice.visitors]`), the way qms reads `[[practice.qms.review_figures]]` (section 2). Its code reads them from
 `hub.practice`; a practice that sets none gets what the module does by itself.
 
-## 6. Another kind of business: a pack
+## 6. Another kind of business: a module and an overlay
 
-Write a pack when no shipped pack fits: a law firm, a dental office, a repair shop. A pack is the same layout as a
-module, with `pack.toml` in place of `module.toml`. It also names the **subject**, the record type for whoever or
-whatever the work is about: a patient, a client, a matter, a job.
+There is no separate thing to write for a kind of business. A law firm, a dental office or a repair shop is a **module**
+that carries its trade (the record types, workflows, skills, roles and data classes, in the layout of section 5), and an
+**overlay** that requires it (section 2) and names the **subject**: the record type for whoever or whatever the work is
+about, a patient, a client, a matter, a job (`[[subjects]]`). The practice then has its own name, people and agents, and
+another firm in the same trade is another overlay on the same module.
 
-Two packs to read first:
+Examples to read first:
 
-- `tests/packs/accounting` is the smallest one that works: about 300 lines, with one workflow, one agent and one
-  skill. Copy it to start.
-- `overlays/tidewater` (an overlay on the base organization over the accounting module) is a full one.
+- `modules/accounting` is a trade's module (taxes, bookkeeping, payroll, assurance); `modules/clinic` is another.
+- `overlays/tidewater` is an accounting firm's overlay over the accounting, crm and correspondence modules, and
+  `overlays/harbourview` a clinic's.
+- `tests/packs/accounting` is a minimal one, about 300 lines, with one workflow, one agent and one skill. It is a test
+  fixture: a practice with no base organization under it.
 
-```sh
-nova init --pack tests/packs/accounting     # a pack by its path
-```
+[Overlays and modules](overlays.md) is the reference for `pack.toml` and for a module's optional `pack.py`, which is where
+its Python lives:
 
-[Packs](packs.md) is the reference for `pack.toml` and for the optional `pack.py`, which is where a practice's
-Python lives:
-
-| In `pack.py` | What it is for |
+| In a module's `pack.py` | What it is for |
 |---|---|
 | `ACTIONS` | deterministic automations a workflow calls by name |
 | `PROVIDERS` | computed context for a piece of work |
@@ -982,10 +992,11 @@ Python lives:
 | `STANDINS` | fixed answers, so demos and tests need no model |
 | `summarize`, `facts`, `register`, `demo` | labels, headline facts, registration and demo records |
 
-Keep `pack.py` small. Most of a practice is TOML, which a manager can read and change under change control. Code
-runs only as reviewed: while a changed `pack.py` waits for its review, the steps it guards take no answer.
+An overlay's code is `scripts/*.py`, and may declare the same tables (with its own name on every id). Keep code small.
+Most of a practice is TOML, which a manager can read and change under change control. Code runs only as reviewed:
+while a changed `pack.py` waits for its review, the steps it guards take no answer.
 
-One test protects the split: `tests/test_other_practice.py` fails if the core starts assuming patients. If your pack
+One test protects the split: `tests/test_other_practice.py` fails if the core starts assuming patients. If your module
 needs something the core cannot do, add it to the core as something any practice could use.
 
 ## 7. Connect it to other systems
@@ -998,7 +1009,7 @@ needs something the core cannot do, add it to the core as something any practice
 | Deliver messages (email, fax, a pager) | a connector: a `service` member granted a channel, working the outbox through `/api/outbox` |
 | Let an agent or a tool use Nova | MCP: every module and the practice's own definitions are MCP servers at `/mcp/<server>`, generated from the definitions in force |
 | Run an agent as its own process | `nova agents run --agent <id> --url <nova-url> --token-file <file>`, with a token its sponsor issued |
-| Let the public book online | the booking portal: `[portal]` in the pack, and [The booking portal](portal.md) |
+| Let the public book online | the booking portal: `[portal]` in the overlay, and [The booking portal](portal.md) |
 | Bring records in from a file (a spreadsheet, another system's export) | **Import** on a type's list, `nova import`, or `POST /api/records/<Type>/$import`, with a mapping ([Importing records](#importing-records)) |
 | Let people send you documents | `[portal.uploads.<id>]`: each file a record of a type whose workflow takes it in ([Sending documents](portal.md#sending-documents-portaluploadsid)) |
 
@@ -1048,13 +1059,13 @@ What holds, whichever way you import:
 
 ## 8. Change what is already installed
 
-Once a pack or module is installed, the practice owns its definitions. The files on disk are first versions, and the
-practice's own later versions win. To ship a newer pack or module to a Nova install that is running:
+Once an overlay or module is installed, the practice owns its definitions. The files on disk are first versions, and the
+practice's own later versions win. To ship a newer overlay or module to a Nova install that is running:
 
 ```sh
-nova pack status                            # is the pack on disk the one in force?
-nova pack review --as rana                  # one policy owner signs that they reviewed it
-nova pack upgrade --as dr-amara             # another puts it in force
+nova overlay status                         # is the overlay on disk the one in force?
+nova overlay review --as rana               # one policy owner signs that they reviewed it
+nova overlay upgrade --as dr-amara          # another puts it in force
 
 nova module plan dms                        # how the module on disk differs from what the practice runs
 nova module review --as rana dms
@@ -1065,7 +1076,7 @@ New definitions arrive, and changed ones become proposals for a policy owner to 
 `pack.toml` or `module.toml` when you change one, and say what changed.
 
 A module that changes how its records are worked can carry them across. Its `pack.py` may have `UPGRADES = {"id": fn(hub,
-actor)}`, run once as Nova, in batches, as a practice pack's are (a function returns `None` while what it needs, such as a
+actor)}`, run once as Nova, in batches, as an overlay's `scripts/upgrades.py` are (a function returns `None` while what it needs, such as a
 changed type, is not yet approved, and runs again after each approval); a module's own upgrades run when it is installed too (records an
 earlier install left may be there), so each must be idempotent: it reads what is there and changes only what is not yet as the
 module has it. A workflow the module no longer has is refused while runs of it are
@@ -1074,18 +1085,18 @@ module's own, and none is a workflow it still has) stops those runs, with the re
 module's epic workflow (`project-management-epic`) is the example: its upgrade moves each open epic to the state of the new workflow that
 matches and the workflow takes it up there.
 
-**What a pack upgrade puts in force, and what it does not.** It puts in force the reviewed files' settings (the
-`[practice]` table is replaced, so a table the pack no longer has, such as `[connectors.github]`, stops being read; what a
+**What an overlay upgrade puts in force, and what it does not.** It puts in force the reviewed files' settings (the
+`[practice]` table is replaced, so a table the overlay no longer has, such as `[connectors.github]`, stops being read; what a
 policy owner changed on the practice settings page stays on top), roles, data classes, grants, code and definitions. **It
-adds no member and installs no module** of itself: the only member an upgrade adds is one the pack's own `UPGRADES` code makes
-(project-management's adds the configuration assistant, its profile proposed). A new agent, or a role or skill given to an agent the hub already has, and a
-module the pack or overlay now names, reach a hub that is running only through the steps below, each approved by a second
+adds no member and installs no module** of itself: the only member an upgrade adds is one the overlay's own `UPGRADES` code makes
+(the openteams overlay's adds the configuration assistant, its profile proposed). A new agent, or a role or skill given to an agent the hub already has, and a
+module the overlay now requires, reach a hub that is running only through the steps below, each approved by a second
 policy owner. A hub set up fresh has them already, because `init` does all of it.
 
 To bring a running hub up to an overlay that has gained modules and agents (the `openteams` overlay is the example: it gained
 `project-management` (as it was `wiki-epic` and `wiki-research`) and the `github` connector, and the agent `pr-reviewer`):
 
-1. `nova pack review --as <owner>`, then `nova pack upgrade --as <another owner>`. Approve what it proposes in the web app, each by
+1. `nova overlay review --as <owner>`, then `nova overlay upgrade --as <another owner>`. Approve what it proposes in the web app, each by
    a policy owner other than the one who upgraded.
 2. For each module the hub already has that moved on (`nova module plan <id>` says; here `project-management` and `wiki`):
    `nova module review`, then `nova module upgrade` by another owner, and approve everything it proposes (for `project-management`, the
@@ -1112,7 +1123,7 @@ To bring a running hub up to an overlay that has gained modules and agents (the 
    agent the hub has that gained a role and a skill (the researcher: `project-management-researcher` and `project-management-research`) is given them with
    `nova member roles projects-researcher --role projects-researcher --role project-management-researcher` (every role it holds) and
    `nova member profile projects-researcher --skill projects-researcher --skill project-management-research` (every skill it takes), each
-   approved the same way. An agent that reads the web must also be named in the pack's `[internet] agents`.
+   approved the same way. An agent that reads the web must also be named in the overlay's `[internet] agents`.
    A hub that was set up with the overlay's earlier separate planner (`projects-planner`) has the researcher plan in its
    place: give the researcher the new model with `nova member profile projects-researcher --model anthropic/claude-opus-5-5`
    (with the skills as above), approve it, and switch the planner off with `nova member disable projects-planner --reason ...`.
@@ -1126,18 +1137,17 @@ waiting for approval (it names them: approve them first, then install). What it 
 and the waiting proposal could then no longer be approved. An upgrade is refused when it would remove a record type that still has records, or a workflow
 with work under way. Finish the work, then remove the module (its records stay readable) and install it again.
 
-A practice pack whose own types and workflows are written on modules names them the same way, in `[practice]`
-(`requires = ["dms", "qms", "inventory>=7"]`): they are installed with it, before the modules its overlay names,
-and none of them is removed while the practice runs. A shared pack otherwise names no modules.
+An overlay names the modules it runs the same way, in `requires` (`requires = ["dms", "qms", "inventory>=7"]`): they are
+installed with it, each after the ones it requires, and none of them is removed while the practice runs.
 
 ## A checklist for a new practice
 
-1. Run the demo and find the shipped pack closest to your work.
-2. Write an overlay on it with your name, time zone, people and modules.
+1. Run a demo (`nova init --overlay harbourview --demo`, or `tidewater`, `openteams`) and find the example closest to your work.
+2. Write an overlay on the base organization with your name, time zone, people and the modules you require.
 3. Design the data classes, then give each role the narrowest grants that work.
 4. Change the workflows in the browser until they match how you work. Set `risk` and `signer` on each step.
 5. Add agents one at a time: a sponsor, a role, a skill and a low risk limit. Try each one's work with the
-   `standin` model and the pack's stand-in answers first.
+   `standin` model and the stand-in answers first.
 6. Let it answer with a model (a new agent's default is a local one through Ollama) once its work reads right with
    stand-ins.
 7. Run `nova verify`, and keep a copy of the track's head off the machine.

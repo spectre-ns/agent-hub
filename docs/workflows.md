@@ -300,7 +300,7 @@ A workflow is about a record (`record = "<Type>"`). The states form moves that r
 - **A type with no lifecycle** (no `[lifecycle]`, a patient, say) may still be walked: the run keeps where the
   record is (`run["at"]`) instead of moving it. So does a state the record's field has no value for (a stop only the
   run knows, such as a final sign-off that moves nothing): the field stays where it was. Prefer a value: then the
-  record itself says where it is. Every pack and module Nova ships lists each of its workflows' states on the
+  record itself says where it is. Every module Nova ships lists each of its workflows' states on the
   type.
 - **The status lozenge on a record's page is the record's own**: its state field's value, or a stop only its own
   workflow keeps (the workflow its type names, or one its scope record chooses). Work about the record that is
@@ -315,7 +315,7 @@ A workflow is about a record (`record = "<Type>"`). The states form moves that r
 
 A record type that names its own workflow (`workflow = "<id>"` in the type) and that workflow each say their part
 once. Nova checks the pair (`catalog.lifecycle_fit`) when either is proposed or approved, against the other as
-it is in force, and when a pack or module installs both.
+it is in force, and when an overlay or module installs both.
 
 | The type says | The workflow says |
 |---|---|
@@ -371,7 +371,7 @@ workflow with no state for where the record is refuses the change, naming the st
 record and changes its scope, is one transaction: the move is judged on the workflow the record follows when the write
 begins (the old run is stopped by the hand-over, not walked on by the move), and the new workflow starts in the state
 the move left it in. A workflow a scope lists, or a
-record follows, is not retired. See [packs.md](packs.md#a-workflow-chosen-by-a-scope-record).
+record follows, is not retired. See [overlays.md](overlays.md#a-workflow-chosen-by-a-scope-record).
 
 ### How it runs
 
@@ -610,7 +610,7 @@ A move that leaves a `requires` field empty is refused, naming the field ("to mo
 Reason"). This applies to every move: by hand, by a workflow, or by a signature. A person's work that makes the move
 when it is done (its one way on) is not done while the move would be refused so: its Done is refused in those words,
 read on the record as the answer would leave it, and the work stays open. The same holds for work in a state with
-several ways out: the move is that of the way its answer chose (its outcome), and its checks (a rule, or code a pack
+several ways out: the move is that of the way its answer chose (its outcome), and its checks (a rule, or code a module
 names) and its `requires` fields are decided when the work is finished, so a refused way out is
 refused at that call ("Can't do the work: ...", also in its dialog and for `record.advance`), the work left open, nothing
 written, no run stuck. What that way's own automations write (a `record.update` of the record) is not there yet: a field
@@ -725,7 +725,7 @@ A deterministic action. No model runs in an automation. It is an automated state
 [[edge.do]]
 id = "write"
 action = "record.create"             # record.create | record.update | record.advance | record.child | record.comment |
-                                     # message.send | workflow.start | context.set, or an action the pack adds (appointment.book)
+                                     # message.send | workflow.start | context.set, or an action a module adds (appointment.book)
 [edge.do.params]
 type = "MedicationRequest"
 [edge.do.params.data]
@@ -902,7 +902,7 @@ files = "{{record.signed_letter}}"   # an attachment field's value: one file or 
 ### An agent that reads outside words
 
 A step an agent does that reads words from outside the practice (it names `internet`, is for a role a web agent holds, or
-reads a provider the pack lists as text strangers wrote, `OUTSIDE`) is **outside work**. The agent's answer is only that
+reads a provider a module lists as text strangers wrote, `OUTSIDE`) is **outside work**. The agent's answer is only that
 step's output, a draft, and Nova checks the workflow's shape so that no edge saves, sends, posts or starts anything before a
 person has decided on it:
 
@@ -935,11 +935,11 @@ text = "{{review.findings}}"
 The state the edge leads to is then for a person only (as above) or a state worked by automations alone whose automations and
 edges never read the draft. A failed send goes to `on_fail`, whose work lists the draft in its `context`, so the person it
 falls to is shown what the agent wrote and can send it by hand; that work, and the automations and `when`s on the edges out of
-that state, may read the draft. The check runs when a workflow is proposed or approved, when a pack is loaded, when a web
+that state, may read the draft. The check runs when a workflow is proposed or approved, when an overlay or module is loaded, when a web
 agent is given a role and when the work is taken, and the owners who approve a workflow that sends unread are told so. The
 person who decides is shown a note above the draft that it was written after reading outside words. Among agents only one
 listed in `[internet] agents` does outside work of either kind: any other agent is not given, offered or let take such a
-step, and may not hold its role (a pack that gives it one is not loaded). See docs/customizing.md, "Internet access".
+step, and may not hold its role (an overlay that gives it one is not loaded). See docs/customizing.md, "Internet access".
 
 ### wait
 
@@ -1034,7 +1034,7 @@ held, taken over, passed on, answered or decided, an agent's included (the track
 record's History shows. A run someone has begun is left alone, and one whose record still meets the condition is not
 touched. Needs `where` and a `record`.
 
-A workflow may refuse a start in its own words: `trigger.start_guard = "<guard>"` names a guard in a pack.py's `GUARDS`
+A workflow may refuse a start in its own words: `trigger.start_guard = "<guard>"` names a guard in a module's pack.py `GUARDS`
 (the practice's or a module's), a function `(values, ctx)` (and `hub`, if it takes it) that returns a list of
 problems. It is given the start form's values and `ctx` with `run` (`record`, `subject`, `started_by`, `workflow`),
 `input` and `by`. When it returns problems, the start is refused with them and nothing is made: no run, nothing on the
@@ -1097,7 +1097,7 @@ tone = "warm"
 - **To try an engine block on one machine**, `scripts/dev-engine.py` is a real engine for the webhook path: a small
   HTTP service that does a block's work with a local model through Ollama (`--model`, default `qwen3.5:4b`).
   Start it, then serve Nova with `NOVA_ENGINE_WEBHOOK_URL=http://127.0.0.1:8215/hook`. A block's
-  `target` names a flow there (what the model is asked, and the shape of its answer); the pack's
+  `target` names a flow there (what the model is asked, and the shape of its answer); the clinic module's
   `clinic-post-claim-to-erp` has one built in, and `--flows` adds more. It posts nothing anywhere: it is for seeing an
   engine block queued, under way and done with a call that really takes time, not a back office.
 - A job cut short (its worker stopped, or it ran past twice its engine's time limit) fails saying so when it was
@@ -1114,7 +1114,7 @@ tone = "warm"
 | `input` / `input.<name>` | the run's inputs, or one of them |
 | `<work>` | earlier work's (or an automation's) whole output |
 | `<work>.<field>` | one field of it |
-| `provider:<name>` | computed data: `free-slots`, `members`, or a provider the pack adds |
+| `provider:<name>` | computed data: `free-slots`, `members`, or a provider a module adds |
 | `file:<field>` | the file in that attachment field of the run's record: its name, type, size and words (none for a scan or a photo), and whether it is a picture; never its bytes. It needs a `record:<class>` entry beside it, the run's record's class |
 
 A step whose `file:` entry is a picture (a PNG, JPEG or WebP photo of a document) is answered by the model the
@@ -1141,11 +1141,11 @@ Ollama is asked to refuse one its window does not hold, and the work goes to a p
   A page whose picture cannot be taken out here (a fax's, JBIG2, JPEG 2000 or CMYK) is named as one the model cannot
   see, and the runner says so.
 - **Models off the premises.** A model off the premises is shown no file, and nothing is read for it: it is given
-  what each file is (name, type, size) and works from the record's values ([packs.md](packs.md#models-off-the-premises-modelshosted)).
+  what each file is (name, type, size) and works from the record's values ([overlays.md](overlays.md#models-off-the-premises-modelshosted)).
 
 A picture can be read first instead, by a model made to read documents: the one the agent's profile names as
 `reading_model` (GLM-OCR through Ollama, `ollama/glm-ocr`, for one), where the step's skill says how (`[reading]`, in
-[packs.md](packs.md#skills)). It is asked for the picture's words and, when they are those of a form the skill knows,
+[overlays.md](overlays.md#skills)). It is asked for the picture's words and, when they are those of a form the skill knows,
 for each of the form's fields by name, and what it read goes in the file's `reading` (`by`, `words`, `fields`). The
 step is then answered by the profile's `model` from what was read, shown neither the picture nor anything else the
 step reads; the picture's words go in the skill's `words` field as read, never as the answering model would have
@@ -1196,7 +1196,7 @@ not sign.outcome == 'decline'
 Paths look up values in the run, and a missing path is `null`. The operators are `== != < <= > >= in and or not` and
 parentheses.
 
-`me`, the member looking at a view (`record.assignee == me`), is for a view's condition only (`docs/packs.md`). A
+`me`, the member looking at a view (`record.assignee == me`), is for a view's condition only (`docs/overlays.md`). A
 workflow's condition, like a type's check, is the same for whoever writes the record or whatever starts the run, so one
 that says `me` is refused. A reference compares as the record it names (`record.client == 'Client/7f3a'`), however it is
 written.
@@ -1268,7 +1268,7 @@ people only.
 
 1. Propose a change: **Workflows → (workflow) → Edit workflow**, or `POST /api/workflows` with `{source, note}`.
    `POST /api/workflows/check` with `{source}` reports problems without proposing anything.
-   Nova checks it against the pack's roles, skills, actions and data classes, and lists every problem.
+   Nova checks it against the roles, skills, actions and data classes, and lists every problem.
 2. A *different* person who is a policy owner approves it. The approver sees the diff and the **agent impact**: work
    agents may now do that they could not before.
 3. New runs use the new version. Runs already started finish on their own version.

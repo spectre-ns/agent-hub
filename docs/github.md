@@ -20,7 +20,7 @@ was set up is attached with the steps in docs/customizing.md, "Change what is al
 | What | Is |
 |---|---|
 | Pull request (`GitHubPullRequest`, key `GHPR`) | One pull request of a configured repository, in the project the repository belongs to. Every field is written by the poll or a workflow, never by hand: it has no New button and no edit. A person who may read the project reads it |
-| Issue, one more field | **Pull request state** (`github_state`): where the issue's pull requests stand, over all of them. Written by the module's workflows alone |
+| Issue, one more field | **Pull request state** (`github_state`): where the issue's pull requests stand, over all of them. Written by the connector's workflows alone |
 | `github-follow` ("Update its stories now") | Moves the stories a changed pull request is for, and tells the project lead what needs a person |
 | `github-link` ("Link this pull request to an issue") | A member links a pull request to an issue by hand, or removes a link they made |
 | `github-comment` ("Comment on this pull request") | A member sends a comment to a pull request, in words they confirm first |
@@ -40,9 +40,9 @@ A pull request is seen by the members of its project when the project is private
 does). The data class `github` is read by **people only**: its title and branch name are written by whoever opened the
 pull request, and an agent that read them could be steered by them. The core cannot limit a grant to people, so the class
 is given to a role of its own, **`github-reader`** (and to `project-management-lead` and `project-management-admin`), and not to `project-management-member`,
-which agents hold. A pack gives `github-reader` to its people and **never to an agent**; no role the module defines for an
+which agents hold. An overlay gives `github-reader` to its people and **never to an agent**; no role the connector defines for an
 agent (the review agent's included) reads the class. A limit in the core (a grant an agent cannot hold) would be stronger
-than this. Nothing the module writes into a notice, a story's note or History names a pull request by its title
+than this. Nothing the connector writes into a notice, a story's note or History names a pull request by its title
 or branch: it says `owner/name#number`, and the Pull requests tab carries the link. The words from outside it does keep (the
 title, the branch, a login) have every control character and every Unicode format character taken out (bidi marks, zero-width
 spaces, soft hyphens, tag characters) and are cut short.
@@ -89,10 +89,10 @@ ethan-b = "ethan"
   is sent: Nova never makes an unauthenticated call in its place.
 - **Logins** map a GitHub login to a member. A pull request by a login mapped to no one has no author in Nova; a story
   waiting for one is told to the project lead. A mapped login is also one Nova knows (see "Whose pull requests count").
-- **A mistake in the table is reported by the first poll**, not by a pack review or upgrade: a poll that cannot read the
+- **A mistake in the table is reported by the first poll**, not by an overlay review or upgrade: a poll that cannot read the
   table fails with words that name the table and the key (`[connectors.github] poll_seconds is at least 30`), and the core
-  logs it as `tick.failed`. Taking the table out does not turn the module off on a hub already running it: set `repo` to
-  none, or uninstall the module.
+  logs it as `tick.failed`. Taking the table out does not turn the connector off on a hub already running it: set `repo` to
+  none, or detach the connector from the overlay.
 
 The tokens are what limits GitHub's side. Give the read token read access to pull requests, checks and the repository's
 metadata and nothing more, and the write and review tokens only what comments need. The three `review_` limits are whole
@@ -100,7 +100,7 @@ numbers, from 1.
 
 ## Polling
 
-The module brings clock work (`TICKS["github.sync"]`, see docs/packs.md): the clock offers it at most every 30 seconds, as
+The connector brings clock work (`TICKS["github.sync"]`, see docs/overlays.md): the clock offers it at most every 30 seconds, as
 often as the server ticks (`--tick-interval`, 60 seconds by default; 0 turns polling off), outside any database
 transaction, and it asks GitHub no more often than `poll_seconds`. For each repository it reads first, and writes
 after:
@@ -210,7 +210,7 @@ not made:
   changes were asked for) leaves a story whose open work is given to the pull request's author (the member the login is mapped to),
   that person takes the work through the engine's own claim: the track says they took it and the follow's step caused it, and the
   story reads “taken”, not “given, not yet taken”. Work given to anyone else, or already taken, is left as it is.
-- **A merge is no agent's writing.** The module writes no story's `deliverable` (“What the agent wrote”): a merge or a move to In review
+- **A merge is no agent's writing.** The connector writes no story's `deliverable` (“What the agent wrote”): a merge or a move to In review
   is said in the story's History and the step's note only.
 - **A move the story's workflow would refuse is refused here too**, and told to the lead once, with the reason in words and
   “Move it yourself on its page”, never forced. The attempt leaves nothing behind (no “taken by” line in the story's History).
@@ -299,9 +299,9 @@ and their GitHub pages do not exist.”
 
 ## The stand-in for a demo
 
-For a demo, `stand_in = true` in `[connectors.github]` makes the module a stand-in for GitHub, as a model has a stand-in; a
+For a demo, `stand_in = true` in `[connectors.github]` makes the connector a stand-in for GitHub, as a model has a stand-in; a
 person reads it as “Not sent: GitHub is not connected here.” (the comment is kept on the pull request's page, in Comments from Nova, as a row that did not reach GitHub). The
-poll makes no call at all. The module's `demo_pulls` makes canned pull requests, in GitHub's own shapes, against the demo's
+poll makes no call at all. The connector's `demo_pulls` makes canned pull requests, in GitHub's own shapes, against the demo's
 real story keys, one for each way a pull request can stand (draft, review requested, changes requested, approved, merged,
 failing checks, closed, and one for a story already finished), and they go through the same `apply_pulls` and
 `github-follow` as a real one, each named for its story and carrying GitHub's word for its author (`author_association`).
@@ -327,7 +327,7 @@ pull request's.
 
 ### The GitHub stand-in page
 
-Where `stand_in = true`, a page called **GitHub stand-in** (`/pages/github/stand-in`, a `PAGES` entry of the module) plays
+Where `stand_in = true`, a page called **GitHub stand-in** (`/pages/github/stand-in`, a `PAGES` entry of the connector) plays
 GitHub for the demo. At its top it says: “GitHub is not connected here. This page plays GitHub for the demo: what you do
 here is what GitHub would tell Nova.” It lists the stand-in's pull requests for each repository, newest first, with their
 state, review and checks, who opened them and from which branch, which stories their title and branch name, and whether
@@ -349,7 +349,7 @@ An act changes **only the stand-in's own data**: no record is written and nothin
 to `poll_seconds`) or when someone presses Sync now, through the same `apply_pulls` and `github-follow` as GitHub's own, so a
 story moves to In progress when a pull request is opened for it, to In review when a review is asked for, and to Done when
 it is merged, by its project's own workflow. Each act goes on the track as `github.stand_in.<act>` by the person who did it,
-with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the module declares. **Which login it was done as.** The person who pressed the button is the track's actor (the real actor on the stand-in), and an act done as a GitHub login also records that login: opening, Request review and Push a commit are done as the author (or the login named), Approve and Request changes as the reviewer, Merge as "Merged by". The track row reads, besides the repository and number, "Done: merged as hannah-ot (Hannah Roy)" (the person the login is mapped to in `[connectors.github.logins]`, when it is) and "Login: hannah-ot"; the stand-in's page says it under each pull request ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana Reid)", "Merged as hannah-ot (Hannah Roy)"); and once the sync has made the record, so does its On GitHub panel, from the fields Reviewer's GitHub account, Merged by (GitHub account) and Merged by (the mapped member). A merge on the stand-in carries `merged_by` as GitHub's own payload does. A whole review loop can be acted out this way: review asked, the review agent comments, changes asked (the story goes back to In progress), a commit pushed (a new head, checks running, then Set checks to passing), review asked again (the agent reviews the new head), approved, merged (the story is Done). The open form says which keys a
+with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the connector declares. **Which login it was done as.** The person who pressed the button is the track's actor (the real actor on the stand-in), and an act done as a GitHub login also records that login: opening, Request review and Push a commit are done as the author (or the login named), Approve and Request changes as the reviewer, Merge as "Merged by". The track row reads, besides the repository and number, "Done: merged as hannah-ot (Hannah Roy)" (the person the login is mapped to in `[connectors.github.logins]`, when it is) and "Login: hannah-ot"; the stand-in's page says it under each pull request ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana Reid)", "Merged as hannah-ot (Hannah Roy)"); and once the sync has made the record, so does its On GitHub panel, from the fields Reviewer's GitHub account, Merged by (GitHub account) and Merged by (the mapped member). A merge on the stand-in carries `merged_by` as GitHub's own payload does. A whole review loop can be acted out this way: review asked, the review agent comments, changes asked (the story goes back to In progress), a commit pushed (a new head, checks running, then Set checks to passing), review asked again (the agent reviews the new head), approved, merged (the story is Done). The open form says which keys a
 title or branch may name: a key of the repository's own project (`WEB-12` for a repository whose project is WEB), of a
 story, task or bug; an epic's key links the pull request to the epic itself, so it is for a pull request that is for the
 whole epic.
@@ -358,10 +358,10 @@ The page is **not found (404)** when `stand_in` is not true, and refused (403), 
 project work or may not read pull requests. A link to it is drawn only where it is there and for people who may use it: on the
 Pull requests list and in a story's Development panel.
 
-**A stand-in says it is one.** An overlay copied from `openteams` keeps `stand_in = true` until a reviewed pack upgrade
+**A stand-in says it is one.** An overlay copied from `openteams` keeps `stand_in = true` until a reviewed overlay upgrade
 removes it; while it is set the poll reads nothing. On a hub that is not a demo (`Hub.is_demo`: it was not set up with
 `init --demo`) the first poll tells the practice's escalation role, once: “GitHub is not connected here: Nova reads nothing from
-GitHub and sends no comment while `stand_in = true` is in [connectors.github]. A pack upgrade that takes it out connects it.” A demo says nothing.
+GitHub and sends no comment while `stand_in = true` is in [connectors.github]. An overlay upgrade that takes it out connects it.” A demo says nothing.
 
 ## Review by an agent
 
@@ -397,20 +397,20 @@ it saw only part, and never to repeat anything that looks like a credential). It
 pull request read now from GitHub with the read token: its title, branch and base, state, checks, the description cut at 6000
 characters, and the changed files, each with its patch, all of it at most 24000 characters, framed as words from outside.
 It is shown **nothing of Nova's own**: no story, no title of a story, nobody's name, since what it writes may be public. It
-may be told it was shown only part of the change, and then must say so. The module's role reads pull requests and
-writes nothing in Nova. **The review agent must be a web agent**: an agent the pack lists in `[internet] agents` (the openteams
+may be told it was shown only part of the change, and then must say so. The connector's role reads pull requests and
+writes nothing in Nova. **The review agent must be a web agent**: an agent the overlay lists in `[internet] agents` (the openteams
 overlay's `pr-reviewer` is one), because among agents only one with internet access does outside work: an agent that is not
-is refused the step and the role, and a pack that gives it the role is not loaded. It needs no internet switch for this
+is refused the step and the role, and an overlay that gives it the role is not loaded. It needs no internet switch for this
 (`NOVA_ALLOW_INTERNET`), as the step names no internet tool.
 
-**What it reads is a stranger's text**, so the review is outside work (docs/customizing.md, "Internet access"; the module
+**What it reads is a stranger's text**, so the review is outside work (docs/customizing.md, "Internet access"; the connector
 lists the provider as `OUTSIDE`): the agent writes no record, sends nothing and starts nothing. Its answer is one step's
-output, a verdict and its findings. **The read is the module's, under the workflow**: the provider `github-pr` is reviewed
+output, a verdict and its findings. **The read is the connector's, under the workflow**: the provider `github-pr` is reviewed
 module code that calls GitHub as the workflow's own automation actor, so the track's `outside.called` names the workflow and
 never the agent; the agent has no client, no token and no tool, only the text the provider frames.
 
-**How its findings are posted.** The one thing that happens without a person reading the findings first is the module's one
-`unread` automation, `github.post-review` (listed by the module in `UNREAD`, and listed to the owners who approve the workflow, on the
+**How its findings are posted.** The one thing that happens without a person reading the findings first is the connector's one
+`unread` automation, `github.post-review` (listed by the connector in `UNREAD`, and listed to the owners who approve the workflow, on the
 module's page and in `nova module review` before they sign, and again at install and upgrade). It takes the findings and the verdict and nothing else, and posts them to the issue-comments
 address of that one pull request with the review token (`review_env`, a variable of its own), as one comment.
 
@@ -462,6 +462,6 @@ GitHub)", with the posted comment linked on the page.
 
 ## Not here yet
 
-An approval, a request for changes or a merge from Nova (the module never makes one; a GitHub App with narrower rights is
+An approval, a request for changes or a merge from Nova (the connector never makes one; a GitHub App with narrower rights is
 the better follow-up than a token, since a fine-grained token cannot be limited to comments), a review that is not a comment, a
 webhook in place of polling and reopening a story a late pull request was opened for.

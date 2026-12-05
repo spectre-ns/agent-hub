@@ -1,29 +1,65 @@
-# Packs: setting up another kind of practice
+# Overlays and modules: setting up a practice
 
-A pack is a directory that makes a Nova install a particular kind of practice: a family clinic, a dental office, a law firm,
-an accountancy. `packs/accounting-office` (a thin root over the `modules/accounting` module) is the example. `tests/packs/accounting` is a minimal one, about 300
-lines in all.
-
-[Customizing Nova](customizing.md) says when to write a pack, and when an overlay (your own practice on a
-pack that ships, `base = "<pack>"`, or the base organization, `base = "base"`) or a module is enough.
+Nova is built in layers. Each one is written on the ones before it:
 
 ```
-pack.toml          the practice, its subject, roles, data classes and grants, seed members, calendar
-workflows/*.toml   the first version of each workflow (the practice changes them through change control)
-skills/*.toml      what agents know how to do: instructions, and the shape of the answer
-blocks/*.toml      the first version of each block: python, prompt or engine steps workflows can reuse
-types/*.toml       the first version of each record type: fields, lifecycle, screens, signatures, key
-pack.py            optional Python: summaries, registration, actions, providers, guards, stand-in answers
-lib/*.py           optional, with pack.py: more of its code, a module a file
+core         nova/               record types Record and Page, workflows, the track, change control; knows no trade
+modules      modules/<id>/       a domain or a capability: accounting, clinic, project-management, dms, qms, plm, wiki...
+connectors   connectors/<id>/    what comes from outside Nova (GitHub), attached by an overlay
+base         base/               the base organization: settings, roles, views and skills every practice starts from
+overlay      <your repository>/  one client's practice: its name, people, agents, settings and its choice of modules
 ```
 
-Install a pack with `nova init --pack <name or path>`. Packs are looked up in `packs/`, or in
-`$NOVA_PACKS`; an overlay (a pack that names a `base`) is not kept there but among the overlays (`overlays/`, or
-`$NOVA_OVERLAYS`) or in a repository of its own, given by path.
+There are no packs. A kind of business is a **module** (the accounting module, the clinic module), and a practice is an
+**overlay** that requires the modules it runs. One hub runs one practice: one overlay on the base organization with the
+modules it requires, and every lookup spans all of them. Load order is the required modules (each after the ones it
+requires), then the base organization, then the overlay last.
+
+[Customizing Nova](customizing.md) says which to write: an overlay for your own practice, a module for a capability
+any practice could install. `overlays/harbourview`, `overlays/tidewater` and `overlays/openteams` are the examples: a
+clinic, an accounting office and a software company, each about a page of TOML and a demo script. The overlays shipped
+here are examples. A real overlay lives in its client's own repository.
+
+## An overlay
+
+```
+pack.toml          the practice: base, requires, settings, subjects, roles, data classes and grants, members, calendar
+types/*.toml       its own record types (a kind of a module's type), or a module's type replaced by id
+workflows/*.toml   its own workflows, or a module's replaced by id (the practice changes them through change control)
+skills/*.toml      what its agents know how to do, or a module's skill replaced by id
+blocks/*.toml      its own blocks, or a module's replaced by id
+views/*.toml       its own screens and dashboards, or a module's or the base's replaced by id
+scripts/*.py       its own code: actions, guards and checks, demo data, stored-data upgrades (below)
+```
+
+Only `pack.toml` is needed. (The file keeps the name it always had; an overlay is the only thing it describes.) An overlay
+has no `pack.py` and no `lib/`: its code is `scripts/`, and everything else it runs is a module's, reviewed with that
+module. Set one up with `nova init --overlay <path or example name>`; an example is looked up in `overlays/`, or in the
+directories of `$NOVA_OVERLAYS` (a path list), and a name found in more than one place is refused. Add `--demo` for demo
+records and open work.
+
+What an overlay says:
+
+- **`base = "base"`**: the base organization it stands on. The base brings no types; it adapts to whatever the modules
+  bring, with a list view, a tree, a record screen and an "owned records" tab for every type, written against `Record`
+  and `Page`, so a new type works before anyone writes a screen for it.
+- **`requires = [...]`**: the modules it runs, each by id and least version (`"project-management>=15"`). They install
+  first, in dependency order, and are not removed while the practice runs. An overlay does not carry a module's content
+  itself; it requires the module.
+- **Settings and people**: `[practice]`, `[[subjects]]`, roles, data classes, grants, members and agents, the calendar.
+- **Words for a module**: `[types.<TypeId>]`, `[role_words.<role id>]` (below).
+- **Connectors**: `connectors = ["github"]`, or `[connectors.github]` with the connector's settings (below).
+- **Replacements by id**: a type, workflow, skill, block or view the overlay defines with the id of one a module or the
+  base has, replaces it for this practice. The module's later upgrades then leave it alone and `nova overlay status`
+  says it is overridden.
 
 ## pack.toml
 
 ```toml
+base = "base"
+requires = ["accounting>=1", "crm>=14", "correspondence>=1"]   # least versions; "dms" alone means any
+# connectors = ["github"]
+
 [practice]
 id = "lighthouse"
 kind = "accounting"
@@ -31,12 +67,9 @@ name = "Lighthouse Accounting"
 jurisdiction = "Nova Scotia, Canada"
 data_residency = "Canada"
 escalation_role = "partner"          # who gets items no one else can take
-# requires = ["dms", "qms"]          # modules its own types and workflows are written on: installed with it, first
-                                     # (an overlay's `modules` adds to them and never drops one), and not removed
-                                     # while it runs; "inventory>=7" also names the least version
 
 [[subjects]]                         # who or what the work is about; one table each, the first is the main one
-type = "Client"                      # the record type (it extends the core's Subject); a run's `record` points at one
+type = "Client"                      # the record type, from a module (crm's Client); a run's `record` points at one
 label = "Client"
 plural = "Clients"
 path = "clients"                     # its web pages: /clients, /clients/<id>, and its parts under it
@@ -82,25 +115,31 @@ roles = ["preparer"]
 profile = { model = "litellm/firm-local", max_risk = "medium", skills = ["return-prep"] }
 ```
 
-A pack or module names an event it declares (`[[events]]` with an `id`, a `label` and the `fields` it carries). The track
-names the event by that label, so a module's own events (`github.stand_in.merge`: "GitHub stand-in: pull request
+A table the overlay says replaces the base's whole (`roles`, `members`...), except `[practice]`, which is said a key at a
+time, and `[types.X]` and `[role_words.X]`, which are said a type or a role at a time.
+
+A module or overlay names an event it declares (`[[events]]` with an `id`, a `label` and the `fields` it carries). The
+track names the event by that label, so a module's own events (`github.stand_in.merge`: "GitHub stand-in: pull request
 merged") read in plain words and not as their key; an event with no label is named from its key.
 
 An agent that names no `model` is given Nova's default when it is installed: `NOVA_DEFAULT_MODEL`, else
 `ollama/qwen3.5:4b`, a local model through Ollama (`OLLAMA_URL`). It is written into the agent's profile, so a
-later change of the default moves no agent. `model = "standin"` answers from the pack's `STANDINS`, with no model.
-`vision_model` names the model a picture is shown to, and `reading_model` the one a picture is read with first
-([workflows.md](workflows.md#context-what-work-reads)).
+later change of the default moves no agent. `model = "standin"` answers from the `STANDINS` of the module or overlay
+that brings the skill, with no model. `vision_model` names the model a picture is shown to, and `reading_model` the one
+a picture is read with first ([workflows.md](workflows.md#context-what-work-reads)).
 
-### Modules a pack installs with it
+### Modules an overlay requires
 
-A pack (or an overlay's `modules`) may name modules to be installed with the practice. Each comes as it would from
-`nova module install`, including what it adds to types, views and workflows another part owns (its `extends/types`,
-`extends/views` and `extends/workflows`, additions only: a field, a widget, a state): they are put in once every
-part's own definitions are in, each module after the ones it `requires`. `nova module plan <module>` on a new practice
-therefore shows nothing to change. Because the additions come after every definition, a module's own types, workflows
-and views cannot use a field or widget that another module installed with it adds; install such a module afterwards
-with `nova module install`.
+Each module comes as it would from `nova module install`, including what it adds to types, views and workflows another
+unit owns (its `extends/types`, `extends/views` and `extends/workflows`, additions only: a field, a widget, a state, an
+edge): they are put in once every unit's own definitions are in, each module after the ones it `requires`.
+`nova module plan <module>` on a new practice therefore shows nothing to change. Because the additions come after every
+definition, a module's own types, workflows and views cannot use a field or widget that another module installed with it
+adds; install such a module afterwards with `nova module install`.
+
+A module may itself `requires` other modules (`requires = ["wiki>=14"]`), and its types may extend only the core's, its
+own, and those of the modules it requires. A role or code id a module brings that already exists refuses the module, and
+the practice stays unchanged.
 
 Two shared modules: `correspondence` brings `Communication` (a message to or from the subject it is about, owned by
 it: `owner = "Subject"`) and the data class `correspondence`, so a practice names the class once whatever its trade; a
@@ -111,10 +150,41 @@ type leaves it unset: under `[also]` a module may add `standard`, `active`, `dat
 the `clinic-patient-question` workflow, and nothing replaces the module's type (a clinic message is not a FHIR
 resource: it takes the shared shape, `direction`, `channel`, `subject` line, `body`, owned by the patient). `crm` brings `Client` (a core `Subject`) and `crm-client-setup`.
 
+### Connectors (`connectors`, `[connectors.<id>]`)
+
+GitHub, mail, chat and outside MCP servers come from outside Nova, so they are not in the module stack. A connector is a
+directory (`connectors/<id>/connector.toml`, or in a path of `$NOVA_CONNECTORS`) laid out as a module is, and the overlay
+attaches it by name. Its settings are the overlay's, read by the connector's code:
+
+```toml
+[connectors.github]                  # or just connectors = ["github"] for none
+repos = ["owner/name"]
+```
+
+A connector `needs` modules the overlay requires (the github connector needs `project-management`), may add to those
+modules' definitions only, its type ids start with its name (`GitHubPullRequest`), and it is refused when the overlay lacks
+a module it needs. A connector may rename a type of its own the way a module does (below).
+
+### Code of its own: `scripts/`
+
+An overlay's `scripts/<name>.py` files are code, held to the same review as a module's: their bytes are in the overlay's
+code hash and digest, a script that differs from the one reviewed is not run, and a policy owner reviews it
+(`nova overlay review`) before another upgrades to it (`nova overlay upgrade`). Each runs in name order as a module of its
+own. They may declare the same tables as a module's code file ([A module's code](#a-modules-code-packpy)), under ids that
+start with the overlay's name (`openteams.sync`, `openteams-guard`), except `OUTSIDE` and `UNREAD`, which change what an
+agent may read unread and stay with modules.
+
+- **`scripts/demo.py`** defines `demo(hub)`, run by `nova init --overlay <name> --demo` after the modules' own demos, and
+  `DEMO_REPLACES = ["inventory", ...]`: modules whose generic demos are not run, because this practice makes their records
+  itself with its own data (an invented client, a project, a handbook).
+- **`scripts/upgrades.py`** defines `UPGRADES = {"<overlay>-<id>": fn(hub, actor)}`: what a new version of the overlay does
+  to the records an older one left (below).
+- Any other script holds actions, guards, checks, stand-ins and helpers the overlay's workflows name.
+
 ### A practice's words for a module's type (`[types.<TypeId>]`)
 
 A module's record types are general: their keys are neutral and their words are the module's own. A practice that
-builds on the module chooses its own, in its pack.toml, without replacing the type:
+builds on the module chooses its own, in its overlay's pack.toml, without replacing the type:
 
 ```toml
 [types.ContractProposal]
@@ -125,7 +195,7 @@ summary = "A proposal for one SBIR topic."
 ```
 
 Only `key`, `label`, `plural`, `summary` and `number` may be said. The first four are the module's text with those
-lines set, nothing else changes. `number` is different (below): the type's text is not replaced. It is installed as the overlay's replacement of the module's type (the same machinery as a type of the
+lines set, nothing else changes; `number` is different (below): the type's text is not replaced. The four are installed as the overlay's replacement of the module's type (the same machinery as a type of the
 same id in the overlay's own `types/`): the type gets a version of the practice's own, the module's later upgrades
 leave it alone and `nova overlay status` flags it as overridden ("the module has a newer version" when the module's
 text moved on; the overlay's own upgrade then brings the module's new text in, with the words kept, because the
@@ -136,6 +206,11 @@ key given to two types. The core refuses the rest when the type goes in, as for 
 has (or ever gave its records), the practice's own code, and a **change of key once records exist** (a type keeps the
 key its records were given; it says which one to write). So a practice sets its key before its first record, and an
 existing practice that adopts a module's renamed type writes the key its records already have.
+
+The contracts module is the usual example: `ContractBatch` and `ContractProposal` are kinds of the core's `Page` (owned in the
+wiki: a batch by a space or a page, a proposal by its batch), and an overlay of an SBIR company names its key
+`[types.ContractProposal] key = "SBIR"`. They extend `Page` and not the wiki's `WikiPage`, so each keeps its own data class, states
+and workflow while sharing the wiki's tree.
 
 #### The pattern of a number series (`number`)
 
@@ -163,7 +238,7 @@ series of its own, from 1.
 
 ### A practice's words for a module's role (`[role_words.<role id>]`)
 
-A module's roles have names a module chooses; the practice that builds on it says its own, in its pack.toml, without
+A module's roles have names a module chooses; the practice that builds on it says its own, in its overlay's pack.toml, without
 replacing the role:
 
 ```toml
@@ -223,11 +298,11 @@ Some models send what they are given off the premises:
 An agent uses one only when both of these hold:
 
 1. Nova's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`.
-2. The practice has approved it for that agent, in one of two ways. Its pack lists it:
+2. The practice has approved it for that agent, in one of two ways. Its overlay lists it:
 1. Nova's server allows it: `NOVA_ALLOW_EXTERNAL_MODELS=1`, and for Claude has `ANTHROPIC_API_KEY` in its environment. Without the
    flag the agent's chat says its model is not one the practice allows it; without the key it says its model is not set up on
    this server. Both name what to set, and nothing is sent.
-2. The practice's pack lists it for that agent:
+2. The practice's overlay lists it for that agent:
 
 ```toml
 [[models.hosted]]
@@ -239,8 +314,8 @@ agents = ["tax-agent", "bookkeeping-agent"]
 
 Or, for Claude only, a second policy owner approves the agent's profile with that model (see
 [customizing.md](customizing.md)): the approval is the practice's decision, and it lists the model for that agent
-beside the pack's, as Anthropic in region `us` (the API does not say where it runs). The track records it
-(`agent.hosted_listed`: the agent, the model, who asked and who approved; never a key). A pack's own listing needs no
+beside the overlay's, as Anthropic in region `us` (the API does not say where it runs). The track records it
+(`agent.hosted_listed`: the agent, the model, who asked and who approved; never a key). An overlay's own listing needs no
 such approval and is never lost.
 
 **A file stays on the premises.** What goes off the premises is a record's values, never a file. An agent answered by
@@ -255,15 +330,15 @@ a model off the premises:
 A document is read here: an agent whose models are on the premises (its `reading_model`, then its `model`) reads it,
 and writes what it read into the record's fields; the agent off the premises works from those values. So a vision or
 reading model off the premises is refused, and so is a profile whose `model` is off the premises and that names a
-vision or reading model: a pack that does either does not load.
+vision or reading model: an overlay that does either does not load.
 
-**Who can change the list.** The list is part of the pack's pinned settings, so only a reviewed upgrade of the pack
+**Who can change the list.** The list is part of the overlay's pinned settings, so only a reviewed upgrade of the overlay
 changes it.
 
 **What is refused.** Each of these is refused, whoever asks:
 
-- a profile naming a model off the premises for an agent the pack does not list;
-- a pack whose own agents name an unlisted model.
+- a profile naming a model off the premises for an agent the overlay does not list;
+- an overlay whose own agents name an unlisted model.
 
 A new agent added on a model off the premises starts on Nova's local default. The model it asked for is proposed,
 for a second policy owner to approve, like the skills and risk it asked for.
@@ -281,13 +356,13 @@ Anthropic, outside Canada"). With the server's switch off:
   `POST /api/items/<item>/model` as the agent holding the item. The event holds:
   - the step;
   - the model asked and the model that served the call;
-  - the provider and region the pack gives for it;
+  - the provider and region the overlay gives for it;
   - the tokens used;
   - how the call ended.
 - If that event cannot be written, the item goes to people.
 - For a chat turn, the chat writes `chat.model_used`.
 
-**The residency wording.** `data_residency` stays where the practice keeps its data. When the pack lists a model off
+**The residency wording.** `data_residency` stays where the practice keeps its data. When the overlay lists a model off
 the premises, the pages no longer say "Data stays in Canada":
 
 - The practice's facts say **Data is kept in** Canada and **Worked on off the premises by** Anthropic, outside
@@ -455,8 +530,9 @@ types what it says.
 
 ### Types under types
 
-A type may extend another: one of the core's base types (`Subject`, `Booking`...), a module's type, the practice's or
-an overlay's. It is its parent and more, and a chain runs from a core base through as many as eight types:
+A type may extend another: one of the core's base types (`Record`, `Page`, `Subject`, `Booking`...), a module's type, or
+an overlay's own. Every type is a `Record` at the top of its chain; `Page` is an abstract record that puts every type under
+it in one tree. It is its parent and more, and a chain runs from a core base through as many as eight types, never in a loop:
 
 ```toml
 id = "Party"            # the parent: no record is ever only a Party
@@ -648,7 +724,7 @@ restricted = "private"  # optional boolean field: only a record with it true is 
 - **Writing.** A person changes only a record they reach ("<Name> may not change this audit: not a member of the
   client."), adds to a scope they are in ("...may not add an audit to a client they are not a member of."), and moves a
   record to another scope only with reach to both ("...may not move this audit to another client: not a member of
-  it."). The hub's own automation (a workflow step, an import, a pack upgrade) is not limited. A member field on a
+  it."). The hub's own automation (a workflow step, an import, an overlay or module upgrade) is not limited. A member field on a
   record whose scope lists its members, limited or open (a reviewer, an issue's assignee), offers and names only those
   members and holders of the override role: a form's picker leaves the others out, and a save that adds anyone else, by
   hand or over the API, is refused ("Reviewer: Dr. Liam Fraser is not a member of this client, so cannot be picked");
@@ -672,7 +748,7 @@ restricted = "private"  # optional boolean field: only a record with it true is 
 
 ### Sign-off that holds
 
-A state can be **final**: once a record is in it, nothing changes it, not a person, its workflow, a pack upgrade or a
+A state can be **final**: once a record is in it, nothing changes it, not a person, its workflow, an overlay or module upgrade or a
 signature's move, and no move leaves it (`from = ["*"]` does not match it). A final state is locked too. A record in
 one is corrected by another record of its type that reverses it:
 
@@ -684,7 +760,7 @@ final = ["posted"]
 
 The reversing record reverses one that is final, that no other record reverses, and which one it reverses never
 changes. The record page offers "Reverse it": the new record's form holds a copy of the final one's values. What the
-reversal changes (a sign, say) is the pack's to say, in its form or its workflow; the core copies. The copy leaves
+reversal changes (a sign, say) is the module's or overlay's to say, in its form or its workflow; the core copies. The copy leaves
 out a unique key's fields that are not required (a key given by another system, say), since the whole key copied
 would be refused as the record it reverses.
 
@@ -768,7 +844,7 @@ digits are refused, saying how to write one. It is stored exact (MongoDB's Decim
 places, 12.30 and not 12.3; writing the same number again (12.3 over 12.30) changes nothing, so a signature over it
 stays current. JSON (the API, MCP, exports, a backup) carries it as its exact text, `"12.30"`; FHIR, whose decimal is
 a JSON number, gets a number. A condition compares it as a number (a stored 0.10 is 0.1), and Python block code is
-given it as a `Decimal`. There is no currency key: a pack that keeps one says so with a field and a check.
+given it as a `Decimal`. There is no currency key: a module that keeps one says so with a field and a check.
 
 ### Tables
 
@@ -854,7 +930,7 @@ A write that changes the field is refused ("Sharers: only the owner or a physici
 named in one of those fields **as the record stood before the write** (so a write cannot name its writer the owner and
 change the field at once) or holds one of the roles. `fields` are member fields of the record of one value. Whoever may
 write the record still changes everything else on it. A record is made with the field as its maker gives it; Nova's own
-automation, a workflow's write and a pack upgrade are not limited. A role it names must exist.
+automation, a workflow's write and an upgrade are not limited. A role it names must exist.
 
 ### Naming what leaving a choice empty means (`empty`)
 
@@ -894,7 +970,7 @@ same = "site"             # a Crate of the same site: its own `site` is this rec
 ```
 
 The named field is one value of this type, and each type the reference may point at has a field of that name and kind.
-Every write keeps it, whoever writes it, when it adds the reference or changes the field it shares (a pack upgrade, and a
+Every write keeps it, whoever writes it, when it adds the reference or changes the field it shares (an upgrade, and a
 record kept as it was, do not run it): "Crate: Crate 3 is not of the same site as this parcel: choose a crate of its own
 site". When the write changed the field they share and kept the reference, it says what to do about it: "Crate: Crate 3
 is not of the same site as this parcel: clear crate or choose a crate of its own site" (the record's form clears the
@@ -908,12 +984,12 @@ for them: they are cleared first, or moved to the same depot, in their own saves
 ### How a reference is held
 
 A reference field holds `{ reference = "Type/id" }` (with `display`, `version` and `sha256` beside it when it has
-them) or the plain text `"Type/id"`: a form sends the text, a workflow step, an import and most packs' demos the
+them) or the plain text `"Type/id"`: a form sends the text, a workflow step, an import and most demos the
 object. A type that says `object_references = true` holds the object whoever wrote it: a write that gives the text is
 held as the object, for a field, each item of a list of references and a table's column alike, and the type's records
 under it (`extends`) do the same. What reads such a type's references (`{{record.client.reference}}`, a link
 pre-filled on a form, a comparison) reads one shape. A type that does not say it keeps a reference as it was given, so a
-pack's code that reads the text keeps working (the inventory module's, say).
+code that reads the text keeps working (the inventory module's, say).
 
 Either shape reads through `.reference` in a placeholder or a condition: a record that holds the text answers
 `{{record.client.reference}}` with the same `Type/id`. A record written before a type said `object_references` is held
@@ -922,17 +998,17 @@ as the object the next time it is saved.
 ### Checks
 
 A type's `[[check]]` is a rule every write of its records keeps, whoever writes (a person, the API, MCP, a workflow,
-Nova itself); a pack upgrade does not run it, as it does not run `unique`:
+Nova itself); an upgrade does not run it, as it does not run `unique`:
 
 ```toml
 [[check]]
 when = "count(record.lines.*) > 0"                    # optional: the check applies while this holds
 must = "record.amount == sum(record.lines.*.amount)"
-message = "the amount is the sum of its lines"         # the refusal, in the pack's words
+message = "the amount is the sum of its lines"         # the refusal, in the module's words
 ```
 
 A check may instead name code, for a rule a condition cannot say, such as one that reads another record
-(`code = "project-management.parent-is-open"`: a `CHECKS` function of the pack's or module's `pack.py`, given the record as it would
+(`code = "project-management.parent-is-open"`: a `CHECKS` function of the module's `pack.py` (or an overlay script), given the record as it would
 be written and, as `before`, as it was, none for a new one). It says what does not hold itself, so it has no `must` or
 `message`.
 
@@ -976,7 +1052,7 @@ the mover is told only the message. A record's own `[[check]]` reads neither: a 
 written apart from it. A workflow's edge into the state keeps the same checks.
 
 A rule a condition cannot say, such as one that reads the practice's settings, is a move's check that names code: a
-function in the `pack.py` of the pack or module that brings it (`CHECKS`, below). It says itself what does not hold, so
+function in the `pack.py` of the module (or the overlay script) that brings it (`CHECKS`, below). It says itself what does not hold, so
 it has no `must` or `message`; `when` still limits it. qms holds a management review to the inputs the practice names
 (`[practice.qms] review_inputs_required`) this way:
 
@@ -1012,10 +1088,10 @@ only a member named in one of those fields **as the record stands before the mov
 make it by hand; anyone else is refused in words that name who may ("only the owner or the wiki owner role may move it to
 published (Publish)"), and the record's page does not offer the move to them (it lists it under what they may not do, with
 why). `fields` are member fields of the record of one value; a role it names must exist. A workflow's own move, Nova's
-automation and a pack upgrade are not limited. The wiki uses it for Publish: a draft page is published by its owner or a
+automation and an upgrade are not limited. The wiki uses it for Publish: a draft page is published by its owner or a
 wiki owner.
 
-A move can have code work out fields it writes (`writes`): `WRITES` in a pack's or module's pack.py, `fn(record, ...)`,
+A move can have code work out fields it writes (`writes`): `WRITES` in a module's pack.py or an overlay's script, `fn(record, ...)`,
 given the record as it would be once moved (by its field names, as stored) and `hub`, `ref`, `today` and `record_type`
 when it takes them. It returns `{field: value}`, which the move writes in its own write, so a signature that makes it
 covers them (the project-management module composes a release's kept notes again from its issues as the release is moved to
@@ -1431,8 +1507,8 @@ or with its display, in a list widget and in a number worked out in the database
 ## Skills
 
 The base organization (`base/skills/`) carries skills every practice has (the configuration assistant's, `config-assistant`
-and `config-drafting`): a practice on the base has them as its first layer, and a pack, or an overlay on a pack, is given
-them under its own (a skill of the same id in the pack replaces the base's).
+and `config-drafting`): a practice on the base has them as its first layer, and an overlay is given
+them under its own (a skill of the same id in the overlay replaces the base's).
 
 ```toml
 id = "return-prep"
@@ -1488,9 +1564,10 @@ the wrong field; one the step requires that was not read sends the step to a per
 instructions tell the answering model it answers the rest from the file's `reading` (`words`, `fields`), and a guard
 holds the answer against the words, which the answering model did not write.
 
-## pack.py
+## A module's code (pack.py)
 
-Everything is optional. These module-level names are picked up:
+A module's code file is its `pack.py` (the name is kept; an overlay's code is `scripts/*.py`, which may declare the tables marked
+below and none other). Everything is optional. These module-level names are picked up:
 
 | Name | What it is |
 |---|---|
@@ -1503,14 +1580,14 @@ Everything is optional. These module-level names are picked up:
 | `TICKS = {"<module>.<verb>": {"every": seconds, "run": fn(hub, now), "name": "words"}}` | clock work a module brings (the optional `name`, 60 characters or fewer, is what a person reads where this work acted, "GitHub sync"; without it they read "Scheduled work (<module>)", never the id): `run(hub, now)` is called from the engine's tick, each at most once in `every` seconds (30 or more; a module's ids start with its own id and a dot; the last run of each is claimed with one atomic compare-and-set on its stamp, so two tickers, a served hub and a cron `nova tick`, never both run it in one period), outside any database transaction, so it may reach an outside service first (`hub.outside(...)`, below) and write through the hub after. `now` is the tick's time, an aware UTC datetime. A function that raises stops nothing: the track has `tick.failed` once for each different thing it says (its exception's words must hold no secret), and the third failure in a row gives the practice's escalation role one notice, which the next success closes. Code that is not running runs none. A `trigger.schedule` cannot go below 15 minutes and starts a run each time, which is why this exists |
 | `PANELS = {"<module>.<name>": {"of": "Type", "show": fn(hub, member, ref, record)}}` | side panels a module brings to the page of a record of that type (or one under it), drawn near the top of the side column. `show` returns `None` (no panel) or `{"title", "tags": [{"text", "tone"}], "lines": [text], "link": {"href", "text"}, "rows": [{"ref", "text", "tags", "detail", "link"}], "copy": [{"label", "text"}], "note": text or [text]}`. It is called for the person looking and must read only as they may (`hub.linked`, `hub.read_record`, `hub.may_read`); it writes nothing. Every word is escaped, a row's `ref` becomes a link to that record, a `link` is shown only when it is an `http` or `https` address with a host and opens in a new tab, and a `copy` is a button that copies its text (nothing is written). A function that raises is logged and shows no panel; the page is drawn without it. Code that is not running shows none |
 | `PAGES = {"<module>.<name>": {"title", "show": fn(hub, member, query), "act": fn(hub, member, verb, fields), "exists": fn(hub), "may": fn(hub, member), "list_of": "Type"}}` | a page of the module's own at `/pages/<module>/<name>` (core 1.10). `show` returns `{"intro", "lines", "forms", "sections": [{"title", "lines", "forms", "rows": [{"text", "ref", "tags", "detail", "lines", "forms"}]}]}`; a form is `{"label", "verb", "hidden", "submit", "tone", "open", "help", "fields": [{"name", "label", "kind": text, select, textarea or check, "value", "options", "suggest", "help", "required"}]}` (one with no field is a button), and every word is escaped. `exists(hub)` false makes the page a 404 and `may(hub, member)` false refuses the person in words (left out, it lets any person in and no agent: a module that wants an agent on its page says so in its own `may`); a link to it appears on the list page of `list_of` and in a side panel that gives `"page": "<module>.<name>"`, only for who may use it. A change is a POST that carries a verb: `act` runs it and returns the words that say it was done (shown once, in green, on the person's next load of the page: kept by Nova, never in the address, so no link can put words there), or raises `Invalid`, which shows the page again with what was typed. It must change only what the module owns |
-| `OUTSIDE = {"provider id": "words"}` | the providers whose text strangers wrote (a pull request's title, an email): a step an agent does that reads one is outside work, so its answer is only a draft a person decides on (docs/customizing.md, "Internet access"; docs/workflows.md). The words are shown to the owners before they sign (the module's page, `nova module review`, `nova module plan`, `nova pack review`) and said again at install and upgrade. Written as a literal table in pack.py (see below) |
-| `UNREAD = {"action id": {"params": ["text"], "words": "..."}}` | the actions an automation may use with `unread = true`: they send an agent's words as they are, to the one place the record names, with no person reading them first. `params` are the only parameters the action takes there, `words` what it does, in a sentence. Listed to the owners who approve a workflow that uses one, to those who review a module or pack that has one before they sign, and at install and upgrade. Written as a literal table in pack.py (see below). A pack's own code only: a custom overlay brings none |
+| `OUTSIDE = {"provider id": "words"}` | the providers whose text strangers wrote (a pull request's title, an email): a step an agent does that reads one is outside work, so its answer is only a draft a person decides on (docs/customizing.md, "Internet access"; docs/workflows.md). The words are shown to the owners before they sign (the module's page, `nova module review`, `nova module plan`, `nova overlay review`) and said again at install and upgrade. Written as a literal table in pack.py (see below) |
+| `UNREAD = {"action id": {"params": ["text"], "words": "..."}}` | the actions an automation may use with `unread = true`: they send an agent's words as they are, to the one place the record names, with no person reading them first. `params` are the only parameters the action takes there, `words` what it does, in a sentence. Listed to the owners who approve a workflow that uses one, to those who review a module that has one before they sign, and at install and upgrade. Written as a literal table in pack.py (see below). A module's code only: an overlay's scripts bring none |
 | `WRITES = {"id": fn(record) -> {field: value}}` | what a move writes besides the fields it asks for, as code (`writes = "<id>"` on a `[[lifecycle.transition]]`): given the record as it would be once moved, it returns the fields to write in the move's own write. It takes `hub`, `ref`, `today` and `record_type` when it names them; not loaded, it refuses the move |
 | `CHECKS = {"id": fn(record) -> [problems]}` | a move's check that is code (`[[lifecycle.transition.check]] code = "<id>"`): given the record as it would be once moved (its fields, by name), it says in words what does not hold. One that takes `hub` is given the `Hub`, to read the practice's settings and what it has on file (it reads, never writes); `today`, the practice's date; `record_type`, the record's type. One not loaded refuses the move |
 | `STANDINS = {"skill-id": fn(ctx) -> {answer, escalate, reason}}` | deterministic answers, so tests and a demo's past need no model (`ModelGateway(hub, scripted=True)`). `"block:<id>"` answers a prompt block, `"research:<skill id>"` scripts what a step that names `internet` searches and reads before it answers (`fn(ctx) -> {text, calls}`), `"mention"` an agent's reply where it is mentioned (`fn(ctx) -> {body}`; `ctx` is what it was given there: `mention`, `record`, `thread`), and `"chat"` an agent's next move in a chat (`fn(ctx) -> {text, calls: [{name, args}]}`; `ctx` has the chat's `messages`, the `tools` by name and the `system` prompt) |
 | `demo(hub)` | demo records and runs, for `init --demo`. `with hub.as_of(12, "14:30"):` sets the clock back to that time on the day 12 days ago (the practice's own), so what is written there (versions, track events, work items) is dated then and goes on from there; a demo that walks its records through the past in order makes charts that read history (history charts, ages) look real, and the track still verifies. Never nested; not forward |
 | `DEMO_REPLACES = ["inventory", ...]` | modules whose own demos (written for any practice) are not run beside the practice's: its `demo` makes their records itself, as that practice keeps them |
-| `UPGRADES = {"id": fn(hub, actor) -> dict \| None}` | what a new version does to what an older one left, each once, in batches (`Hub.run_pack_upgrades`). It runs as Nova (the `hub` actor), and may also propose a change to an agent's profile (`hub.propose_agent_profile`): a policy owner approves it as any other, so a pack never puts more in an agent's hands by itself |
+| `UPGRADES = {"id": fn(hub, actor) -> dict \| None}` | what a new version does to what an older one left, each once, in batches (`Hub.run_pack_upgrades`). It runs as Nova (the `hub` actor), and may also propose a change to an agent's profile (`hub.propose_agent_profile`): a policy owner approves it as any other, so an upgrade never puts more in an agent's hands by itself |
 
 **An overlay's stored-data upgrades** live in `scripts/upgrades.py` (an overlay has no pack.py): `UPGRADES = {"<overlay>-<id>": fn(hub, actor)}`, the same functions and rules as the row above, with ids that start with the overlay's name (`openteams-config-assistant`). The file is code like the rest of `scripts/`: it is in the overlay's code hash and digest, so a changed one is not run until a policy owner reviews it (`nova overlay review`) and another upgrades to it (`nova overlay upgrade`). Each upgrade then runs once, when Nova next starts after `nova overlay upgrade` (the ids done are kept, on the track as `practice.upgrade_applied`), as Nova, in batches if it returns `{"more": True}`; it returns None while what it needs is not in force yet, and runs again at the next approval or start. An overlay installed afresh has nothing an older version left, so none of its upgrades run there. Write each to be safe to run again on records it already made.
 
@@ -1540,7 +1617,7 @@ upgrade). When the code does run, the tables it runs with must be the literal on
 only read never makes an action runnable or a provider loaded. `UNREAD` lists only actions the same pack.py gives in its
 `ACTIONS`: never one of Nova's own (`message.send`) or another module's, which the pack.py is refused for.
 
-**Names a pack.py reserves (core 1.6).** `TICKS`, `PANELS`, `OUTSIDE` and `UNREAD` mean something to Nova now. A pack.py written for
+**Names a module's pack.py reserves (core 1.6).** `TICKS`, `PANELS`, `OUTSIDE` and `UNREAD` mean something to Nova now. A pack.py written for
 an earlier core that already uses one of these names for something of its own, outside this repository, fails to load until the
 name is changed: `TICKS` must be a table of clock work (above), `PANELS` a table of side panels, and `OUTSIDE` and `UNREAD` literal tables that are what runs.
 
@@ -1548,19 +1625,19 @@ name is changed: `TICKS` must be a table of clock work (above), `PANELS` a table
 
 - `today`: the practice's date (`facts` only).
 - `is_a`: Nova's `is_a(type, base)`. With it, the code treats a record by its type's family and not its exact type,
-  so a type under one of the pack's types counts as its parent. In the accounting office, `facts(rec, is_a=None)`
+  so a type under one of the module's types counts as its parent. In the accounting module, `facts(rec, is_a=None)`
   gives an age to any `Individual`, an overlay's `Farmer` under it included. Without it, the code sees only
   `rec["resourceType"]`.
 
-A pack whose code outgrows one file puts more of it in `lib/<name>.py`, a module a file. Each runs first, in name
+A module whose code outgrows one file puts more of it in `lib/<name>.py`, a module a file. Each runs first, in name
 order, as a module of its own, and sees `pack` (pack.py's module, for its helpers, at call time) and `lib`. pack.py
 runs last and reaches them as `lib.<name>`, so its `ACTIONS`, `GUARDS` and `CHECKS` may name their functions
 (`"ledger.post": lib.ledger.post`). One hash covers pack.py and every `lib/` file. Only the bytes that were hashed
-run, and a change to any of them is reviewed as a change to pack.py is. A custom overlay brings neither.
+run, and a change to any of them is reviewed as a change to pack.py is. An overlay brings neither: its code is `scripts/`.
 
-Guards are where a practice's hard rules live. A guard is code, and a pack's code runs only as reviewed: while a
+Guards are where a practice's hard rules live. A guard is code, and a module's code runs only as reviewed: while a
 changed `pack.py` (or a `lib/` file) waits for its review and upgrade, Nova runs none of it, and every step whose skill or block came
-with that pack or module takes no answer until it does (its guard cannot run, so the answer is not taken unchecked).
+with that module takes no answer until it does (its guard cannot run, so the answer is not taken unchecked).
 An agent's answer a guard (or the step's fields, or a check) refuses is on the track as `item.answer_refused`, with
 the step, which answer it was and Nova's reasons, never the answer itself; Nova writes it, so an agent on a
 remote runner has it too, and the record's History says "Nova refused … first answer: …" above the answer taken.

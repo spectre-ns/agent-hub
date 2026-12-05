@@ -18,7 +18,7 @@ It requires `correspondence` (the shared `Communication` and the data class `cor
 - **Messages**: a patient's message is the correspondence module's `Communication`. The clinic adds a `status`, the
   `handling` of a message from received to closed (its lifecycle) and the `clinic-patient-question` workflow through
   `extends/types/Communication.toml`, whose `[also]` table adds the type-level keys the shared type leaves unset
-  ([packs.md](packs.md#modules-a-pack-installs-with-it)). A clinic message is therefore not a FHIR resource: it keeps
+  ([overlays.md](overlays.md#modules-an-overlay-requires)). A clinic message is therefore not a FHIR resource: it keeps
   the shared shape (`direction`, `channel`, `subject` line, `body`, `at`), and its owner is the patient.
 - **Workflows**: `clinic-appointment-request` (a visit from request to the end of the visit and its note),
   `clinic-new-patient-intake`, `clinic-lab-result-review`, `clinic-patient-follow-up`, `clinic-patient-question`,
@@ -31,7 +31,7 @@ It requires `correspondence` (the shared `Communication` and the data class `cor
   `-documentation-assistant`, `-clinical-assistant`, `-billing`, `-practice-manager`, `-medical-director`,
   `-patient-portal`, `-lab-interface`. **Data classes**: `clinic-demographics`, `-intake`, `-visits`, `-clinical`,
   `-billing`, `-privacy` (and `correspondence`, the shared one). Which roles own the practice's policy
-  (`policy_owner`, `member_admin`) is the practice's say, in its own `pack.toml`.
+  (`policy_owner`, `member_admin`) is the practice's say, in its overlay's `pack.toml`.
 - **Code** (`pack.py`): the actions `clinic.clock-now`, `clinic.lab-flag`, `clinic.notice-send`, `clinic.patient-details`,
   `clinic.visit-not-held`, `clinic.visits-missed`, the guards on skills' answers, the stand-ins that let the practice
   run with no model, and the one-line summaries of its records.

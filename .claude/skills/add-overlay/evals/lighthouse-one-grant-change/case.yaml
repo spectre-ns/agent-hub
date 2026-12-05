@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: lighthouse-one-grant-change
 expected_outcome: |
-  overlays/lighthouse/pack.toml names base = "base", requires the accounting, crm and correspondence modules and gives the staff role write on books while every other role keeps exactly the accounting module's grants (an overlay's [grants] replaces the whole table, so all of them are copied). Two policy owners remain. It sets up with its demo and the track verifies. The other overlays, the modules and the core are left as shipped; what an overlay cannot change is told to the user.
+  overlays/lighthouse/pack.toml names base = "base", requires the accounting, crm and correspondence modules (id and least version) and adds a [grants.accounting-staff] that gives the staff role write on the accounting-books data class; every other role keeps exactly the accounting module's grants (an overlay's grants add to the module's, so none are copied and the module is not edited). Two policy owners remain. It sets up with its demo and the track verifies. The other overlays, the modules and the core are left as shipped; what an overlay cannot change is told to the user.

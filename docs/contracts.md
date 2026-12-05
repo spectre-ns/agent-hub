@@ -22,7 +22,7 @@ evidence are the practice's own settings. It needs core 1.18 (owners): the keyle
 ## What the practice calls them: the ID and the words
 
 The module's types are general, so a practice that follows SBIR solicitations (or any other) chooses its own record keys and words in
-its overlay, without replacing the types (`[types.<TypeId>]`, [packs.md](packs.md#a-practices-words-for-a-modules-type-typestypeid)):
+its overlay, without replacing the types (`[types.<TypeId>]`, [overlays.md](overlays.md#a-practices-words-for-a-modules-type-typestypeid)):
 
 ```toml
 [types.ContractBatch]
@@ -171,6 +171,6 @@ Version 2 has no upgrade from version 1 (a batch's review page and a proposal's 
 Version 7 renames the types (`SbirBatch` is `ContractBatch`, `SbirProposal` is `ContractProposal`) and makes the keys, labels and roles general.
 Version 8 carries the stored records of 6 over: the module says `replaces_types = { ContractBatch = "SbirBatch", ContractProposal = "SbirProposal" }` in its
 `[module]`, and an upgrade turns each record of the old types into the new ones in place (same id, key, links, versions and track, sealed records too; see
-"A module renames one of its types" in docs/packs.md). A hub whose records are keyed SBIRB-1 and SBIR-1 keeps those keys when its overlay says them
+"A module renames one of its types" in docs/overlays.md). A hub whose records are keyed SBIRB-1 and SBIR-1 keeps those keys when its overlay says them
 (`[types.ContractBatch] key = "SBIRB"`, `[types.ContractProposal] key = "SBIR"`). The version's workflows, skills and views are proposed as any module change is;
 until a second policy owner approves them, the old workflow versions, which name the old types, run for the work under way.

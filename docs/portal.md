@@ -5,7 +5,7 @@ the internet. Nova itself, where the staff work, stays inside.
 
 The portal process has no database and none of Nova's secrets. It does not hold the MongoDB URI or
 `NOVA_SECRET`. It talks to Nova over a private link, acting as the `[portal] member` service (`portal` in
-the clinic pack), with a token whose scope is `portal`. That token opens Nova's `/api/portal/` and nothing else,
+the harbourview overlay), with a token whose scope is `portal`. That token opens Nova's `/api/portal/` and nothing else,
 and no other token opens `/api/portal/`. Everything the portal does is kept on Nova's side, in `nova/portal.py`:
 the codes, the sessions, the counts, the answers to forms, the bookings and the track. The portal keeps the
 session Nova gave in the person's cookie, without reading it.
@@ -91,7 +91,7 @@ server {
 }
 ```
 
-Set `[portal] public_origin = "https://book.example.ca"` in the pack, or pass `--public-origin`. The portal then
+Set `[portal] public_origin = "https://book.example.ca"` in the overlay, or pass `--public-origin`. The portal then
 accepts only forms posted from that address.
 
 ## What it does, as whom
@@ -189,19 +189,19 @@ Cancelling is a link, **Cancel this visit**, to a confirm page. Nothing is cance
 Nova's `/api/portal/` answers 503, and the portal shows "Online booking is closed for now. Call the practice."
 (`wording.closed`), in any of these cases:
 
-- **The practice pack has a problem** (`pack_problem`). For example, `pack.toml` changed on disk and the change has
+- **The overlay has a problem** (`pack_problem`). For example, `pack.toml` changed on disk and the change has
   not yet been reviewed and upgraded.
 - **A workflow the portal starts is not an active definition in Nova**, or the definition in force no longer
   screens what the kind asks.
 
-`[portal]` is one of the pack's pinned settings. A change to it on an existing Nova install waits for `nova pack
-review` and `pack upgrade` by two policy owners, like any other pack setting. A Nova install that pinned its settings before
+`[portal]` is one of the overlay's pinned settings. A change to it on an existing Nova install waits for `nova overlay
+review` and `overlay upgrade` by two policy owners, like any other overlay setting. A Nova install that pinned its settings before
 `[portal]` was a setting takes it from disk only if the files are exactly the ones put into force. Otherwise it
 starts with no portal until the upgrade.
 
-## `[portal]` in the pack
+## `[portal]` in the overlay
 
-It is checked when the pack loads, and a mistake stops the load with a clear problem
+It is checked when the overlay loads, and a mistake stops the load with a clear problem
 (`nova/portal.py: check_config`). Modules may add kinds under `[portal.kinds]` and uploads under
 `[portal.uploads]`.
 
@@ -322,7 +322,7 @@ per_day = 100
 | Key | |
 |---|---|
 | `label`, `description` | what the person sees it as (`label` is required) |
-| `type` | the record type each file becomes. It must be about the type that signs in (a `rel = "subject"` reference to it or a type above it), not abstract, name a workflow of the pack, and have a data class the portal member's roles may write |
+| `type` | the record type each file becomes. It must be about the type that signs in (a `rel = "subject"` reference to it or a type above it), not abstract, name a workflow of the practice, and have a data class the portal member's roles may write |
 | `file` | the type's attachment field for one file: not a list, not `by = "workflow"` |
 | `values` | the fields each record gets as they are. A choice must be one of the field's choices. The file, the subject and the `today` fields are the portal's to set |
 | `today` | the type's date fields set to the day the file was sent |
@@ -396,7 +396,7 @@ consent_source = "They asked through the portal's enquiry form on {{today}}"
 | Key | |
 |---|---|
 | `label`, `description` | what the person sees it as (`label` is required) |
-| `type` | the record type each one becomes: not abstract, naming a workflow of the pack (nothing sent lies unread), with a data class the portal member's roles may write |
+| `type` | the record type each one becomes: not abstract, naming a workflow of the practice (nothing sent lies unread), with a data class the portal member's roles may write |
 | `fields` | the type's fields a person fills in: a name, or `{field, label, help, required, choices}`. Help comes only from here (none when the ask gives none): the type's help is written for staff. Only words (`string`, `text`) or a choice, never a field a workflow or a move writes, nor the type's state. `choices` gives the words for each of the field's choices they may pick, and only those may be picked |
 | `values` | the fields each record gets, as they are or with `{{ask.<field>}}` (what they wrote in an asked field) and `{{today}}` |
 | `today` | the type's date fields set to the day it was sent |
@@ -420,5 +420,5 @@ towards everyone's `per_minute` ceiling. The form carries a submit token, so a s
 
 ## Gaps
 
-- `booking.book` books the calendar's slot length, not the kind's `minutes`. They are equal in the clinic pack.
+- `booking.book` books the calendar's slot length, not the kind's `minutes`. They are equal in the clinic module.
 - Until a code is used or expires, staff who may read correspondence can read it in the outbox.
