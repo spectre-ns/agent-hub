@@ -316,23 +316,30 @@ def clinic_overlay(dest: Path | None = None, requires=("clinic>=1", "corresponde
 
 
 def overlay_on(base_pack: str, modules=(), connectors=None) -> str:
-    """The path of an overlay of the test pack ``base_pack`` that runs ``modules`` and attaches ``connectors`` (a dict:
+    """The path of a copy of the test overlay ``base_pack`` that also runs ``modules`` and attaches ``connectors`` (a dict:
     connector id -> its settings table), written once into a directory named for what it holds, shared by every test
-    process. A connector comes with an overlay, not by installing it on a running hub (connectors/<id>/)."""
+    process (the copy keeps the overlay's directory name: its scripts' ids start with it). A connector comes with an
+    overlay, not by installing it on a running hub (connectors/<id>/)."""
     import hashlib
+    import shutil
     import tempfile
-    lines = [f"base = {_toml_value(str(base_pack))}", f"modules = {_toml_value(list(modules))}", ""]
+    src = Path(base_pack)
+    text = f"modules = {_toml_value(list(modules))}\n\n" + (src / "pack.toml").read_text() + "\n"  # top-level keys first
     for cid, table in (connectors or {}).items():
-        lines.append(f"[connectors.{cid}]")
-        lines += [f"{k} = {_toml_value(v)}" for k, v in table.items()]
-        lines.append("")
-    text = "\n".join(lines)
-    d = Path(tempfile.gettempdir()) / "nova-test-overlays" / hashlib.sha256(text.encode()).hexdigest()[:16]
+        text += f"[connectors.{cid}]\n" + "".join(f"{k} = {_toml_value(v)}\n" for k, v in table.items()) + "\n"
+    d = Path(tempfile.gettempdir()) / "nova-test-overlays" / hashlib.sha256((str(src) + text).encode()).hexdigest()[:16] / src.name
     if not (d / "pack.toml").exists() or (d / "pack.toml").read_text() != text:
-        d.mkdir(parents=True, exist_ok=True)
-        tmp = d / f"pack.toml.{os.getpid()}"
-        tmp.write_text(text)
-        os.replace(tmp, d / "pack.toml")
+        stage = d.parent / f"{src.name}.{os.getpid()}"
+        shutil.rmtree(stage, ignore_errors=True)
+        shutil.copytree(src, stage, ignore=shutil.ignore_patterns("__pycache__"))
+        (stage / "pack.toml").write_text(text)
+        d.parent.mkdir(parents=True, exist_ok=True)
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+        try:
+            os.rename(stage, d)
+        except OSError:  # another process made it first
+            shutil.rmtree(stage, ignore_errors=True)
     return str(d)
 
 
