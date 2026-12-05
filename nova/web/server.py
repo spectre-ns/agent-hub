@@ -1045,6 +1045,21 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             path = self.record_href(owner)
         return path
 
+    def _sidebar_views(self, me) -> list:
+        """The views the sidebar lists. A generated list of a type (the base organization's ``base-<type>-list``) is
+        left out where the type already has its entry: a subject's own, or a shortcut of the practice, a module or a
+        connector (a type under one is covered by it, as the subject's page lists its whole family)."""
+        if not me:
+            return []
+        have = [sd["type"] for sd in self.subjects if sd is not NO_SUBJECT] + self.shortcuts(me)
+
+        def covered(v) -> bool:
+            if not (v.generated and not v.of):
+                return False
+            types = {w.get("type") for w in v.widgets if w.get("kind") == "table"}
+            return bool(types) and all(t and any(self.hub.is_a(t, h) for h in have) for t in types)
+        return [v for v in self.hub.views_for(me) if not covered(v)]
+
     def _sidebar(self, req, me) -> str:
         path = self._nav_path(req, me)
         inbox = self.hub.engine.inbox(me) if me else []
@@ -1052,7 +1067,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         urgent = len(self._urgent(me, inbox)) if me else 0
         sps = [f'/{sd["path"]}' for sd in self.subjects]
         hrefs = ["/", "/board", "/runs", "/chat", *sps, "/schedule", "/records"] + [f"/records/{t}" for t in self.shortcuts(me)] \
-            + [f"/views/{v.id}" for v in (self.hub.views_for(me) if me else [])]
+            + [f"/views/{v.id}" for v in self._sidebar_views(me)]
         hits = [h for h in hrefs if path == h or (h != "/" and path.startswith(h + "/"))]
         best = max(hits, key=len) if hits else None  # only the closest link is lit: a shortcut, not All records too
 
@@ -1077,7 +1092,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         for t in self.shortcuts(me):  # the record types the pack and its modules work in most
             parts.append(nav(f"/records/{t}", self.hub.record_type(t).plural, "records"))
         parts.append(nav("/records", "All records", "records"))
-        views = self.hub.views_for(me) if me else []
+        views = self._sidebar_views(me)
         if views:
             parts.append('<div class="sec">Views</div>')
             parts += [nav(f"/views/{v.id}", v.title, "board") for v in views]
