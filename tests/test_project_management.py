@@ -1,6 +1,7 @@
-"""The project-management pack (a project-based organisation, lean, naming no module) and the OpenTeams overlay on it:
-the project-management (which carries work from a page to finished work: it plans an epic from a page and researches a
-draft), wiki, document control, relationships and github modules, its people and its agents (the project-management module's two, a researcher that plans and a
+"""The project-management pack (a project-based organisation, lean, naming no module) and the OpenTeams overlay, which
+stands on the base organization: the project-management (which carries work from a page to finished work: it plans an epic
+from a page and researches a draft), wiki, contracts, document control and relationships modules, the github connector
+it attaches, its people and its agents (the project-management module's two, a researcher that plans and a
 pull request reviewer), and a demo of a client engagement (private to the people on it), an internal platform and a
 community release. The path from a plan to closed work is tested in test_openteams_path.py.
 
@@ -104,18 +105,19 @@ def test_the_project_module_installs_on_it_beside_its_own_roles(monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ the overlay
-def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_name():
+def test_the_overlay_stands_on_the_base_organization_with_the_modules_it_requires_and_github_attached():
     p = packmod.load(str(ROOT / "overlays" / OVERLAY))
-    base = packmod.load(str(ROOT / "packs" / BASE))
-    assert [m.id for m in p.modules] == ["wiki", "contracts", "project-management", "dms", "crm", "github"]
-    assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
-    assert p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
-    # the base's roles and grants, written again in the overlay with two more, each read-only: the researcher's (the work,
+    assert p.base == "base" and p.requires == ["wiki", "contracts", "project-management", "dms", "crm"]
+    assert [m.id for m in p.modules] == ["wiki", "contracts", "project-management", "dms", "crm"]
+    assert [c.id for c in p.connectors] == ["github"] and set(p.connector_settings) == {"github"}  # from outside, not a module
+    assert p.requires_version == {"wiki": "14", "contracts": "7", "project-management": "15", "dms": "11", "crm": "14"}
+    assert p.id == OVERLAY and p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
+    assert p.subject["type"] == "Client" and p.practice["escalation_role"] == "director"
+    # the company's own roles and grants, with two more, each read-only: the researcher's (the work,
     # the wiki and the client directory; it plans too) and the pull request reviewer's (the work and the pull requests)
-    assert p.practice["escalation_role"] == "director"
     added = ["projects-researcher", "pr-reviewer"]
-    assert p.roles[:len(base.roles)] == base.roles and [r["id"] for r in p.roles[len(base.roles):]] == added
-    assert {k: v for k, v in p.grants.items() if k not in added} == base.grants
+    assert [r["id"] for r in p.roles] == ["director", "account-manager", "team-member", *added]
+    assert p.grants["director"]["policy_owner"] and p.grants["team-member"] == {"read": ["crm-clients"]}
     assert not p.grants["projects-researcher"].get("write") and not p.grants["pr-reviewer"].get("write")
     assert p.internet["agents"] == ["contracts-analyst", "pr-reviewer", "projects-researcher"]
     # the researcher reads the work, the wiki and the client directory and writes nothing: it has internet access
@@ -195,8 +197,9 @@ def test_the_subject_is_listed_once_in_the_sidebar(team, shop):
         app = App(hub, dev=False)
         me = hub.member("sophie" if hub is team else "ava")
         side = app._sidebar({"path": "/", "query": {}}, me)
-        assert len(re.findall(r">Clients(?:<|\b)", side)) == 1, hub.pack.name
-        assert 'href="/records/Client"' not in side and 'href="/clients"' in side
+        # the subject's own entry, once (the base organization also lists a generated view of every type, /views/base-client-list)
+        assert side.count('href="/clients"') == 1, hub.pack.name
+        assert 'href="/records/Client"' not in side
 
 
 def test_its_demo_makes_three_projects_one_of_them_private_with_epics_stories_bugs_and_a_sprint(team):

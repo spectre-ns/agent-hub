@@ -1,6 +1,6 @@
 """GitHub: the pull requests of a practice's repositories, followed on the stories they are for. Business data only, and
 nothing here knows any one practice: which repositories, which project each belongs to, and which GitHub login is which
-member are the practice's own settings (``[practice.github]``).
+member are the practice's own settings (``[connectors.github]``).
 
 What it holds: ``summarize`` (one line for each pull request), ``ACTIONS`` (what its workflows do: settle, assign, move,
 tell, link, comment), ``TICKS`` (the poll, every 30 seconds, self-throttled to ``poll_seconds``), ``PANELS`` (a story's
@@ -15,7 +15,7 @@ import re
 
 
 def summarize(rec: dict) -> str:
-    if rec.get("resourceType") != "PullRequest":
+    if rec.get("resourceType") != "GitHubPullRequest":
         return ""
     bits = [str(rec.get("state") or "")]
     if rec.get("review") not in (None, "none"):
@@ -87,7 +87,7 @@ def _on_github(hub, member, ref, rec):
 # a story's Development panel (its pull requests, their review and checks, a branch name and commit message to copy) and
 # a pull request's On GitHub panel, in the side column of their pages; they read as the person may and write nothing
 PANELS = {"github.development": {"of": "Issue", "show": _development},
-          "github.on-github": {"of": "PullRequest", "show": _on_github}}
+          "github.on-github": {"of": "GitHubPullRequest", "show": _on_github}}
 
 
 # ------------------------------------------------------------------------------------------------- the stand-in's page
@@ -107,10 +107,10 @@ def _stand_in_act(hub, member, verb, fields):
     return lib.stage.act(hub, member, verb, fields)   # noqa: F821
 
 
-# where ``[practice.github]`` says ``stand_in = true``, a page that plays GitHub for the demo: open, review, check and merge
+# where ``[connectors.github]`` says ``stand_in = true``, a page that plays GitHub for the demo: open, review, check and merge
 # its pull requests; linked from the pull requests' list and a story's Development panel. Anywhere else it is not found.
 PAGES = {"github.stand-in": {"title": "GitHub stand-in", "exists": _stand_in_there, "may": _stand_in_may,
-                             "show": _stand_in_show, "act": _stand_in_act, "list_of": "PullRequest"}}
+                             "show": _stand_in_show, "act": _stand_in_act, "list_of": "GitHubPullRequest"}}
 
 
 # -------------------------------------------------------------------------------------------------------------- clock
@@ -131,13 +131,13 @@ def read_pull(hub, repo: str, number: int, *, actor: dict | None = None) -> dict
 
 
 def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: dict, run: dict | None = None) -> dict:
-    """Send a comment to a pull request (the record ``"PullRequest/<id>"``) as ``actor``: ``{"sent", "why", "real"}``."""
+    """Send a comment to a pull request (the record ``"GitHubPullRequest/<id>"``) as ``actor``: ``{"sent", "why", "real"}``."""
     return lib.send.send_comment(hub, pull_ref, text, signed=signed, actor=actor, run=run)   # noqa: F821
 
 
 def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=None) -> list[str]:
     """GitHub's pull requests of one repository (``repo_cfg``: ``{"name": "owner/name", "project": "WEB"}``) into
-    PullRequest records, returning the references of those that changed. The sync's own path; a test or a demo may use it."""
+    GitHubPullRequest records, returning the references of those that changed. The sync's own path; a test or a demo may use it."""
     return lib.sync.apply_pulls(hub, repo_cfg, payloads, actor, now=now)   # noqa: F821
 
 

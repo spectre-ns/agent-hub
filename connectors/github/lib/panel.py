@@ -83,7 +83,7 @@ def _pulls(hub, me, ref: str) -> list[dict]:
     out = []
     for link in hub.linked(me, ref):
         pref = link["ref"]
-        if link["rel"] != LINK_REL or not hub.is_a(pref.split("/", 1)[0], "PullRequest"):
+        if link["rel"] != LINK_REL or not hub.is_a(pref.split("/", 1)[0], "GitHubPullRequest"):
             continue
         try:
             pr = hub.read_record(me, pref)
@@ -114,7 +114,7 @@ def development(hub, me, ref: str, rec: dict):
     for each (number, title, state, review, checks, a link to it on GitHub), and help to name a branch and a commit so
     Nova links them. No panel for a person who may not read pull requests, nor for a story of a project with no
     repository and no pull request."""
-    if not hub.may_read(me, "PullRequest"):
+    if not hub.may_read(me, "GitHubPullRequest"):
         return None
     cfg = _settings(hub)
     chain = hub.owner_chain(rec)   # the project is where the owners end
@@ -124,7 +124,7 @@ def development(hub, me, ref: str, rec: dict):
     prs = _pulls(hub, me, ref)
     if not repos and not prs:
         return None
-    prt = hub.record_type("PullRequest")
+    prt = hub.record_type("GitHubPullRequest")
     counts: dict = {}
     for p in prs:
         counts[p.get("state")] = counts.get(p.get("state"), 0) + 1
@@ -159,7 +159,7 @@ def pull_request(hub, me, ref: str, rec: dict):
     """On GitHub, on a pull request's page: a link to it on GitHub, its state, review and checks, the stories it is for
     as links, and a plain word when GitHub is not connected here."""
     cfg = _settings(hub)
-    prt = hub.record_type("PullRequest")
+    prt = hub.record_type("GitHubPullRequest")
     tags = [_choice(prt, "state", rec.get("state"))]
     if rec.get("review") not in (None, "", "none"):
         tags.append(_choice(prt, "review", rec["review"]))

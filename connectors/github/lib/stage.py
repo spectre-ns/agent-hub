@@ -16,7 +16,7 @@ def _lb():
 
 
 def available(hub) -> bool:
-    """Whether the practice has the page: only where ``[practice.github]`` says ``stand_in = true``."""
+    """Whether the practice has the page: only where ``[connectors.github]`` says ``stand_in = true``."""
     try:
         return bool(_lb().config.settings(hub)["stand_in"])
     except ValueError:
@@ -27,7 +27,7 @@ def may(hub, member) -> bool:
     """Who may use it: people who may change project work and read pull requests (the page shows what GitHub would tell
     Nova, which a person who may not read pull requests is not shown)."""
     return bool(member and member.get("kind") == "person" and hub.may_write(member, "Issue")
-                and hub.may_read(member, "PullRequest"))
+                and hub.may_read(member, "GitHubPullRequest"))
 
 
 def _now(hub) -> str:
@@ -99,7 +99,7 @@ DONE = {"open": "opened", "ask": "asked for a review", "approve": "approved", "c
 
 def as_words(hub, login: str) -> str:
     """A GitHub login as the stand-in's acts and the pull request's panel say it: ``hannah-ot (Hannah Roy)`` when the
-    practice mapped it to a person (``[practice.github.logins]``), the login alone when not."""
+    practice mapped it to a person (``[connectors.github.logins]``), the login alone when not."""
     try:
         mid = _lb().config.settings(hub)["logins"].get(str(login or "").lower())
     except ValueError:   # GitHub is not set up here: no login is mapped

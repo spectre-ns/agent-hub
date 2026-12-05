@@ -9,7 +9,7 @@ still To do then walks To do, In progress, In review (in a project that reviews)
 is assigned to work it. A project whose workflow has no such move is left as it is. What a person has to see to (nobody
 to work a story, nobody to review it, a pull request opened for a finished story, a story whose pull requests were all
 closed) is told to the project lead, once."""
-record = "PullRequest"
+record = "GitHubPullRequest"
 
 # Started by the poll (github.sync) on each pull request that changed, by github-link after a person links one by
 # hand, and by a person with "Update its stories now" on the pull request's page. A pull request whose author Nova does

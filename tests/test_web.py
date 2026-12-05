@@ -341,18 +341,18 @@ def test_the_words_a_module_lets_go_unread_are_shown_to_whoever_reviews_it_on_th
     """Rule: where owners approve a module, before they sign, they are told what its code lets send an agent's words
     unread and whose text it takes as strangers': its page, ``module review`` and ``pack review``."""
     from nova import cli
-    code, page = call(server, "GET", "/modules/github", token(hub, "rana"))
+    code, page = call(server, "GET", "/modules/contracts", token(hub, "rana"))
     import html
     page = html.unescape(page)
     assert code == 200 and "sends an agent's words unread, or reads words strangers wrote" in page
-    assert "posts the review agent's findings as a comment" in page and "written by whoever opened it" in page
+    assert "written by the agency" in page and "contracts-topic" in page
     code, page = call(server, "GET", "/modules/dms", token(hub, "rana"))
     assert code == 200 and "words unread" not in html.unescape(page)  # a module with none says nothing
     monkeypatch.setattr(cli, "build_hub", lambda args, pack=None: hub)
-    cli.main(["module", "review", "github", "--as", "dr-amara"])
+    cli.main(["module", "review", "contracts", "--as", "dr-amara"])
     said = capsys.readouterr().out
-    assert said.index("posts the review agent's findings") < said.index("reviewed github")
-    assert "unread: github.post-review" in said and "outside: github-pr" in said
+    assert said.index("written by the agency") < said.index("reviewed contracts")
+    assert "outside: contracts-topic" in said
     cli.main(["module", "review", "dms", "--as", "dr-amara"])
     assert "strangers wrote" not in capsys.readouterr().out
     # the practice pack on disk: its own code is read the same way before the signature

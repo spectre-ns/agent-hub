@@ -20,7 +20,7 @@ while a ``github-follow`` runs; a demo built before the split, with its pull req
 first read.
 
 Whose pull requests count: a pull request is matched to stories by its keys only when its author is one the practice
-mapped (``[practice.github.logins]``) or GitHub says the repository knows (``author_association`` OWNER, MEMBER or
+mapped (``[connectors.github.logins]``) or GitHub says the repository knows (``author_association`` OWNER, MEMBER or
 COLLABORATOR), and a review counts only from such a reviewer; a pull request that names more than ``MAX_KEYS`` stories is
 matched to none. Any other is still a pull request record, its stories untouched, and the lead is told once (``held_back``)."""
 
@@ -40,7 +40,7 @@ BUDGET = 40.0            # seconds of reading one poll spends before it stops an
 BACKOFF = 60             # seconds to wait when GitHub limits the token and says no time
 FOLLOW_TRIES = 10        # polls a follow that will not start is tried again, before it is given up (and said so)
 STAND_IN_NOTICE = ("GitHub is not connected here: Nova reads nothing from GitHub and sends no comment while "
-                   "`stand_in = true` is in [practice.github]. A pack upgrade that takes it out connects it.")
+                   "`stand_in = true` is in [connectors.github]. A pack upgrade that takes it out connects it.")
 LISTS = ("stories", "keyed", "hand_linked", "held_back")   # a record's fields compared as lists of references
 
 
@@ -145,7 +145,7 @@ def _member(hub, cfg: dict, login: str) -> str | None:
 def _existing(hub, name: str, numbers=None, states=None) -> dict[int, dict]:
     """The repository's pull requests as records (with their ``id``), by number: only those of ``numbers`` and, with
     ``states``, only those in one of them, asked of the database itself (never every pull request the practice has)."""
-    flt = {"type": "PullRequest", "data.repo": name}
+    flt = {"type": "GitHubPullRequest", "data.repo": name}
     if numbers is not None:
         flt["data.number"] = {"$in": sorted({int(n) for n in numbers})}
     if states is not None:
@@ -254,8 +254,8 @@ FOLLOWED = frozenset({"state", "review", "checks", "stories", "head_sha", "revie
 
 
 def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=None, moved: list | None = None) -> list[str]:
-    """Turn GitHub's pull requests of one repository into PullRequest records, and return the references of those that
-    changed or are new (``"PullRequest/<id>"``). A payload is a pull request as GitHub lists it with its ``reviews``,
+    """Turn GitHub's pull requests of one repository into GitHubPullRequest records, and return the references of those that
+    changed or are new (``"GitHubPullRequest/<id>"``). A payload is a pull request as GitHub lists it with its ``reviews``,
     ``check_runs`` and ``combined_status`` attached; one marked ``checks_only`` only brings its checks (for a pull request
     already known). A pull request that is the same as its record writes nothing. Stories a pull request no longer names
     have their GitHub state worked out again. ``repo_cfg``: ``{"name": "owner/name", "project": "WEB"}``. ``moved``: when
@@ -267,7 +267,7 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
     project = lb.match.project_ref(hub, repo_cfg["project"])
     if project is None:
         raise ValueError(f"{repo_cfg['name']}: there is no project coded {repo_cfg['project']}: make it, or correct "
-                         f"project of [[practice.github.repo]] {repo_cfg['name']}")
+                         f"project of [[connectors.github.repo]] {repo_cfg['name']}")
     numbers = []
     for p in payloads:
         try:
@@ -304,9 +304,9 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
                 asked += 1
                 starts.append(stamp)
         if rec is None:
-            made = hub.create_record(actor, "PullRequest", {k: v for k, v in new.items() if v is not None and v != ""
+            made = hub.create_record(actor, "GitHubPullRequest", {k: v for k, v in new.items() if v is not None and v != ""
                                                             and k != "review_wanted"} | {"seen_at": stamp})
-            ref = f"PullRequest/{made['id']}"
+            ref = f"GitHubPullRequest/{made['id']}"
             changed.append(ref)
             if moved is not None:
                 moved.append(ref)
@@ -320,7 +320,7 @@ def apply_pulls(hub, repo_cfg: dict, payloads: list[dict], actor: dict, *, now=N
             diff.pop("review_wanted", None)
         if not diff:
             continue
-        ref = f"PullRequest/{rec['id']}"
+        ref = f"GitHubPullRequest/{rec['id']}"
         if "stories" in new:
             dropped |= {r for r in (schema.ref_of(x) for x in rec.get("stories") or []) if r} - set(new["stories"])
         hub.update_record(actor, ref, {**rec, **diff, "seen_at": stamp})
@@ -469,7 +469,7 @@ def _refollow_assigned(hub, names: list[str], errors: list[str]) -> None:
     holds, so the pull request is followed this once."""
     from nova import schema
     for name in names:
-        rows = hub.db.records.find({"type": "PullRequest", "data.repo": name,
+        rows = hub.db.records.find({"type": "GitHubPullRequest", "data.repo": name,
                                     "data.told": {"$elemMatch": {"$regex": "^unassigned:"}}}, fields=["data"])
         for row in rows:
             rec = row["data"]
@@ -479,9 +479,9 @@ def _refollow_assigned(hub, names: list[str], errors: list[str]) -> None:
                 if story is not None and (schema.ref_of(story.get("assignee")) or story.get("assignee")
                                           or story.get("status") != "todo"):
                     try:
-                        start_follow(hub, f"PullRequest/{rec['id']}")
+                        start_follow(hub, f"GitHubPullRequest/{rec['id']}")
                     except Exception as exc:  # noqa: BLE001 - said at the end of the poll; tried again at the next
-                        errors.append(f"{name}: the follow-up of PullRequest/{rec['id']} did not start: {str(exc)[:200]}")
+                        errors.append(f"{name}: the follow-up of GitHubPullRequest/{rec['id']} did not start: {str(exc)[:200]}")
                     break
 
 
@@ -527,7 +527,7 @@ def sync(hub, now=None) -> dict:
     lb = lib   # noqa: F821
     cfg = lb.config.settings(hub)
     if not cfg["repos"]:
-        return {"skipped": "no repository is named in [practice.github]"}
+        return {"skipped": "no repository is named in [connectors.github]"}
     t = instant(hub, now)
 
     def begin(st):   # the check and the claim are one change, so two callers at once do not both run
@@ -605,10 +605,10 @@ def demo_pulls(hub, repo_name: str, keys, *, authors=None, reviewers=None) -> li
     lb = lib   # noqa: F821
     cfg = lb.config.settings(hub)
     if not cfg["stand_in"]:
-        raise ValueError("the demo's canned pull requests are made only where [practice.github] says stand_in = true")
+        raise ValueError("the demo's canned pull requests are made only where [connectors.github] says stand_in = true")
     row = lb.config.repo_of(cfg, repo_name)
     if row is None:
-        raise ValueError(f"{repo_name!r} is not a repository named in [practice.github]")
+        raise ValueError(f"{repo_name!r} is not a repository named in [connectors.github]")
     logins = list(cfg["logins"]) or ["demo-dev"]
     authors = list(authors or logins)
     reviewers = list(reviewers or (logins[1:] + logins[:1] if len(logins) > 1 else ["demo-reviewer"]))

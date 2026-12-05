@@ -72,7 +72,6 @@ def test_the_assistant_is_in_the_pack_and_drafts_by_its_reviewed_profile(team):
     m = team.member("config-assistant")
     assert m["kind"] == "agent" and m["profile"]["drafts_config"] is True and m["profile"]["skills"] == ["config-assistant", "config-drafting"]
     assert m["roles"] == [] and team.skill("config-assistant") is not None  # it reads and does no work
-    assert team.db.get_setting("pack_upgrades_done") and "3-config-assistant" in team.db.get_setting("pack_upgrades_done")
 
 
 def test_a_web_agent_may_not_be_given_drafting(team):
@@ -481,25 +480,6 @@ def test_a_non_drafting_agent_is_given_none_of_it(team):
                     {"name": "draft_change", "args": {}}, 0)
     assert res["error"] and "no tool called" in res["body"]
     assert not _events(team, "chat.draft_refused")        # no config agent was involved
-
-
-def test_a_hub_without_the_agent_gets_it_by_upgrade_and_it_drafts_only_once_approved(team):
-    """An existing hub: the agent is added doing nothing, and what makes it draft is proposed for a policy owner."""
-    team.db.members.delete({"_id": "config-assistant"})
-    team.db.agent_profile_versions.delete({"agent_id": "config-assistant"})
-    team.authz.delete(team.authz.read(subject="member:config-assistant"))
-    team.authz.delete(team.authz.read(obj="member:config-assistant"))
-    team.db.set_setting("pack_upgrades_done", [])
-    team.run_pack_upgrades()
-    m = team.member("config-assistant")
-    assert m["profile"]["skills"] == [] and not m["profile"].get("drafts_config") and m["roles"] == []
-    from nova.chat import Offer
-    chat = _script(team)
-    assert not {x["name"] for x in chat.tools(Offer(team, team.member("sophie"), m))} & set(config_chat.TOOLS)  # none yet
-    prop = team.agent_profile_proposal("config-assistant")
-    assert prop and prop["profile"]["drafts_config"] is True and prop["author"] == "hub"
-    team.approve_agent_profile(team.member("sophie"), "config-assistant", prop["version"])
-    assert {t["name"] for t in chat.tools(Offer(team, team.member("sophie"), team.member("config-assistant")))} >= {"draft_change"}
 
 
 def test_the_hint_for_an_edit_that_does_not_match_names_the_nearest_line(team):

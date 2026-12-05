@@ -290,7 +290,7 @@ stories, their pull requests (docs/github.md), and the epic closing by itself.
 
 A hub that was set up before the overlay had these agents does not gain them by a pack upgrade, which adds no member and
 installs no module: docs/customizing.md, "Change what is already installed", gives the steps. Approve everything the
-project-management upgrade proposes (the `Issue` type and the epic view) before installing `github`.
+project-management upgrade proposes (the `Issue` type and the epic view) before attaching the `github` connector.
 
 The `openteams` demo walks that path with no model and no network: a research page and a plan page (drafts the lead kept
 from the researcher's answers, one a research answer and one a plan), an epic planned
@@ -384,7 +384,7 @@ workflow starts once the owner approves them.
 
 ## Pull requests on an issue
 
-With the github module (docs/github.md) an issue has a **Pull requests** tab and a **Pull request state** field. The module reads a
+With the github connector (docs/github.md) an issue has a **Pull requests** tab and a **Pull request state** field. The module reads a
 project's repositories from GitHub, links each pull request to the stories it names by key (`WEB-12` in its title or branch, or
 on a description line that starts Closes, Fixes, Resolves, For or Story), and moves the story with it by the story's own
 project workflow: In progress once a pull request is open, In review when a review is asked for, back to In progress when changes
@@ -412,7 +412,7 @@ A request-access flow for a private project (a person who is not a member is not
 project lists people and agents, not roles), a service desk, a timer for logging time, email
 (the outbox's connectors), dragging bars on the roadmap and a Jira import. Reopening a done issue is not built: a run
 ends at Done, and a reopened issue is raised again and linked (so a pull request that appears for a finished story, in the
-github module, tells the lead and the assignee and reopens nothing).
+github connector, tells the lead and the assignee and reopens nothing).
 
 ## Demo
 
@@ -431,11 +431,11 @@ draft, and an issue assigned to the agent. `nova agents run --once` lets them do
 owner) and the first four people of the practice, one person counted once (on harbourview Dr. Amara, Dr. Liam, Jo and
 Noor), though it is open and everyone sees it anyway; Operations lists three, as above.
 
-`nova init --pack openteams --demo` (the project-management pack, with this module and the wiki, document control, relationships and github) makes three projects
+`nova init --overlay openteams --demo` (an overlay on the base organization that requires this module, the wiki, contracts, document control and relationships, and attaches the github connector; its demo is `scripts/demo.py`) makes three projects
 of its own instead: Lakeshore reporting migration (`LAKE`, a client engagement, **private** to its lead, two engineers and
 the assistant agent, with a review on each issue), Internal platform (`PLAT`, open, with three sprints and triage on) and
-Community release (`COMM`, open, with a release out and one on its way). The shared pack keeps the module out of its
-own files; this one is the overlay that names it.
+Community release (`COMM`, open, with a release out and one on its way). The shared packs keep the module out of their
+own files; this one is the overlay that requires it.
 
 
 ## Researching a wiki page

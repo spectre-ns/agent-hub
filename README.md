@@ -488,7 +488,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
   the page and gives it a number. A PDF of the page as it is then (standard library, base-14 fonts: Latin-1 text) is
   filed in document control as a new draft that links back to the page, and `dms-document` walks it from there. The
   page is not changed. It needs dms and wiki.
-- **github**: the pull requests of a project's repositories, read from GitHub by polling with tokens held in the server's
+- **github** (a connector, `connectors/github`, attached by an overlay with `connectors = ["github"]`): the pull requests of a project's repositories, read from GitHub by polling with tokens held in the server's
   environment. Each is linked to the stories it names, and a story follows its review and merge: it is finished when no pull
   request for it is open and at least one is merged. A member can send a comment to a pull request, and a repository may opt
   in to a review by an agent, posted as one comment, checked twice and with a token of its own; Nova never approves or
@@ -807,7 +807,7 @@ person when asked, reading the web where the plan needs facts. It writes nothing
 say the plan is complete it gives the whole plan as one answer that is the page, and the person keeps it with "Keep as a
 wiki page", a draft in their own name marked as written after the web was read. "Plan an epic from this page" starts from
 it. The same overlay has a pull request reviewer that reads a pull request through GitHub's own server for
-whoever asks, and, for a repository that opts in, reviews pull requests for the github module.
+whoever asks, and, for a repository that opts in, reviews pull requests for the github connector.
 
 ### Released documents
 
@@ -867,7 +867,8 @@ packs/                practice packs (general-practice, accounting-office, proje
 overlays/             examples and demos of custom overlays on them (harbourview, openteams, tidewater-crm);
                       a client's own overlay normally lives in its own repository
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      inventory, crm, project-management, github, contracts
+                      inventory, crm, project-management, contracts
+connectors/           what comes from outside Nova and an overlay attaches: github
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
 docs/                 getting started, customizing, workflows, packs, project-management, github, contracts, the booking portal, inventory compliance

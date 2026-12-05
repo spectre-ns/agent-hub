@@ -70,13 +70,15 @@ def tool_lines(h, who, cid):
 
 
 # ----------------------------------------------------------------------------------------------- the overlay loads
-def test_the_overlay_loads_with_every_module_it_names_and_the_hub_installs_them():
-    p = packmod.load("openteams")  # the code runs: the review's rule on unread words reads the github module's table
-    assert [m.id for m in p.modules] == ["wiki", "contracts", "project-management", "dms", "crm", "github"]
-    assert p.modules[-1].module is not None and hasattr(p.modules[-1].module, "demo_pulls")
+def test_the_overlay_loads_with_every_module_it_requires_and_the_connector_it_attaches():
+    p = packmod.load("openteams")  # the code runs: the review's rule on unread words reads the github connector's table
+    assert [m.id for m in p.modules] == ["wiki", "contracts", "project-management", "dms", "crm"]
+    assert [c.id for c in p.connectors] == ["github"] and p.connectors[0].module is not None
+    assert hasattr(p.connectors[0].module, "demo_pulls")
     assert set(p.internet["agents"]) == {RESEARCHER, REVIEWER, "contracts-analyst"}
     assert RESEARCHER not in p.internet.get("only", {})   # the researcher has both web tools, search and fetch
-    assert p.practice["github"]["stand_in"] is True and p.practice["github"]["repo"][0]["project"] == "COMM"
+    github = p.connector_settings["github"]
+    assert github["stand_in"] is True and github["repo"][0]["project"] == "COMM"
 
 
 def test_there_is_one_researcher_on_opus_and_no_planner_as_a_member_a_role_a_skill_a_model_or_a_web_agent():
@@ -112,8 +114,9 @@ def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_b
 
 
 def test_the_hub_has_the_modules_their_types_and_workflows(team):
-    assert [m.id for m in team.pack.modules] == ["wiki", "contracts", "project-management", "dms", "crm", "github"]
-    assert team.record_type("PullRequest") is not None
+    assert [m.id for m in team.pack.modules] == ["wiki", "contracts", "project-management", "dms", "crm"]
+    assert [c.id for c in team.pack.connectors] == ["github"] and not team.connector_problems
+    assert team.record_type("GitHubPullRequest") is not None
     for wid in ("project-management-epic-plan", "project-management-research-page", "github-follow", "github-review", "github-comment",
                 "project-management-epic-close"):
         assert team.workflow(wid)[0].id == wid, wid
@@ -123,9 +126,9 @@ def test_the_hub_has_the_modules_their_types_and_workflows(team):
         assert web_access.checked(team, team.workflow(wid)[0]) == [], wid
 
 
-def test_what_the_github_module_adds_to_the_projects_types_and_views_came_with_the_install(team):
-    """The overlay bundles github: its additions to Issue and to the epic view are in as when it is installed alone,
-    so the module has nothing to change and every story takes its pull request's state."""
+def test_what_the_github_connector_adds_to_the_projects_types_and_views_came_with_the_install(team):
+    """The overlay attaches github: its additions to Issue and to the epic view are in with the install, and the files
+    on disk are the ones put into force, so every story takes its pull request's state."""
     assert team.record_type("Issue").field("github_state") and team.record_type("Story").field("github_state")
     titles = [w.get("title") for w in team.view("project-management-epic").widgets]
     # the widgets say what they list: issues by where their pull requests stand (a widget titled just "Pull requests" would
@@ -134,9 +137,10 @@ def test_what_the_github_module_adds_to_the_projects_types_and_views_came_with_t
     by_title = {w.get("title"): w for w in team.view("project-management-epic").widgets}
     assert by_title["Issues by pull request state"]["empty"] == "No pull requests yet."
     assert [c["label"] for c in by_title["Pull request state of each issue"]["columns"]] == ["Title", "Pull requests"]
-    plan = team.module_plan("github")
-    assert not (plan["new"] or plan["changed"] or plan["kept"] or plan["pending"] or plan["clashes"]), plan
-    assert {"type Issue", "view project-management-epic"} <= set(plan["same"])
+    (status,) = team.connector_status()
+    assert status["id"] == "github" and not status["changed"] and status["running"] and not status["problem"]
+    for kind, did in (("type", "Issue"), ("view", "project-management-epic")):
+        assert "added by the github module" in team._def_row(kind, did)["source"]
     assert not [n for n in team.db.notices.find({}) if "could not be written" in json.dumps(n, default=str)]
 
 
@@ -534,7 +538,7 @@ REPO = "sandpiper-demo/sandpiper"
 
 
 def pulls(h):
-    return {r["number"]: r for r in h.records.search("PullRequest", limit=None)}
+    return {r["number"]: r for r in h.records.search("GitHubPullRequest", limit=None)}
 
 
 def story(h, title):
@@ -593,7 +597,7 @@ ON_PURPOSE = {"Rewrite the parser by hand"}
 
 def test_every_pull_request_the_demo_makes_agrees_with_the_story_it_names_but_the_one_kept_to_show_a_notice(team):
     out_of_step = set()
-    for pr in team.records.search("PullRequest", limit=None):
+    for pr in team.records.search("GitHubPullRequest", limit=None):
         for x in pr["stories"]:
             s = team.records.read(*(x["reference"] if isinstance(x, dict) else x).split("/", 1))
             fits = {"done": pr["state"] == "merged",
@@ -660,7 +664,7 @@ def test_the_review_agents_run_on_the_pull_request_with_a_review_asked_for_ends_
     standin(team, REVIEWER)
     run_all_local(team, log=quiet)
     assert team.engine.run(run["id"])["status"] != "running"
-    got = team.records.read("PullRequest", pr["id"])
+    got = team.records.read("GitHubPullRequest", pr["id"])
     assert got["reviews"] == 1 and not got.get("review_wanted")           # posted once, under the stand-in
     # nothing left Nova, and what the agent found is written into no record but the demo's: the comment kept on the pull
     # request, as it would have been posted, marked not sent

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import snapshot_hub
+from conftest import overlay_on, snapshot_hub
 from nova.hub import Invalid
 from nova.web.server import App
 from test_projects import INSTALLER
@@ -26,17 +26,14 @@ def firm(monkeypatch):
     project-management-assistant and has the skill that drafts a breakdown) beside Lee, the lead."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
 
+    overlay = overlay_on(PACK, ["wiki", "project-management", "dms"], {"github": {}})
+
     def build(h):
-        h.install(PACK)
-        for name in ("wiki", "project-management", "github", "dms"):
-            try:
-                h.install_module(INSTALLER, name)
-            except Invalid as exc:
-                raise AssertionError(f"{exc}: {exc.problems}") from None
+        h.install(overlay)
         h._create_member(h.member("lee"), {
             "id": "assist", "kind": "agent", "name": "Project assistant", "sponsor": "lee", "roles": ["project-management-assistant"],
             "profile": {"model": "standin", "max_risk": "low", "thinking": "medium", "skills": ["project-management-breakdown"]}})
-    return snapshot_hub("flow-details:firm", PACK, build, modules=["wiki", "project-management", "github", "dms"])
+    return snapshot_hub("flow-details:firm", overlay, build)
 
 
 def details(hub, wid):

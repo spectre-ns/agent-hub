@@ -6,7 +6,7 @@ pull request by anyone. Only an issue of the pull request's own project is taken
 refused, in words. One that cannot be linked (not linked by hand) ends the run with “Not linked” and why, never as a failure. The issue then follows the pull request as any other: its GitHub state is
 worked out again and it moves as the pull request asks. A link made by the story's key in the pull request's title, branch
 or description is not taken off here: the key comes out of the text on GitHub."""
-record = "PullRequest"
+record = "GitHubPullRequest"
 
 [trigger]
 starters = ["project-management-member", "project-management-lead", "project-management-admin"]

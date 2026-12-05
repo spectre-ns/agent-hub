@@ -73,7 +73,7 @@ def _comment_page(gh, ghweb):
     s = story(gh, "OPS", "Report")
     gh._fake.put(OPS, pull(OPS, 7, f"{gh.key_of(s)} report"))
     sync(gh)
-    ref = f"PullRequest/{prs(gh)[7]['id']}"
+    ref = f"GitHubPullRequest/{prs(gh)[7]['id']}"
     gh._lib.send.send_comment(gh, ref, COMMENT, actor=gh.member("kim"))
     return page_of(gh, ghweb, ref, "lee")
 

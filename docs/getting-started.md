@@ -107,10 +107,10 @@ NOVA_DATABASE_NAME=harbourview nova --state state-harbourview init --pack harbou
 # audit engagements
 NOVA_DATABASE_NAME=accounting nova --state state-accounting init --pack accounting-office --demo
 
-# an organisation whose work is projects: openteams is the project-management pack with the projects, wiki, document
-# control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, three projects (one private) with
+# an organisation whose work is projects: openteams is an overlay on the base organization with the project-management, wiki, contracts, document
+# control and relationships modules and the GitHub connector, three projects (one private) with
 # their sprints, and its agents
-NOVA_DATABASE_NAME=projects nova --state state-projects init --pack openteams --demo
+NOVA_DATABASE_NAME=projects nova --state state-projects init --overlay openteams --demo
 ```
 
 In the accounting office, a client's T1 is worked out line by line in code (the pack's `t1_calculate`, with the year's
@@ -234,7 +234,7 @@ docker compose -f deploy/docker-compose.yml run --rm hub init --pack general-pra
 docker compose -f deploy/docker-compose.yml up hub
 ```
 
-`deploy/env.example` also names, commented, what internet access and the github module need: `NOVA_ALLOW_INTERNET` and the
+`deploy/env.example` also names, commented, what internet access and the github connector need: `NOVA_ALLOW_INTERNET` and the
 token variables `GITHUB_READ_TOKEN`, `GITHUB_WRITE_TOKEN` and `GITHUB_REVIEW_TOKEN`. Set them for every process that ticks the
 clock or runs agents (`nova serve`, `nova tick` from cron, `nova agents run`), not only the web server; the compose file's
 `hub` and `agents` services both read `deploy/.env`.

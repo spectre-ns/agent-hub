@@ -332,12 +332,115 @@ def test_the_connector_s_settings_are_pinned_with_the_overlay_s_own(tmp_path):
     assert conn.settings(again.pack, "beacon") == {"site": "north"} and again.pack_problem
 
 
-def test_the_github_module_still_loads_as_a_module(monkeypatch):
+def test_a_changed_connector_is_reviewed_by_one_policy_owner_and_put_into_force_by_another(tmp_path):
+    from conftest import M
+    from nova.hub import Denied, Invalid
+    d = _connector(tmp_path)
+    state, root, hub = _installed(tmp_path)
+    assert [(c["id"], c["changed"], c["running"]) for c in hub.connector_status()] == [("beacon", False, True)]
+    # new code, and a new skill and a changed one on disk
+    (d / "lib" / "helper.py").write_text("def shout(word):\n    return 'changed'\n")
+    (d / "skills" / "beacon-extra.toml").write_text((d / "skills" / "beacon-note.toml").read_text()
+                                                    .replace("beacon-note", "beacon-extra"))
+    again = Hub(state)
+    assert "beacon" in again.connector_problems and "beacon.ping" not in again.pack.actions
+    (status,) = again.connector_status()
+    assert status["changed"] and not status["running"] and status["reviewed_by"] == []
+    owners = [m["id"] for m in again.members("person") if again.is_policy_owner(m)]
+    assert len(owners) == 2
+    with pytest.raises(Denied, match="has not been reviewed by another"):
+        again.upgrade_connector(M(again, owners[1]), "beacon")
+    again.approve_connector_code(M(again, owners[0]), "beacon")
+    with pytest.raises(Denied, match="has not been reviewed by another"):
+        again.upgrade_connector(M(again, owners[0]), "beacon")  # the reviewer does not also put it into force
+    out = again.upgrade_connector(M(again, owners[1]), "beacon")
+    assert out["connector"] == "beacon" and "skill beacon-extra" in out["added"]
+    assert not again.connector_problems and \
+        again.pack.actions["beacon.ping"](None, None, None, None, None) == {"said": "changed"}
+    after = Hub(state)  # a later start runs the code that was reviewed and put into force
+    assert after.connector_problems == {} and not after.connector_status()[0]["changed"]
+    assert [e["subject"] for e in after.track.trusted({"action": "connector.upgraded"})] == ["connector:beacon"]
+    assert after.track.verify()["ok"]
+    with pytest.raises(Invalid, match="is the one in force"):
+        after.upgrade_connector(M(after, owners[1]), "beacon")
+
+
+def test_a_connector_the_overlay_names_later_is_reviewed_and_installed_by_two_policy_owners(tmp_path):
+    from conftest import M
+    from nova.hub import Denied
+    state, root, hub = _installed(tmp_path, attach="")
+    (root / "pack.toml").write_text('connectors = ["beacon"]\n' + (root / "pack.toml").read_text())
+    again = Hub(state)
+    assert "never installed" in again.connector_problems["beacon"]
+    (status,) = again.connector_status()
+    assert status["id"] == "beacon" and not status["running"] and status["installed"] is False
+    owners = [m["id"] for m in again.members("person") if again.is_policy_owner(m)]
+    with pytest.raises(Denied, match="has not been reviewed by another"):
+        again.install_connector(M(again, owners[1]), "beacon")
+    again.approve_connector_code(M(again, owners[0]), "beacon")
+    again.install_connector(M(again, owners[1]), "beacon")
+    assert not again.connector_problems and "beacon.ping" in again.pack.actions
+    assert again._owner_of("type", "BeaconSignal") == "beacon" and "beacon_state" in again._def_row("type", "Widget")["source"]
+    after = Hub(state)
+    assert after.connector_problems == {} and [c.id for c in after.pack.connectors] == ["beacon"]
+    assert after.db.get_setting("connectors") == ["beacon"] and after.track.verify()["ok"]
+
+
+def test_a_connector_that_renames_a_type_keeps_its_records_through_the_upgrade(tmp_path):
+    """``replaces_types`` in a connector's ``[connector]``: the upgrade turns each record of the old type into one of the
+    new, in place (same id and key), and retires the old type."""
+    from conftest import M
+    d = _connector(tmp_path)
+    state, root, hub = _installed(tmp_path)
+    owners = [m["id"] for m in hub.members("person") if hub.is_policy_owner(m)]
+    made = hub.create_record(M(hub, owners[0]), "BeaconSignal", {"name": "North light", "serial": "N-1", "strength": 3})
+    old_ref, key = f"BeaconSignal/{made['id']}", hub.key_of(f"BeaconSignal/{made['id']}")
+    for path in [d / "types" / "BeaconSignal.toml", d / "views" / "beacon-signals.toml"]:
+        path.write_text(path.read_text().replace("BeaconSignal", "BeaconPing"))
+    (d / "types" / "BeaconSignal.toml").rename(d / "types" / "BeaconPing.toml")
+    _sed(d / "connector.toml", 'needs = ["kit"]', 'needs = ["kit"]\nreplaces_types = { BeaconPing = "BeaconSignal" }')
+    again = Hub(state)
+    again.approve_connector_code(M(again, owners[0]), "beacon")
+    out = again.upgrade_connector(M(again, owners[1]), "beacon")
+    assert out["retyped"] == {"BeaconPing": 1}
+    new_ref = f"BeaconPing/{made['id']}"
+    assert again.records.read("BeaconPing", made["id"]) and not again.records.read("BeaconSignal", made["id"])
+    assert again.key_of(new_ref) == key and again.renamed_type("BeaconSignal") == "BeaconPing"
+    assert again.record_type("BeaconSignal") is None or again.record_type("BeaconSignal").id == "BeaconPing"
+    assert again.track.verify()["ok"] and again.track.trusted({"action": "record.retyped"})
+    assert not Hub(state).connector_problems
+
+
+def test_nova_overlay_status_review_and_upgrade_cover_the_connectors(tmp_path, monkeypatch, capsys):
+    from nova import cli
+    d = _connector(tmp_path)
+    state, root, hub = _installed(tmp_path)
+    monkeypatch.setattr(cli, "build_hub", lambda args, pack=None: hub)
+    monkeypatch.setattr(cli, "_need_overlay", lambda args: None)
+    args = type("A", (), {"as_member": None})()
+    cli.cmd_overlay_status(args)
+    assert "connector beacon" in capsys.readouterr().out
+    (d / "lib" / "helper.py").write_text("def shout(word):\n    return 'changed'\n")
+    owners = [m["id"] for m in hub.members("person") if hub.is_policy_owner(m)]
+    cli.cmd_overlay_status(args)
+    assert "not reviewed yet" in capsys.readouterr().out
+    args.as_member = owners[0]
+    cli.cmd_overlay_review(args)
+    assert "reviewed the beacon connector" in capsys.readouterr().out
+    args.as_member = owners[1]
+    cli.cmd_overlay_upgrade(args)
+    assert "the beacon connector 1 is in force" in capsys.readouterr().out
+
+
+def test_the_github_connector_is_found_as_a_connector_and_not_a_module(monkeypatch):
+    monkeypatch.setattr(conn, "CONNECTORS_DIRS", [ROOT / "connectors"])
+    c = conn.load_connector("github", run_code=False)
+    assert c.kind == "connector" and c.id == "github" and c.requires == ["project-management"]
+    assert set(c.type_sources) == {"GitHubPullRequest"} and set(c.extensions) >= {("type", "Issue")}
     monkeypatch.setattr(packmod, "MODULES_DIR", ROOT / "modules")
-    m = packmod.load_module("github", run_code=False)
-    assert m.kind == "module" and m.id == "github" and m.connectors == [] and "Issue" not in m.type_sources
-    assert set(m.extensions) >= {("type", "Issue")}
     with pytest.raises(FileNotFoundError):
-        conn.find("github")  # it is not a connector yet
-    p = packmod.load("openteams", run_code=False, run_modules=False)  # a shipped overlay: no connector attached
-    assert p.connectors == [] and p.connector_settings == {} and "github" in {m.id for m in p.modules}
+        packmod.load_module("github")  # it is not a module any more
+    p = packmod.load("openteams", run_code=False, run_modules=False)  # a shipped overlay attaches it, with its settings
+    assert [c.id for c in p.connectors] == ["github"] and "github" in p.connector_settings
+    assert "github" not in {m.id for m in p.modules}
+    assert conn.settings(p, "github")["stand_in"] is True

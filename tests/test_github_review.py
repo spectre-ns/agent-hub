@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import quiet, snapshot_hub
+from conftest import overlay_on, quiet, snapshot_hub
 from fake_github import FakeGitHub, HttpGitHub, pull, review, sha_of
 from nova import mcp_client, web_access
 from nova.agents.runner import run_all_local
@@ -31,10 +31,19 @@ sponsor = "lee"
 roles = []
 profile = { model = "standin", max_risk = "low", skills = [] }
 
+# the project-management module's research workflow names a web step: an agent with internet access holds its role
+[[members]]
+id = "researcher-bot"
+kind = "agent"
+name = "Research agent"
+sponsor = "lee"
+roles = ["project-management-researcher"]
+profile = { model = "standin", max_risk = "low", skills = [] }
+
 # the supported set-up: the agent that reads a stranger's pull request has internet access (and so writes nothing); the
 # server's own switch (NOVA_ALLOW_INTERNET) stays off, as the step names no internet tool
 [internet]
-agents = ["reviewer-bot"]
+agents = ["reviewer-bot", "researcher-bot"]
 '''
 SETTINGS_REVIEW = {"github": {**SETTINGS["github"], "repo": [{"name": WEB, "project": "WEB"},
                                                               {"name": OPS, "project": "OPS", "review": "comment"}]}}
@@ -55,13 +64,10 @@ def review_hub(monkeypatch, pack_dir):
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     monkeypatch.delenv("NOVA_ALLOW_INTERNET", raising=False)
 
+    overlay = overlay_on(pack_dir, ["wiki", "project-management"], SETTINGS_REVIEW)   # its overlay attaches GitHub
+
     def build(h):
-        h.install(pack_dir)
-        for name in ("wiki", "project-management", "github"):
-            try:
-                h.install_module(INSTALLER, name)
-            except Invalid as exc:
-                raise AssertionError(f"{exc}: {exc.problems}") from None
+        h.install(overlay)
         lee = h.member("lee")
         h._create_member(lee, {"id": "ana", "kind": "person", "name": "Ana Roy", "roles": []})
         h.authz.write([("role:project-management-lead", "assignee", member_ref("lee")),
@@ -72,8 +78,7 @@ def review_hub(monkeypatch, pack_dir):
         h.db.members.set(AGENT, {"profile": {"model": "standin", "max_risk": "low", "skills": ["github-review"]}})
         project(h, lee, "WEB", "project-management-review")
         project(h, lee, "OPS", "project-management-simple")
-        h.db.set_setting("practice_local", SETTINGS_REVIEW)
-    h = snapshot_hub("github:review", pack_dir, build, modules=["wiki", "project-management", "github"])
+    h = snapshot_hub("github:review", overlay, build)
     for name, value in TOKENS.items():
         monkeypatch.setenv(name, value)
     h._lib = h.pack.actions["github.settle"].__globals__["lib"]
@@ -136,7 +141,7 @@ def review_runs(h, ref):
 
 
 def pr_ref(h, number=7, repo=OPS):
-    return f"PullRequest/{prs(h, repo)[number]['id']}"
+    return f"GitHubPullRequest/{prs(h, repo)[number]['id']}"
 
 
 def reviewed(h):
@@ -145,7 +150,7 @@ def reviewed(h):
 
 def settings_review(h, **changes):
     s = {**SETTINGS_REVIEW["github"], **changes}
-    h.db.set_setting("practice_local", {"github": s})
+    h.pack.connector_settings["github"] = s
 
 
 # ------------------------------------------------------------------------------------------------ the happy path
@@ -213,7 +218,7 @@ def test_a_review_is_not_started_for(gh, what, more, repo, code, words):
     assert not got.get("review_wanted")
     if words:
         assert words in got["review_skip"] and "person" in got["review_skip"]    # said in words, on the record
-    assert not review_runs(gh, f"PullRequest/{got['id']}")
+    assert not review_runs(gh, f"GitHubPullRequest/{got['id']}")
     reviewed(gh)
     assert not gh._fake.posted
 
@@ -450,7 +455,7 @@ def test_the_review_workflow_passes_the_cores_check_of_outside_work(gh):
     """The core's check (``web_access.work_problems``): the step reads a provider the module names in ``OUTSIDE``, so it is
     outside work whoever does it, and the workflow passes only because its one edge carries the one ``unread`` automation."""
     from nova import workflows
-    module = next(m for m in gh.pack.modules if m.id == "github")
+    module = next(m for m in gh.pack.connectors if m.id == "github")
     source = module.workflow_sources["github-review"]
     wf = workflows.parse(source)
     outside = web_access.outside_of(gh.pack)
@@ -625,7 +630,7 @@ def test_a_lead_sends_the_findings_as_their_own_comment_with_the_write_token_and
 
 def test_the_fallback_task_passes_the_cores_check_with_its_two_ways_out(gh):
     from nova import workflows
-    module = next(m for m in gh.pack.modules if m.id == "github")
+    module = next(m for m in gh.pack.connectors if m.id == "github")
     wf = workflows.parse(module.workflow_sources["github-review"])
     assert web_access.work_problems(wf, set(), gh.pack) == []
     edges = {e["id"]: e for e in wf.shape["edges"] if e["from"] == "not-posted"}
@@ -1025,7 +1030,7 @@ def test_the_stand_in_acts_out_the_whole_review_loop_through_the_real_sync_and_f
     stage, lee = gh._lib.stage, gh.member("lee")
     s = story(gh, "WEB", "Retry failed uploads", assignee="kim")
     key = gh.key_of(s)
-    pull_of = lambda: read(gh, f"PullRequest/{prs(gh, WEB)[101]['id']}")   # noqa: E731
+    pull_of = lambda: read(gh, f"GitHubPullRequest/{prs(gh, WEB)[101]['id']}")   # noqa: E731
     held = lambda: gh._lib.sync.load_stand_in(gh)[0]["pulls"][0]            # noqa: E731
     work_of = lambda: gh.open_step(gh.type_for(gh.record_type("Story"), read(gh, s)), s)[3]   # noqa: E731
 
@@ -1042,7 +1047,7 @@ def test_the_stand_in_acts_out_the_whole_review_loop_through_the_real_sync_and_f
     first = held()["head"]["sha"]
     reviewed(gh)
     got = pull_of()
-    assert got["reviews"] == 1 and got["reviewed_sha"] == first and len(review_runs(gh, f"PullRequest/{got['id']}")) == 1
+    assert got["reviews"] == 1 and got["reviewed_sha"] == first and len(review_runs(gh, f"GitHubPullRequest/{got['id']}")) == 1
 
     # 2. changes asked as dana-r: the story goes back to In progress, and Ethan takes the work again
     stage.act(gh, lee, "changes", {"repo": WEB, "number": "101", "reviewer": "dana-r", "text": "Cover the retry with a test"})

@@ -67,7 +67,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 | Overlay (in `overlays/`) | What it is |
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
-| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the project-management module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
+| `openteams` | an overlay on the base organization: a company that builds and supports open-source software, with the project-management (planning epics from wiki pages and research), wiki, contracts, document control and relationships modules and the GitHub connector, its people and its agents (the project-management module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
 | `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
 
 This is a complete overlay:
@@ -130,7 +130,7 @@ Useful `[practice]` settings:
 | `agent_rules` | sentences said to every agent of the practice in its system prompt, such as "You never give tax advice" (but not to a skill that says `practice_rules = false`: a module's, whose work is in no trade's words) |
 | `[practice.outbox.<channel>]` | how long a queued message may wait before someone is asked to deliver it by hand |
 | `[practice.<module>]` | what a module the practice runs does for it; see the module's own settings, such as qms's below |
-| `[practice.github]` | with the github module: `api`, the NAMES of the environment variables holding its read and write tokens (`read_env`, `write_env`), `poll_seconds`, `stand_in` (true only in a demo: no call is made to GitHub, and the poll reads nothing), `[[practice.github.repo]]` (a repository and the project its pull requests belong to) and `[practice.github.logins]` (a GitHub login and the member it is), and for the review agent `review_env`, `review_max_lines`, `review_max_files`, `review_per_hour` and `review = "comment"` on a repository; see [docs/github.md](github.md) |
+| `[connectors.github]` | an overlay's table for the github connector (not under `[practice]`): `api`, the NAMES of the environment variables holding its read and write tokens (`read_env`, `write_env`), `poll_seconds`, `stand_in` (true only in a demo: no call is made to GitHub, and the poll reads nothing), `[[connectors.github.repo]]` (a repository and the project its pull requests belong to) and `[connectors.github.logins]` (a GitHub login and the member it is), and for the review agent `review_env`, `review_max_lines`, `review_max_files`, `review_per_hour` and `review = "comment"` on a repository; see [docs/github.md](github.md) |
 | `[practice.crm]` | with the crm module: `services`, the services an enquiry may be about (`{value, label}`; the agent picks one or `other`), and `[[practice.crm.won]]`, what a won enquiry opens, in order: `id`, `type`, `when` (over `record`, the enquiry) and `values` (the new record's fields, with `{{record.<field>}}`, `{{enquiry.who}}`, `{{enquiry.consent}}`, `{{enquiry.services}}`, `{{enquiry.year}}`, `{{enquiry.reference}}`, `{{run.today}}` and an earlier one's `{{<id>.reference}}`). Of rules with the same `id`, the first whose `when` holds is opened; Became points at the first record opened, and each starts its own workflow. With none, Became is picked by hand. The accounting office opens a `Business` or an `Individual` and the service's `Engagement` |
 
 A module's settings sit under its id, so an overlay inherits them with the rest of `[practice]`, and they change by a
@@ -590,7 +590,7 @@ instructions, its sources and who may talk with it are changed there and nowhere
 agent (a change to its profile) is refused with a pointer to its page: the configuration assistant does not touch it. Only
 policy owners propose or approve it, and an approver must be able to read every source (a source an approver may not read
 cannot be approved by them: another policy owner who can must). Once it is approved its page has **Talk with it**, which
-opens a new conversation with it. In the OpenTeams demo (`nova init --pack openteams --demo`) the **Wiki helper** is such an
+opens a new conversation with it. In the OpenTeams demo (`nova init --overlay openteams --demo`) the **Wiki helper** is such an
 agent over every wiki page, proposed by one director and approved by the other through these same steps, which anyone who
 works there may talk with.
 
@@ -1074,7 +1074,7 @@ module's epic workflow (`project-management-epic`) is the example: its upgrade m
 matches and the workflow takes it up there.
 
 **What a pack upgrade puts in force, and what it does not.** It puts in force the reviewed files' settings (the
-`[practice]` table is replaced, so a table the pack no longer has, such as `[practice.github]`, stops being read; what a
+`[practice]` table is replaced, so a table the pack no longer has, such as `[connectors.github]`, stops being read; what a
 policy owner changed on the practice settings page stays on top), roles, data classes, grants, code and definitions. **It
 adds no member and installs no module** of itself: the only member an upgrade adds is one the pack's own `UPGRADES` code makes
 (project-management's adds the configuration assistant, its profile proposed). A new agent, or a role or skill given to an agent the hub already has, and a
@@ -1082,7 +1082,7 @@ module the pack or overlay now names, reach a hub that is running only through t
 policy owner. A hub set up fresh has them already, because `init` does all of it.
 
 To bring a running hub up to an overlay that has gained modules and agents (the `openteams` overlay is the example: it gained
-`project-management` (as it was `wiki-epic` and `wiki-research`) and `github`, and the agent `pr-reviewer`):
+`project-management` (as it was `wiki-epic` and `wiki-research`) and the `github` connector, and the agent `pr-reviewer`):
 
 1. `nova pack review --as <owner>`, then `nova pack upgrade --as <another owner>`. Approve what it proposes in the web app, each by
    a policy owner other than the one who upgraded.
@@ -1090,9 +1090,12 @@ To bring a running hub up to an overlay that has gained modules and agents (the 
    `nova module review`, then `nova module upgrade` by another owner, and approve everything it proposes (for `project-management`, the
    `Issue` type and the epic view) before going on.
 3. For each module the overlay names that the hub does not have (`nova module list` shows what is installed), builds-on
-   modules first (`github` last): `nova module review --as <owner> <id>`, then
+   modules first: `nova module review --as <owner> <id>`, then
    `nova module install --as <another owner> <id>`. Add `--demo` only on a demo hub. An install is refused while a module it
    builds on has upgrade changes still waiting, and says which.
+   A connector the overlay attaches (`github`) is not a module: after its modules, `nova overlay review --as <owner>` signs
+   it (and the overlay), and `nova overlay upgrade --as <another owner>` installs it, with the connector's files held to the
+   digest that was reviewed; `nova overlay status` lists it.
 4. For each agent the overlay has and the hub does not, add it, then its roles and its profile (an agent's skills, risk and
    direct writes are proposed, like any change):
 

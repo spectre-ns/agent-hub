@@ -1,6 +1,6 @@
-# OpenTeams: the project-management pack with the modules the company runs, its people and its agents. A custom overlay:
-# it changes only what it says here, and its version is its base's. Fictional: the people, the clients and the work in
-# its demo are made up, and nothing here is anyone's real staff or records.
+# OpenTeams: a custom overlay on the base organization, with the modules the company runs, its people and its agents. It
+# stands on what it requires (no pack under it) and attaches GitHub from outside. Fictional: the people, the clients and
+# the work in its demo are made up, and nothing here is anyone's real staff or records.
 #
 # What it runs: projects (the work, in projects with epics, stories, bugs, sprints and releases, some of them private to
 # the people on them), a wiki (the delivery handbook and how-tos, written together), document control (the statement of
@@ -22,7 +22,7 @@
 #    issue. It needs the server's key too (NOVA_ALLOW_INTERNET=1) and a SearXNG instance, at [internet.search] below.
 #  - the pull request reviewer reads a pull request from GitHub, in a chat with a person who asks about one, and for the
 #    review of a pull request a repository has opted in. What it says is a comment a person reads, or the one comment the
-#    github module posts; it also has internet access and so writes nothing in Nova.
+#    github connector posts; it also has internet access and so writes nothing in Nova.
 #
 # SBIR opportunities (contracts): once a month the hub checks SBIR.gov's open solicitations for new topics (the demo's connection is a
 # stand-in with invented ones), and the SBIR analyst, an agent that only drafts, measures them against the company's capability
@@ -33,13 +33,18 @@
 # each draft. It needs the server's key to answer (NOVA_ALLOW_EXTERNAL_MODELS=1, ANTHROPIC_API_KEY).
 #
 # From a plan to the work: "Plan an epic from this page" (project-management) makes an epic that names its page, and the assistant
-# drafts its stories for a project lead to approve; the github module follows each story's pull requests (its stories
+# drafts its stories for a project lead to approve; the github connector follows each story's pull requests (its stories
 # move with their review and merge), and an epic closes by itself when everything under it is done.
-base = "project-management"
+#
+# The demo is scripts/demo.py: the company's own invented data (projects, a handbook, a statement of work, client contacts),
+# made in place of the modules' own generic demos (DEMO_REPLACES there).
+base = "base"
 
-# each listed after what it builds on: project-management (which carries planning an epic from a page and researching one) and
-# contracts need the wiki, github project-management
-modules = ["wiki", "contracts", "project-management", "dms", "crm", "github"]
+# The modules the company runs (id and least version): installed first, each after what it builds on. project-management
+# carries planning an epic from a wiki page and researching one; contracts needs the wiki.
+requires = ["wiki>=14", "contracts>=7", "project-management>=15", "dms>=11", "crm>=14"]
+
+# What the overlay attaches from outside Nova: GitHub, with its settings below ([connectors.github]).
 
 # The practice decided to run the researcher (which plans too), the assistant and the pull request reviewer on
 # Anthropic's Opus (Claude, hosted outside Canada). The table names exactly the agents that use it. The
@@ -56,6 +61,7 @@ agents = ["projects-researcher", "project-management-assistant", "pr-reviewer", 
 [practice]
 id = "openteams"
 name = "OpenTeams"
+escalation_role = "director"
 requires_core = "1.18"   # [internet.comments]: the SBIR analyst agent answers a person's @ of it in the thread (core contract 1.18)
 timezone = "America/Toronto"
 # The base's placeholder organisation is in Ontario and keeps its data in Canada; nothing has been checked of
@@ -63,6 +69,15 @@ timezone = "America/Toronto"
 # data stays).
 jurisdiction = ""
 data_residency = ""
+
+# Who the work is for: the clients (the crm module's Client), kept by the account managers and the directors.
+[[subjects]]
+type = "Client"
+label = "Client"
+plural = "Clients"
+path = "clients"
+registered_event = "client.registered"
+register_label = "Set up a client"
 
 # The relationships module reads these for an enquiry: the services one may be about, and what a won enquiry opens (a
 # client of the organisation, named for whoever asked).
@@ -97,19 +112,19 @@ email = "{{record.email}}"
 active = true
 notes = """Came to us as the enquiry {{enquiry.reference}}, won {{run.today}}. They asked: {{record.message}}"""
 
-# ------------------------------------------------------------------------------------------------------ the github module
+# ------------------------------------------------------------------------------------------------------ the github connector
 # The pull requests of the company's repositories, followed on their stories. THE DEMO FAKES THE CONNECTION: with
-# stand_in = true Nova makes no call to GitHub and needs no token; the module makes canned pull requests (in every state a
+# stand_in = true Nova makes no call to GitHub and needs no token; the connector makes canned pull requests (in every state a
 # pull request can be in, each agreeing with the story it names: a done story's is merged) through the code the real poll uses, and a comment "sent" is kept on its pull request, marked
 # as not really sent. A real practice sets stand_in = false (or leaves it out), names the environment variables that hold
 # its tokens (read_env: reads pull requests, review_env: posts the review agent's comment, write_env: posts a person's
 # own comment; the variables hold the tokens, this file never does) and lists its own repositories and people.
 #
-# [[practice.github.repo]]: a repository ("owner/name") and the code of the one project its pull requests belong to; a
+# [[connectors.github.repo]]: a repository ("owner/name") and the code of the one project its pull requests belong to; a
 # story key of that project in a pull request's title or branch links it. review = "comment" opts the repository in to the
 # pull request reviewer's comment when a review is asked for; leave it out and nothing is posted there.
-# [practice.github.logins]: a GitHub login and the member it is. The logins here are made up.
-[practice.github]
+# [connectors.github.logins]: a GitHub login and the member it is. The logins here are made up.
+[connectors.github]
 stand_in = true
 api = "https://api.github.com"
 read_env = "GITHUB_READ_TOKEN"
@@ -117,12 +132,12 @@ write_env = "GITHUB_WRITE_TOKEN"
 review_env = "GITHUB_REVIEW_TOKEN"
 poll_seconds = 60
 
-[[practice.github.repo]]
+[[connectors.github.repo]]
 name = "sandpiper-demo/sandpiper"
 project = "COMM"
 review = "comment"
 
-[practice.github.logins]
+[connectors.github.logins]
 ethan-ot = "ethan"
 hannah-ot = "hannah"
 noah-ot = "noah"
@@ -214,8 +229,8 @@ tools = [
 ]
 
 # ------------------------------------------------------------------------------------------------------------- roles
-# A list or table here replaces the base's whole, so the base's three roles and their grants are written again, and the
-# agents' roles are added to them. The researcher's and the reviewer's roles only read (the work, the wiki, the client
+# The company's own roles and grants (the modules bring theirs), and the two read-only roles of the agents with internet
+# access. The researcher's and the reviewer's roles only read (the work, the wiki, the client
 # directory; the pull requests): an agent with internet access that held a write, or a workflow it may
 # start, would be refused when this pack loads.
 
@@ -264,8 +279,7 @@ read = ["project-management", "project-management-work", "wiki", "directory", "r
 read = ["project-management", "project-management-work"]
 
 # ------------------------------------------------------------------------------------------------------------ people
-# A list here replaces the base's whole, so every member is written. The directors are the two policy owners. A person
-# holds the base's roles and the modules' (project-management-lead leads a project, project-management-member works issues, project-management-admin sees
+# The directors are the two policy owners. A person holds the company's roles and the modules' (project-management-lead leads a project, project-management-member works issues, project-management-admin sees
 # every project, private or not: only the managing director holds it). github-reader lets a person read the pull requests
 # (their titles are written by strangers): it is given to people only, never to an agent.
 
@@ -342,7 +356,7 @@ sponsor = "daniel"
 roles = ["project-management-member"]
 profile = { max_risk = "low", skills = ["project-management-work"] }
 
-# The configuration assistant (the base pack's skill): in a chat with a policy owner or someone who manages members it
+# The configuration assistant (the base organization's skill): in a chat with a policy owner or someone who manages members it
 # explains how the organisation is set up and drafts changes to it (a record type, a workflow, a view, a skill, a prompt
 # block, an agent's skills). It holds no role, reads no record and does no work; the person files what it drafts, and
 # the other director approves it.

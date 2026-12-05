@@ -1,6 +1,6 @@
 """The "GitHub stand-in" page (``PAGES["github.stand-in"]``, drawn by the core): the demo's pull requests of each
 repository and what a person can do to them, as GitHub's own people would on GitHub. It is there only where
-``[practice.github]`` says ``stand_in = true`` (anywhere else it is not found) and only for people who may change project
+``[connectors.github]`` says ``stand_in = true`` (anywhere else it is not found) and only for people who may change project
 work. It reads the stand-in's held pull requests and the pull request records the sync made, and writes nothing itself:
 every button is ``lib/stage.py``'s act, which changes the stand-in's own data and nothing else."""
 
@@ -96,7 +96,7 @@ def _row(hub, cfg, row, project, p, record, people, member=None) -> dict:
              *reviews, *([f"Merged as {lb.stage.as_words(hub, merged)}."] if merged else []),
              ("Names " + ", ".join(named) + "." if named else "Names no story, so Nova links it to none."),
              ("Nova has it." if record else "Not in Nova yet: it comes with the next sync.")]
-    return {"text": f"#{p['number']} {p.get('title') or ''}", "ref": f"PullRequest/{record['id']}" if record else None,
+    return {"text": f"#{p['number']} {p.get('title') or ''}", "ref": f"GitHubPullRequest/{record['id']}" if record else None,
             "tags": tags, "lines": lines, "forms": forms}
 
 

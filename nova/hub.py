@@ -939,7 +939,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             try:
                 if c.id not in have:
                     raise ValueError(f"the overlay attaches the connector {c.id}, but it was never installed")
-                rows = self.track.trusted({"action": "connector.installed", "subject": f"connector:{c.id}"},
+                rows = self.track.trusted({"action": {"$in": list(self.CONNECTOR_EVENTS)}, "subject": f"connector:{c.id}"},
                                           sort=[("seq", DESC)], limit=1)
                 if not rows:
                     raise ValueError(f"the connector {c.id} has no signed install on the track: it is not run")
@@ -1597,6 +1597,223 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                      f"{m.version}. A policy owner who did not review it puts it into force (or "
                                      f"leaves it) on its page under Modules.", f"/modules/{m.id}", waits=f"module:{m.id}")
         return {"module": m.id, "version": m.version, "digest": m.digest}
+
+    # ------------------------------------------------------------------ connectors
+    # What the overlay attaches from outside (``nova/connectors.py``). Installed with the practice; its files then run
+    # only as signed in. A change on disk is reviewed by one policy owner and put into force by another, as a module's
+    # is (``nova overlay status|review|upgrade`` do it for the overlay and each connector it attaches).
+    CONNECTOR_EVENTS = ("connector.installed", "connector.upgraded")
+
+    def _connector_in_force(self, cid: str) -> dict:
+        """What the newest sealed install or upgrade of a connector signed: version, digest, pack_py_sha256."""
+        rows = self.track.trusted({"action": {"$in": list(self.CONNECTOR_EVENTS)}, "subject": f"connector:{cid}"},
+                                  sort=[("seq", DESC)], limit=1)
+        return dict(rows[0]["data"]) if rows else {}
+
+    def connector_code_reviewers(self, cid: str, digest: str) -> list[str]:
+        rows = self.track.trusted({"action": "connector.code_approved", "subject": f"connector:{cid}",
+                                   "data.digest": digest})
+        return sorted({r["actor"] for r in rows})
+
+    def _never_installed(self) -> list[str]:
+        """The connectors the overlay names that were never installed here (they are left out until one is)."""
+        have = set(self.db.get_setting("connectors", []) or [])
+        return [cid for cid in self.connector_problems if cid not in have]
+
+    def connector_status(self) -> list[dict]:
+        """For ``nova overlay status``: each connector the overlay attaches, as it is on disk against what was put into
+        force (version, digests, whether it changed, whether it runs, who reviewed the files on disk)."""
+        out = []
+        for cid in sorted(self._never_installed()):  # named by the overlay, nobody put it into force yet
+            try:
+                disk = connectors.load_connector(cid, run_code=False)
+            except (FileNotFoundError, ValueError) as exc:
+                out.append({"id": cid, "problem": str(exc), "changed": True, "running": False, "reviewed_by": [],
+                            "installed": False})
+                continue
+            out.append({"id": cid, "version": disk.version, "digest": disk.digest, "in_force": None, "changed": True,
+                        "running": False, "installed": False, "problem": self.connector_problems.get(cid),
+                        "reviewed_by": self.connector_code_reviewers(cid, disk.digest)})
+        for c in list(self.pack.connectors if self.pack else []):
+            force = self._connector_in_force(c.id)
+            try:
+                disk = connectors.load_connector(c.dir, run_code=False)
+            except (FileNotFoundError, ValueError) as exc:
+                out.append({"id": c.id, "problem": str(exc), "changed": True, "running": False, "reviewed_by": []})
+                continue
+            out.append({"id": c.id, "version": disk.version, "in_force_version": force.get("version"),
+                        "digest": disk.digest, "in_force": force.get("digest"),
+                        "changed": disk.digest != force.get("digest"),
+                        "running": c.id not in self.connector_problems,
+                        "problem": self.connector_problems.get(c.id),
+                        "reviewed_by": self.connector_code_reviewers(c.id, disk.digest)})
+        return out
+
+    def approve_connector_code(self, actor: dict, cid: str) -> dict:
+        """A policy owner signs that they reviewed a connector as it is on disk: its code and its definitions, by one
+        hash over every file. It is put into force only by a second policy owner."""
+        if actor.get("kind") != "person":
+            raise Denied("connector code is reviewed by a person, never an agent")
+        self.require(actor, "policy_owner", "practice:main", "review connector code")
+        c = next((x for x in (self.pack.connectors if self.pack else []) if x.id == cid), None)
+        if c is None and cid not in self._never_installed():
+            raise Invalid(f"the overlay does not attach a connector {cid}")
+        try:
+            disk = connectors.load_connector(c.dir if c is not None else cid, run_code=False)
+        except (FileNotFoundError, ValueError) as exc:
+            raise Invalid(str(exc)) from None
+        data = {"connector": disk.id, "version": disk.version, "digest": disk.digest,
+                "pack_py_sha256": disk.module_sha256}
+        with self.db:
+            self.track.append(actor, "connector.code_approved", f"connector:{disk.id}", data=data,
+                              signed={**data, "meaning": f"I have reviewed the {disk.practice.get('name', disk.id)} "
+                                                         f"connector, version {disk.version}: its code and its "
+                                                         f"definitions"})
+        return data
+
+    def install_connector(self, actor: dict, cid: str) -> dict:
+        """Put a connector the overlay names, and nobody installed here, into force: another policy owner must have
+        reviewed exactly its files, and the modules it needs must be installed. Its definitions arrive active, signed
+        by the person installing it, as with the practice."""
+        if actor.get("kind") != "person":
+            raise Denied("a connector is installed by a person")
+        self.require(actor, "policy_owner", "practice:main", "install connectors")
+        if cid not in self._never_installed():
+            raise Invalid(f"the overlay names no connector {cid} that is waiting to be installed")
+        try:
+            read = connectors.load_connector(cid, run_code=False)
+        except (FileNotFoundError, ValueError) as exc:
+            raise Invalid(str(exc)) from None
+        absent = [r for r in read.requires if r not in self.installed_modules()]
+        if absent:
+            raise Invalid(f"the {cid} connector needs {', '.join(absent)}: install "
+                          f"{'it' if len(absent) == 1 else 'them'} first")
+        if not [r for r in self.connector_code_reviewers(cid, read.digest) if r != actor["id"]]:
+            raise Denied(f"the {cid} connector as it is on disk has not been reviewed by another policy owner: one "
+                         f"of them reviews it first (nova overlay review)")
+        try:
+            new = connectors.load_connector(cid, expect_sha256=read.module_sha256, expect_digest=read.digest)
+            connectors.add_connector(self.pack, new)
+        except (FileNotFoundError, ValueError) as exc:
+            raise Invalid(str(exc)) from None
+        try:
+            with self.db:
+                self.db.set_setting("connectors", [*(self.db.get_setting("connectors", []) or []), cid])
+                root = self.track.append(actor, "connector.installed", f"connector:{cid}",
+                                         data={"connector": cid, "version": new.version,
+                                               "pack_py_sha256": new.module_sha256, "digest": new.digest,
+                                               "unread": web_access.unread_list(new)},
+                                         signed={"connector": cid, "version": new.version,
+                                                 "meaning": f"I install the {new.practice.get('name', cid)} connector",
+                                                 "pack_py_sha256": new.module_sha256})
+                self._install_part(actor, new, cid, root)
+                self._install_types(actor, [(new, cid)], root)
+                self._install_definitions(actor, new, cid, root, types=False)
+                self._defs_reset()
+                self._install_extensions(actor, new, root)
+                self._defs_reset()
+                self._scopes_ready()
+                reach = self.reach_sweep(actor, f"the {cid} connector was installed")
+        except Exception:
+            connectors.remove_connector(self.pack, new)
+            self._defs_reset()
+            raise
+        self.connector_problems.pop(cid, None)
+        return {"connector": cid, "version": new.version, "unread": web_access.unread_list(new), **reach}
+
+    def upgrade_connector(self, actor: dict, cid: str) -> dict:
+        """Put a connector as it is on disk into force: another policy owner must have reviewed exactly these files.
+        Its code runs from now on; a new definition arrives active, a changed one is proposed for a policy owner other
+        than the one upgrading, a new role or data class is added and its grants given."""
+        if actor.get("kind") != "person":
+            raise Denied("a connector is upgraded by a person")
+        self.require(actor, "policy_owner", "practice:main", "upgrade connectors")
+        old = next((x for x in (self.pack.connectors if self.pack else []) if x.id == cid), None)
+        if old is None:
+            raise Invalid(f"the overlay does not attach a connector {cid}")
+        try:
+            read = connectors.load_connector(old.dir, run_code=False)
+        except (FileNotFoundError, ValueError) as exc:
+            raise Invalid(str(exc)) from None
+        force = self._connector_in_force(cid)
+        if read.digest == force.get("digest") and cid not in self.connector_problems:
+            raise Invalid(f"the {cid} connector on disk is the one in force")
+        if not [r for r in self.connector_code_reviewers(cid, read.digest) if r != actor["id"]]:
+            raise Denied(f"the {cid} connector as it is on disk has not been reviewed by another policy owner: one "
+                         f"of them reviews it first (nova overlay review)")
+        try:
+            new = connectors.load_connector(old.dir, expect_sha256=read.module_sha256, expect_digest=read.digest)
+        except (FileNotFoundError, ValueError) as exc:
+            raise Invalid(str(exc)) from None
+        have_roles = set(self.db.roles.distinct("_id"))
+        have_dcs = set(self.db.data_classes.distinct("_id"))
+        part = packmod.Pack(**{**new.__dict__, "roles": [r for r in new.roles if r["id"] not in have_roles],
+                               "data_classes": [d for d in new.data_classes if d["id"] not in have_dcs]})
+        held = {tuple(t) for t in self.authz.read()}
+        part.grants = {}
+        connectors.remove_connector(self.pack, old)
+        try:
+            connectors.add_connector(self.pack, new)
+        except ValueError as exc:
+            connectors.add_connector(self.pack, old)
+            raise Invalid(str(exc)) from None
+        proposed, added = [], []
+        try:
+            with self.db:
+                root = self.track.append(actor, "connector.upgraded", f"connector:{cid}",
+                                         data={"connector": cid, "version": new.version,
+                                               "pack_py_sha256": new.module_sha256, "digest": new.digest,
+                                               "unread": web_access.unread_list(new)},
+                                         signed={"connector": cid, "version": new.version,
+                                                 "meaning": f"I upgrade the {new.practice.get('name', cid)} "
+                                                            f"connector to version {new.version}",
+                                                 "pack_py_sha256": new.module_sha256})
+                self._install_part(actor, part, cid, root)
+                fresh = [t for t in self._grant_tuples(new) if tuple(t) not in held]
+                if fresh:
+                    self.authz.write(fresh)
+                    self.track.append(actor, "grants.installed", f"module:{cid}", cause=root,
+                                      data={"tuples": [list(t) for t in fresh]})
+                self._defs_reset()
+                defs = list(self._module_definitions(new))
+                fresh = [(did, src) for kind, did, src in defs if kind == "type"
+                         and self._active_row("type", did) is None and not self.db[self.KINDS["type"][0]].exists(
+                             {self.KINDS["type"][1]: did})]
+                for did, src in fresh:  # its new types all go in, then each is checked: they may point at each other
+                    self._put_version(actor, "type", did, src, f"Installed with the {cid} connector {new.version}",
+                                      cid, root, "type.installed")
+                    added.append(f"type {did}")
+                self._defs_reset()
+                for did, src in fresh:
+                    self._check_source("type", did, src)
+                for kind, did, src in defs:
+                    if kind == "type" and any(did == f for f, _ in fresh):
+                        continue
+                    row = self._active_row(kind, did)
+                    if row is None and not self.db[self.KINDS[kind][0]].exists({self.KINDS[kind][1]: did}):
+                        self._check_source(kind, did, src)
+                        self._put_version(actor, kind, did, src, f"Installed with the {cid} connector {new.version}",
+                                          cid, root, f"{kind}.installed")
+                        if kind == "workflow":
+                            self._sync_starters(self.check_workflow(src))
+                        added.append(f"{kind} {did}")
+                    elif row is not None and row["source"] != src and not self.db[self.KINDS[kind][0]].exists(
+                            {self.KINDS[kind][1]: did, "status": "proposed", "source": src}):
+                        proposed.append({"kind": kind, "id": did, **self._propose(
+                            kind, actor, did, src, f"The {cid} connector {new.version}",
+                            module=None if (kind, did) in new.extensions else cid)})
+                retyped = self._retype_upgrade(actor, new, root) if new.replaces_types else {}
+                self.connector_problems.pop(cid, None)
+                self._defs_reset()
+                self._scopes_ready()
+                reach = self.reach_sweep(actor, f"the {cid} connector was upgraded")
+        except Exception:
+            connectors.remove_connector(self.pack, new)
+            connectors.add_connector(self.pack, old)
+            self._defs_reset()
+            raise
+        return {"connector": cid, "version": new.version, "added": added, "proposed": proposed,
+                **({"retyped": retyped} if retyped else {}), "unread": web_access.unread_list(new), **reach}
 
     def module_code_reviewers(self, mid: str, digest: str) -> list[str]:
         rows = self.track.trusted({"action": "module.code_approved", "subject": f"module:{mid}", "data.digest": digest})

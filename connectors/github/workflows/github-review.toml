@@ -6,7 +6,7 @@ approves, requests changes or merges, and GitHub's own review and merge still mo
 before they go (that is the one exception to the rule that an agent's words from outside are read first), so the
 findings are checked, twice, before they are sent, and only for a pull request still at the version the agent read. If
 they cannot be posted (no token, a refusal, a limit), the project lead is given them to send as their own comment, or drop."""
-record = "PullRequest"
+record = "GitHubPullRequest"
 
 # Started when the sync BECOMES wanted (review_wanted turns on: the trigger's ``when`` reads ``before``, so a later write of the
 # record, whether the poll's, the follow's or a person's comment, starts nothing while the review stays wanted). nova's github
@@ -20,7 +20,7 @@ record = "PullRequest"
 # posts only to the pull request's own comments address with the review agent's own token). What comes after reads that
 # automation's output and never the agent's. If it cannot post, on_fail goes to a person's own work.
 [trigger]
-event = "record.updated:PullRequest"
+event = "record.updated:GitHubPullRequest"
 where = "record.review_wanted"
 when = "record.review_wanted and not before.review_wanted"
 ends_when_not = true

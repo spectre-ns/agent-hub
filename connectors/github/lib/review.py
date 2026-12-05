@@ -334,7 +334,7 @@ def provide_pull(engine, run, step, member) -> dict:
     hub, lb = engine.hub, _lb()
     ref = str(run.get("record") or "")
     rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
-    if not rec or not hub.is_a(ref.split("/", 1)[0], "PullRequest"):
+    if not rec or not hub.is_a(ref.split("/", 1)[0], "GitHubPullRequest"):
         raise ValueError(f"github-pr: the run is about a pull request, not {ref!r}")
     detail = lb.client.read_pull(hub, rec["repo"], int(rec["number"]), actor=engine.automation_actor(run))
     text, cut = material(detail, rec.get("repo_private") if isinstance(rec.get("repo_private"), bool) else None)
@@ -471,12 +471,12 @@ def act_post_review(engine, run, step, params, actor) -> dict:
         raise ValueError("github.post-review: text is the findings, and verdict is one of " + ", ".join(VERDICTS))
     ref = str(run.get("record") or "")
     rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
-    if not rec or not hub.is_a(ref.split("/", 1)[0], "PullRequest"):
+    if not rec or not hub.is_a(ref.split("/", 1)[0], "GitHubPullRequest"):
         raise ValueError(f"github.post-review: the run is about a pull request, not {ref!r}")
     cfg = lb.config.settings(hub)
     row = lb.config.repo_of(cfg, rec.get("repo") or "")
     if row is None or row.get("review") != "comment":
-        raise ValueError(f"{rec.get('repo')} is not a repository set for review comments in [practice.github]")
+        raise ValueError(f"{rec.get('repo')} is not a repository set for review comments in [connectors.github]")
     who = str(((run.get("ctx") or {}).get("review") or {}).get("by") or "")
     member = hub.db.members.get(who) if who else None
     if not member or member.get("status") != "active":
@@ -579,7 +579,7 @@ def act_send_findings(engine, run, step, params, actor) -> dict:
     person = {**(hub.db.members.get(person["id"]) or {}), **person}
     ref = str(run.get("record") or "")
     rec = hub.records.read(*ref.split("/", 1)) if "/" in ref else None
-    if not rec or not hub.is_a(ref.split("/", 1)[0], "PullRequest"):
+    if not rec or not hub.is_a(ref.split("/", 1)[0], "GitHubPullRequest"):
         raise ValueError(f"github.send-findings: the run is about a pull request, not {ref!r}")
     text, verdict = params.get("text"), str(params.get("verdict") or "")
     if not isinstance(text, str) or verdict not in VERDICTS:

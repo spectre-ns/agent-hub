@@ -5,7 +5,7 @@ the pull request's conversation and nothing else: never a review, an approval or
 page with whether it reached GitHub; when it did not (no token that may comment, a refusal, a limit, GitHub down), the
 run ends as “Not sent”, the member is told why, in words, and the text is kept. In a demo nothing leaves Nova and the page
 says so."""
-record = "PullRequest"
+record = "GitHubPullRequest"
 
 [trigger]
 starters = ["project-management-member", "project-management-lead", "project-management-admin"]

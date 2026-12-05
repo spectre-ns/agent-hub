@@ -302,7 +302,8 @@ def test_its_class_is_read_by_people_s_roles_and_never_by_the_role_an_agent_hold
 
 def test_the_overlay_gives_the_roles_to_people_and_the_analyst_only_its_own():
     overlay = tomllib.loads((ROOT / "overlays" / "openteams" / "pack.toml").read_text())
-    assert "contracts" in overlay["modules"] and overlay["modules"].index("contracts") == overlay["modules"].index("wiki") + 1
+    required = [r.split(">")[0] for r in overlay["requires"]]   # the modules it stands on, each with its least version
+    assert overlay["base"] == "base" and required.index("contracts") == required.index("wiki") + 1
     members = {m["id"]: m for m in overlay["members"]}
     agent = members["contracts-analyst"]
     assert agent["kind"] == "agent" and agent["roles"] == ["contracts-analyst"] and agent["profile"]["model"] == "anthropic/claude-opus-5-5"

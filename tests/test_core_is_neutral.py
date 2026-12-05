@@ -432,7 +432,7 @@ TRADE = re.compile(r"\b(invoices?|ledgers?|fiscal|debits?|credits?|tax(?:es)?|hs
                    r"spiromet\w*|"
                    # a project tracker's (modules/project-management)
                    r"sprints?|backlogs?|burndowns?|epics?|swimlanes?|story points?|"
-                   # a code host's (modules/github)
+                   # a code host's (connectors/github)
                    r"pull requests?|repositor\w+|merge requests?)\b", re.I)
 
 

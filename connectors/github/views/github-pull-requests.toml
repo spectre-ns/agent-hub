@@ -8,7 +8,7 @@ of = "Issue"
 [[widget]]
 kind = "table"
 title = "Pull requests"
-type = "PullRequest"
+type = "GitHubPullRequest"
 via = "stories"
 columns = [{ path = "title", label = "Title" }, { path = "on_github", label = "On GitHub" }, { path = "state", label = "State" }, { path = "review", label = "Review" }, { path = "checks", label = "Checks" }, { path = "author", label = "Opened by" }, { path = "merged_on", label = "Merged on" }]
 sort = "state"

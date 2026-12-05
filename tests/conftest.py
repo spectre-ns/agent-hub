@@ -263,6 +263,40 @@ def _as_built(h, modules) -> None:
     h._subjects()
 
 
+
+def _toml_value(v) -> str:
+    """A TOML value (an inline table for a dict) for the settings of a connector in a test overlay."""
+    import json
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{json.dumps(str(k))} = {_toml_value(x)}" for k, x in v.items()) + " }"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    return json.dumps(v)
+
+
+def overlay_on(base_pack: str, modules=(), connectors=None) -> str:
+    """The path of an overlay of the test pack ``base_pack`` that runs ``modules`` and attaches ``connectors`` (a dict:
+    connector id -> its settings table), written once into a directory named for what it holds, shared by every test
+    process. A connector comes with an overlay, not by installing it on a running hub (connectors/<id>/)."""
+    import hashlib
+    import tempfile
+    lines = [f"base = {_toml_value(str(base_pack))}", f"modules = {_toml_value(list(modules))}", ""]
+    for cid, table in (connectors or {}).items():
+        lines.append(f"[connectors.{cid}]")
+        lines += [f"{k} = {_toml_value(v)}" for k, v in table.items()]
+        lines.append("")
+    text = "\n".join(lines)
+    d = Path(tempfile.gettempdir()) / "nova-test-overlays" / hashlib.sha256(text.encode()).hexdigest()[:16]
+    if not (d / "pack.toml").exists() or (d / "pack.toml").read_text() != text:
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / f"pack.toml.{os.getpid()}"
+        tmp.write_text(text)
+        os.replace(tmp, d / "pack.toml")
+    return str(d)
+
+
 def snapshot_hub(key: str, pack: str, build, modules=(), *, result: bool = False):
     """A new Hub with ``pack``, as ``build(hub)`` leaves it: built once under ``key``, then put back after each test.
     ``modules``: the modules ``build`` installs (install_module), which a later hub loads again. ``result``: return

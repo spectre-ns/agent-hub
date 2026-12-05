@@ -834,16 +834,45 @@ def _need_overlay(args) -> None:
 def cmd_overlay_status(args):
     _need_overlay(args)
     cmd_pack_status(args)
+    hub = build_hub(args)
+    for c in hub.connector_status():  # what the overlay attaches from outside: reviewed by digest as a module is
+        line = f"connector {c['id']} {c.get('version', '?')}: " + \
+            (f"on disk {c['digest'][:12]}, in force {(c.get('in_force') or '?')[:12]}" if c.get("digest") else "")
+        print(line.rstrip())
+        if c.get("problem"):
+            print("  " + c["problem"])
+        if c["changed"] and c.get("digest"):
+            print("  reviewed by " + ", ".join(c["reviewed_by"]) if c["reviewed_by"] else "  not reviewed yet")
 
 
 def cmd_overlay_review(args):
     _need_overlay(args)
     cmd_pack_review(args)
+    hub = build_hub(args)
+    me = _person(hub, args.as_member)
+    for c in hub.connector_status():
+        if c["changed"] and c.get("digest"):
+            out = hub.approve_connector_code(me, c["id"])
+            print(f"reviewed the {out['connector']} connector {out['version']} ({out['digest'][:12]}): another "
+                  f"policy owner can upgrade to it now")
 
 
 def cmd_overlay_upgrade(args):
     _need_overlay(args)
-    cmd_pack_upgrade(args)
+    hub = build_hub(args)
+    me = _person(hub, args.as_member)
+    changed = [c for c in hub.connector_status() if c["changed"] and c.get("digest")]
+    force = hub._pack_in_force() or {}
+    if packmod.load(hub._pack_path(), run_code=False, in_force=True).digest != force.get("digest") or not changed:
+        cmd_pack_upgrade(args)
+    for c in changed:
+        out = hub.upgrade_connector(me, c["id"]) if c.get("installed", True) else hub.install_connector(me, c["id"])
+        print(f"the {out['connector']} connector {out['version']} is in force; restart Nova to run it")
+        _say_unread(out.get("unread"))
+        for label in out.get("added", []):
+            print(f"  added, active: {label}")
+        for d in out.get("proposed", []):
+            print(f"  proposed: {d['kind']} {d['id']} version {d['version']} (a policy owner other than you approves it)")
 
 
 def cmd_pack_status(args):

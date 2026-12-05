@@ -12,7 +12,7 @@
 #
 # NO SECRETS HERE: tokens are named, never held. NO PULL REQUEST BODY IS KEPT: outside text stays outside.
 
-# 1: Pull requests (GHPR) of the repositories named in [practice.github], polled every poll_seconds (at least 30), with
+# 1: Pull requests (GHPR) of the repositories named in [connectors.github], polled every poll_seconds (at least 30), with
 #  their review and checks; a story's GitHub state rolled up over all its pull requests; the github-follow workflow
 #  that moves a story with them, github-link to link or unlink one by hand, and github-comment to send a comment to a
 #  pull request; a Pull requests tab on an issue and a chart on an epic; and a stand-in for the demo.
@@ -22,15 +22,17 @@
 #  button), on the track, on the stand-in's page and on the pull request's On GitHub panel, beside the member who pressed it.
 # 6: A merge is not an agent's writing (no deliverable); the author who is the assignee takes the work github-follow starts;
 #  the stand-in pushes a commit (a new head, checks pending) and a review is asked for as a login, so a whole review loop can be acted out.
-[module]
+[connector]
 requires_core = "1.10"
 id = "github"
 name = "GitHub"
-version = "8"
-changes = """Version 8: it builds on project-management (15), whose issues are owned (an epic by a project, a story by an epic): an issue's project is the one at the root of its owners, there is no Project field to read, and the epic page's extension reads everything below an epic by its owner. A link by hand names an issue of the pull request's own project, said in words when it is another's.
+version = "9"
+changes = """Version 9: GitHub is a connector, not a module: it comes from outside Nova and the overlay attaches it (connectors = ["github"]), with its settings in the overlay's [connectors.github] (they were [practice.github]). The record type PullRequest is GitHubPullRequest (key GHPR kept: a connector's type ids start with its name), and what it needs of the overlay is project-management (needs, not requires).
+
+Version 8: it builds on project-management (15), whose issues are owned (an epic by a project, a story by an epic): an issue's project is the one at the root of its owners, there is no Project field to read, and the epic page's extension reads everything below an epic by its owner. A link by hand names an issue of the pull request's own project, said in words when it is another's.
 
 Version 7 and before: New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
-token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
+token held in an environment variable (named in [connectors.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
 starts Closes, Fixes, Resolves, For or Story), but only when Nova knows who opened it (a login the practice mapped, or one
 GitHub says the repository's own people know) and it names at most five; any other is kept as a pull request whose issues
@@ -43,7 +45,7 @@ project lead and the assignee; nothing is reopened. A person can send a comment 
 name; a missing write token or a refusal by GitHub is said in words and the text kept. Nothing here approves or merges.
 Pull requests are read by people only: the class is given to the role github-reader (a pack gives it to its people, never
 to an agent), project-management-lead and project-management-admin, and not to project-management-member.
-A repository may opt in to the review agent (review = "comment" in [practice.github]): when a review is asked for on a
+A repository may opt in to the review agent (review = "comment" in [connectors.github]): when a review is asked for on a
 pull request within the caps, an agent holding github-reviewer and the github-review skill reads the change (framed as
 words from outside) and posts its findings as a comment signed as the agent's, with a token of its own (review_env) and no
 person reading them first; the findings are checked twice before they go and kept in no record (a demo's stand-in alone keeps
@@ -78,7 +80,7 @@ actor on the stand-in, still the one the track names): opening a pull request is
 for changes as the reviewer, and merging as the login named in "Merged by" on the Merge button (the login the practice
 mapped to the person pressing it, else whoever approved it last, else a mapped login that is not the author's; a
 merge with none to name is refused in words). The track says it ("Done: merged as hannah-ot (Hannah Roy)", with the person
-the login is mapped to in [practice.github.logins], and the login itself), the stand-in's page says it under each pull
+the login is mapped to in [connectors.github.logins], and the login itself), the stand-in's page says it under each pull
 request, and so does the pull request's On GitHub panel ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana
 Reid)", "Merged as hannah-ot (Hannah Roy)"). A pull request has three new fields for it: Reviewer's GitHub account, Merged
 by (GitHub account) and Merged by (the mapped member), shown only once they have a value; what GitHub says of who merged
@@ -99,8 +101,8 @@ pull request stays merged without who merged it, and the poll goes on. The stand
 no merged_by, and its own answer does.
 Needs project-management and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
-requires = ["project-management>=15"]
-shortcuts = ["PullRequest"]
+needs = ["project-management>=15"]
+shortcuts = ["GitHubPullRequest"]
 
 [[events]]
 id = "github.stand_in.open"

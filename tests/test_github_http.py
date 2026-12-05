@@ -85,7 +85,7 @@ def test_a_comment_goes_with_the_write_token_to_the_comments_address_alone(wire)
     s = story(wire, "OPS")
     wire._srv.put(OPS, pull(OPS, 8, f"{wire.key_of(s)} x"))
     sync(wire)
-    ref = f"PullRequest/{prs(wire)[8]['id']}"
+    ref = f"GitHubPullRequest/{prs(wire)[8]['id']}"
     out = wire._lib.send.send_comment(wire, ref, "Please add a test.", actor=wire.member("kim"))
     assert out["sent"] is True
     posts = calls(wire, wire._srv, "POST")
@@ -100,7 +100,7 @@ def test_a_comment_with_no_write_token_set_sends_nothing_and_says_which_variable
     wire._srv.put(OPS, pull(OPS, 8, f"{wire.key_of(s)} x"))
     sync(wire)
     monkeypatch.delenv("GITHUB_WRITE_TOKEN")
-    ref = f"PullRequest/{prs(wire)[8]['id']}"
+    ref = f"GitHubPullRequest/{prs(wire)[8]['id']}"
     out = wire._lib.send.send_comment(wire, ref, "Hello", actor=wire.member("kim"))
     assert out["sent"] is False and "GITHUB_WRITE_TOKEN" in out["why"]
     assert not calls(wire, wire._srv, "POST")
@@ -110,7 +110,7 @@ def test_every_call_is_on_the_track_without_a_token_or_a_body(wire):
     s = story(wire, "OPS")
     wire._srv.put(OPS, pull(OPS, 8, f"{wire.key_of(s)} x"))
     sync(wire)
-    ref = f"PullRequest/{prs(wire)[8]['id']}"
+    ref = f"GitHubPullRequest/{prs(wire)[8]['id']}"
     wire._lib.send.send_comment(wire, ref, "A secret-ish remark", actor=wire.member("kim"))
     rows = list(wire.db.events.find({"action": "outside.called"}, sort="seq"))
     assert rows and {r["data"]["service"] for r in rows} == {"github"} and "POST" in {r["data"]["method"] for r in rows}

@@ -19,7 +19,7 @@ PAGE = "/pages/github/stand-in"
 
 
 def standin_module():
-    spec = importlib.util.spec_from_file_location("standin_under_test", ROOT / "modules" / "github" / "lib" / "standin.py")
+    spec = importlib.util.spec_from_file_location("standin_under_test", ROOT / "connectors" / "github" / "lib" / "standin.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -90,12 +90,12 @@ def test_the_page_is_not_found_unless_the_hub_is_a_stand_in_and_is_refused_to_wh
     assert code == 404                                                    # not on the stand-in: no such page
     code, _ = call(ghweb, "POST", PAGE, lee_token, form={"verb": "sync"})
     assert code == 404
-    code, text = call(ghweb, "GET", "/records/PullRequest", lee_token)
+    code, text = call(ghweb, "GET", "/records/GitHubPullRequest", lee_token)
     assert code == 200 and "GitHub stand-in" not in text                  # nor is it linked
     on(gh)
     code, text = call(ghweb, "GET", PAGE, lee_token)
     assert code == 200 and "GitHub is not connected here. This page plays GitHub for the demo: what you do here is what GitHub would tell Nova." in text
-    code, text = call(ghweb, "GET", "/records/PullRequest", lee_token)
+    code, text = call(ghweb, "GET", "/records/GitHubPullRequest", lee_token)
     assert 'href="/pages/github/stand-in"' in text                        # linked from the list of pull requests
     assert call(ghweb, "GET", PAGE, token(gh, "kim"))[0] == 403           # may change project work, may not read pull requests
     gh._create_member(gh.member("lee"), {"id": "ren", "kind": "person", "name": "Ren Ito", "roles": []})
@@ -294,7 +294,7 @@ def test_the_page_the_track_and_the_pull_request_say_who_each_act_was_done_as_in
     assert "approved as dana-r (Ana Roy)" in track and "opened as ethan-b (Kim Doucette)" in track
     rec = prs(gh)[101]
     assert rec["merged_by_login"] == "dana-r" and rec["merged_by"] == "ana" and rec["reviewer_login"] == "dana-r"
-    panel = side_panel(page_of(gh, ghweb, f"PullRequest/{rec['id']}", "lee"), "On GitHub")
+    panel = side_panel(page_of(gh, ghweb, f"GitHubPullRequest/{rec['id']}", "lee"), "On GitHub")
     assert "Opened as ethan-b (Kim Doucette)." in panel and "Approved as dana-r (Ana Roy)." in panel
     assert "Merged as dana-r (Ana Roy)." in panel
 
@@ -313,8 +313,9 @@ def test_the_track_names_the_stand_in_s_acts_in_plain_words_never_as_the_key_the
                   "GitHub stand-in: pull requests synced"):
         assert words in page
     assert "Github stand in" not in page
-    labels = [ev["label"] for ev in gh.pack.modules[-1].events]
-    assert {f"github.stand_in.{act}" for act in stage.ACTS} == {ev["id"] for ev in gh.pack.modules[-1].events}
+    (connector,) = [c for c in gh.pack.connectors if c.id == "github"]
+    labels = [ev["label"] for ev in connector.events]
+    assert {f"github.stand_in.{act}" for act in stage.ACTS} == {ev["id"] for ev in connector.events}
     assert all(label.startswith("GitHub stand-in: ") for label in labels)
 
 
@@ -331,9 +332,9 @@ def test_the_track_s_refusal_names_who_holds_it_here_not_a_role_another_practice
 def test_a_pack_s_own_pages_are_checked_when_it_loads():
     from nova.pack import _pages
     fn = lambda *a: None   # noqa: E731
-    ok = {"github.page": {"title": "A page", "show": fn, "act": fn, "list_of": "PullRequest"}}
+    ok = {"github.page": {"title": "A page", "show": fn, "act": fn, "list_of": "GitHubPullRequest"}}
     got = _pages(ok, "github", "the module github")["github.page"]
-    assert got["title"] == "A page" and got["list_of"] == "PullRequest" and got["exists"](None)
+    assert got["title"] == "A page" and got["list_of"] == "GitHubPullRequest" and got["exists"](None)
     assert got["may"](None, {"kind": "person"}) and not got["may"](None, {"kind": "agent"})   # people only, unless the module says
     mine = _pages({"github.page": {"title": "A page", "show": fn, "act": fn, "may": lambda hub, m: True}}, "github", "x")
     assert mine["github.page"]["may"](None, {"kind": "agent"})
@@ -433,7 +434,7 @@ def test_an_act_on_the_page_during_a_follow_of_the_poll_is_not_lost_and_the_poll
             _in_another_thread(stage.act, hub, lee, "approve", {"repo": OPS, "number": "102", "reviewer": "dana-r"})
             hub.db.set_setting("github_sync", {**hub.db.get_setting("github_sync"), "late": True})   # a change of another thread
             gh._lib.sync.update_state(hub, lambda st: gh._lib.sync.repo_state(st, OPS).__setitem__(
-                "pending_follow", [*gh._lib.sync._pending(gh._lib.sync.repo_state(st, OPS), []), {"ref": "PullRequest/late", "tries": 0}]))
+                "pending_follow", [*gh._lib.sync._pending(gh._lib.sync.repo_state(st, OPS), []), {"ref": "GitHubPullRequest/late", "tries": 0}]))
         return real(hub, ref, actor)
 
     monkeypatch.setattr(gh._lib.sync, "start_follow", follow)
@@ -443,7 +444,7 @@ def test_an_act_on_the_page_during_a_follow_of_the_poll_is_not_lost_and_the_poll
     assert pulls[101]["merged_at"] and pulls[101]["state"] == "closed"     # the merge made during the follow is kept
     assert [r["state"] for r in pulls[102]["reviews"]] == ["APPROVED"]      # and so is the second act
     assert gh.db.get_setting("github_sync")["late"] is True                 # the poll's save did not take another thread's change back
-    assert "PullRequest/late" in [x["ref"] for x in gh._lib.sync.repo_state(gh._lib.sync.load_state(gh), OPS)["pending_follow"]]
+    assert "GitHubPullRequest/late" in [x["ref"] for x in gh._lib.sync.repo_state(gh._lib.sync.load_state(gh), OPS)["pending_follow"]]
     assert "stand_in" not in gh.db.get_setting("github_sync")               # the poll's own state does not hold the pull requests
     stage.sync_now(gh, lee)                                                  # the next poll reads both
     assert prs(gh)[101].get("merged_on")                                    # the merge reached Nova

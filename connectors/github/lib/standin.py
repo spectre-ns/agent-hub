@@ -1,7 +1,7 @@
 """The demo's stand-in for GitHub, as a model has a stand-in: canned pull requests in GitHub's own shapes, so the sync's
 own code (``apply_pulls``) and the workflows that follow it run the whole path with no network and no token.
 
-With ``stand_in = true`` in ``[practice.github]``: ``sync`` makes no call at all; ``demo_pulls`` (lib/sync.py) makes the
+With ``stand_in = true`` in ``[connectors.github]``: ``sync`` makes no call at all; ``demo_pulls`` (lib/sync.py) makes the
 canned pull requests against a demo's real story keys; a comment "sent" is kept on its pull request marked as not really
 sent (lib/send.py); ``read_pull`` answers from the canned ones. Nothing here is a mock of Nova's own code: only of GitHub.
 

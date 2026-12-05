@@ -115,7 +115,7 @@ def pulls_of(hub, issue_ref: str) -> list[tuple[str, dict]]:
     """Every pull request whose Stories names the issue, as (reference, record): found by the links that field makes (the
     hub's own way, as a workflow's ``for_each`` over ``linked`` finds them), each confirmed against the record itself."""
     refs = sorted({r["from_ref"] for r in hub.db.links.find({"to_ref": issue_ref, "rel": REL,
-                                                             "from_ref": hub.family_rx("PullRequest")},
+                                                             "from_ref": hub.family_rx("GitHubPullRequest")},
                                                             fields=["from_ref"])})
     found = hub.records.read_many(refs)
     return [(ref, found[ref]) for ref in refs

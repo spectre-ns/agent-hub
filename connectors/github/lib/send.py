@@ -42,7 +42,7 @@ def _keep(hub, actor, pr_ref: str, text: str, sent: bool, note: str, run=None) -
 
 
 def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: dict, run: dict | None = None) -> dict:
-    """Send ``text`` as a comment on the pull request record ``pull_ref`` (``"PullRequest/<id>"``), as ``actor``.
+    """Send ``text`` as a comment on the pull request record ``pull_ref`` (``"GitHubPullRequest/<id>"``), as ``actor``.
     ``signed``: add a line saying it was sent from Nova by the actor's name (GitHub shows only Nova's token holder).
     Returns ``{"sent": bool, "why": str, "real": bool}``: ``why`` is empty when it went, and in words when it did not (no
     write token named or set, a refusal, a limit, the address blocked, GitHub down); ``real`` is false under the stand-in; ``id``: the comment's id as GitHub gave it (an integer; 0 when it gave none).
@@ -51,7 +51,7 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
     lb = _lb()
     cfg = lb.config.settings(hub)
     pr = hub.records.read(*str(pull_ref).split("/", 1)) if pull_ref and "/" in str(pull_ref) else None
-    if pr is None or not hub.is_a(str(pull_ref).split("/", 1)[0], "PullRequest"):
+    if pr is None or not hub.is_a(str(pull_ref).split("/", 1)[0], "GitHubPullRequest"):
         raise ValueError(f"{pull_ref or 'that'} is not a pull request Nova follows")
     body = lb.config.block(text, None).strip()   # the words as they are, never cut here: a comment too long is refused
     if not body:
@@ -74,7 +74,7 @@ def send_comment(hub, pull_ref: str, text: str, *, signed: bool = True, actor: d
         return {"sent": False, "why": why, "real": True}
     if not cfg["write_env"]:
         why = ("Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set it up (write_env "
-               "in [practice.github] names the variable that holds the token).")
+               "in [connectors.github] names the variable that holds the token).")
         _keep(hub, actor, pull_ref, body, False, why, run)
         return {"sent": False, "why": why, "real": True}
     o = lb.client._outside()

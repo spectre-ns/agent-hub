@@ -1,21 +1,25 @@
 # GitHub: pull requests followed on their stories
 
-The github module (`modules/github`) keeps the pull requests of the repositories a project's code lives in, read from
+The github connector (`connectors/github`) keeps the pull requests of the repositories a project's code lives in, read from
 GitHub by polling, so that a story follows GitHub's own review and merge. A pull request is a record of its own, linked
 to the stories it is for. A story shows where its pull requests stand and moves with them. A person may also send a
 comment to a pull request from Nova, and a repository may opt in to a review of its pull requests by an agent, posted as a
 comment. This page says what it holds, how it is set up, how a pull request finds its story, what it does to the story,
-how the review works, and what it will never do. It needs the project-management module (`requires = ["project-management>=10"]`) and
-core 1.10, for the clock work it polls with, the outside client it reads with, the action that moves a story by its
-own workflow and a page of a module's own (the demo's stand-in page). It assumes no kind of practice. On a hub that is already running, install it after approving everything the
-projects upgrade proposed (the `Issue` type and the epic view): the install is refused until then. A pack upgrade installs
-no module and adds no agent; the steps are in docs/customizing.md, "Change what is already installed".
+how the review works, and what it will never do. GitHub comes from outside Nova, so it is a **connector**, not a module: an overlay attaches it with `connectors = ["github"]`
+(or a `[connectors.github]` table, which also holds its settings), and it needs the project-management module in the
+overlay's `requires` (`needs = ["project-management>=15"]` in its `connector.toml`). It needs core 1.10, for the clock work it
+polls with, the outside client it reads with, the action that moves a story by its own workflow and a page of its own (the
+demo's stand-in page). It assumes no kind of practice. Its files are reviewed by digest as a module's are: a change on disk
+is not run until a policy owner has reviewed it (`nova overlay review`) and another has put it into force (`nova overlay
+upgrade`); `nova overlay status` lists it. The record type is `GitHubPullRequest` (a connector's type ids start with its name;
+it was `PullRequest`), its workflows, views and skills start with `github-`. A connector the overlay names after the hub
+was set up is attached with the steps in docs/customizing.md, "Change what is already installed".
 
 ## What it holds
 
 | What | Is |
 |---|---|
-| Pull request (`PullRequest`, key `GHPR`) | One pull request of a configured repository, in the project the repository belongs to. Every field is written by the poll or a workflow, never by hand: it has no New button and no edit. A person who may read the project reads it |
+| Pull request (`GitHubPullRequest`, key `GHPR`) | One pull request of a configured repository, in the project the repository belongs to. Every field is written by the poll or a workflow, never by hand: it has no New button and no edit. A person who may read the project reads it |
 | Issue, one more field | **Pull request state** (`github_state`): where the issue's pull requests stand, over all of them. Written by the module's workflows alone |
 | `github-follow` ("Update its stories now") | Moves the stories a changed pull request is for, and tells the project lead what needs a person |
 | `github-link` ("Link this pull request to an issue") | A member links a pull request to an issue by hand, or removes a link they made |
@@ -43,14 +47,15 @@ or branch: it says `owner/name#number`, and the Pull requests tab carries the li
 title, the branch, a login) have every control character and every Unicode format character taken out (bidi marks, zero-width
 spaces, soft hyphens, tag characters) and are cut short.
 
-## Settings: `[practice.github]`
+## Settings: `[connectors.github]`
 
-The practice says which repositories to read, and with which tokens, under `[practice.github]` in its pack or overlay. A
-module's settings change by a reviewed pack upgrade, as any practice setting does, and the upgrade replaces the whole
-`[practice]` table: take `[practice.github]` out of the pack and upgrade, and the module names no repository and polls nothing.
+The overlay says which repositories to read, and with which tokens, under `[connectors.github]` in its `pack.toml` (they
+were `[practice.github]`; the connector's code reads them with `connectors.settings(hub.pack, "github")`). They change by a
+reviewed overlay upgrade, as any practice setting does: take `[connectors.github]` out of the overlay and upgrade, and the
+connector names no repository and polls nothing.
 
 ```toml
-[practice.github]
+[connectors.github]
 api = "https://api.github.com"        # https only; the default. A GitHub Enterprise server's own address works too
 read_env = "GITHUB_READ_TOKEN"        # the NAME of an environment variable: the token that reads
 write_env = "GITHUB_WRITE_TOKEN"      # the NAME of the one that comments; leave it empty and Nova never posts
@@ -62,12 +67,12 @@ review_max_lines = 1500               # a pull request with more changed lines (
 review_max_files = 40                 # ... or with more changed files
 review_per_hour = 10                  # reviews started in an hour, for each repository
 
-[[practice.github.repo]]
+[[connectors.github.repo]]
 name = "openteams/web"                # owner/name
 project = "WEB"                       # the code of the project its pull requests belong to
 review = "comment"                    # optional: the review agent reviews its pull requests (leave it out: no review)
 
-[practice.github.logins]              # a GitHub login, and the member it is
+[connectors.github.logins]              # a GitHub login, and the member it is
 ethan-b = "ethan"
 ```
 
@@ -85,7 +90,7 @@ ethan-b = "ethan"
 - **Logins** map a GitHub login to a member. A pull request by a login mapped to no one has no author in Nova; a story
   waiting for one is told to the project lead. A mapped login is also one Nova knows (see "Whose pull requests count").
 - **A mistake in the table is reported by the first poll**, not by a pack review or upgrade: a poll that cannot read the
-  table fails with words that name the table and the key (`[practice.github] poll_seconds is at least 30`), and the core
+  table fails with words that name the table and the key (`[connectors.github] poll_seconds is at least 30`), and the core
   logs it as `tick.failed`. Taking the table out does not turn the module off on a hub already running it: set `repo` to
   none, or uninstall the module.
 
@@ -131,7 +136,7 @@ status, never a header, a token or a body.
 Matching is narrow on purpose: a wrong match costs a story moved on.
 
 - **Only a pull request from someone Nova knows is matched.** Its author's GitHub login must be one the practice mapped
-  (`[practice.github.logins]`), or GitHub must say the repository's own people know them (`author_association` `OWNER`,
+  (`[connectors.github.logins]`), or GitHub must say the repository's own people know them (`author_association` `OWNER`,
   `MEMBER` or `COLLABORATOR`). A pull request that names issues but was opened by anyone else is still recorded as a pull
   request, its issues are left alone, and the project lead is told once: "Pull request owner/name#12 names WEB-3 but was
   opened by someone Nova does not know (login). To follow it, open it and choose “Link this pull request to an issue”."
@@ -259,7 +264,7 @@ can be done:
 
 | What happened | What the person is told |
 |---|---|
-| No write variable named in `[practice.github]` | Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set it up (`write_env`) |
+| No write variable named in `[connectors.github]` | Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set it up (`write_env`) |
 | The variable is not set | Nova has no permission to comment on GitHub yet. Ask whoever runs the server to set that variable |
 | 401 | GitHub did not accept Nova's permission. Ask whoever runs the server to check the token: it may have expired |
 | 403 | GitHub refused Nova's permission to comment. Ask whoever runs the server to check the token: it needs permission to write pull requests or issues |
@@ -294,7 +299,7 @@ and their GitHub pages do not exist.”
 
 ## The stand-in for a demo
 
-For a demo, `stand_in = true` in `[practice.github]` makes the module a stand-in for GitHub, as a model has a stand-in; a
+For a demo, `stand_in = true` in `[connectors.github]` makes the module a stand-in for GitHub, as a model has a stand-in; a
 person reads it as “Not sent: GitHub is not connected here.” (the comment is kept on the pull request's page, in Comments from Nova, as a row that did not reach GitHub). The
 poll makes no call at all. The module's `demo_pulls` makes canned pull requests, in GitHub's own shapes, against the demo's
 real story keys, one for each way a pull request can stand (draft, review requested, changes requested, approved, merged,
@@ -344,7 +349,7 @@ An act changes **only the stand-in's own data**: no record is written and nothin
 to `poll_seconds`) or when someone presses Sync now, through the same `apply_pulls` and `github-follow` as GitHub's own, so a
 story moves to In progress when a pull request is opened for it, to In review when a review is asked for, and to Done when
 it is merged, by its project's own workflow. Each act goes on the track as `github.stand_in.<act>` by the person who did it,
-with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the module declares. **Which login it was done as.** The person who pressed the button is the track's actor (the real actor on the stand-in), and an act done as a GitHub login also records that login: opening, Request review and Push a commit are done as the author (or the login named), Approve and Request changes as the reviewer, Merge as "Merged by". The track row reads, besides the repository and number, "Done: merged as hannah-ot (Hannah Roy)" (the person the login is mapped to in `[practice.github.logins]`, when it is) and "Login: hannah-ot"; the stand-in's page says it under each pull request ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana Reid)", "Merged as hannah-ot (Hannah Roy)"); and once the sync has made the record, so does its On GitHub panel, from the fields Reviewer's GitHub account, Merged by (GitHub account) and Merged by (the mapped member). A merge on the stand-in carries `merged_by` as GitHub's own payload does. A whole review loop can be acted out this way: review asked, the review agent comments, changes asked (the story goes back to In progress), a commit pushed (a new head, checks running, then Set checks to passing), review asked again (the agent reviews the new head), approved, merged (the story is Done). The open form says which keys a
+with the words “On the demo's stand-in for GitHub: nothing went to GitHub”, never as GitHub. The track names each in plain words ("GitHub stand-in: pull request merged", "... pull requests synced"), from the events the module declares. **Which login it was done as.** The person who pressed the button is the track's actor (the real actor on the stand-in), and an act done as a GitHub login also records that login: opening, Request review and Push a commit are done as the author (or the login named), Approve and Request changes as the reviewer, Merge as "Merged by". The track row reads, besides the repository and number, "Done: merged as hannah-ot (Hannah Roy)" (the person the login is mapped to in `[connectors.github.logins]`, when it is) and "Login: hannah-ot"; the stand-in's page says it under each pull request ("Opened as ethan-b (Ethan Brown)", "Approved as dana-r (Dana Reid)", "Merged as hannah-ot (Hannah Roy)"); and once the sync has made the record, so does its On GitHub panel, from the fields Reviewer's GitHub account, Merged by (GitHub account) and Merged by (the mapped member). A merge on the stand-in carries `merged_by` as GitHub's own payload does. A whole review loop can be acted out this way: review asked, the review agent comments, changes asked (the story goes back to In progress), a commit pushed (a new head, checks running, then Set checks to passing), review asked again (the agent reviews the new head), approved, merged (the story is Done). The open form says which keys a
 title or branch may name: a key of the repository's own project (`WEB-12` for a repository whose project is WEB), of a
 story, task or bug; an epic's key links the pull request to the epic itself, so it is for a pull request that is for the
 whole epic.
@@ -356,7 +361,7 @@ Pull requests list and in a story's Development panel.
 **A stand-in says it is one.** An overlay copied from `openteams` keeps `stand_in = true` until a reviewed pack upgrade
 removes it; while it is set the poll reads nothing. On a hub that is not a demo (`Hub.is_demo`: it was not set up with
 `init --demo`) the first poll tells the practice's escalation role, once: “GitHub is not connected here: Nova reads nothing from
-GitHub and sends no comment while `stand_in = true` is in [practice.github]. A pack upgrade that takes it out connects it.” A demo says nothing.
+GitHub and sends no comment while `stand_in = true` is in [connectors.github]. A pack upgrade that takes it out connects it.” A demo says nothing.
 
 ## Review by an agent
 

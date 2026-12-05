@@ -100,7 +100,7 @@ On a Nova install already running from the overlay, adding a module to the list 
 named but never installed until one policy owner runs `module review` and another runs `module install`. A pack upgrade
 installs no module and adds no member (docs/customizing.md §8 has the steps for a running install). A module's own
 settings sit under `[practice.<module>]`, and an upgrade replaces the whole `[practice]` table, so taking one out stops it
-being read. The github module's `[practice.github]` names the environment variables that hold its tokens (`read_env`,
+being read. The github connector's `[connectors.github]` (an overlay table beside `[practice]`) names the environment variables that hold its tokens (`read_env`,
 `write_env`, `review_env`), never a token; set `stand_in = true` only in a demo (no call is made to GitHub). Those
 variables, and `NOVA_ALLOW_INTERNET`, must be set for every process that ticks or runs agents (`deploy/env.example`).
 
