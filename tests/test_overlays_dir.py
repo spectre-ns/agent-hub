@@ -158,3 +158,41 @@ def test_the_digest_does_not_cover_where_a_pack_is(tmp_path):
     for d in (a, b):
         shutil.copytree(ROOT / "overlays" / "harbourview", d)
     assert packmod.digest(a) == packmod.digest(b) == packmod.digest(ROOT / "overlays" / "harbourview")
+
+
+def test_an_overlay_on_the_base_organization_is_kept_among_the_overlays(tmp_path, monkeypatch):
+    """``base = "base"`` names the base organization shipped with Nova, so the practice is an overlay: found by name among
+    the overlays, refused among the packs, and by path anywhere."""
+    mods = Path(__file__).parent / "packs" / "base-modules"
+    monkeypatch.setattr(packmod, "MODULES_DIR", mods)
+    packs, overlays = tmp_path / "packs", tmp_path / "overlays"
+    (packs / "general-practice").mkdir(parents=True)
+    for where in (packs, overlays):
+        d = where / "shopfront"
+        d.mkdir(parents=True)
+        (d / "pack.toml").write_text(
+            'base = "base"\nrequires = ["gadgets>=2"]\n[practice]\nname = "Shopfront"\ntimezone = "America/Halifax"\n'
+            '[[subjects]]\ntype = "Gadget"\n')
+    monkeypatch.setattr(packmod, "PACKS_DIR", packs)
+    monkeypatch.setattr(packmod, "OVERLAYS_DIRS", [overlays])
+    with pytest.raises(ValueError, match="belongs among the overlays"):
+        packmod.find(str(packs / "shopfront"))
+    (packs / "shopfront" / "pack.toml").unlink()
+    (packs / "shopfront").rmdir()
+    assert packmod.find("shopfront") == (overlays / "shopfront").resolve()
+    p = packmod.load("shopfront", run_code=False)
+    assert p.base == "base" and p.name == "shopfront" and p.subject_type == "Gadget"
+    # the base organization is found where Nova ships it, whichever directory the overlays are kept in
+    assert packmod.find_base() == ROOT / "base"
+
+
+def test_the_base_organization_directory_is_found_through_NOVA_BASE(tmp_path):
+    other = tmp_path / "elsewhere"
+    shutil.copytree(ROOT / "base", other)
+    code = "from nova import pack; print(pack.find_base())"
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={**os.environ, "NOVA_BASE": str(other)},
+                         capture_output=True, text=True)
+    assert out.stdout.strip() == str(other.resolve()), out.stderr
+    unset = {k: v for k, v in os.environ.items() if k != "NOVA_BASE"}
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=unset, capture_output=True, text=True)
+    assert out.stdout.strip() == str(ROOT / "base"), out.stderr

@@ -1,0 +1,19 @@
+# A second minimal module for the base-organization tests: it builds on `gadgets` (version 2 or later) and adds a type
+# of its own that extends only the core's types.
+
+[module]
+requires_core = "1"
+id = "tags"
+name = "Tags"
+version = "1"
+summary = "Tags on gadgets."
+requires = ["gadgets>=2"]
+
+[[data_classes]]
+id = "tags"
+name = "Tags"
+record_types = ["Tag"]
+
+[grants.gadget-keeper]
+read = ["tags"]
+write = ["tags"]

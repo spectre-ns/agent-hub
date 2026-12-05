@@ -1,0 +1,14 @@
+# The base organization: what every client overlay stands on (an overlay says `base = "base"`). It ships with Nova.
+#
+# It is not a pack and not a module. It brings NO types (a `types/` directory here is refused), no code (no pack.py,
+# lib/, scripts/ or blocks/) and no subjects: record types come from the modules an overlay `requires`, and who the
+# work is about is the overlay's own [[subjects]]. What it holds are the settings, roles, members, views, screens and
+# skills every practice starts from, and what it needs of modules (`requires`, added to the overlay's). The overlay
+# changes any of it: a [practice] key at a time, any other table whole, a view or skill by its id.
+#
+# Loaded after the modules it and the overlay require, before the overlay (nova/pack.py: find_base, load_base).
+# Default list views and screens for the types the modules bring are generated from the types present, not stored here.
+version = "1"
+
+[base]
+requires_core = "1"

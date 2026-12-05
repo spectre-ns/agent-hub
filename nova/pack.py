@@ -62,6 +62,11 @@ OVERLAYS_DIRS: list[Path] = ([Path(d) for d in os.environ["NOVA_OVERLAYS"].split
                              else [Path(__file__).resolve().parent.parent / "overlays"])
 OVERLAYS_DIR = OVERLAYS_DIRS[0]
 MODULES_DIR = Path(os.environ.get("NOVA_MODULES") or Path(__file__).resolve().parent.parent / "modules")
+# The base organization (``base/``, beside ``modules/``): shipped with Nova, an overlay's ``base = "base"``. Not a pack
+# (it has no types, code or subjects, and is never installed alone) and not a module (it is not found by a ``requires``);
+# a unit of its own, whose file is ``base.toml`` with a ``[base]`` table. See :func:`find_base`, :func:`load_base`.
+BASE_ID = "base"
+BASE_DIR = Path(os.environ.get("NOVA_BASE") or Path(__file__).resolve().parent.parent / "base")
 
 
 @dataclass
@@ -140,6 +145,7 @@ class Pack:
     base: str = ""                   # a custom overlay's: the pack it is built on (its ``base``); "" for a pack itself
     named_modules: dict = field(default_factory=dict)  # each module a ``modules`` list names: "overlay" or "pack", by
     #                                                    whose pack.toml names it (``module_reasons``)
+    requires_by: dict = field(default_factory=dict)    # module id -> the overlay whose own ``requires`` names it
 
     @property
     def name(self) -> str:
@@ -629,24 +635,121 @@ def load_module(name_or_path: str, expect_sha256: str | None = None, *, run_code
     return m
 
 
+BASE_NO = ("types", "pack.py", "lib", "scripts", "blocks")  # what the base organization never carries
+BASE_KEYS = {"version", "base", "requires", "roles", "members", "data_classes", "grants", "events", "calendar",
+             "record_labels", "portal", "models", "internet", "shortcuts"}
+
+
+def find_base() -> Path:
+    """The directory of the base organization (``base/base.toml``), as ``NOVA_BASE`` or ``BASE_DIR`` says; it is
+    checked to be one that brings no types and no code."""
+    d = Path(BASE_DIR).resolve()
+    if not (d / "base.toml").exists():
+        raise FileNotFoundError(f"no base organization at {d} (base.toml is not there)")
+    check_base_dir(d)
+    return d
+
+
+def check_base_dir(d: Path) -> None:
+    """The base organization brings no types: nothing of a trade (types, code, blocks, subjects). It holds settings,
+    roles, members, views, screens and skills, and what it needs of modules (``requires``)."""
+    for name in BASE_NO:
+        if (d / name).exists():
+            raise ValueError(f"the base organization ({d}) brings no {name if name != 'pack.py' else 'code'}: "
+                             f"{name}{'/' if (d / name).is_dir() else ''} is not allowed there; types come from "
+                             f"modules, and an overlay requires them")
+    doc = tomllib.loads((d / "base.toml").read_text())
+    for k in ("subjects", "subject", "modules"):
+        if k in doc:
+            raise ValueError(f"the base organization ({d}) names no {k}: who the work is about is the overlay's "
+                             f"[[subjects]], and its modules are what it requires")
+    extra = sorted(set(doc) - BASE_KEYS)
+    if extra:
+        raise ValueError(f"base.toml: unknown key {extra[0]!r}")
+
+
+@dataclass
+class BaseOrg:
+    """The base organization as read from disk, for a caller that wants what it holds (settings, roles, members, views,
+    skills) without an overlay: the hub's defaults, the CLI's status. ``practice`` is its ``[base]`` table."""
+    dir: Path
+    version: str
+    practice: dict
+    roles: list
+    members: list
+    requires: list
+    requires_version: dict
+    view_sources: dict
+    skills: dict
+    workflow_sources: dict
+    digest: str
+
+
+def load_base() -> BaseOrg:
+    """Read the base organization (``find_base``): a clean call for the hub, the CLI and the tests. Runs no code."""
+    d = find_base()
+    doc = _layer_doc(d, "practice")
+    needs = _merged_requires([doc], "the base organization")
+    skills = {}
+    for p in sorted((d / "skills").glob("*.toml")):
+        sk = parse_skill(p.read_text())
+        skills[sk.id] = sk
+    workflows = {tomllib.loads(p.read_text())["id"]: p.read_text() for p in sorted((d / "workflows").glob("*.toml"))}
+    return BaseOrg(dir=d, version=str(doc.get("version") or doc["practice"].get("version", "0")),
+                   practice=doc["practice"], roles=list(doc.get("roles", [])), members=list(doc.get("members", [])),
+                   requires=[r for r, _ in needs], requires_version={r: v for r, v in needs if v},
+                   view_sources=_sources(d / "views"), skills=skills, workflow_sources=workflows,
+                   digest=_files_digest(d))
+
+
+def _layer_doc(d: Path, kind: str) -> dict:
+    """One layer's toml: a pack's ``pack.toml`` or a module's ``module.toml`` as it is, the base organization's
+    ``base.toml`` with its ``[base]`` table read as ``[practice]``, which is how the layers are laid over each other."""
+    if kind == "practice" and (d / "base.toml").exists():
+        doc = tomllib.loads((d / "base.toml").read_text())
+        doc["practice"] = doc.pop("base", {})
+        return doc
+    return tomllib.loads((d / ("pack.toml" if kind == "practice" else "module.toml")).read_text())
+
+
+def _merged_requires(docs: list[dict], where: str) -> list[tuple[str, str | None]]:
+    """What a practice builds on, from every layer, base first: a layer's ``[practice] requires`` and its top-level
+    ``requires`` (an overlay's way of saying which modules it stands on), as ``("id", least version or None)``. A layer
+    adds to what the layers under it require and never drops one; one module named twice keeps the later version."""
+    out: dict[str, str | None] = {}
+    for doc in docs:
+        for r in [*(doc.get("practice", {}).get("requires") or []), *(doc.get("requires") or [])]:
+            mid, ver = parse_require(where, r)
+            if mid not in out or (ver and version_key(ver) > version_key(out[mid])):
+                out[mid] = ver or out.get(mid)
+    return list(out.items())
+
+
 def _layers(pack_dir: Path, kind: str) -> list[Path]:
-    """The directories a pack is read from, base first: a custom overlay is ``[base, overlay]``."""
+    """The directories a pack is read from, base first: a custom overlay is ``[base, overlay]``. ``base = "base"`` is
+    the base organization (``find_base``): an overlay with no pack under it, standing on the modules it requires; any
+    other base is a pack, and a base is not itself an overlay."""
     if kind != "practice":
         return [pack_dir]
     base = tomllib.loads((pack_dir / "pack.toml").read_text()).get("base")
     if not base:
         return [pack_dir]
     if not isinstance(base, str):
-        raise ValueError(f"the practice {pack_dir.name}: base names one pack")
+        raise ValueError(f"the practice {pack_dir.name}: base names one pack, or the base organization (\"base\")")
+    if (pack_dir / "pack.py").exists() or (pack_dir / "lib").exists():
+        raise ValueError(f"the practice {pack_dir.name}: a custom overlay brings no pack.py or lib/; the code that "
+                         f"runs is its base's ({base})")
+    if base == BASE_ID:
+        base_dir = find_base()
+        if base_dir == pack_dir.resolve():
+            raise ValueError(f"the practice {pack_dir.name}: base names itself")
+        return [base_dir, pack_dir]
     base_dir = find(base)
     if base_dir == pack_dir:
         raise ValueError(f"the practice {pack_dir.name}: base names itself")
     if tomllib.loads((base_dir / "pack.toml").read_text()).get("base"):
         raise ValueError(f"the practice {pack_dir.name}: its base {base} is a custom overlay itself; build on the "
                          f"pack it is built on")
-    if (pack_dir / "pack.py").exists() or (pack_dir / "lib").exists():
-        raise ValueError(f"the practice {pack_dir.name}: a custom overlay brings no pack.py or lib/; the code that "
-                         f"runs is its base's ({base})")
     return [base_dir, pack_dir]
 
 
@@ -657,7 +760,7 @@ def _overlaid(docs: list[dict]) -> dict:
         for k, v in d.items():
             if k == "practice":
                 out["practice"] = {**out.get("practice", {}), **v}
-            elif k != "base":
+            elif k not in ("base", "requires"):
                 out[k] = v
     out.pop("base", None)
     return out
@@ -707,10 +810,13 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                             f"was installed (it was "
                             f"{expect_sha256[:12] or 'absent'}, it is {mod_sha[:12] or 'absent'} now): it is not run "
                             f"until a policy owner upgrades the module")
-    docs = [tomllib.loads((d / ("pack.toml" if kind == "practice" else "module.toml")).read_text()) for d in layers]
+    docs = [_layer_doc(d, kind) for d in layers]
+    on_base_org = kind == "practice" and (layers[0] / "base.toml").exists()
     doc = _overlaid(docs)
     if kind == "module":
         doc["practice"] = doc.pop("module", {})
+    elif on_base_org:  # the base organization names no practice: the overlay's directory is its id unless it says
+        doc["practice"].setdefault("id", pack_dir.name)
     skills = {}
     for p in [p for d in layers for p in sorted((d / "skills").glob("*.toml"))]:
         try:
@@ -724,7 +830,8 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     blocks = {}
     for p in [p for d in layers for p in sorted((d / "blocks").glob("*.toml"))]:
         blocks[tomllib.loads(p.read_text())["id"]] = p.read_text()
-    pack_id = doc["practice"].get("id") if kind == "module" else doc["practice"].get("kind", code_dir.name)
+    pack_id = doc["practice"].get("id") if kind == "module" \
+        else doc["practice"].get("kind", pack_dir.name if on_base_org else code_dir.name)
     pack_id = pack_id or pack_dir.name
     from .contract import check_requires
     check_requires(f"the {kind} {pack_dir.name}", doc["practice"].get("requires_core"))
@@ -734,7 +841,8 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
             raise ValueError(f"the practice {pack_dir.name}: [practice] timezone: say the practice's time zone "
                              "(a name like America/Halifax)")
         zone(doc["practice"]["timezone"])
-    needs = [parse_require(f"the {kind} {pack_dir.name}", r) for r in doc["practice"].get("requires", []) or []]
+    needs = _merged_requires(docs, f"the {kind} {pack_dir.name}") if kind == "practice" else \
+        [parse_require(f"the {kind} {pack_dir.name}", r) for r in doc["practice"].get("requires", []) or []]
     mod = _load_module(code_dir, pack_id, code) if run_code else None
     pack = Pack(id=pack_id, dir=pack_dir, practice=doc["practice"], roles=doc.get("roles", []),
                 data_classes=doc.get("data_classes", []), grants=doc.get("grants", {}), members=doc.get("members", []),
@@ -749,6 +857,8 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                 models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"),
                 internet=_internet(doc.get("internet"), f"the {kind} {pack_dir.name}", in_force),
                 base=str(docs[-1].get("base") or "") if len(layers) > 1 else "",
+                requires_by={parse_require("", r)[0]: pack_dir.name for r in docs[-1].get("requires") or []}
+                if kind == "practice" and len(layers) > 1 else {},
                 named_modules={m: "overlay" if len(layers) > 1 and "modules" in docs[-1] else "pack"
                                for m in doc.get("modules", []) or []} if kind == "practice" else {})
     if any(r.get("id") == "everyone" for r in pack.roles):
@@ -1037,7 +1147,7 @@ def module_reasons(pack: Pack, installed: list[str]) -> dict[str, list[tuple[str
     builds_on = {m.id: m.requires for m in pack.modules}
     out = {}
     for mid in installed:
-        why = [("requires", pack.base or pack.dir.name)] if mid in pack.requires else []
+        why = [("requires", pack.requires_by.get(mid) or pack.base or pack.dir.name)] if mid in pack.requires else []
         if mid in pack.named_modules:
             why.append((pack.named_modules[mid], pack.dir.name))
         why += [("module", other) for other in installed if other != mid and mid in builds_on.get(other, ())]
