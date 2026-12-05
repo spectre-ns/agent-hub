@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from bson import json_util
 
-from conftest import M, a_space, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
+from conftest import M, a_space, acct, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from device_maker import company  # noqa: F401 - company is a fixture: the device maker's hub (tests/device_maker.py)
 from nova.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
@@ -637,7 +637,7 @@ def test_a_check_that_is_for_a_person_sends_the_work_to_one_at_once_and_the_mode
     sends the work to a person at once, with why: asked again, a model would only change what it read to get past
     the check. Any other problem is the model's to fix, and it is asked once more."""
     from test_accounting_office import T4, _run_on, _signed_up
-    mod = firm.pack.module
+    mod = acct(firm)
     asked = []
 
     def reads(ctx):
@@ -647,10 +647,10 @@ def test_a_check_that_is_for_a_person_sends_the_work_to_one_at_once_and_the_mode
     sref = "TaxSlip/" + firm.create_record(firm.member("client-portal"), "TaxSlip", {
         "client": cref, "status": "received", "source": "portal",
         "text": T4.replace("Sarah MacNeil", "John Doucette")})["id"]
-    gw = ModelGateway(firm, standins={**mod.STANDINS, "slip-extract": reads})
+    gw = ModelGateway(firm, standins={**mod.STANDINS, "accounting-slip-extract": reads})
     run_all_local(firm, gw, log=quiet)
     assert asked == ["extract"], "asked once"
-    item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "slip-intake")["id"], "step_id": "extract"})
+    item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "accounting-slip-intake")["id"], "step_id": "extract"})
     assert item["status"] == "open" and item["persons_only"]
     assert item["note"] == ("the T4 does not name Sarah MacNeil (or their family on file): it may be someone else's; "
                             "a person sees whose it is")
@@ -9295,10 +9295,10 @@ def test_a_file_sent_on_the_portal_is_kept_only_as_the_document_its_bytes_show_a
     from nova.portal import Portal
     from nova.web.portal_app import MAX_FORM, LocalClient, PortalApp
     from nova.web.server import App
-    mod = firm.pack.module
+    mod = acct(firm)
     c = firm.create_record(M(firm, "sophie"), "Individual", {"name": "Ada Lane", "email": "ada@example.ca",
                                                               "birth_date": "1990-02-03", "services": ["t1"],
-                                                              "partner_in_charge": "anne"})
+                                                              "responsible": "anne"})
     cref = f"Individual/{c['id']}"
     p = Portal(firm, dev=True)
     pdf = mod.slip_pdf("T5 Statement of Investment Income\nYear: 2025\nPayer: Scotiabank\nBox 13: 80.00")
@@ -9317,7 +9317,7 @@ def test_a_file_sent_on_the_portal_is_kept_only_as_the_document_its_bytes_show_a
     for d in docs:
         ref = f"ReceivedDocument/{d['id']}"
         assert firm.db.events.find_one({"action": "record.created", "subject": ref})["actor"] == p.member["id"]
-        assert firm.db.runs.find_one({"workflow_id": "document-intake", "record": ref}), "nothing sent lies unread"
+        assert firm.db.runs.find_one({"workflow_id": "accounting-document-intake", "record": ref}), "nothing sent lies unread"
     app = PortalApp(LocalClient(App(firm, dev=True), firm.issue_token(M(firm, "sophie"), "client-portal", "portal",
                                                                       scope="portal")), dev=True)
     assert app.body_limit("POST", "/send/slips", {"host": "127.0.0.1:8210"}) == MAX_FORM, "a stranger's: a form's"

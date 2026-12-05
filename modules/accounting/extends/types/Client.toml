@@ -1,0 +1,12 @@
+# What accounting adds to the crm module's Client: the services the firm does for them (what a won enquiry says they
+# asked for, and what their engagements are). Their client number is the Client's ``identifier`` (the hub gives the
+# next in the TW- series when an Individual or a Business is made, so a plain Client has none), and the partner who
+# answers for them is its ``responsible``.
+[[field]]
+name = "services"
+label = "Services"
+type = "choice"
+list = true
+choices = ["t1", "bookkeeping", "t2", "gst-hst", "payroll", "compilation", "review", "audit"]
+labels = { t1 = "Personal tax (T1)", bookkeeping = "Monthly bookkeeping", t2 = "Corporate year-end (T2)", gst-hst = "GST/HST returns", payroll = "Payroll", compilation = "Compiled financial statements", review = "Reviewed financial statements", audit = "Audited financial statements" }
+fact = true

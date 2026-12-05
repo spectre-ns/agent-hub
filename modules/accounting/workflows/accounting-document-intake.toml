@@ -1,0 +1,142 @@
+id = "accounting-document-intake"
+title = "Sort a document a client sent"
+record = "ReceivedDocument"
+summary = """
+A file a client sent (on the portal, by email, an upload) is sorted by its pages. One already on file is a duplicate
+and is rejected. Each slip, tax receipt or notice in it becomes a slip of its own, of its own pages of the file, which
+the documents agent then reads (slip-intake); a store's or a supplier's receipt becomes a receipt (receipt-intake);
+a bank or card statement is read line by line, in code, into statements
+(one whose lines do not add up to its balances is asked for again, as the bank exports it). A PDF whose pages
+have words is sorted from them, here, in code; a scan of several pages is sorted by the documents agent, whose models
+read its pages on the premises. A document the agent cannot sort goes to the office.
+"""
+
+[trigger]
+starters = ["accounting-partner", "accounting-manager", "accounting-senior", "accounting-staff", "accounting-bookkeeper", "accounting-admin", "accounting-client-portal"]
+
+# Written as the document's states and the edges between them (see nova/states.py). Received, it is checked
+# (accounting.t1-document-check, in code): a file already on file goes no further, and one whose pages say what they are is
+# sorted then and there. The rest (a scan of several pages, a PDF whose words leave it unsure) is sorted by the
+# documents agent; one it cannot read here (pages of words and pages that are pictures, too long, locked) by a
+# person. Sorted, each part that is a slip is made a slip of its own (accounting.t1-document-split), and the document is done:
+# the slips go on to be read.
+[start]
+to = "received"
+label = "Received"
+
+[[state]]
+id = "received"
+label = "Received"
+tone = "waiting"
+
+[[state.work]]
+id = "check"
+title = "Check it is new, and sort it by its words"
+kind = "automation"
+action = "accounting.t1-document-check"
+
+[[edge]]
+id = "duplicate"
+label = "Already on file"
+from = "received"
+to = "rejected"
+when = "check.duplicate_of != null"
+
+[[edge]]
+id = "by-hand"
+label = "To sort by hand"
+from = "received"
+to = "by-hand"
+when = "check.by_hand != null"
+
+[[edge]]
+id = "sorted-by-words"
+label = "Sorted by its words"
+from = "received"
+to = "sorted"
+when = "check.parts != null"
+
+[[edge.do]]
+id = "split-by-words"
+title = "Make a slip of each slip in it"
+action = "accounting.t1-document-split"
+[edge.do.params]
+parts = "{{check.parts}}"
+
+[[edge]]
+id = "to-sort"
+label = "To sort"
+from = "received"
+to = "sorting"
+
+[[state]]
+id = "sorting"
+label = "Sorting"
+tone = "active"
+
+[[state.work]]
+id = "sort"
+title = "Sort the pages"
+kind = "task"
+role = "accounting-document-clerk"
+skill = "accounting-document-sort"
+risk = "low"
+due = "1d"
+people_role = "accounting-staff"
+moves = ["rejected"]
+context = ["record:accounting-client-documents", "file:file"]
+own_record_only = true
+
+[[edge]]
+id = "sorted"
+label = "Sorted"
+from = "sorting"
+to = "sorted"
+
+[[edge.do]]
+id = "split"
+title = "Make a slip of each slip in it"
+action = "accounting.t1-document-split"
+[edge.do.params]
+parts = "{{sort.parts}}"
+words = "{{sort.text}}"
+
+[[state]]
+id = "by-hand"
+label = "To sort by hand"
+tone = "active"
+
+[[state.work]]
+id = "hand"
+title = "Sort the pages (they cannot be read here)"
+kind = "task"
+role = "accounting-staff"
+skill = "accounting-document-sort"
+risk = "low"
+due = "1d"
+moves = ["rejected"]
+context = ["record:accounting-client-documents", "file:file"]
+own_record_only = true
+
+[[edge]]
+id = "sorted-by-hand"
+label = "Sorted"
+from = "by-hand"
+to = "sorted"
+
+[[edge.do]]
+id = "split-by-hand"
+title = "Make a slip of each slip in it"
+action = "accounting.t1-document-split"
+[edge.do.params]
+parts = "{{hand.parts}}"
+
+[[state]]
+id = "sorted"
+label = "Sorted"
+tone = "done"
+
+[[state]]
+id = "rejected"
+label = "Rejected"
+tone = "ended"

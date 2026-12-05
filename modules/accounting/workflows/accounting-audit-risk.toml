@@ -1,0 +1,69 @@
+id = "accounting-audit-risk"
+title = "Answer a risk of material misstatement"
+record = "AuditRisk"
+summary = """
+A risk of material misstatement an audit plans for (CAS 315), from identifying it to answering it. Answered by the
+response planned and the procedures from the firm's approved library that carry it out; or, for the presumed risk of
+improper revenue recognition alone, by the reasons the presumption is rebutted (CAS 240.26). The presumed risk of
+management override is never rebutted (CAS 240.31). Answered, the audit plan lists it against its procedures, and,
+once the file has taken the year, code makes a paper for each procedure.
+"""
+
+[trigger]
+starters = ["accounting-partner", "accounting-manager", "accounting-senior"]
+
+[start]
+to = "identified"
+label = "Identified"
+
+[[start.do]]
+id = "open"
+title = "Put its client and the day on it"
+action = "accounting.assurance-risk-open"
+
+[[state]]
+id = "identified"
+label = "Identified"
+tone = "attention"
+
+[[state.work]]
+id = "respond"
+title = "Plan the response to the risk"
+kind = "task"
+role = "accounting-senior"
+persons_only = true
+when = "record.status == 'identified'"
+moves = ["rebutted"]
+due = "1w"
+escalate_to = "accounting-manager"
+instructions = """Say how the audit answers the risk: the nature, timing and extent of the procedures, and pick each
+from the firm's approved library on the risk's page (a significant risk has at least one). A fraud risk is
+significant. For the presumed risk of improper revenue recognition alone, you may rebut the presumption, with your
+reasons (CAS 240.26); the risk of management override is never rebutted."""
+[[state.work.fields]]
+name = "respond_note"
+label = "What you planned"
+type = "text"
+
+[[edge]]
+id = "responded"
+label = "Response planned"
+from = "identified"
+to = "responded"
+
+[[edge.do]]
+id = "planned"
+title = "List it in the audit plan, and make the papers its procedures need"
+action = "accounting.assurance-risk-planned"
+
+[[state]]
+id = "responded"
+label = "Answered"
+tone = "done"
+
+# The presumption of revenue fraud rebutted (a move by hand from the task, with its reasons): the audit plan lists it
+# that way when it is sent for review.
+[[state]]
+id = "rebutted"
+label = "Presumption rebutted"
+tone = "done"

@@ -1,0 +1,321 @@
+# A corporation's tax figures for a fiscal year, from its final trial balance (pinned), for keying into the firm's
+# certified tax software: the GIFI's Schedules 100 (balance sheet) and 125 (income statement), Schedule 8 (capital
+# cost allowance, from the fixed-asset register) and Schedule 1 (net income for tax). Worked out in code; a manager
+# or partner reviews them and marks them ready, signed. The hub files nothing with the CRA.
+id = "T2Figures"
+key = "T2F"
+label = "T2 figures"
+plural = "T2 figures"
+data_class = "accounting-tax"
+strict = true
+title = "T2 figures {year}"
+date = "year_end"
+part_of = "client"
+order = 31
+unique = [["client", "year_end"]]
+summary = "A corporation's GIFI and T2 Schedules 1 and 8, worked out from its final trial balance."
+workflow = { id = "accounting-t2-figures", when = "record.status in ['figuring']" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "trial_balance"
+label = "From the trial balance"
+type = "reference"
+target = ["TrialBalance"]
+pin = true
+required = true
+
+[[field]]
+name = "year"
+label = "Tax year"
+type = "number"
+min = 2000
+max = 2100
+required = true
+help = "The calendar year the fiscal year ends in: its rates are that year's"
+
+[[field]]
+name = "year_from"
+label = "Year from"
+type = "date"
+required = true
+
+[[field]]
+name = "year_end"
+label = "Year end"
+type = "date"
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["figuring", "review", "ready"]
+required = true
+
+[[field]]
+name = "opening_ucc"
+label = "Undepreciated capital cost at the year's start"
+type = "table"
+max_rows = 20
+help = "By class, from last year's T2 when last year's figures are not in Nova"
+
+[[field.column]]
+name = "class"
+label = "Class"
+type = "choice"
+choices = ["1", "8", "10", "10.1", "12", "50"]
+
+[[field.column]]
+name = "amount"
+label = "UCC"
+type = "decimal"
+scale = 2
+
+[[field]]
+name = "gifi_100"
+label = "GIFI Schedule 100"
+type = "table"
+by = "workflow"
+max_rows = 300
+
+[[field.column]]
+name = "code"
+label = "Code"
+type = "number"
+
+[[field.column]]
+name = "label"
+label = "What"
+type = "string"
+
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "total"
+label = "Total"
+type = "boolean"
+
+[[field]]
+name = "gifi_125"
+label = "GIFI Schedule 125"
+type = "table"
+by = "workflow"
+max_rows = 300
+
+[[field.column]]
+name = "code"
+label = "Code"
+type = "number"
+
+[[field.column]]
+name = "label"
+label = "What"
+type = "string"
+
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "total"
+label = "Total"
+type = "boolean"
+
+[[field]]
+name = "schedule_1"
+label = "Schedule 1"
+type = "table"
+by = "workflow"
+max_rows = 40
+
+[[field.column]]
+name = "line"
+label = "Line"
+type = "string"
+
+[[field.column]]
+name = "label"
+label = "What"
+type = "string"
+
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "source"
+label = "From"
+type = "string"
+
+[[field]]
+name = "schedule_8"
+label = "Schedule 8"
+type = "table"
+by = "workflow"
+max_rows = 20
+
+[[field.column]]
+name = "class"
+label = "Class"
+type = "string"
+
+[[field.column]]
+name = "rate"
+label = "Rate"
+type = "decimal"
+scale = 4
+
+[[field.column]]
+name = "opening"
+label = "UCC at the start"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "additions"
+label = "Bought"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "disposals"
+label = "Sold"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "base"
+label = "Base"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "cca"
+label = "CCA"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "recapture"
+label = "Recapture"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "terminal"
+label = "Terminal loss"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "closing"
+label = "UCC at the end"
+type = "decimal"
+scale = 2
+
+[[field]]
+name = "net_income"
+label = "Net income (GIFI 9999)"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "net_income_for_tax"
+label = "Net income for tax (line 300)"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "cca_total"
+label = "CCA claimed"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "problems"
+label = "Problems"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "flags"
+label = "For the preparer"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "export_csv"
+label = "Figures for the tax software (CSV)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "export_pdf"
+label = "Figures (PDF)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "approved_by"
+label = "Reviewed by"
+type = "member"
+
+[[field]]
+name = "approved_on"
+label = "Reviewed on"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "record.year_from <= record.year_end"
+message = "the year starts on or before its last day"
+
+[[signature]]
+meaning = "I reviewed these tax figures and they are ready to key in"
+roles = ["accounting-manager", "accounting-partner"]
+states = ["review"]
+
+[lifecycle]
+field = "status"
+initial = "figuring"
+final = ["ready"]
+abandoned = { figuring = "figuring" }
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "ready"
+label = "Ready to key in"
+sign = "I reviewed these tax figures and they are ready to key in"
+stamp = ["approved_by", "approved_on"]
+[[lifecycle.transition.check]]
+must = "record.problems == null"
+message = "a problem stops them (on their page): clear it first"
+
+# The opening UCC entered or changed, they are worked out again
+[[lifecycle.transition]]
+from = ["review"]
+to = "figuring"
+label = "Work them out again"

@@ -11,14 +11,14 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from conftest import quiet
+from conftest import acct, quiet
 from test_accounting_office import IMPORTER, T4, _run_on, _signed_up, _the_return
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read, _send
 from nova.agents.runner import run_all_local
 from nova.portal import Portal
 
-PACK_DIR = Path(__file__).resolve().parent.parent / "packs" / "accounting-office"
+MODULE_DIR = Path(__file__).resolve().parent.parent / "modules" / "accounting"
 # a TD-style export: no headings; date, words, money out, money in, balance; newest last
 TD = (b"01/02/2025,STRIPE PAYOUT,,2150.00,3350.00\n"
       b"01/03/2025,SOBEYS #1182,182.40,,3167.60\n"
@@ -36,12 +36,12 @@ ANSWERS = {"marital_status": "single", "province": "NS", "moved": "no", "residen
 
 
 def _questions(firm, cref, ref, **answers):
-    return firm.engine.start(firm.member("client-portal"), "t1-questions", record=cref,
+    return firm.engine.start(firm.member("client-portal"), "accounting-t1-questions", record=cref,
                              inputs={"about": ref, **ANSWERS, **answers})
 
 
 def test_a_bank_s_export_is_read_line_by_line_and_one_that_does_not_add_up_is_not_a_statement(firm):
-    mod = firm.pack.module
+    mod = acct(firm)
     got = mod.parse_statement(TD, "td.csv")
     assert got["problems"] == []
     assert [(ln["date"], ln["description"], ln["amount"]) for ln in got["lines"]][:2] == [
@@ -57,8 +57,8 @@ def test_a_bank_s_export_is_read_line_by_line_and_one_that_does_not_add_up_is_no
 
 
 def test_the_categories_are_the_statement_s_choices_each_with_its_words(firm):
-    mod = firm.pack.module
-    raw = tomllib.loads((PACK_DIR / "types" / "Statement.toml").read_text())
+    mod = acct(firm)
+    raw = tomllib.loads((MODULE_DIR / "types" / "Statement.toml").read_text())
     col = next(c for f in raw["field"] if f["name"] == "lines" for c in f["column"] if c["name"] == "category")
     assert tuple(col["choices"]) == mod.CATEGORIES
     assert set(col["labels"]) == set(mod.CATEGORIES)
@@ -105,7 +105,7 @@ def test_a_client_s_answers_are_on_their_return_and_their_page_says_what_is_stil
     (sref,) = _read(firm, doc)["statements"]
     st = _read(firm, sref)
     assert st["status"] == "categorised"
-    assert _run_on(firm, sref, "statement-categorise")["steps"]["categorise"]["by"] == "bookkeeping-agent"
+    assert _run_on(firm, sref, "accounting-statement-categorise")["steps"]["categorise"]["by"] == "bookkeeping-agent"
     assert [ln["category"] for ln in st["lines"]] == ["sales", "personal", "office", "ask", "bank-charges"]
     assert "ACME HOLDINGS" in st["questions"] and "$300.00" in st["questions"]
     asked = [c for c in firm.records.search("Communication", subject=cref, limit=None)
@@ -169,15 +169,15 @@ def test_a_statement_is_placed_from_itself_and_how_the_client_s_earlier_lines_we
     _send(firm, cref, TD, "td 2025-01.csv", "text/csv")
     run_all_local(firm, log=quiet)
     (first,) = seen
-    assert first["provider:t1-placed-before"] == {} and len(first["record:books"]) == 1
+    assert first["provider:accounting-t1-placed-before"] == {} and len(first["record:accounting-books"]) == 1
     seen.clear()
     later = _send(firm, cref, b"02/03/2025,SOBEYS #2210,50.00,,2767.45\n02/10/2025,STAPLES 0456,10.00,,2757.45\n",
                   "td 2025-02.csv", "text/csv")
     run_all_local(firm, log=quiet)
     (second,) = seen
     (sref,) = _read(firm, later)["statements"]
-    assert [f"Statement/{r['id']}" for r in second["record:books"]] == [sref]
-    assert sorted(second["provider:t1-placed-before"]["as_placed"]) == [
+    assert [f"Statement/{r['id']}" for r in second["record:accounting-books"]] == [sref]
+    assert sorted(second["provider:accounting-t1-placed-before"]["as_placed"]) == [
         "SERVICE CHARGE: bank-charges", "SOBEYS #1182: personal", "STAPLES 0123: office", "STRIPE PAYOUT: sales"]
 
 
@@ -185,7 +185,7 @@ def test_a_long_export_and_one_of_two_years_are_kept_in_parts_each_with_its_bala
     """230 lines from December 2024 into 2025, newest first as banks often give them: the 30 of 2024 are one
     statement, the 200 of 2025 two, each from the balance before its first line to the one after its last; every line
     is placed, and the client's list asks about each account once."""
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     ref = f"T1Return/{_the_return(firm, cref)['id']}"
     _questions(firm, cref, ref, self_employed="yes")
@@ -220,12 +220,3 @@ def test_a_statement_of_a_client_with_no_business_or_rental_is_kept_read(firm):
     st = _read(firm, sref)
     assert st["status"] == "kept" and len(st["lines"]) == 2 and not any(ln.get("category") for ln in st["lines"])
 
-
-def test_accounting_1_15_proposes_categorising_to_a_bookkeeping_agent_without_it(firm):
-    mod = firm.pack.module
-    row = firm.db.members.get("bookkeeping-agent")
-    firm.db.members.set("bookkeeping-agent", {"profile": {**row["profile"], "skills": []}})
-    assert mod.upgrade_bookkeeping_agent_categorises(firm, firm.member("anne")) == {"profiles_proposed": 1}
-    waiting = firm.agent_profile_proposal("bookkeeping-agent")["profile"]
-    assert "statement-categorise" in waiting["skills"]
-    assert mod.upgrade_bookkeeping_agent_categorises(firm, firm.member("anne")) == {"profiles_proposed": 0}

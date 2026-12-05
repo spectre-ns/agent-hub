@@ -19,6 +19,8 @@ from decimal import Decimal
 
 import pytest
 
+from conftest import acct
+
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 
 D = Decimal
@@ -26,7 +28,7 @@ D = Decimal
 
 @pytest.fixture
 def aud(firm):  # noqa: F811
-    return firm.pack.module.lib.audit
+    return acct(firm).lib.audit
 
 
 # ======================================================================================= 1. materiality levels
@@ -631,7 +633,7 @@ def test_report_standard_for_every_combination(aud):
 FILE = {"year_end": "2025-12-31", "conclusion": "unmodified", "basis": "aspe"}
 NAME = "Lighthouse Print Shop Ltd."
 FRAME = "Canadian accounting standards for private enterprises"
-FIRM_LINE = "Tidewater CPA, Chartered Professional Accountants  \nHalifax, Nova Scotia"
+FIRM_LINE = "the firm, Chartered Professional Accountants"  # with no practice named: the settings are the practice's
 
 
 def _report(aud, corp=True, **more):
@@ -896,8 +898,8 @@ def _confirmation(**more):
             "account": "Chequing 1234", "balance": D("12345.60"), **more}
 
 
-def test_a_bank_confirmation(aud):
-    t = aud.confirmation_text(_letter_file(), _confirmation(), NAME, "Anne MacDonald on December 20, 2025")
+def test_a_bank_confirmation(aud, firm):
+    t = aud.confirmation_text(_letter_file(), _confirmation(), NAME, "Anne MacDonald on December 20, 2025", firm)
     assert t.startswith(f"## Tidewater CPA, Chartered Professional Accountants\n\nHalifax, Nova Scotia\n\nTo Harbour "
                         f"Savings Credit Union\n\nRe: {NAME}: request to confirm a balance as at December 31, 2025")
     _in_order(t, f"We are auditing the financial statements of {NAME} for the year ended December 31, 2025. As part "

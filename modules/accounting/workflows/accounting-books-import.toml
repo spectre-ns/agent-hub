@@ -1,0 +1,152 @@
+id = "accounting-books-import"
+title = "Import a file from the client's own books"
+record = "BooksImport"
+summary = """
+A file from the software a client keeps their own books in (QuickBooks Online, Xero, Sage 50): their chart of
+accounts, a trial balance or their journal, exported as CSV. Code reads it: which program and report it is, each of
+their accounts matched to the client's chart, and the entries it makes (a journal's transactions, each its own entry;
+a trial balance, the one entry that brings the books to it). One that cannot come in as it is (it does not balance,
+its dates read either way, a month it falls in is closed) is not imported, and says why.
+
+Their accounts the chart does not have are mapped by the bookkeeping agent: the group each is shown under and, for a
+corporation, its GIFI code, checked in code against its kind's range (account-map). A bookkeeper checks the whole map,
+changes what is not right, and imports it, signed. Then, all or nothing: the new accounts are made, and the entries
+are imported as that bookkeeper and posted. A transaction imported before is skipped.
+"""
+
+[trigger]
+starters = ["accounting-partner", "accounting-manager", "accounting-bookkeeper"]
+
+# Written as the import's states and the edges between them (see nova/states.py). Importing it is a signed
+# move on the import's page. Not imported, it is put right and read again (a pass of its own).
+[start]
+to = "received"
+label = "Received"
+
+[[state]]
+id = "received"
+label = "Received"
+tone = "waiting"
+
+[[state.work]]
+id = "read"
+title = "Read the file and match their accounts"
+kind = "automation"
+action = "accounting.books-import-read"
+
+[[edge]]
+id = "not-read"
+label = "Not imported"
+from = "received"
+to = "refused"
+when = "read.refused == true"
+
+[[edge]]
+id = "to-map"
+label = "New accounts to map"
+from = "received"
+to = "mapping"
+when = "read.new > 0"
+
+[[edge]]
+id = "all-known"
+label = "Every account is in the chart"
+from = "received"
+to = "confirming"
+
+[[state]]
+id = "mapping"
+label = "Accounts to map"
+tone = "active"
+
+[[state.work]]
+id = "map"
+title = "Say where each new account goes"
+kind = "task"
+role = "accounting-bookkeeping-assistant"
+skill = "accounting-account-map"
+risk = "medium"
+due = "2d"
+people_role = "accounting-bookkeeper"
+context = ["record:accounting-books", "read"]
+own_record_only = true  # this import alone
+
+[[edge]]
+id = "mapped"
+label = "Mapped"
+from = "mapping"
+to = "confirming"
+
+[[edge.do]]
+id = "write-map"
+title = "Write where each new account goes"
+action = "accounting.books-import-mapped"
+[edge.do.params]
+accounts = "{{map.accounts}}"
+drafted_by = "{{map.by}}"
+
+[[state]]
+id = "confirming"
+label = "To confirm"
+tone = "attention"
+
+[[state.work]]
+id = "confirm"
+title = "Check the map and import the file"
+kind = "task"
+role = "accounting-bookkeeper"
+persons_only = true
+when = "record.status == 'confirming'"   # withdrawn on its page: nothing to import
+moves = ["withdrawn"]
+due = "3d"
+escalate_to = "accounting-manager"
+context = ["record:accounting-books", "read"]
+instructions = """Check where each of the client's accounts in their software goes in their chart here (the import's
+map): each one matched to an account of theirs, or a new account with its number, name, group and (for a
+corporation) GIFI code. Change any row that is not right on the import's page. Then import it there, signed: the new
+accounts are made, and the file's entries are posted in the client's books. Posted entries are final; a wrong one
+is reversed. If the file is not the right one, withdraw the import, saying why."""
+[[state.work.fields]]
+name = "confirm_note"
+label = "What you checked"
+type = "text"
+
+[[edge]]
+id = "confirmed"
+label = "Import it"
+from = "confirming"
+to = "importing"
+
+[[state]]
+id = "importing"
+label = "Importing"
+tone = "active"
+
+[[state.work]]
+id = "write"
+title = "Make the accounts and post the entries"
+kind = "automation"
+action = "accounting.books-import-write"
+
+[[edge]]
+id = "imported"
+label = "Imported"
+from = "importing"
+to = "imported"
+when = "write.written == true"
+
+[[edge]]
+id = "not-written"
+label = "Not imported"
+from = "importing"
+to = "refused"
+
+[[state]]
+id = "imported"
+label = "Imported"
+tone = "done"
+
+[[state]]
+id = "refused"
+label = "Not imported"
+tone = "attention"

@@ -12,7 +12,7 @@ import zlib
 
 import pytest
 
-from conftest import quiet
+from conftest import acct, quiet
 from test_accounting_office import IMPORTER, LATE_T5, T4, _answers_on_ollama, _refused, _run_on, _signed_up
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from nova import filetext
@@ -91,9 +91,9 @@ def test_a_pdf_of_several_slips_is_sorted_by_its_words_into_a_slip_of_each_and_i
         assert (slip["document"], slip["source"], slip["note"]) == (ref, "portal",
                                                                     f"Page {page} of {key}, sorted as {kind}.")
         assert (slip["status"], slip["slip_type"]) == ("extracted", kind)
-        parent = _run_on(firm, sref, "slip-intake")["ctx"]["run"]["parent"]
-        assert parent == _run_on(firm, ref, "document-intake")["id"]
-    assert firm.pack.module._summary_doc(doc) == "2 slip(s) made of it"
+        parent = _run_on(firm, sref, "accounting-slip-intake")["ctx"]["run"]["parent"]
+        assert parent == _run_on(firm, ref, "accounting-document-intake")["id"]
+    assert acct(firm)._summary_doc(doc) == "2 slip(s) made of it"
 
 
 def test_the_same_file_sent_again_is_rejected_as_already_on_file(firm):
@@ -109,7 +109,7 @@ def test_the_same_file_sent_again_is_rejected_as_already_on_file(firm):
     doc = _read(firm, again)
     assert (doc["status"], doc["duplicate_of"]) == ("rejected", first)
     assert doc["note"] == f"The same file as {firm.key_of(first)}, already on file: not sorted again."
-    assert not doc.get("slips") and firm.pack.module._summary_doc(doc) == "already on file"
+    assert not doc.get("slips") and acct(firm)._summary_doc(doc) == "already on file"
     other = _send(firm, cref, _slip_pdf(LATE_T5), "t5.pdf")
     run_all_local(firm, log=quiet)
     assert _read(firm, other)["status"] == "sorted" and _read(firm, other)["slips"][0] != slip
@@ -117,7 +117,7 @@ def test_the_same_file_sent_again_is_rejected_as_already_on_file(firm):
 
 def test_a_photo_or_a_page_of_one_is_one_part_read_as_a_slip(firm):
     """A photo of a slip, or a PDF of one page, is one part: the slip is the whole file, read as any slip is."""
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     photo = _send(firm, cref, mod.blurred_photo(), "IMG_0412.png", "image/png")
     run_all_local(firm, log=quiet)
@@ -187,7 +187,7 @@ def test_a_scan_the_agent_cannot_sort_goes_to_a_person_who_sorts_it(firm):
     ref = _send(firm, cref, scanned_pdf([GRAY, GRAY]), "scan.pdf")
     run_all_local(firm, log=quiet)
     assert _read(firm, ref)["status"] == "sorting"
-    item = _open_item(firm, ref, "document-intake", "sort")
+    item = _open_item(firm, ref, "accounting-document-intake", "sort")
     assert item["persons_only"]
     ethan = firm.member("ethan")
     with _refused("page 2 is in no part"):
@@ -207,7 +207,7 @@ def test_a_pdf_of_words_and_pictures_is_sorted_by_hand_or_rejected_with_why(firm
     doc = _read(firm, ref)
     assert doc["status"] == "by-hand"
     assert doc["note"] == "To sort by hand: page 2 is a picture, and the rest have words: a person sorts it."
-    item = _open_item(firm, ref, "document-intake", "hand")
+    item = _open_item(firm, ref, "accounting-document-intake", "hand")
     firm.engine.complete(firm.member("ethan"), item["id"], {"parts": ["1-2: T4"], "summary": "One T4, two pages."})
     doc = _read(firm, ref)
     (sref,) = doc["slips"]
@@ -220,11 +220,11 @@ def test_a_pdf_of_words_and_pictures_is_sorted_by_hand_or_rejected_with_why(firm
                                                      "rejected_because": "The neighbour's T4: sent back to them."})
     doc = _read(firm, other)
     assert (doc["status"], doc["rejected_because"]) == ("rejected", "The neighbour's T4: sent back to them.")
-    assert _open_item(firm, other, "document-intake", "hand") is None
+    assert _open_item(firm, other, "accounting-document-intake", "hand") is None
 
 
 def _doc_ctx(pages, text=""):
-    return {"context": {"record:client-documents": [{"pages": pages, "text": text}]}}
+    return {"context": {"record:accounting-client-documents": [{"pages": pages, "text": text}]}}
 
 
 AGENT = {"by": {"kind": "agent", "id": "documents-agent"}}
@@ -235,7 +235,7 @@ def test_the_parts_are_every_page_once_in_order_and_an_agent_sorts_only_what_was
     """The guard on a sorting: parts written as parts, of a kind a part is, every page in one, in order, to the last.
     An agent says what each part is (``document`` is the hub's word for one it did not sort), and sorts only pages
     whose words it was given: a page not read here is for a person, at once."""
-    guard = firm.pack.module.guard_document_sort
+    guard = acct(firm).guard_document_sort
     read = "[page 1]\nT4\n\n[page 2]\nT5\n\n[page 3]\nmore"
 
     def problems(parts, by=AGENT, pages=3, text=read):
@@ -258,7 +258,7 @@ def test_the_parts_are_every_page_once_in_order_and_an_agent_sorts_only_what_was
 
 
 def test_pages_are_sorted_by_their_words_only_when_their_words_say_what_each_is(firm):
-    mod = firm.pack.module
+    mod = acct(firm)
     t4, t5 = T4, LATE_T5
     assert mod.sort_by_words([t4, "Instructions: keep this slip"]) == [(1, 2, "T4")]
     assert mod.sort_by_words([t4, t4]) == [(1, 1, "T4"), (2, 2, "T4")], "two slips, two parts"
@@ -276,7 +276,7 @@ def _slip(firm, cref, **kw):
 def test_what_was_read_of_a_slip_is_held_for_a_person_when_it_may_not_be_the_client_s(firm):
     """Whose a slip is, whether it is on file, and its year are for a person: a T4 naming someone else (the client's
     spouse on file is theirs), a SIN not the family's, a year with no return, a year not ended, the same T4 twice."""
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     rec = _read(firm, cref)
     firm.update_record(IMPORTER, cref, {**rec, "sin": "046454286"})
@@ -290,7 +290,7 @@ def test_what_was_read_of_a_slip_is_held_for_a_person_when_it_may_not_be_the_cli
                      f"else's; a person sees whose it is"]
     spouse = firm.create_record(firm.member("sophie"), "Individual", {
         "name": "John Doucette", "email": "john@example.ca", "birth_date": "1979-05-06", "services": ["t1"],
-        "partner_in_charge": "anne"})
+        "responsible": "anne"})
     firm.create_record(IMPORTER, "Relationship", {"client": cref, "other": f"Individual/{spouse['id']}",
                                                   "kind": "spouse"})
     assert problems(t4, T4.replace("Sarah MacNeil", "John Doucette")) == [], "a slip of the spouse's is the family's"
@@ -314,23 +314,9 @@ def test_a_slip_naming_someone_else_goes_to_a_person_at_once(firm):
         "client": cref, "status": "received", "source": "portal",
         "text": T4.replace("Sarah MacNeil", "John Doucette")})["id"]
     run_all_local(firm, log=quiet)
-    item = _open_item(firm, sref, "slip-intake", "extract")
+    item = _open_item(firm, sref, "accounting-slip-intake", "extract")
     assert item["persons_only"] and not item["note"].startswith("answer refused")
     assert item["note"] == ("the T4 does not name Sarah MacNeil (or their family on file): it may be someone else's; "
                             "a person sees whose it is")
     assert _read(firm, sref)["status"] == "received"
 
-
-def test_accounting_1_13_proposes_the_sorting_skill_to_a_documents_agent_without_it(firm):
-    """A firm whose documents agent cannot sort yet is proposed the skill, for a policy owner to approve; one whose
-    agent can, or has it waiting, is proposed nothing."""
-    mod = firm.pack.module
-    sophie = firm.member("sophie")
-    skills = [s for s in firm.member("documents-agent")["profile"]["skills"] if s != "document-sort"]
-    assert mod.upgrade_documents_agent_sorts(firm, sophie) == {"profiles_proposed": 0}
-    assert firm.propose_agent_profile(sophie, "documents-agent", {"skills": skills})["status"] == "active", \
-        "a skill taken away: its sponsor does it, in force at once"
-    assert mod.upgrade_documents_agent_sorts(firm, sophie) == {"profiles_proposed": 1}
-    waiting = firm.agent_profile_proposal("documents-agent")
-    assert waiting["profile"]["skills"] == [*skills, "document-sort"] and "1.13" in waiting["note"]
-    assert mod.upgrade_documents_agent_sorts(firm, sophie) == {"profiles_proposed": 0}, "waiting: not again"

@@ -1,0 +1,169 @@
+# An account of a client's books: its number and name, what kind of account it is (an asset, a liability, equity,
+# revenue or an expense), the group it is shown in on the statements, and its GIFI code (the CRA's code for it on a
+# corporation's T2, checked against its kind's range). The line of the client's return it stands for (``category``,
+# the same words a statement's line is placed with) ties the books to the T1: a line placed on "office" is posted to
+# the office account, and the return reads the account's total.
+#
+# A client's chart is copied from one of the firm's standard charts when their bookkeeping engagement opens
+# (StandardChart). A bank account or a credit card is added the first time one of its statements is posted, by its
+# last four digits (never its full number), with its opening balance. An account with entries is closed, never
+# deleted: a closed account takes no new entries.
+#
+# For a client whose books are kept in their own software, an account is also known by that software's name and
+# number for it (``known_as``, ``their_number``): a file imported from it is matched by them, and an entry exported
+# to it is named by them (BooksImport, BooksExport).
+id = "Account"
+key = "ACCT"
+label = "Account"
+plural = "Accounts"
+data_class = "accounting-books"
+strict = true
+title = "{number} {name}"
+part_of = "client"
+order = 22
+unique = [["client", "number"]]
+summary = "An account of a client's chart of accounts."
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "number"
+label = "Number"
+type = "string"
+required = true
+max_length = 12
+help = "Assets 1000s, liabilities 2000s, equity 3000s, revenue 4000s, expenses 5000 on"
+
+[[field]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+
+[[field]]
+name = "kind"
+label = "Kind"
+type = "choice"
+choices = ["asset", "liability", "equity", "revenue", "expense"]
+labels = { asset = "Asset", liability = "Liability", equity = "Equity", revenue = "Revenue", expense = "Expense" }
+required = true
+
+[[field]]
+name = "group"
+label = "Shown under"
+type = "choice"
+choices = ["cash", "receivables", "inventory", "prepaid", "capital-assets", "clearing", "other-assets", "credit-cards", "payables", "sales-tax", "shareholder-loan", "loans", "suspense", "other-liabilities", "share-capital", "retained-earnings", "owner-capital", "drawings", "revenue", "other-revenue", "cost-of-sales", "operating", "home-office", "amortization", "income-tax"]
+labels = { cash = "Cash and bank", receivables = "Accounts receivable", inventory = "Inventory", prepaid = "Prepaid expenses", capital-assets = "Capital assets", clearing = "Transfers between accounts", other-assets = "Other assets", credit-cards = "Credit cards", payables = "Accounts payable and accrued liabilities", sales-tax = "GST/HST", shareholder-loan = "Due to shareholder", loans = "Loans", suspense = "Suspense (to be placed)", other-liabilities = "Other liabilities", share-capital = "Share capital", retained-earnings = "Retained earnings", owner-capital = "Owner's capital", drawings = "Owner's drawings", revenue = "Revenue", other-revenue = "Other revenue", cost-of-sales = "Cost of sales", operating = "Operating expenses", home-office = "Business use of home", amortization = "Amortization", income-tax = "Income taxes" }
+required = true
+
+[[field]]
+name = "gifi"
+label = "GIFI code"
+type = "number"
+min = 1000
+max = 9999
+help = "The CRA's code for it on a corporation's financial statements (Schedules 100 and 125)"
+
+[[field]]
+name = "category"
+label = "On the return"
+type = "choice"
+choices = ["sales", "other-income", "advertising", "meals", "bad-debts", "insurance", "interest", "bank-charges", "business-taxes", "office", "supplies", "professional", "management", "rent", "repairs", "salaries", "travel", "utilities", "fuel", "delivery", "vehicle", "other", "home-heat", "home-utilities", "home-insurance", "home-maintenance", "home-mortgage-interest", "home-property-tax", "capital-8", "capital-10", "capital-10.1", "capital-12", "capital-50", "rent-received", "rental-advertising", "rental-insurance", "rental-interest", "rental-office", "rental-professional", "rental-management", "rental-repairs", "rental-property-tax", "rental-utilities", "rental-salaries", "rental-other", "rental-capital-1", "rental-capital-8", "gst-hst", "transfer", "personal", "ask"]
+labels = { sales = "T2125 sales (8299)", other-income = "T2125 other income (8230)", advertising = "T2125 advertising (8521)", meals = "T2125 meals, 50% (8523)", bad-debts = "T2125 bad debts (8590)", insurance = "T2125 insurance (8690)", interest = "T2125 interest and bank charges (8710)", bank-charges = "T2125 interest and bank charges (8710)", business-taxes = "T2125 business taxes, licences (8760)", office = "T2125 office expenses (8810)", supplies = "T2125 supplies (8811)", professional = "T2125 legal, accounting (8860)", management = "T2125 management fees (8871)", rent = "T2125 rent (8910)", repairs = "T2125 repairs (8960)", salaries = "T2125 salaries (9060)", travel = "T2125 travel (9200)", utilities = "T2125 telephone, utilities (9220)", fuel = "T2125 fuel, not the vehicle (9224)", delivery = "T2125 delivery, freight (9275)", vehicle = "T2125 motor vehicle, business share (9281)", other = "T2125 other expenses (9270)", home-heat = "Home office: heat", home-utilities = "Home office: utilities", home-insurance = "Home office: insurance", home-maintenance = "Home office: maintenance", home-mortgage-interest = "Home office: mortgage interest", home-property-tax = "Home office: property taxes", capital-8 = "Capital: class 8 (furniture, equipment)", capital-10 = "Capital: class 10 (vehicle)", "capital-10.1" = "Capital: class 10.1 (passenger vehicle)", capital-12 = "Capital: class 12 (tools, software under $500)", capital-50 = "Capital: class 50 (computers)", rent-received = "T776 rent received (8141)", rental-advertising = "T776 advertising (8521)", rental-insurance = "T776 insurance (8690)", rental-interest = "T776 interest (8710)", rental-office = "T776 office (8810)", rental-professional = "T776 legal, accounting (8860)", rental-management = "T776 management (8871)", rental-repairs = "T776 repairs (8960)", rental-property-tax = "T776 property taxes (9180)", rental-utilities = "T776 utilities (9220)", rental-salaries = "T776 salaries (9060)", rental-other = "T776 other (9270)", rental-capital-1 = "T776 capital: class 1 (the building)", rental-capital-8 = "T776 capital: class 8 (appliances)", gst-hst = "GST/HST paid or collected", transfer = "A transfer between their accounts", personal = "Personal", ask = "Ask the client" }
+help = "What a statement's line placed on this account is on the client's return: each category is one account's"
+
+[[field]]
+name = "last4"
+label = "Last four digits"
+type = "string"
+max_length = 4
+help = "A bank account's or a card's: its statements are posted to it (the full number is never kept)"
+
+[[field]]
+name = "bank"
+label = "Bank account or card"
+type = "choice"
+choices = ["bank", "card"]
+labels = { bank = "Bank account", card = "Credit card" }
+
+[[field]]
+name = "institution"
+label = "Bank"
+type = "string"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["active", "closed"]
+labels = { active = "In use", closed = "Closed" }
+required = true
+
+[[field]]
+name = "known_as"
+label = "Their software's name for it"
+type = "list"
+help = "The names the client's own software (QuickBooks, Xero, Sage) gives this account: a file from it is matched by them"
+
+[[field]]
+name = "their_number"
+label = "Their software's number for it"
+type = "string"
+max_length = 20
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "(record.group in ['cash', 'receivables', 'inventory', 'prepaid', 'capital-assets', 'clearing', 'other-assets']) == (record.kind == 'asset')"
+message = "an asset is shown under cash, receivables, inventory, prepaid expenses, capital assets, transfers or other assets, and only an asset is"
+
+[[check]]
+must = "(record.group in ['credit-cards', 'payables', 'sales-tax', 'shareholder-loan', 'loans', 'suspense', 'other-liabilities']) == (record.kind == 'liability')"
+message = "a liability is shown under credit cards, payables, GST/HST, due to shareholder, loans, suspense or other liabilities, and only a liability is"
+
+[[check]]
+must = "(record.group in ['share-capital', 'retained-earnings', 'owner-capital', 'drawings']) == (record.kind == 'equity')"
+message = "equity is shown under share capital, retained earnings, owner's capital or drawings, and only equity is"
+
+[[check]]
+must = "(record.group in ['revenue', 'other-revenue']) == (record.kind == 'revenue')"
+message = "revenue is shown under revenue or other revenue, and only revenue is"
+
+[[check]]
+when = "record.gifi != null and record.kind == 'asset'"
+must = "record.gifi >= 1000 and record.gifi <= 2599"
+message = "an asset's GIFI code is from 1000 to 2599"
+
+[[check]]
+when = "record.gifi != null and record.kind == 'liability'"
+must = "record.gifi >= 2600 and record.gifi <= 3499"
+message = "a liability's GIFI code is from 2600 to 3499"
+
+[[check]]
+when = "record.gifi != null and record.kind == 'equity'"
+must = "record.gifi >= 3500 and record.gifi <= 3849"
+message = "an equity account's GIFI code is from 3500 to 3849"
+
+[[check]]
+when = "record.gifi != null and record.kind == 'revenue'"
+must = "record.gifi >= 8000 and record.gifi <= 8299"
+message = "a revenue account's GIFI code is from 8000 to 8299"
+
+[[check]]
+when = "record.gifi != null and record.kind == 'expense'"
+must = "record.gifi >= 8300 and record.gifi <= 9999"
+message = "an expense account's GIFI code is from 8300 to 9999"
+
+[[check]]
+when = "record.bank != null"
+must = "record.last4 != null and (record.bank == 'bank') == (record.kind == 'asset') and record.group in ['cash', 'credit-cards']"
+message = "a bank account is an asset under cash, and a card a liability under credit cards, each with its last four digits"
