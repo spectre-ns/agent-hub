@@ -1192,7 +1192,7 @@ def revising_states(states: list, trans: list, in_use, final=()) -> list:
 
 # The type-level keys a module's ``extends/types/<Type>.toml`` may give a type that leaves them unset (``[also]``): what
 # a type says about itself as a whole, which a list of tables cannot carry. Never a key the type already has.
-ALSO_KEYS = ("standard", "active", "date", "workflow", "lifecycle", "flag", "flag_tones")
+ALSO_KEYS = ("standard", "active", "date", "workflow", "lifecycle", "flag", "flag_tones", "number", "unique", "abstract")
 
 
 def _with_also(doc: dict, problems: list) -> dict:

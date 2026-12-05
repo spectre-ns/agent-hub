@@ -105,8 +105,8 @@ with `nova module install`.
 Two shared modules: `correspondence` brings `Communication` (a message to or from the subject it is about, owned by
 it: `owner = "Subject"`) and the data class `correspondence`, so a practice names the class once whatever its trade; a
 trade adds fields to it in `extends/types/Communication.toml`, and what a type says about itself as a whole when the
-type leaves it unset: under `[also]` a module may add `standard`, `active`, `date`, `workflow`, `lifecycle`, `flag` or
-`flag_tones` (never one the type already has; two modules never open the same table: the hub files each module's
+type leaves it unset: under `[also]` a module may add `standard`, `active`, `date`, `workflow`, `lifecycle`, `flag`, `flag_tones`, `number`, `unique` or
+`abstract` (never one the type already has; two modules never open the same table: the hub files each module's
 `[also]` as `[also.<module id>]`). The clinic does this: it gives `Communication` a status, a handling lifecycle and
 the `clinic-patient-question` workflow, and nothing replaces the module's type (a clinic message is not a FHIR
 resource: it takes the shared shape, `direction`, `channel`, `subject` line, `body`, owned by the patient). `crm` brings `Client` (a core `Subject`) and `crm-client-setup`.

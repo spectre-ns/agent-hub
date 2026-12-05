@@ -1,7 +1,19 @@
 # What accounting adds to the crm module's Client: the services the firm does for them (what a won enquiry says they
 # asked for, and what their engagements are). Their client number is the Client's ``identifier`` (the hub gives the
 # next in the TW- series when an Individual or a Business is made, so a plain Client has none), and the partner who
-# answers for them is its ``responsible``.
+# answers for them is its ``responsible``. It also says what a firm's Client is as a whole, where crm's leaves it open
+# (``[also]``, since a module adds to another's type, never replaces it): a client is an Individual or a Business, never
+# a plain Client; its client number is the hub's, the next in the series (one series for both kinds), and names one
+# client; and it is current until it is marked no longer a client.
+[also]
+abstract = true
+active = "record.active != false"
+unique = ["identifier"]
+
+[also.number]
+field = "identifier"
+pattern = "TW-{seq:04}"
+
 [[field]]
 name = "services"
 label = "Services"
