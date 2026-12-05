@@ -45,16 +45,11 @@ def _id(*parts: str) -> str:
 
 def enabled(catalog) -> bool:
     """Whether the practice stands on the base organization (so its defaults show in navigation, on record pages and
-    in forms). Read defensively: the pack says so as its ``base`` or by having the base among its parts."""
+    in forms): the loader marks an overlay on ``base = "base"``."""
     pack = getattr(catalog, "pack", None)
     if pack is None:
         return False
-    if getattr(pack, "base", "") == "base" or (getattr(pack, "practice", None) or {}).get("base") == "base":
-        return True
-    try:
-        return any(getattr(p, "id", None) == "base" for p in pack.all_parts())
-    except Exception:  # noqa: BLE001
-        return False
+    return bool(getattr(pack, "on_base", False))
 
 
 # ---------------------------------------------------------------------------------------------------- owners

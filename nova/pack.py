@@ -155,6 +155,7 @@ class Pack:
     connectors: list = field(default_factory=list)  # Packs (kind = "connector") the overlay attaches: from outside, not in the module stack
     connector_settings: dict = field(default_factory=dict)  # the overlay's ``[connectors.<id>]`` tables: id -> settings
     requires_by: dict = field(default_factory=dict)    # module id -> the overlay whose own ``requires`` names it
+    on_base: bool = False                              # an overlay standing on the base organization
 
     @property
     def name(self) -> str:
@@ -862,7 +863,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         [parse_require(f"the {kind} {pack_dir.name}", r) for r in doc["practice"].get("requires", []) or []]
     mod = _load_module(code_dir, pack_id, code) if run_code else None
     script_ns = overlay_scripts.run(pack_dir, pack_dir.name, scripts, mod) if run_code and scripts else None
-    pack = Pack(id=pack_id, dir=pack_dir, practice=doc["practice"], roles=doc.get("roles", []),
+    pack = Pack(id=pack_id, dir=pack_dir, practice=doc["practice"], roles=doc.get("roles", []), on_base=on_base_org,
                 data_classes=doc.get("data_classes", []), grants=doc.get("grants", {}), members=doc.get("members", []),
                 calendar=doc.get("calendar", {}), skills=skills, workflow_sources=workflows,
                 record_labels=doc.get("record_labels", {}), module=mod, subjects=_subjects(doc, kind),
