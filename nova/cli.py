@@ -871,6 +871,8 @@ def cmd_overlay_upgrade(args):
         _say_unread(out.get("unread"))
         for label in out.get("added", []):
             print(f"  added, active: {label}")
+        for new, n in (out.get("retyped") or {}).items():
+            print(f"  kept as {new}: {n} record(s) of the type it had before")
         for d in out.get("proposed", []):
             print(f"  proposed: {d['kind']} {d['id']} version {d['version']} (a policy owner other than you approves it)")
 

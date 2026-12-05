@@ -23,11 +23,11 @@
 # 6: A merge is not an agent's writing (no deliverable); the author who is the assignee takes the work github-follow starts;
 #  the stand-in pushes a commit (a new head, checks pending) and a review is asked for as a login, so a whole review loop can be acted out.
 [connector]
-requires_core = "1.10"
+requires_core = "1.19"
 id = "github"
 name = "GitHub"
 version = "9"
-changes = """Version 9: GitHub is a connector, not a module: it comes from outside Nova and the overlay attaches it (connectors = ["github"]), with its settings in the overlay's [connectors.github] (they were [practice.github]). The record type PullRequest is GitHubPullRequest (key GHPR kept: a connector's type ids start with its name), and what it needs of the overlay is project-management (needs, not requires).
+changes = """Version 9: GitHub is a connector, not a module: it comes from outside Nova and the overlay attaches it (connectors = ["github"]), with its settings in the overlay's [connectors.github] (they were [practice.github]). The record type PullRequest is GitHubPullRequest (key GHPR kept: a connector's type ids start with its name; replaces_types carries the stored pull requests over), and what it needs of the overlay is project-management (needs, not requires).
 
 Version 8: it builds on project-management (15), whose issues are owned (an epic by a project, a story by an epic): an issue's project is the one at the root of its owners, there is no Project field to read, and the epic page's extension reads everything below an epic by its owner. A link by hand names an issue of the pull request's own project, said in words when it is another's.
 
@@ -102,6 +102,7 @@ no merged_by, and its own answer does.
 Needs project-management and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
 needs = ["project-management>=15"]
+replaces_types = { GitHubPullRequest = "PullRequest" }   # version 9: its records are kept, in place (nova/retype.py)
 shortcuts = ["GitHubPullRequest"]
 
 [[events]]

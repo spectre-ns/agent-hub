@@ -12,7 +12,7 @@ polls with, the outside client it reads with, the action that moves a story by i
 demo's stand-in page). It assumes no kind of practice. Its files are reviewed by digest as a module's are: a change on disk
 is not run until a policy owner has reviewed it (`nova overlay review`) and another has put it into force (`nova overlay
 upgrade`); `nova overlay status` lists it. The record type is `GitHubPullRequest` (a connector's type ids start with its name;
-it was `PullRequest`), its workflows, views and skills start with `github-`. A connector the overlay names after the hub
+it was `PullRequest`: `replaces_types = { GitHubPullRequest = "PullRequest" }` in its `connector.toml` makes the upgrade turn each stored pull request into the new type in place, keeping its id, key GHPR and links), its workflows, views and skills start with `github-`. A connector the overlay names after the hub
 was set up is attached with the steps in docs/customizing.md, "Change what is already installed".
 
 ## What it holds
