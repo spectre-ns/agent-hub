@@ -404,7 +404,8 @@ def test_a_connector_that_renames_a_type_keeps_its_records_through_the_upgrade(t
     out = again.upgrade_connector(M(again, owners[1]), "beacon")
     assert out["retyped"] == {"BeaconPing": 1}
     new_ref = f"BeaconPing/{made['id']}"
-    assert again.records.read("BeaconPing", made["id"]) and not again.records.read("BeaconSignal", made["id"])
+    assert again.records.read("BeaconPing", made["id"])["resourceType"] == "BeaconPing"
+    assert again.db.records.exists({"_id": new_ref}) and not again.db.records.exists({"_id": old_ref})
     assert again.key_of(new_ref) == key and again.renamed_type("BeaconSignal") == "BeaconPing"
     assert again.record_type("BeaconSignal") is None or again.record_type("BeaconSignal").id == "BeaconPing"
     assert again.track.verify()["ok"] and again.track.trusted({"action": "record.retyped"})
