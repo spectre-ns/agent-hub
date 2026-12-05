@@ -180,7 +180,7 @@ def test_an_agent_that_answers_from_its_documents_is_given_no_record(hub, monkey
 # ------------------------------------------------------------------------------------------------ a private project
 def _lake_bug(team):
     lake, _ = _project(team, "LAKE")
-    return next(f"Bug/{r['id']}" for r in team.records.search("Bug", limit=None) if r["project"]["reference"] == lake)
+    return next(f"Bug/{r['id']}" for r in team.records.search("Bug", limit=None) if r["owned_by"]["reference"] == lake)
 
 
 def test_a_private_projects_record_is_given_only_when_both_are_on_it(team):
