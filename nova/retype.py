@@ -1,0 +1,218 @@
+"""A module (or connector) renames one of its record types in an upgrade, and its records are kept.
+
+``replaces_types = { NewType = "OldType" }`` in the module's ``[module]`` (a connector's ``[connector]``) says that the
+records of ``OldType`` an older version left are ``NewType`` records from this version on. The upgrade turns each one
+into the other in place: the same record id, the same key and number, the same links, versions and track, a sealed
+record as well (retyping is not editing: nothing the record says changes, so nothing is signed again). One
+``record.retyped`` event is written for each record, naming the ref it had.
+
+What named the old type is rewritten where it stands now: the record rows, their versions, links, titles, mentions,
+follows, live editing sessions, the document index, the work still under way and the runs that name them, the
+saved filters of members, a numbering series, the code a key counter is held by. What is history stays as it was (the
+track's events, the earlier versions of the records that pointed at them) and keeps resolving: ``renamed_type`` and
+``refs_of`` read it back, a record read by the ref it had is found, and a signature a person gave covers the record
+as before (``_own_digest`` reads the old id).
+
+The core names no type here: the pairs come from the module's own text, and are kept (``type_renames``) so a later
+read of an old ref, and a second rename of the same type, find their way."""
+
+from __future__ import annotations
+
+import re
+
+from .store import utcnow
+
+
+def _swap_fn(renames: dict[str, str], *, anywhere: bool = False):
+    """A function that rewrites the refs in a value: a string that is (or, with ``anywhere``, holds) ``Old/id`` becomes
+    ``New/id``, in every dict and list under it. A string of free text that merely starts with the type's id is left
+    alone: the id, a slash and then no space."""
+    if not renames:
+        return lambda v: v
+    if anywhere:
+        rx = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(map(re.escape, sorted(renames, key=len, reverse=True))) + r")/")
+    else:
+        rx = re.compile(r"\A(" + "|".join(map(re.escape, sorted(renames, key=len, reverse=True))) + r")/(?=\S+\Z)")
+
+    def swap(v):
+        if isinstance(v, str):
+            return rx.sub(lambda m: renames[m.group(1)] + "/", v, count=0 if anywhere else 1) if "/" in v else v
+        if isinstance(v, dict):
+            return {k: swap(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [swap(x) for x in v]
+        return v
+    return swap
+
+
+class RetypeMixin:
+    RENAMES = "type_renames"  # setting: {a type id an older version had: the id it has now}
+
+    def type_renames(self) -> dict[str, str]:
+        """The record type ids that were renamed here, each with the id it has now."""
+        got = self.__dict__.get("_type_renames")
+        if got is None:
+            got = self.__dict__["_type_renames"] = dict(self.db.get_setting(self.RENAMES) or {})
+        return got
+
+    def renamed_type(self, tid: str) -> str:
+        """The id a record type has now: ``tid`` itself unless a module renamed it."""
+        return self.type_renames().get(tid, tid)
+
+    def former_types(self, tid: str) -> list[str]:
+        """The ids a record type had before it was renamed, oldest first."""
+        return [o for o, n in self.type_renames().items() if n == tid]
+
+    def refs_of(self, ref: str) -> list[str]:
+        """The refs a record has had: itself, then the ones from before its type was renamed. A query of the track by a
+        record asks for all of them."""
+        if "/" not in (ref or "") or not self.type_renames():
+            return [ref]
+        t, rid = ref.split("/", 1)
+        return [ref, *(f"{o}/{rid}" for o in self.former_types(t))]
+
+    def _first_named(self, v):
+        """A record's contents, or what a signature covers, with each renamed type read by the id it had first: a
+        signature was hashed before the rename, and the record is as signed whatever its type is called now."""
+        renames = self.type_renames()
+        if not renames:
+            return v
+        back: dict[str, str] = {}
+        for old, new in renames.items():
+            back.setdefault(new, old)
+        swap = _swap_fn(back)
+
+        def walk(x):
+            if isinstance(x, dict):
+                return {swap(k): (back.get(val, val) if k == "resourceType" and isinstance(val, str) else walk(val))
+                        for k, val in x.items()}
+            if isinstance(x, list):
+                return [walk(i) for i in x]
+            return swap(x)
+        return walk(v)
+
+    def _forget_renames(self) -> None:
+        self.__dict__.pop("_type_renames", None)
+
+    # ------------------------------------------------------------------ the upgrade
+    def retype_records(self, actor: dict, renames: dict[str, str], cause: int | None = None) -> dict:
+        """Turn every record of the old type ids in ``renames`` (``{new: old}``) into one of the new, in place. Returns
+        ``{new id: how many records}``. Records of the same id under the new type are refused (an id is one record)."""
+        todo = {new: old for new, old in renames.items() if self.db.records.exists({"type": old})}
+        known = dict(self.type_renames())
+        pairs = {old: new for new, old in renames.items()}
+        counted: dict[str, int] = {}
+        with self.db:
+            # one name, all the way: A became B and now B is C, so A is C too
+            for old, new in pairs.items():
+                for k, v in list(known.items()):
+                    if v == old:
+                        known[k] = new
+                known[old] = new
+            self.db.set_setting(self.RENAMES, known)
+            self._forget_renames()
+            if not todo:
+                self._rename_what_is_not_records(pairs)
+                return counted
+            swap_ref = _swap_fn({o: n for n, o in todo.items()})
+            for new, old in sorted(todo.items()):
+                counted[new] = self._retype_type(actor, new, old, swap_ref, cause)
+            self._rename_what_is_not_records({o: n for n, o in todo.items()})
+        return counted
+
+    def _retype_type(self, actor: dict, new: str, old: str, swap, cause: int | None) -> int:
+        moved: dict[str, str] = {}
+        batch = 300
+        while True:
+            rows = self.db.records.find({"type": old}, limit=batch)
+            if not rows:
+                break
+            for row in rows:
+                rid = row["id"]
+                old_ref, new_ref = f"{old}/{rid}", f"{new}/{rid}"
+                if self.db.records.exists({"_id": new_ref}):
+                    from .hub import Invalid
+                    raise Invalid(f"there is a {new_ref} already: {old_ref} cannot take its id")
+                data = swap({**row["data"], "resourceType": new})
+                fresh = {**swap({k: v for k, v in row.items() if k != "data"}), "_id": new_ref, "type": new, "data": data}
+                if row.get("number_of") == old:
+                    fresh["number_of"] = new
+                index = getattr(self.records, "_indexed", None)
+                if index is not None:
+                    fresh.update(index(data))
+                self.db.records.delete({"_id": old_ref})  # first: its key and number are unique
+                self.db.records.insert(fresh)
+                for v in self.db.record_versions.find({"type": old, "id": rid}):
+                    self.db.record_versions.insert({
+                        **swap({k: x for k, x in v.items() if k != "data"}), "_id": f"{new_ref}@{v['version']}",
+                        "type": new, "data": swap({**v["data"], "resourceType": new})})
+                    self.db.record_versions.delete({"_id": v["_id"]})
+                moved[old_ref] = new_ref
+                self._keys.pop(old_ref, None)
+                key = (row.get("data") or {}).get("meta", {}).get("key")
+                self.track.append(actor, "record.retyped", new_ref, cause=cause,
+                                  data={"from": old_ref, **({"key": key} if key else {}),
+                                        "summary": self.title(data)})
+        self.repoint_work(moved)
+        return len(moved)
+
+    def _rename_what_is_not_records(self, pairs: dict[str, str]) -> None:
+        """Everything else that names the old ids: what points at a retyped record, the indexes beside the records, the
+        runs, a member's saved filters, numbering series and key counters."""
+        if not pairs:
+            return
+        db = self.db
+        exact, anywhere = _swap_fn(pairs), _swap_fn(pairs, anywhere=True)
+        starts = "|".join(map(re.escape, pairs))
+        rx = {"$regex": f"^({starts})/"}
+        inside = {"$regex": f"(^|[^A-Za-z0-9_])({starts})/"}
+        # the records and versions that point at a retyped one: the row as it stands, and the version it is at
+        seen: set[tuple[str, str]] = set()
+        for v in db.record_versions.find({"refs": rx}, fields=["type", "id"]):
+            seen.add((v["type"], v["id"]))
+        for t, rid in sorted(seen):
+            row = db.records.get(f"{t}/{rid}")
+            if row is None:
+                continue  # one of the retyped records itself, already written anew
+            fixed = {k: (exact(v) if k not in ("_id", "type", "key", "id") else v) for k, v in row.items()}
+            if fixed != row:
+                db.records.replace(fixed)
+            last = db.record_versions.find_one({"type": t, "id": rid}, sort=[("version", -1)])
+            if last is not None:
+                again = {**last, "data": exact(last["data"]), "refs": exact(last.get("refs") or [])}
+                if again != last:
+                    db.record_versions.replace(again)
+        # indexes and notes, kept by ref (or by a ref inside their id)
+        for coll, fields in (("links", ("from_ref", "to_ref")), ("mention_names", ("from_ref",)), ("mentions", ("ref",)),
+                             ("follows", ("ref",)), ("office_drafts", ("ref",)), ("live_sessions", ("ref",)),
+                             ("live_comments", ("ref",)), ("source_docs", ("ref",)), ("source_passages", ("ref",)),
+                             ("portal_codes", ("record",)), ("portal_sessions", ("record",)),
+                             ("live_ops", ("session",)), ("live_ended", ("_id",))):
+            for row in db[coll].find({"$or": [{f: inside} for f in fields]}):
+                db[coll].delete({"_id": row["_id"]})
+                db[coll].insert({k: (anywhere(v) if isinstance(v, (str, list, dict)) else v) for k, v in row.items()})
+        for row in db.titles.find({"type": {"$in": sorted(pairs)}}):
+            db.titles.delete({"_id": row["_id"]})
+            db.titles.insert({"_id": anywhere(row["_id"]), "type": pairs[row["type"]], "key": row["key"]})
+        for row in db.mention_names.find({"type": {"$in": sorted(pairs)}}):
+            db.mention_names.set(row["_id"], {"type": pairs[row["type"]]})
+        # runs (done ones too), and the work still going on
+        for row in db.runs.find({"$or": [{"record": rx}, {"subject": rx}, {"refs": rx}]}):
+            fixed = exact(row)
+            if fixed != row:
+                db.runs.replace(fixed)
+        # a member's saved filters
+        for m in db.members.find({"prefs.filters.type": {"$in": sorted(pairs)}}):
+            prefs = dict(m.get("prefs") or {})
+            prefs["filters"] = [{**f, "type": pairs.get(f.get("type"), f.get("type"))} for f in prefs.get("filters") or []]
+            db.members.set(m["_id"], {"prefs": prefs})
+        # numbering series ("number:<root type>:...") and the record that holds a key's code
+        for row in db.counters.find({"_id": {"$regex": f"^number:({starts}):"}}):
+            _, old, rest = row["_id"].split(":", 2)
+            db.counters.delete({"_id": row["_id"]})
+            db.counters.insert({**row, "_id": f"number:{pairs[old]}:{rest}"})
+        for row in db.counters.find({"holder": rx}):
+            db.counters.set(row["_id"], {"holder": exact(row["holder"])})
+        walked = db.get_setting(self.WALKED) or {}
+        if set(walked) & set(pairs):
+            db.set_setting(self.WALKED, {pairs.get(k, k): v for k, v in walked.items()})

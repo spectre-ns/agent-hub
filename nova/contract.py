@@ -23,7 +23,7 @@ from datetime import date, datetime
 from . import schema
 from . import decimals
 
-CORE_CONTRACT = "1.18"  # 1.1: a decimal field (exact text) and a table field (an array of rows); 1.2: a type under
+CORE_CONTRACT = "1.19"  # 1.1: a decimal field (exact text) and a table field (an array of rows); 1.2: a type under
 # another of the pack's (its extends names that type, its core the base at the root) and abstract types; 1.3: a key
 # from a scope record (``key = { from }``, a field marked ``key_code``) and a workflow chosen by a scope record
 # (``workflow = { id, from }``); 1.4: a move that names code working out what it writes (``writes``), a trigger's
@@ -62,6 +62,11 @@ CORE_CONTRACT = "1.18"  # 1.1: a decimal field (exact text) and a table field (a
 # 1.16: a core base type Page; types under a base that names a parent share one tree
 # 1.17: a widget's ``every_kind`` (a table or tree of a type in a tree of kinds lists every kind of page the reader may read)
 # 1.18: a practice's ``[internet.comments] agents = [...]`` (a web agent listed there answers a person's @ of it with a comment in that thread, and writes nothing else)
+# 1.19: a record type's ``owner`` (and ``hidden``; ``part_of`` is the older spelling of both): a required reference ``owned_by``, a key and a workflow taken from the nearest owner
+# (``key = { from = "owner" }``, ``workflow = { id, from = "owner" }``); a type's permitted ``[links]`` (a module links only to core types, its own and the modules it requires); a core root type
+# ``Record``; an attachment field's ``office`` flag; the base organization (``base = "base"``, an overlay's ``requires``), connectors (``connector.toml``), an overlay's ``scripts/``;
+# a practice's words for what a module brings: ``[types.<Id>]`` (key, label, plural, summary) and ``[role_words.<id>]`` (name, description); and a module's or connector's ``replaces_types``
+# (an upgrade turns the records of a type it renamed into the new one in place, ``record.retyped``)
 NAMESPACE = "ca.nova.core"
 
 # a base field's type, as Avro (datetimes and dates are ISO text: a booking keeps its local time as written)

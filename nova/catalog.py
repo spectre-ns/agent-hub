@@ -261,8 +261,11 @@ class CatalogMixin:
         permissive (any keys). A type that was retired is gone: its records can be read, not written. A type stored
         before a check that now refuses it is treated as absent (no page fails on it) and named on the record types
         page, until a fixed version is proposed and approved."""
-        return self._record_type_of(tid, version, self._def_row("type", tid, version),
-                                    lambda: self._ever_defined("type", tid))
+        rt = self._record_type_of(tid, version, self._def_row("type", tid, version),
+                                  lambda: self._ever_defined("type", tid))
+        if rt is None and version is None and tid in self.type_renames():
+            return self.record_type(self.type_renames()[tid])  # a module renamed it: what still says the old id means this
+        return rt
 
     def _record_type_of(self, tid: str, version: int | None, row: dict | None, ever_defined):
         """``record_type`` from the type's row as read (active, or the version asked for) and whether it was ever
@@ -504,7 +507,9 @@ class CatalogMixin:
         if tid == base or base in ("*", schema.ROOT):
             return True
         rt = self.record_type_for_reading(tid)
-        return bool(rt and rt.is_a(base))
+        if rt is not None and rt.is_a(base):
+            return True
+        return bool(rt and base in self.type_renames() and rt.is_a(self.type_renames()[base]))
 
     def scoped_types(self) -> dict[str, str]:
         """The types whose records are seen only by the members of a scope (``nova/reach.py``), each with the field
@@ -1847,6 +1852,24 @@ class CatalogMixin:
                 raise Invalid(f"record types are under it ({', '.join(under)}): retire those first, or move them "
                               f"under another type")
         return row
+
+    def _retire_replaced(self, actor: dict, did: str, new: str, reason: str) -> None:
+        """Retire a record type a module now has under another id (``replaces_types``), at once: the module change that
+        renames it was reviewed by two people. The workflows that still name it are not a reason to keep it (the module's
+        new versions name ``new``, and what says ``did`` means ``new`` meanwhile); a type under it is."""
+        from .hub import Invalid
+        table, col = self.KINDS["type"]
+        row = self.db[table].find_one({col: did, "status": "active"})
+        under = sorted(r[col] for r in self.db[table].find({"status": "active"})
+                       if r[col] != did and self._extends_of(r["source"]) == did)
+        if under:
+            raise Invalid(f"record types are under {did} ({', '.join(under)}): they are moved under {new} first")
+        with self.db:
+            self.db[table].update({col: did, "status": "active"}, {"$set": {"status": "retired"}}, many=True)
+            self._defs_reset()
+            self.track.append(actor, "type.retired", f"type:{did}",
+                              data={"version": row["version"], "reason": reason, "renamed_to": new},
+                              signed={"type": did, "version": row["version"], "meaning": f"I retire the type {did}"})
 
     def _followed_by(self, wid: str) -> list[str]:
         """What keeps a workflow in use that its types do not say: a scope record's choice field that lists it

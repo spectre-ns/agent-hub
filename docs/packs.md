@@ -134,6 +134,56 @@ has (or ever gave its records), the practice's own code, and a **change of key o
 key its records were given; it says which one to write). So a practice sets its key before its first record, and an
 existing practice that adopts a module's renamed type writes the key its records already have.
 
+### A practice's words for a module's role (`[role_words.<role id>]`)
+
+A module's roles have names a module chooses; the practice that builds on it says its own, in its pack.toml, without
+replacing the role:
+
+```toml
+[role_words.contracts-lead]
+name = "SBIR lead"                       # shown wherever the role's name is: the members page, a transition's picker of who
+description = "Runs the monthly SBIR review."   # may take the work
+```
+
+Only `name` (one line) and `description` may be said. The role's id and what it is granted stay the module's: a grant is
+the module's own, and the practice gives the role to people. The words are pinned with the rest of the overlay
+(`nova overlay review`, then `nova overlay upgrade` by a second policy owner): a hub that already has the role gets its new
+name then (`role.words_set` on the track, with what it was), and a module upgrade that brings a new role names it
+with the words at once. Refused in words: a role no module (or connector) the practice builds on brings (a near id is
+offered), a role the overlay defines itself in `[[roles]]` (change it there), and a word other than those two. The table
+is `[role_words.<id>]` and not `[roles.<id>]` because TOML reads `[roles.x]` after a `[[roles]]` as part of that role: an overlay with roles of its own
+(the openteams one has some) could not say both.
+
+### A module renames one of its types (`replaces_types`)
+
+A module (or a connector, in `[connector]`) may rename a record type in an upgrade, and keep the records:
+
+```toml
+[module]
+version = "8"
+replaces_types = { ContractProposal = "SbirProposal", ContractBatch = "SbirBatch" }   # the new id = the id it had
+```
+
+Each new id is a type of the module's own and each old id one it no longer ships (refused otherwise, in words). On upgrade
+(`nova module upgrade`), every record of the old type becomes one of the new **in place**, whatever its state: the same
+record id, key (and counter, and number), links, versions and track; a sealed record too (a retype is not an edit: nothing
+it says changes, so nothing is signed again, and what a person signed on it still covers it). One `record.retyped` event
+is written for each record, on its new ref, naming the one it had (`data.from`). The old type is retired at once (the module
+change was reviewed by two people); what names it is rewritten where it stands now: the records that point at one, their links,
+titles, mentions, follows and live editing sessions, runs (done ones too), work under way, a member's saved filters, a
+numbering series. What is history stays as it was (the track's events, the earlier versions of the records that pointed at
+them) and keeps resolving: a record read by the ref it had is found, `Hub.refs_of` lists the refs a record has had, the
+track queries of a record's history ask for all of them, and a type id that no longer exists answers as the type it became
+(the module's workflows, skills and views the version changed are proposed as any change is, for a second policy owner to
+approve; until then the active versions, which name the old type, work for the records they name). The pairs are kept (the
+setting `type_renames`), so a second rename of the same type finds its way.
+
+The upgrade is refused while the old type belongs to another module, or there are records of the new type already. The
+keys stay with the records: a practice that has `SBIR-1` says `[types.ContractProposal] key = "SBIR"` in its overlay (above),
+and the new type takes the key its records were given (the type's own default, `CP`, is what a new hub's records get).
+Reached through `nova overlay upgrade`: the retype happens when the module is upgraded, the overlay's words come with the
+overlay's own upgrade, which a second policy owner approves.
+
 ### Models off the premises (`[[models.hosted]]`)
 
 Some models send what they are given off the premises:

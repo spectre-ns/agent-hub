@@ -160,6 +160,8 @@ class Pack:
     requires_by: dict = field(default_factory=dict)    # module id -> the overlay whose own ``requires`` names it
     on_base: bool = False                              # an overlay standing on the base organization
     type_words: dict = field(default_factory=dict)     # the overlay's [types.<TypeId>]: key, label, plural, summary it sets on a module's type
+    role_words: dict = field(default_factory=dict)     # the overlay's [role_words.<role id>]: name, description it sets on a module's role
+    replaces_types: dict = field(default_factory=dict)  # a module's or connector's [module] replaces_types: new type id -> the id it had
 
     @property
     def name(self) -> str:
@@ -778,8 +780,8 @@ def _overlaid(docs: list[dict]) -> dict:
         for k, v in d.items():
             if k == "practice":
                 out["practice"] = {**out.get("practice", {}), **v}
-            elif k == "types" and isinstance(v, dict) and isinstance(out.get("types"), dict):
-                out["types"] = {**out["types"], **v}   # a type at a time, as [practice] is merged
+            elif k in ("types", "role_words") and isinstance(v, dict) and isinstance(out.get(k), dict):
+                out[k] = {**out[k], **v}   # a type (a role) at a time, as [practice] is merged
             elif k not in ("base", "requires"):
                 out[k] = v
     out.pop("base", None)
@@ -848,6 +850,10 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                             f"{expect_sha256[:12] or 'absent'}, it is {mod_sha[:12] or 'absent'} now): it is not run "
                             f"until a policy owner upgrades the module")
     docs = [_layer_doc(d, kind) for d in layers]
+    for d in docs:
+        if not isinstance(d.get("roles", []), list):
+            raise ValueError(f"the {kind} {pack_dir.name}: roles are written [[roles]], a table for each; words for a module's role "
+                             f"are [role_words.<role id>]")
     on_base_org = kind == "practice" and (layers[0] / "base.toml").exists()
     doc = _overlaid(docs)
     if kind in ("module", "connector"):
@@ -904,6 +910,9 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                 if kind == "practice" and len(layers) > 1 else {},
                 named_modules={m: "overlay" if len(layers) > 1 and "modules" in docs[-1] else "pack"
                                for m in doc.get("modules", []) or []} if kind == "practice" else {})
+    if kind in ("module", "connector"):
+        pack.replaces_types = _replaces_types(doc["practice"].get("replaces_types"), kind, pack_dir.name,
+                                              pack.type_sources)
     if any(r.get("id") == "everyone" for r in pack.roles):
         raise ValueError("roles: 'everyone' is reserved: [grants.everyone] gives every member read access")
     if set(pack.grants.get("everyone", {})) - {"read"}:
@@ -966,6 +975,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     if kind == "practice":  # what the overlay attaches from outside: checked against the modules it required
         from .connectors import attach
         attach(pack, doc.get("connectors"), run_code=run_code if run_modules is None else run_modules and run_code)
+        _apply_role_words(pack, doc.get("role_words"), f"the practice {pack_dir.name}")
     if kind == "practice":  # [[subjects]] name types: each is defined by the practice or a module it requires or names
         defined = {t for part in pack.all_parts() for t in part.type_sources}
         for sub in pack.subjects:
@@ -1026,6 +1036,66 @@ def type_with_words(src: str, words: dict, where: str) -> str:
 def _toml_string(value: str) -> str:
     import json
     return json.dumps(value, ensure_ascii=False)
+
+
+TYPE_ID = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+
+
+def _replaces_types(table, kind: str, name: str, types: dict) -> dict:
+    """``replaces_types = { NewType = "OldType" }`` of a module's ``[module]`` (a connector's ``[connector]``): the record
+    types this version has under a new id that an older version shipped under another. An upgrade turns every record
+    of the old id into one of the new, in place (``Hub.retype_records``). Each new id is a type of the part's own, each
+    old id one it no longer ships. Returns {new: old}."""
+    if table is None:
+        return {}
+    at = f"{kind} {name}: replaces_types"
+    if not isinstance(table, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in table.items()):
+        raise ValueError(f"{at} is a table of the type ids this version has now and the ids they had: "
+                         f"replaces_types = {{ NewType = \"OldType\" }}")
+    olds = list(table.values())
+    for new, old in table.items():
+        if new not in types:
+            raise ValueError(f"{at}: {new} is not a type this {kind} ships (types/{new}.toml)")
+        if not TYPE_ID.fullmatch(old) or old == new or old in types or olds.count(old) > 1:
+            raise ValueError(f"{at}: {new} = {old!r}: the old id is a type id the {kind} no longer ships, and only one "
+                             f"type takes it")
+    return dict(table)
+
+
+ROLE_WORDS = ("name", "description")   # what a practice may say of a role a module brings: [role_words.<role id>]
+
+
+def _apply_role_words(pack: Pack, table, where: str) -> None:
+    """``[role_words.<role id>]`` in an overlay's pack.toml: the name and the description of a role one of the practice's
+    modules (or connectors) brings, set without replacing the role: its id and what it is granted stay the module's
+    (grants are the module's own, the practice gives a role to people). Shown wherever the role's name is: the
+    members page, a transition's picker of who may take the work. A role the practice defines itself, or one no module
+    brings, is refused; so are words other than ``name`` and ``description``."""
+    if not table:
+        return
+    if not isinstance(table, dict) or not all(isinstance(v, dict) for v in table.values()):
+        raise ValueError(f"{where}: [role_words] holds one table for each role: [role_words.<role id>] name = \"...\"")
+    parts = [p for p in pack.all_parts() if p is not pack]
+    brought = {r["id"]: p for p in parts for r in p.roles}
+    for rid, words in table.items():
+        at = f"{where}: [role_words.{rid}]"
+        if any(r.get("id") == rid for r in pack.roles):
+            raise ValueError(f"{at}: the practice defines {rid} itself ([[roles]]): change it there, not here")
+        if rid not in brought:
+            import difflib
+            near = difflib.get_close_matches(rid, sorted(brought), 1)
+            raise ValueError(f"{at}: no module the practice builds on brings a role of that id"
+                             + (f" (did you mean {near[0]!r}?)" if near else ""))
+        bad = sorted(set(words) - set(ROLE_WORDS))
+        if bad or not words:
+            raise ValueError(f"{at}: say {', '.join(ROLE_WORDS)} (not {', '.join(bad) or 'nothing'}); the id and the "
+                             f"grants of a module's role are the module's")
+        for k, v in words.items():
+            if not isinstance(v, str) or not v.strip() or (k == "name" and "\n" in v):
+                raise ValueError(f"{at}: {k} is {'a line' if k == 'name' else 'a few lines'} of words")
+        part = brought[rid]
+        part.roles = [{**r, **{k: v.strip() for k, v in words.items()}} if r["id"] == rid else r for r in part.roles]
+    pack.role_words = {rid: {k: v.strip() for k, v in w.items()} for rid, w in table.items()}
 
 
 def _apply_type_words(pack: Pack, table, where: str) -> None:
@@ -1312,6 +1382,12 @@ CODE_TABLES = ("actions", "providers", "standins", "guards", "checks", "writes",
 READ_TABLES = ("outside_read", "unread_read")  # declared in a pack.py and read, not run: never what is dispatched
 
 
+def words_on_roles(pack: Pack, part: Pack) -> None:
+    """The practice's words for the roles of a module (or connector) loaded after the practice (``[role_words.<id>]``)."""
+    if pack.role_words and any(r["id"] in pack.role_words for r in part.roles):
+        part.roles = [{**r, **pack.role_words.get(r["id"], {})} for r in part.roles]
+
+
 def add_module(pack: Pack, m: Pack) -> None:
     """Merge an overlay module's code (actions, providers, guards, checks, stand-ins) into the practice. Its definitions stay
     in the module; lookups span every part. A module may not replace what the practice or another module defines."""
@@ -1333,6 +1409,7 @@ def add_module(pack: Pack, m: Pack) -> None:
     clash = sorted(ids & {r["id"] for r in m.roles})
     if clash:
         raise ValueError(f"module {m.id}: roles {', '.join(clash)} already exist in this practice")
+    words_on_roles(pack, m)
     if m not in pack.modules:
         pack.modules.append(m)
     for what in CODE_TABLES:
