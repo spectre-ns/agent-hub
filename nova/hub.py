@@ -682,7 +682,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         return out
 
     def convert_record(self, actor: dict, ref: str, rtype: str, data: dict, *, into: str | None = None,
-                       repoint: bool = True) -> dict:
+                       repoint: bool = True, track_extra: dict | None = None) -> dict:
         """Turn a record into one of another type (a pack upgrade that merges two types): a new record with the same
         id, or, with ``into``, the existing record of ``rtype`` it already stood for, rewritten as ``data``. The record
         written is checked as any other, every record that pointed at the old one points at it instead, and the old one
@@ -763,8 +763,71 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             keys = {"key": (rec.get("meta") or {}).get("key"), "from_key": key if key != kept else None}
             self.track.append(actor, "record.converted", new_ref,
                               data={"from": ref, "subject": self.subject_of(rec), "summary": self.title(rec),
-                                    **{k: v for k, v in keys.items() if v}})
+                                    **{k: v for k, v in keys.items() if v}, **(track_extra or {})})
         return rec
+
+    def kinds_for_change(self, member: dict, ref: str) -> list[dict]:
+        """The kinds a person or agent may change the record to: the other concrete types of its family (not abstract,
+        not made only by a workflow, ones the member may write), each with ``needs``, the required fields it adds
+        that the record has no value for, and ``drops``, the record's fields it has no place for."""
+        rtype, rid = ref.split("/", 1)
+        before = self.records.read(rtype, rid)
+        old = self.record_type_for_reading(rtype)
+        if not before or old is None:
+            raise NotFound(f"there is no {ref}")
+        out = []
+        for tid in self.concrete([self.root_of(old)]):
+            rt = self.record_type(tid)
+            if tid == rtype or rt is None or self.root_of(rt) != self.root_of(old) or not self.may_write(member, tid) \
+                    or schema.made_only_by_workflow(rt):
+                continue
+            top = rt.top_keys()
+            out.append({"id": tid, "label": rt.label,
+                        "needs": [f["path"] for f in rt.fields if f.get("required") and "." not in f["path"]
+                                  and before.get(f["path"]) in (None, "", [])],
+                        "drops": sorted(k for k in before if k not in top and k not in ("id", "meta", "resourceType"))})
+        return out
+
+    def change_kind(self, member: dict, ref: str, rtype: str, data: dict | None = None, *,
+                    comment: str | None = None) -> dict:
+        """A person or an outside agent changes a record to another concrete type of its family (a story to a bug):
+        it keeps its id, number, links and, where the new type's key is the same, its key (``convert_record``). The
+        member needs the write grant on both types and reach to the record, and the record must be one they may edit
+        (not sealed, not in a locked state). ``data``: values for the fields the new kind adds that are required; a
+        required field left without a value refuses the change and nothing is changed. Fields the new kind has no
+        place for leave the record and are kept in the track entry (``dropped``), as is ``comment``."""
+        old_type, rid = ref.split("/", 1)
+        old = self._type(old_type)
+        new = self._creatable(rtype)  # refused: abstract, or not a type of this practice
+        if old_type == rtype:
+            raise Invalid(f"{ref} is {schema.a_an(schema.mid_sentence(new.label))} already")
+        if self.root_of(old) != self.root_of(new):
+            raise Invalid(f"{schema.a_an(schema.mid_sentence(old.label))} changes only to a kind of its own family: "
+                          f"{new.label} is of another")
+        if schema.made_only_by_workflow(new):
+            raise Invalid(f"{schema.a_an(schema.mid_sentence(new.label))} is made only by a workflow")
+        if member.get("kind") != "automation":
+            self.require_writer(member, old, f"change {self.records_words(old_type)}")
+            self.require_writer(member, new, f"write {self.records_words(rtype)}")
+        with self.db:
+            before = self.records.read(old_type, rid)
+            if not before:
+                raise NotFound(f"there is no {ref}")
+            self._check_reach_before(member, old, ref, before)
+            old = self.type_for(old, before)
+            if old.lifecycle:
+                st = schema.first(before, old.lifecycle["path"])
+                if st in old.lifecycle.get("locked", []):
+                    raise Invalid(f"{schema.a_an(schema.mid_sentence(old.label))} that is {st} is not edited, and "
+                                  f"keeps its kind")
+            top = new.top_keys()
+            dropped = {k: v for k, v in before.items() if k not in top and k not in ("id", "meta", "resourceType")}
+            body = {k: v for k, v in before.items() if k in top and k not in ("id", "meta", "resourceType")}
+            body.update({k: v for k, v in (data or {}).items() if k not in ("resourceType", "id", "meta")})
+            body = {k: v for k, v in body.items() if v is not None}
+            return self.convert_record(member, ref, rtype, body, track_extra={
+                "kind_change": True, **({"dropped": dropped} if dropped else {}),
+                **({"comment": comment} if comment else {})})
 
     REPOINT = (("runs", {"status": "running"}),
                ("items", {"status": {"$in": ["open", "claimed", "held"]}}),
