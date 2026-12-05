@@ -3,7 +3,8 @@
 #
 #   .claude/skills/add-overlay/scripts/check-overlay.sh <overlay name or path> [--no-demo]
 #
-# 1. reads the overlay as Nova would (base + overlay) and says what it adds and replaces;
+# 1. reads the overlay as Nova would (the modules it requires, the base organization, the overlay) and says what it
+#    adds and replaces;
 # 2. sets up a Nova install from it in a database of its own (a fresh name, never --force), with the demo unless --no-demo;
 # 3. lets the agents work their inboxes once, and verifies the track;
 # 4. drops that database and its state directory, whatever happened.
@@ -45,30 +46,36 @@ from nova import pack as packmod
 
 ov = packmod.load(os.environ["OVERLAY"])
 own = tomllib.loads((ov.dir / "pack.toml").read_text())
-if not own.get("base"):
-    raise SystemExit(f"{ov.dir}/pack.toml names no base: it is a pack, not an overlay")
-base = packmod.load(own["base"])
-print(f"practice: {ov.practice.get('name')} (id {ov.practice.get('id')}), on {own['base']} {base.version} "
-      f"(pack id {ov.id}, version {ov.version}: both the base's)")
-print(f"modules installed with it: {', '.join(m.id for m in ov.modules) or 'none'}")
-for key in sorted(k for k in own if k not in ("base", "practice")):
-    print(f"replaces the base's whole {key!r}" if key in tomllib.loads((base.dir / "pack.toml").read_text())
-          else f"adds {key!r}")
+if own.get("base") != "base":
+    raise SystemExit(f'{ov.dir}/pack.toml must say base = "base" (the base organization)')
+base = tomllib.loads((packmod.find_base() / "base.toml").read_text())
+print(f"practice: {ov.practice.get('name')} (id {ov.practice.get('id')}), version {ov.version}, on the base organization")
+print(f"modules it requires, in install order: {', '.join(m.id for m in ov.modules) or 'none'}")
+print(f"connectors it attaches: {', '.join(c.id for c in ov.connectors) or 'none'}")
+for key in sorted(k for k in own if k not in ("base", "version", "requires", "practice", "connectors", "types", "role_words")):
+    print(f"replaces the base's whole {key!r}" if key in base else f"sets {key!r}")
 if own.get("practice"):
     print(f"[practice] keys it sets: {', '.join(sorted(own['practice']))}")
+if ov.type_words or ov.type_numbers:
+    print(f"words or numbers it sets on module types: {', '.join(sorted(set(ov.type_words) | set(ov.type_numbers)))}")
+if ov.role_words:
+    print(f"words it sets on module roles: {', '.join(sorted(ov.role_words))}")
 for what, attr in (("type", "type_sources"), ("workflow", "workflow_sources"), ("skill", "skills"),
                    ("block", "block_sources"), ("view", "view_sources")):
-    mine, theirs = getattr(ov, attr), getattr(base, attr)
-    added = sorted(set(mine) - set(theirs))
-    replaced = sorted(i for i in set(mine) & set(theirs) if mine[i] != theirs[i])
+    mine = set(getattr(ov, attr))
+    theirs = set().union(*(getattr(m, attr) for m in ov.modules)) if ov.modules else set()
+    added = sorted(mine - theirs)
+    replaced = sorted(mine & theirs)
     if added:
         print(f"{what}s it adds: {', '.join(added)}")
     if replaced:
         print(f"{what}s it replaces by id (the whole file, not merged): {', '.join(replaced)}")
+scripts = sorted(f.name for f in (ov.dir / "scripts").glob("*.py")) if (ov.dir / "scripts").is_dir() else []
+print("scripts: " + (", ".join(scripts) or "none"))
 EOF
 
 echo "== 2. setting up a Nova install from it in the scratch database $NOVA_DATABASE_NAME"
-"$py" -m nova.cli --state "$state" init --pack "$overlay" $demo
+"$py" -m nova.cli --state "$state" init --overlay "$overlay" $demo
 
 echo "== 3. agents work their inboxes once; the track is verified"
 "$py" -m nova.cli --state "$state" agents run --once

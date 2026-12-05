@@ -56,7 +56,7 @@ owing), the client number series (below), the portal (`[portal]`, workflows `acc
 A client number names one client: it is on their letters and is how they sign in to the portal. The hub gives it, the
 next in a series (`CL-0001`), when an Individual or a Business is made, one series for both. The module's own addition to the crm module's `Client` (`extends/types/Client.toml`, its `[also]`) says the series,
 `unique` and that a Client is abstract (each is an Individual or a Business); the kinds share Client's key (`CLI`) and
-series. A firm that wants another prefix says it in its overlay, without replacing the type: `[types.Client] number = "TW-{seq:04}"` (Tidewater's), and `[types.Invoice] number = "TW-{year}-{seq:04}"` for its invoices (the module's are `INV-2026-0001`); see [packs.md](packs.md#a-practices-words-for-a-modules-type-typestypeid).
+series. A firm that wants another prefix says it in its overlay, without replacing the type: `[types.Client] number = "TW-{seq:04}"` (Tidewater's), and `[types.Invoice] number = "TW-{year}-{seq:04}"` for its invoices (the module's are `INV-2026-0001`); see [overlays.md](overlays.md#a-practices-words-for-a-modules-type-typestypeid).
 
 ## Tests
 

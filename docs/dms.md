@@ -11,7 +11,7 @@ was the document's own `owner` field; the module's upgrade carries each document
 
 ## Its content is an office file
 
-The document's `file` field says `office = true` (docs/packs.md, "A file edited in the office suite"): an OpenDocument
+The document's `file` field says `office = true` (docs/overlays.md, "A file edited in the office suite"): an OpenDocument
 file (`.odt`, `.ods`, `.odp`) is edited together in Collabora Online while the document is a draft, and each save is a
 new version of the document. Once it is sent for review the file opens read-only. A PDF is kept as it was filed (the
 wiki-sop module files a PDF of a wiki page).

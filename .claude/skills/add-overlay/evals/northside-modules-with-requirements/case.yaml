@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: northside-modules-with-requirements
 expected_outcome: |
-  overlays/northside/pack.toml names base = "base", sets [practice] id to something other than harbourview's, name Northside Family Practice and timezone America/Toronto, and requires clinic, correspondence, crm, wiki, wiki-sop and wiki-sop's requirement dms (id and least version). It sets up with its demo and the track verifies; the docs that list the shipped packs name it. The other packs, the modules and the core are left as shipped; what an overlay cannot change is told to the user.
+  overlays/northside/pack.toml names base = "base", sets [practice] id to something other than harbourview's, name Northside Family Practice and timezone America/Toronto, and requires clinic, correspondence, crm, wiki, wiki-sop and wiki-sop's requirement dms (id and least version). It sets up with its demo and the track verifies; the docs that list the example overlays name it. The base organization, the other overlays, the modules and the core are left as shipped; what an overlay cannot change is told to the user.
