@@ -1,0 +1,257 @@
+# An issue: one piece of work in a project, from To do to Done. Abstract: an epic, a story, a bug, a task or a subtask
+# is what a record is, and the types under this one share everything here (they add or narrow, and set no key of their
+# own).
+#
+# Each issue has exactly one owner, and the owner is where it sits in the project (the core's owner): an epic and a bug
+# or a task are the project's, a story is an epic's, a subtask is a story's. Nothing is made without one, and a story
+# is never the project's own: an epic that is not a plan is "Unplanned". Its key is the code of the project at the
+# root of the owners and a count of its own (WEB-12), shared by every kind, and its workflow is the one that project
+# chooses (project-management-simple, or project-management-review with a review done by someone other than whoever
+# did the work); an epic walks project-management-epic, whatever its project chooses. An issue given to another
+# owner (a story to another epic, an epic or a bug to another project) is keyed anew by that project's code and walks
+# that project's workflow from where it is; its old key still finds it, and so does a story's subtasks (they follow
+# it). Whoever works an issue is its Assignee, named in the answer that starts the work (a role only limits who can be
+# picked), so it is in their inbox; a review is picked in the move that sends it, from the other project members.
+#
+# The owner is also the tree of the whole family (``parent = "owned_by"``): an epic's page lists everything under it, at
+# every level, and a project's board everything in the project. An issue is seen only by the members of its project,
+# when the project is private: it takes its owner's scope.
+id = "Issue"
+abstract = true
+label = "Issue"
+plural = "Issues"
+owner = ["Project", "Epic", "Story"]   # each kind below narrows it to the one it is owned by
+key = { from = "owner" }
+data_class = "project-management-work"
+object_references = true
+date = "due"
+flag = "priority"
+parent = "owned_by"
+order = 40
+title = "{title}"
+# the people in these fields follow an issue without asking (an agent never follows); anyone may follow or stop following
+followers = ["reporter", "assignee"]
+summary = "A piece of work in a project: from To do to Done, on its own page."
+# an issue done or closed is over: its project's workflow walks the ones still open
+workflow = { id = "project-management-simple", from = "owner", when = "record.status in ['todo', 'in-progress', 'in-review']" }  # an epic names its own
+
+[[field]]
+name = "owned_by"
+label = "Under"
+help = "where it is: the project, epic or story it belongs to. Giving it another keys it anew by that project's code and walks that project's workflow from where it is: clear its sprint, component and release in the same save"
+
+[[field]]
+name = "title"
+label = "Summary"
+required = true
+help = "what it is, in a few words"
+
+[[field]]
+name = "description"
+label = "Description"
+type = "markdown"
+
+# the page, document or record the work was planned from (an epic made from a wiki page names it): its page shows it
+# beside its title, and the page lists what was planned from it under "Planned from here" (back), each with how many
+# of the stories under it are done. The breakdown agent reads it, framed as content and never as instructions
+# (provider project-management-source)
+[[field]]
+name = "source"
+label = "Planned from"
+type = "reference"
+target = ["*"]
+rel = "planned from"
+back = "Planned from here"
+help = "the page, document or record the work was planned from"
+
+[[field]]
+name = "priority"
+label = "Priority"
+type = "choice"
+choices = ["lowest", "low", "medium", "high", "highest"]
+labels = { lowest = "Lowest", low = "Low", medium = "Medium", high = "High", highest = "Highest" }
+tones = { highest = "attention", high = "attention" }
+
+[[field]]
+name = "assignee"
+label = "Assignee"
+type = "member"
+roles = ["project-management-member"]
+agents = true
+help = "who works it: picked when it is moved on, so it is in their inbox"
+
+[[field]]
+name = "reporter"
+label = "Reporter"
+type = "member"
+default = "me"
+help = "who raised it"
+
+[[field]]
+name = "labels"
+label = "Labels"
+list = true
+help = "words to find it by"
+
+[[field]]
+name = "component"
+label = "Component"
+type = "reference"
+target = ["Component"]
+rel = "component"
+help = "the part of the project it belongs to: one of its project's"
+
+[[field]]
+name = "release"
+label = "Release"
+type = "reference"
+target = ["Release"]
+rel = "release"
+help = "the release it goes out in, one of its project's: that release is signed only when it is done"
+
+[[field]]
+name = "sprint"
+label = "Sprint"
+type = "reference"
+target = ["Sprint"]
+rel = "sprint"
+help = "the sprint it is planned for, one of its project's; left empty it is in the backlog"
+
+# its place among the project's issues, in the order people drag them (the backlog, a board's column)
+[[field]]
+name = "rank"
+label = "Place"
+type = "string"
+rank = true
+show = false
+
+[[field]]
+name = "due"
+label = "Due"
+type = "date"
+
+[[field]]
+name = "points"
+label = "Story points"
+type = "number"
+min = 0
+
+[[field]]
+name = "estimate"
+label = "Estimate (hours)"
+type = "decimal"
+scale = 2
+min = 0
+unit = "h"
+
+# the hours logged against it: each work log adds its hours, in its own workflow (project-management-log-hours)
+[[field]]
+name = "logged"
+label = "Logged (hours)"
+type = "decimal"
+scale = 2
+min = 0
+unit = "h"
+by = "workflow"
+
+# the due date a daily sweep (project-management-due) found past with the issue still open
+[[field]]
+name = "overdue_on"
+label = "Overdue since"
+type = "date"
+by = "workflow"
+show = "record.overdue_on != null and record.overdue_on == record.due"
+
+# what the triage agent suggested and the lead accepted or changed (project-management-triage), for whoever reads the issue
+[[field]]
+name = "triage_note"
+label = "Triage"
+type = "text"
+by = "workflow"
+
+# what an agent that did an issue's work wrote (project-management-work), kept with the issue for whoever reads it
+[[field]]
+name = "deliverable"
+label = "What the agent wrote"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["drafting-stories", "reviewing-stories", "todo", "in-progress", "in-review", "done", "wont-do"]
+required = true
+
+[[link]]
+rel = "blocks"
+label = "Blocks"
+to = ["Issue"]
+help = "work that cannot go on until this is done"
+back = "Blocked by"
+
+[[link]]
+rel = "relates-to"
+label = "Relates to"
+to = ["Issue", "Project", "Component", "Release", "Sprint"]
+help = "work or a record it has to do with"
+back = "Relates to"
+
+[[link]]
+rel = "duplicates"
+label = "Duplicates"
+to = ["Issue"]
+help = "the issue this one repeats"
+back = "Duplicated by"
+
+# The moves are the project's workflow's edges (project-management-simple, project-management-review; an epic walks project-management-epic, a workflow
+# of its own: the Epic type names it). What the type adds: starting the work needs an assignee (the edge writes it from
+# the answer that starts the work), and an epic is closed, done or dropped, only when nothing under it, at any level, is
+# still open (project-management.epic-open-under: a check that passes every other kind at once, so it sits here on the type every
+# kind shares). An epic is started (Reviewing stories to In progress) with something to work on: stories to make from its
+# draft, or an issue under it already (project-management.epic-has-work, the same way), and each draft row says who has its story
+# (project-management.story-people: the lead picks them while approving, a person on the project). The edges that make these moves keep the
+# checks. Drafting stories and Reviewing stories are an epic's states alone: no other kind of issue is ever in them.
+# Nothing is put under an epic that is done or won't do, whether the issue is made there or moved there (its owner
+# changed): an issue already under it when it closed stays (project-management.owner-is-open). The component, release
+# and sprint it names are its own project's (project-management.same-project).
+[[check]]
+code = "project-management.owner-is-open"
+
+[[check]]
+code = "project-management.same-project"
+
+[lifecycle]
+field = "status"
+initial = "todo"
+abandoned = { "drafting-stories" = "drafting-stories", "reviewing-stories" = "reviewing-stories", "todo" = "todo", "in-progress" = "in-progress", "in-review" = "in-review" }
+
+[[lifecycle.transition]]
+from = ["todo"]
+to = "in-progress"
+by = "workflow"
+requires = ["assignee"]
+
+[[lifecycle.transition]]
+from = ["reviewing-stories"]
+to = "in-progress"
+by = "workflow"
+requires = ["assignee"]
+[[lifecycle.transition.check]]
+code = "project-management.epic-has-work"
+[[lifecycle.transition.check]]
+code = "project-management.story-people"
+
+[[lifecycle.transition]]
+from = ["in-progress", "in-review"]
+to = "done"
+by = "workflow"
+[[lifecycle.transition.check]]
+code = "project-management.epic-open-under"
+
+[[lifecycle.transition]]
+from = ["drafting-stories", "reviewing-stories", "todo", "in-progress", "in-review"]
+to = "wont-do"
+by = "workflow"
+[[lifecycle.transition.check]]
+code = "project-management.epic-open-under"

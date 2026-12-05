@@ -1,0 +1,13 @@
+# A story: something a user of the project's product gets, usually part of an epic.
+id = "Story"
+extends = "Issue"
+label = "Story"
+plural = "Stories"
+owner = "Epic"
+adds = ["Subtask"]   # the kinds its page offers to add under it: the ones a story owns
+summary = "Something a user gets, usually part of an epic."
+
+[[field]]
+name = "owned_by"
+label = "Epic"
+help = "the epic it is part of: a story is always under one (stories with no plan are in the project's Unplanned epic)"

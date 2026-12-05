@@ -1,0 +1,13 @@
+# A task: a piece of work of a project that is neither a story nor a bug. Task is another module's word (general practice has one),
+# so its id is ProjectTask and it is called Task on every page.
+id = "ProjectTask"
+extends = "Issue"
+label = "Task"
+plural = "Tasks"
+owner = "Project"
+summary = "A piece of work that is neither a story nor a bug."
+
+[[field]]
+name = "owned_by"
+label = "Project"
+help = "the project it is raised in"

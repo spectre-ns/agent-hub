@@ -25,7 +25,7 @@ from test_source_agents import _get, _post, page
 from test_web import token
 
 ETHAN, CHLOE, SOPHIE, NOAH = "ethan", "chloe", "sophie", "noah"
-ASSISTANT = "projects-assistant"
+ASSISTANT = "project-management-assistant"
 WARNING = "It read pages on the web, so check what it says before you rely on it."
 
 
@@ -391,9 +391,10 @@ def _out_of_reach(h):
     (who, its ref). Made in the test, so what is held does not depend on what the demo has."""
     daniel = h.member("daniel")
     proj = h.create_record(daniel, "Project", {"name": "Closed work", "code": "CLSD", "lead": "daniel",
-                                               "workflow": "projects-simple", "private": True, "members": ["daniel"]})
+                                               "workflow": "project-management-simple", "private": True, "members": ["daniel"]})
+    epic = h.create_record(daniel, "Epic", {"title": "Hidden epic", "owned_by": {"reference": f"Project/{proj['id']}"}})
     ref = "Story/" + h.create_record(daniel, "Story", {"title": "Hidden story",
-                                                        "project": {"reference": f"Project/{proj['id']}"}})["id"]
+                                                        "owned_by": {"reference": f"Epic/{epic['id']}"}})["id"]
     assert h.kept_from(h.member(ETHAN), ref, reaching=True)
     assert ASSISTANT in [a["id"] for a in chat_of(h).agents(h.member(ETHAN))]
     return ETHAN, ref

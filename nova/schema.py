@@ -79,7 +79,9 @@ answer that becomes a record, an engine calling the API.
     title = "{name}[ (born {birthDate})]"   # how a record is named: field (or base field) values; [...] is optional
     short_title = "{name}"        # how it is named where a name travels on screen (tab title, breadcrumbs, headings,
                                   #   tooltips, notices): leave out an identifier that belongs only on the record itself
-    parent = "parent"             # a reference field to the same type: its records form a tree (pages under pages, folders)
+    parent = "parent"             # a reference field to the same type: its records form a tree (pages under pages, folders);
+                                  #   ``parent = "owned_by"``: the owners are the tree (a parent's children, and theirs), the
+                                  #   types of one family walk it as one and a widget's ``via = "owned_by"`` reads everything below
     owner = "Project"             # the type (or list of types: ["WikiSpace", "WikiPage"], its own kind among them for a
                                   #   tree) of the one record that owns each of its records: a task's project, a
                                   #   page's space or page. Every record of it has exactly one, never none and
@@ -1565,7 +1567,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         # under a base that names a tree, the field may point at any type under the base, not only its own kind
         # (the catalog checks the types it names: ``CatalogMixin._tree_problems``)
         if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"] \
-                or not (in_tree or kin & set(pf["target"])):
+                or not (in_tree or kin & set(pf["target"]) or pf["name"] == OWNER_FIELD):
             problems.append(f"parent: {parent_name!r} is not a field that refers to one other {tid}")
         else:
             rt.parent = pf["path"]
@@ -1960,7 +1962,7 @@ def _check_access(rt: RecordType, raw) -> list[str]:
         out.append(f"access.scope: {f['name']} is required: a record never exists outside a scope, so it names one")
     if rt.doc.get("members") is not None:
         out.append("access: a scope is never itself under [access]: one hop only, no chains of scopes")
-    if rt.part_of:
+    if rt.owner:
         out.append("access: a part takes its owner's scope: leave [access] to the type that owns it")
     if not out:
         rt.access = f["name"]

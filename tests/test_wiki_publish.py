@@ -79,7 +79,7 @@ def test_the_demo_s_kept_research_page_is_marked_so_agents_read_it_framed(team):
     h = team
     page = next(r for r in h.records.search("WikiPage", limit=None) if r["title"] == "How other libraries load plugins")
     assert (page.get("meta") or {}).get("kept", {}).get("outside") is True
-    agent = h.member("projects-assistant")
+    agent = h.member("project-management-assistant")
     assert "[" in keep.framed_for(h, agent, page)["body"] and keep.framed_for(h, agent, page)["body"] != page["body"]
     plan = next(r for r in h.records.search("WikiPage", limit=None) if r["title"].startswith("Plan: faster plugin"))
     assert plan["status"] == "published"  # an epic was planned from it: only a published page is

@@ -29,7 +29,7 @@ def _tree_page(firm, web):
     proj, epic, made = _three_levels(firm)
     issue(firm, lee, proj, "Let people save a cart and come back to it on another device without signing in again",
           kind="Story", parent={"reference": epic}, points=2, assignee="kim")
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     assert code == 200
     return page
 

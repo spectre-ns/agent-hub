@@ -1,0 +1,122 @@
+id = "project-management-epic"
+title = "Epic"
+summary = "How far an epic is: a bar of what is done, in progress and to do (by issue and by story points), every issue under it at every level (a story, the task under it, the bug under that) counted and charted by status, and listed as an outline with its status, assignee and points."
+of = "Epic"
+
+# Every widget of issues here is by the epic's own tree field (via = "owned_by"), so each reads the epic's whole subtree, at
+# every level, as the outline does: the bars, the counts, the charts, the points and the tree always agree.
+
+[[widget]]
+kind = "chart"
+title = "Progress"
+type = "Issue"
+via = "owned_by"
+group_by = "status"
+stack = true
+empty = "Nothing under it yet."
+grid = { x = 0, y = 0, w = 6, h = 1 }
+
+[[widget.column]]
+label = "Done"
+states = ["done"]
+
+[[widget.column]]
+label = "In progress"
+states = ["in-progress", "in-review"]
+
+[[widget.column]]
+label = "To do"
+states = ["todo", "drafting-stories", "reviewing-stories"]
+
+[[widget.column]]
+label = "Won't do"
+states = ["wont-do"]
+
+[[widget]]
+kind = "chart"
+title = "Progress in story points"
+type = "Issue"
+via = "owned_by"
+group_by = "status"
+measure = "sum(points)"
+stack = true
+empty = "No story points yet."
+grid = { x = 6, y = 0, w = 6, h = 1 }
+
+[[widget.column]]
+label = "Done"
+states = ["done"]
+
+[[widget.column]]
+label = "In progress"
+states = ["in-progress", "in-review"]
+
+[[widget.column]]
+label = "To do"
+states = ["todo", "drafting-stories", "reviewing-stories"]
+
+[[widget.column]]
+label = "Won't do"
+states = ["wont-do"]
+
+[[widget]]
+kind = "count"
+title = "Under it, at every level"
+type = "Issue"
+via = "owned_by"
+grid = { x = 0, y = 1, w = 3, h = 1 }
+
+[[widget]]
+kind = "count"
+title = "Not done yet, at every level"
+type = "Issue"
+via = "owned_by"
+where = "record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
+grid = { x = 3, y = 1, w = 3, h = 1 }
+
+[[widget]]
+kind = "chart"
+title = "By status"
+type = "Issue"
+via = "owned_by"
+group_by = "status"
+grid = { x = 6, y = 1, w = 6, h = 1 }
+
+[[widget]]
+kind = "count"
+title = "Points done"
+type = "Issue"
+via = "owned_by"
+where = "record.status == 'done'"
+measure = "sum(points)"
+grid = { x = 0, y = 2, w = 3, h = 1 }
+
+[[widget]]
+kind = "count"
+title = "Points in total"
+type = "Issue"
+via = "owned_by"
+measure = "sum(points)"
+grid = { x = 3, y = 2, w = 3, h = 1 }
+
+[[widget]]
+kind = "chart"
+title = "Points by status"
+type = "Issue"
+via = "owned_by"
+group_by = "status"
+measure = "sum(points)"
+grid = { x = 6, y = 2, w = 6, h = 1 }
+
+# The outline: each issue's key and title, its status, who has it and its points. "Add a story" opens the usual create
+# screen with this epic as its parent (its project follows from the epic); the person makes it.
+[[widget]]
+kind = "tree"
+title = "Its issues"
+type = "Issue"
+via = "owned_by"
+columns = ["status", "assignee", "points"]
+add = "Story"
+empty = "No stories yet. Plan them from a page, or add one."
+limit = 200
+grid = { x = 0, y = 3, w = 12, h = 1 }

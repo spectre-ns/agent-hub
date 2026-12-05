@@ -117,8 +117,8 @@ def development(hub, me, ref: str, rec: dict):
     if not hub.may_read(me, "PullRequest"):
         return None
     cfg = _settings(hub)
-    project = hub.records.read(*schema.ref_of(rec.get("project")).split("/", 1)) \
-        if schema.ref_of(rec.get("project")) else None
+    chain = hub.owner_chain(rec)   # the project is where the owners end
+    project = hub.records.read(*chain[-1].split("/", 1)) if chain else None
     code = str((project or {}).get("code") or "").upper()
     repos = [r for r in (cfg or {}).get("repos") or [] if code and r["project"] == code]
     prs = _pulls(hub, me, ref)

@@ -485,18 +485,11 @@ policy owner reviews a module's code and another installs it (`nova module revie
   the page and gives it a number. A PDF of the page as it is then (standard library, base-14 fonts: Latin-1 text) is
   filed in document control as a new draft that links back to the page, and `dms-review` walks it from there. The
   page is not changed. It needs dms and wiki.
-- **wiki-epic**: plan an epic from a wiki page. A project lead starts **Plan an epic from this page**, names the project and
-  the epic's title, and the epic is made with the page as its source (Planned from) and is in Drafting stories; its stories are drafted from the page
-  for the lead to review. The page is not changed. It needs projects 12 and wiki.
-- **wiki-research**: ask for research on an empty draft wiki page. An agent with internet access searches the web and drafts
-  the page with its sources and what it could not find; the person who asked reads the draft and its sources, and keeps it
-  (the page gets the text, a note saying who drafted it, when, from the web and who kept it, a warning that the web was read, and stays a draft) or drops it. It does not start while the server's internet access is off. A
-  source the agent never read is refused. It needs wiki.
 - **github**: the pull requests of a project's repositories, read from GitHub by polling with tokens held in the server's
   environment. Each is linked to the stories it names, and a story follows its review and merge: it is finished when no pull
   request for it is open and at least one is merged. A member can send a comment to a pull request, and a repository may opt
   in to a review by an agent, posted as one comment, checked twice and with a token of its own; Nova never approves or
-  merges. A stand-in for GitHub serves demos. See [docs/github.md](docs/github.md). It needs projects 10.
+  merges. A stand-in for GitHub serves demos. See [docs/github.md](docs/github.md). It needs project-management.
 - **sbir**: SBIR and STTR opportunities. Once a month a batch of the new topics of SBIR.gov's open solicitations is collected
   (a page at a time by the clock, or from an export the lead attaches when the API does not answer; a stand-in serves demos),
   and an analyst agent drafts a review of them against the company's own wiki pages (a capability statement and
@@ -522,16 +515,17 @@ policy owner reviews a module's code and another installs it (`nova module revie
     the engagement for the service asked about), each record starting its own workflow, and Became points at it. A
     practice that sets nothing up picks Became by hand.
 
-- **projects**: issue tracking, as in Jira: projects, and issues that go from To do to Done on their own page. It
-  installs alone, and no clinic, firm or trade is assumed. See [docs/projects.md](docs/projects.md).
+- **project-management**: issue tracking, as in Jira: projects, and issues that go from To do to Done on their own page. It
+  needs the wiki, and no clinic, firm or trade is assumed. It also plans an epic from a published wiki page ("Plan an epic from this page":
+  the epic names its page and is in Drafting stories, its stories drafted from the page for the lead to review) and researches an empty
+  draft page (an agent with internet access drafts it with its sources; the person who asked keeps or drops it). See [docs/project-management.md](docs/project-management.md).
   - **Keys:** a project's code starts its issues' keys (`WEB-12`; the project coded `OPS` has `OPS-1`), counted for
     each project. `/WEB-12`, the search box, `[[WEB-12]]` and the API find it. An issue moved to another project is
     keyed anew and its old key still finds it.
-  - **Kinds:** epic, story, bug, task and subtask under one abstract issue; a story is part of an epic, and a subtask
-    always of a story, a bug or a task. An issue has a priority, an assignee, labels, a component, a release, a due
+  - **Kinds:** epic, story, bug, task and subtask under one abstract issue; each issue has one owner: an epic, a bug and a task are a project's, a story an epic's and a subtask a story's. An issue has a priority, an assignee, labels, a component, a release, a due
     date, story points and an estimate in hours (exact, to the hundredth), and links to any record (blocks, relates
     to, duplicates).
-  - **A workflow each project picks:** `projects-simple` (To do, In progress, Done, Won't do), or `projects-review`,
+  - **A workflow each project picks:** `project-management-simple` (To do, In progress, Done, Won't do), or `project-management-review`,
     which adds In review, done by someone other than whoever did the work. The work in a state goes to the assignee,
     named in the answer that moves the issue on (only a project member can be picked); a state with nobody picked yet
     waits for anyone who holds the role. A project that switches workflow moves the issues it holds on to the new
@@ -870,8 +864,8 @@ packs/                practice packs (general-practice, accounting-office, proje
 overlays/             examples and demos of custom overlays on them (harbourview, openteams, tidewater-crm);
                       a client's own overlay normally lives in its own repository
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      wiki-epic, wiki-research, inventory, crm, projects, github, sbir
+                      inventory, crm, project-management, github, sbir
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
-docs/                 getting started, customizing, workflows, packs, projects, github, sbir, the booking portal, inventory compliance
+docs/                 getting started, customizing, workflows, packs, project-management, github, sbir, the booking portal, inventory compliance
 ```

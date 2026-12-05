@@ -1,9 +1,9 @@
-"""An epic walks one workflow of its own (projects-epic): Drafting stories (an agent drafts), Reviewing stories (the lead
+"""An epic walks one workflow of its own (project-management-epic): Drafting stories (an agent drafts), Reviewing stories (the lead
 keeps, changes, drops or adds rows, then makes the stories), In progress, then Done or Won't do. Automations carry the
 moves: the draft moves the epic to Reviewing stories by itself, making the stories starts it and clears the draft, and
-the last story done closes it (projects-epic-close, in tests/test_projects_epic_close.py). The Draft stories table is on
+the last story done closes it (project-management-epic-close, in tests/test_projects_epic_close.py). The Draft stories table is on
 the epic's page only while it has rows. An epic is not started with nothing to work on. The module's upgrade carries the
-epics an older version left to the state that matches (projects-12-epic-workflow)."""
+epics an older version left to the state that matches (project-management-12-epic-workflow)."""
 
 import html
 
@@ -31,7 +31,7 @@ def _epic(firm, title="New checkout", code="WEB", **more):
 
 
 def _project_of(firm, epic):
-    return firm.read_record(firm.member("lee"), epic)["project"]["reference"]
+    return firm.read_record(firm.member("lee"), epic)["owned_by"]["reference"]
 
 
 def _under(firm, epic, title="Pay by card", kind="Story"):
@@ -55,9 +55,9 @@ def test_a_new_epic_starts_in_drafting_stories_and_the_assistant_has_the_draft_t
     epic = _epic(firm)
     assert state(firm, epic) == "drafting-stories"
     run = run_of(firm, epic)
-    assert run["workflow_id"] == "projects-epic"
+    assert run["workflow_id"] == "project-management-epic"
     item = firm.engine.item(item_for(firm, run, "draft"))
-    assert item["role"] == "project-assistant" and not _rows(firm, epic)
+    assert item["role"] == "project-management-assistant" and not _rows(firm, epic)
     for kind in ("Story", "Bug", "ProjectTask"):  # only an epic walks it: the others walk their project's
         assert state(firm, issue(firm, firm.member("lee"), _project_of(firm, epic), f"A {kind}", kind=kind)) == "todo"
 
@@ -70,7 +70,7 @@ def test_the_draft_moves_the_epic_to_reviewing_stories_on_its_own_with_the_rows_
                                                        "A saved cart is kept for a week", "Coupons apply once"]
     assert not _stories(firm)  # nothing exists until the lead makes the stories
     review = firm.engine.item(item_for(firm, run_of(firm, epic), "review"))
-    assert review["role"] == "project-lead" and review["assignee"] == "lee"  # the lead who raised it
+    assert review["role"] == "project-management-lead" and review["assignee"] == "lee"  # the lead who raised it
 
 
 def test_making_the_stories_clears_the_table_hides_the_field_and_starts_the_epic_with_someone_who_has_it(firm, web):
@@ -87,12 +87,12 @@ def test_making_the_stories_clears_the_table_hides_the_field_and_starts_the_epic
     do(firm, lee, epic, "review", "approved", assignee="kim")
     assert _stories(firm) == ["Coupons apply once", "Guest checkout"]
     stories = firm.search_records(lee, "Story", limit=None)
-    assert all(r["parent"]["reference"] == epic and r["project"]["reference"] == _project_of(firm, epic) for r in stories)
+    assert all(r["owned_by"]["reference"] == epic for r in stories)  # each is the epic's own
     assert sorted(r["meta"]["key"] for r in stories) == ["WEB-2", "WEB-3"]  # keyed in the epic's project, after the epic
-    assert all(run_of(firm, f"Story/{r['id']}")["workflow_id"] == "projects-simple" for r in stories)
+    assert all(run_of(firm, f"Story/{r['id']}")["workflow_id"] == "project-management-simple" for r in stories)
     got = firm.read_record(lee, epic)
     assert got["status"] == "in-progress" and got["assignee"] == "kim" and not got.get("breakdown")
-    for tab in ("details", "view-projects-epic"):
+    for tab in ("details", "view-project-management-epic"):
         page = call(web, "GET", f"/records/{epic}?tab={tab}", tok)[1]
         assert "Draft stories" not in page, tab  # made into stories: the table is gone
     assert firm.engine.item(item_for(firm, run_of(firm, epic), "work"))["assignee"] == "kim"  # the epic goes on, theirs
@@ -101,7 +101,7 @@ def test_making_the_stories_clears_the_table_hides_the_field_and_starts_the_epic
 def test_the_stories_take_the_epics_source_priority_labels_component_and_release(firm):
     lee = firm.member("lee")
     epic = _epic(firm, priority="high", labels=["web"])
-    page_ref = f"Component/{firm.create_record(lee, 'Component', {'project': {'reference': _project_of(firm, epic)}, 'name': 'Checkout'})['id']}"
+    page_ref = f"Component/{firm.create_record(lee, 'Component', {'owned_by': {'reference': _project_of(firm, epic)}, 'name': 'Checkout'})['id']}"
     firm.update_record(lee, epic, {"component": {"reference": page_ref}})
     _drafted(firm, epic)
     do(firm, lee, epic, "review", "approved", assignee="kim")
@@ -135,9 +135,7 @@ def test_making_the_stories_is_allowed_with_only_stories_added_by_hand_and_refus
     do(firm, kim, dropped, "begin", "dropped", reason="Not needed")
     assert state(firm, dropped) == "wont-do"
     assert NOT_YET in " ".join(refused(lambda: do(firm, lee, epic, "review", "approved", assignee="kim")))
-    inner = _under(firm, epic, "Checkout", kind="Epic")  # an empty epic inside it is no story
-    assert NOT_YET in " ".join(refused(lambda: do(firm, lee, epic, "review", "approved", assignee="kim")))
-    _under(firm, inner, "Pay by card")  # a story under that epic is under this one too
+    _under(firm, epic, "Pay by card")  # a story added by hand is something to work on
     do(firm, lee, epic, "review", "approved", assignee="kim")
     assert state(firm, epic) == "in-progress"
     alone = _epic(firm, "Alone", code="OPS")  # a story by hand, nothing drafted at all
@@ -151,14 +149,14 @@ def test_making_the_stories_is_allowed_with_only_stories_added_by_hand_and_refus
 
 def test_the_check_passes_every_kind_but_an_epic_and_is_on_the_move_every_kind_shares(firm):
     epic = _epic(firm)
-    check = firm.pack.checks["projects.epic-has-work"]
+    check = firm.pack.checks["project-management.epic-has-work"]
     stored = {**firm.records.read(*epic.split("/", 1)), "breakdown": []}
     assert len(check(stored, hub=firm, record_type=firm.record_type("Epic"))) == 1
     for kind in ("Story", "Bug", "ProjectTask", "Subtask"):
         assert check({"resourceType": kind, "id": "x1"}, hub=firm, record_type=firm.record_type(kind)) == []
     for kind in ("Epic", "Story", "Bug", "ProjectTask", "Subtask"):
         move = firm.record_type(kind).transition("reviewing-stories", "in-progress")
-        assert any(c.get("code") == "projects.epic-has-work" for c in move.get("check") or []), kind
+        assert any(c.get("code") == "project-management.epic-has-work" for c in move.get("check") or []), kind
 
 
 def test_drafting_again_goes_back_to_drafting_stories_and_the_agent_is_given_what_was_asked_and_what_is_made(firm):
@@ -169,8 +167,8 @@ def test_drafting_again_goes_back_to_drafting_stories_and_the_agent_is_given_wha
     assert state(firm, epic) == "drafting-stories"
     assert firm.read_record(lee, epic)["breakdown_note"] == "Fewer, bigger stories, and a story for refunds"
     run = run_of(firm, epic)
-    assert firm.engine.item(item_for(firm, run, "draft"))["role"] == "project-assistant"
-    seen = firm.pack.providers["projects-redraft"](firm.engine, run, None, None)
+    assert firm.engine.item(item_for(firm, run, "draft"))["role"] == "project-management-assistant"
+    seen = firm.pack.providers["project-management-redraft"](firm.engine, run, None, None)
     assert seen[0]["asked"].startswith("Fewer, bigger") and [r for r in seen[0]["drafted"]]
     _drafted(firm, epic)
     assert state(firm, epic) == "reviewing-stories"
@@ -186,10 +184,10 @@ def test_in_progress_the_assignee_may_ask_for_more_stories_and_the_agent_is_told
     do(firm, kim, epic, "work", "more", changes="Add a story for gift cards")
     assert state(firm, epic) == "drafting-stories"
     run = run_of(firm, epic)
-    seen = firm.pack.providers["projects-redraft"](firm.engine, run, None, None)
+    seen = firm.pack.providers["project-management-redraft"](firm.engine, run, None, None)
     assert sorted(seen[0]["already_made"]) == made and seen[0]["asked"] == "Add a story for gift cards"
-    guard = firm.pack.guards["projects-breakdown"]
-    ctx = {"context": {"provider:projects-issue": [{"title": "New checkout"}], "provider:projects-redraft": seen}}
+    guard = firm.pack.guards["project-management-breakdown"]
+    ctx = {"context": {"provider:project-management-issue": [{"title": "New checkout"}], "provider:project-management-redraft": seen}}
     problems = guard({"stories": ["Coupons apply once | 2 | Again.", "Gift cards | 3 | New."]}, ctx)
     assert problems and "already made" in problems[0] and len(problems) == 1
     agent = firm.member("assist")
@@ -240,7 +238,7 @@ def test_an_epic_is_in_the_filter_and_the_board_draws_a_column_for_each_of_its_o
 
 
 # ------------------------------------------------------------------------------------------------------- the upgrade
-UPGRADE = "projects-12-epic-workflow"
+UPGRADE = "project-management-12-epic-workflow"
 
 
 def _as_before(firm, epic, status, rows=None):
@@ -273,16 +271,13 @@ def test_the_upgrade_carries_each_open_epic_to_the_state_that_matches_and_leaves
     hollow_dropped = issue(firm, lee, proj, "In progress, everything dropped", kind="Epic", assignee="kim")
     hollow_rows = issue(firm, lee, proj, "In progress, rows waiting", kind="Epic", assignee="kim")
     finished = issue(firm, lee, proj, "Complete already", kind="Epic", assignee="kim")
-    inner = under(firm, lee, proj, finished, "Complete inside", kind="Epic")
-    _under(firm, hollow, "An epic is no work", kind="Epic")
     drop(firm, firm.member("kim"), _under(firm, hollow_dropped, "Dropped story"))
     finish(firm, firm.member("kim"), _under(firm, finished, "Finished story"))
-    finish(firm, firm.member("kim"), under(firm, lee, proj, inner, "Inner finished story"))
     for ref, status, found in ((waiting, "todo", rows), (empty, "todo", None), (with_stories, "todo", None),
                                (going, "in-progress", None), (review, "in-review", None), (done, "done", None),
                                (dropped, "wont-do", None), (hollow, "in-progress", None),
                                (hollow_dropped, "in-review", None), (hollow_rows, "in-progress", rows),
-                               (finished, "in-progress", None), (inner, "in-progress", None)):
+                               (finished, "in-progress", None)):
         _as_before(firm, ref, status, found)
     firm.db.set_setting("pack_upgrades_done", [u for u in firm.db.get_setting("pack_upgrades_done") or [] if u != UPGRADE])
     out = firm.run_pack_upgrades()
@@ -291,23 +286,22 @@ def test_the_upgrade_carries_each_open_epic_to_the_state_that_matches_and_leaves
         waiting: "reviewing-stories", empty: "drafting-stories", with_stories: "reviewing-stories",
         going: "in-progress", review: "in-progress", done: "done", dropped: "wont-do"}
     # an epic that was In progress with nothing to work on is not In progress: drafting (or reviewing, with rows);
-    # one already complete is closed, an epic inside it too, with the History saying why
-    assert {r: state(firm, r) for r in (hollow, hollow_dropped, hollow_rows, finished, inner)} == {
+    # one already complete is closed, with the History saying why
+    assert {r: state(firm, r) for r in (hollow, hollow_dropped, hollow_rows, finished)} == {
         hollow: "drafting-stories", hollow_dropped: "drafting-stories", hollow_rows: "reviewing-stories",
-        finished: "done", inner: "done"}
+        finished: "done"}
     assert history(firm, finished)[-1].startswith("Closed by Nova: every issue under it is complete (")
-    assert "Closed by Nova: every issue under it is complete (1 done)" in history(firm, inner)
     assert not firm.engine.runs(record=finished, status="running")
     assert len(_rows(firm, waiting)) == 1 and not _rows(firm, with_stories)  # what was drafted is kept
     for ref, step in ((waiting, "review"), (empty, "draft"), (with_stories, "review"), (going, "work"), (review, "work")):
         run = run_of(firm, ref)  # taken up where it is, with the work of that state set going
-        assert run["workflow_id"] == "projects-epic" and firm.engine.item(item_for(firm, run, step))
+        assert run["workflow_id"] == "project-management-epic" and firm.engine.item(item_for(firm, run, step))
     assert firm.engine.item(item_for(firm, run_of(firm, going), "work"))["assignee"] == "kim"
     for ref in (done, dropped):
         assert not firm.engine.runs(record=ref, status="running")
     said = [v["comment"] for v in firm.db.record_versions.find({"type": "Epic", "id": waiting.split("/")[1]}, sort="version")
             if v.get("comment")]
-    assert any("projects module 12 moved it to Reviewing stories" in c for c in said)  # on its History, by Nova
+    assert any("project-management module 12 moved it to Reviewing stories" in c for c in said)  # on its History, by Nova
     # a lead may go on from there: the reviewed epic with its rows is made, the one with stories only is started
     do(firm, lee, waiting, "review", "approved", assignee="kim")
     do(firm, lee, with_stories, "review", "approved", assignee="kim")
@@ -316,12 +310,12 @@ def test_the_upgrade_carries_each_open_epic_to_the_state_that_matches_and_leaves
     assert again == []
 
 
-def test_an_older_epic_run_is_stopped_by_the_upgrade_and_its_draft_rows_stay(firm):
-    """The module says it replaces ``projects-breakdown`` and ``projects-epic-recheck`` (``[module] replaces``)."""
+def test_the_module_ships_neither_of_the_workflows_the_epic_s_own_replaced(firm):
+    """The epic's own workflow does what ``project-management-breakdown`` and ``project-management-epic-recheck`` did: the
+    module ships neither (it is a new module, so it has no older runs of them to stop: no ``replaces``)."""
     from nova import pack as packmod
-    mod = packmod.load_module("projects", run_code=False)
-    assert sorted(mod.practice["replaces"]) == ["projects-breakdown", "projects-epic-recheck"]
-    assert not {"projects-breakdown", "projects-epic-recheck"} & set(mod.workflow_sources)  # it ships neither
+    mod = packmod.load_module("project-management", run_code=False)
+    assert not {"project-management-breakdown", "project-management-epic-recheck"} & set(mod.workflow_sources)  # it ships neither
 
 
 # ------------------------------------------------------------------------------- what the panel found on the old path
@@ -340,7 +334,7 @@ def test_nothing_is_made_under_a_closed_epic_and_its_review_work_ends_with_it(fi
     assert not [r for r in firm.engine.runs(record=epic) if r["status"] == "running"]
 
 
-def test_an_issue_is_not_put_under_a_closed_epic_on_create_or_by_changing_its_parent(firm, web):
+def test_an_issue_is_not_put_under_a_closed_epic_on_create_or_by_changing_its_owner(firm, web):
     lee, kim = firm.member("lee"), firm.member("kim")
     epic = _epic(firm)
     story = _under(firm, epic, "Pay by card")
@@ -351,10 +345,11 @@ def test_an_issue_is_not_put_under_a_closed_epic_on_create_or_by_changing_its_pa
     do(firm, lee, other, "review", "dropped", reason="No")
     assert state(firm, other) == "wont-do"
     said = " ".join(refused(lambda: issue(firm, lee, proj, "A late story", kind="Story", parent={"reference": other})))
-    assert "Dropped one is closed as won't do, so nothing is put under it. Choose an epic that is still open, or none." in said
+    assert "Dropped one is closed as won't do, so nothing is put under it. Choose an epic that is still open." in said
     loose = issue(firm, lee, proj, "Loose story", kind="Story")
-    said = " ".join(refused(lambda: firm.update_record(lee, loose, {"parent": {"reference": other}})))
-    assert "so nothing is put under it" in said and not firm.read_record(lee, loose).get("parent")
+    plan = firm.read_record(lee, loose)["owned_by"]["reference"]
+    said = " ".join(refused(lambda: firm.update_record(lee, loose, {"owned_by": {"reference": other}})))
+    assert "so nothing is put under it" in said and firm.read_record(lee, loose)["owned_by"]["reference"] == plan
     page = call(web, "GET", f"/records/{other}", token(firm, "lee"))[1]  # a closed epic offers no Add under it
     assert "under this one" not in page
     # one that is under an epic when it closes stays, and may be edited as before
@@ -369,7 +364,7 @@ def test_an_issue_is_not_put_under_a_closed_epic_on_create_or_by_changing_its_pa
     assert "under this one" in call(web, "GET", f"/records/{open_one}", token(firm, "lee"))[1]
 
 
-def test_moving_the_last_open_issue_out_of_an_epic_closes_it_and_looks_at_the_new_parent_too(firm):
+def test_moving_the_last_open_issue_out_of_an_epic_closes_it_and_looks_at_the_new_owner_too(firm):
     lee, kim = firm.member("lee"), firm.member("kim")
     epic = _epic(firm)
     proj = _project_of(firm, epic)
@@ -377,7 +372,8 @@ def test_moving_the_last_open_issue_out_of_an_epic_closes_it_and_looks_at_the_ne
     begin_epic(firm, epic, "kim")
     finish(firm, kim, done)
     assert state(firm, epic) == "in-progress"  # Saved carts is still open under it
-    firm.update_record(lee, last, {"parent": None})  # taken out from under it
+    away = issue(firm, lee, proj, "Away", kind="Epic", description="Things.", reporter="lee")
+    firm.update_record(lee, last, {"owned_by": {"reference": away}})  # taken out from under it
     assert state(firm, epic) == "done"
     assert "Closed by Nova: every issue under it is complete (1 done)" in history(firm, epic)
     # moved to another epic: the one it left closes, the one it joins stays open with it
@@ -389,14 +385,14 @@ def test_moving_the_last_open_issue_out_of_an_epic_closes_it_and_looks_at_the_ne
     begin_epic(firm, b, "kim")
     finish(firm, kim, first)
     assert state(firm, a) == "in-progress"
-    firm.update_record(lee, second, {"parent": {"reference": b}})
+    firm.update_record(lee, second, {"owned_by": {"reference": b}})
     assert state(firm, a) == "done" and state(firm, b) == "in-progress"
     assert state(firm, keeper) == "todo" and state(firm, second) == "todo"
     # the other way: an open issue taken out of an epic is no reason to close it while something else is open
     c = issue(firm, lee, proj, "C", kind="Epic", description="Things.", reporter="lee")
     one, two = under(firm, lee, proj, c, "C one"), under(firm, lee, proj, c, "C two")
     begin_epic(firm, c, "kim")
-    firm.update_record(lee, two, {"parent": None})
+    firm.update_record(lee, two, {"owned_by": {"reference": b}})
     assert state(firm, c) == "in-progress" and one
 
 
@@ -409,7 +405,7 @@ def test_a_draft_is_given_what_is_under_the_epic_already_and_may_not_repeat_it(f
     _under(firm, epic, "Saved carts")
     run = run_of(firm, epic)
     item = item_for(firm, run, "draft")
-    ctx = firm.engine.context(agent, item)["context"]["provider:projects-redraft"]
+    ctx = firm.engine.context(agent, item)["context"]["provider:project-management-redraft"]
     held = {h["title"]: h for h in ctx[0]["already_under_it"]}
     assert held["Pay by card"]["state"] == "Done" and held["Pay by card"]["kind"] == "Story"
     assert held["Saved carts"]["state"] == "To do" and held["Saved carts"]["key"].startswith("WEB-")
@@ -418,7 +414,7 @@ def test_a_draft_is_given_what_is_under_the_epic_already_and_may_not_repeat_it(f
     assert any("already made under the epic" in p for p in said), said
     firm.engine.complete(agent, item, {"stories": ["Coupons | 2 | New"]})
     assert [r["title"] for r in _rows(firm, epic)] == ["Coupons"]
-    assert lee and "never draft a story that repeats" in open("modules/projects/skills/projects-breakdown.toml").read()
+    assert lee and "never draft a story that repeats" in open("modules/project-management/skills/project-management-breakdown.toml").read()
 
 
 def test_a_source_the_lead_or_the_project_may_not_read_is_not_given_to_the_assistant_only_a_note(firm):
@@ -430,19 +426,19 @@ def test_a_source_the_lead_or_the_project_may_not_read_is_not_given_to_the_assis
     plan = issue(firm, lee, secret, "Private plan", kind="Story", description="The secret acquisition of Acme.")
     epic = issue(firm, lee, pub, "Public epic", kind="Epic", description="Do it.", source={"reference": plan},
                  reporter="ana")
-    got = firm.engine.context(agent, item_for(firm, run_of(firm, epic), "draft"))["context"]["provider:projects-source"]
+    got = firm.engine.context(agent, item_for(firm, run_of(firm, epic), "draft"))["context"]["provider:project-management-source"]
     assert len(got) == 1 and "could not be shared" in got[0]["text"] and not got[0]["reference"]
     assert "Private plan" not in str(got) and "acquisition" not in str(got)
     # the lead can read it, but it is in another private project than the epic's: still not carried into this one
     mine = issue(firm, lee, pub, "Lee's epic", kind="Epic", description="Do it.", source={"reference": plan},
                  reporter="lee")
-    got = firm.engine.context(agent, item_for(firm, run_of(firm, mine), "draft"))["context"]["provider:projects-source"]
+    got = firm.engine.context(agent, item_for(firm, run_of(firm, mine), "draft"))["context"]["provider:project-management-source"]
     assert "could not be shared" in got[0]["text"] and "acquisition" not in str(got)
     # a source in a project everyone there reads, to one the draft goes to who may read it, is given as before
     ok_plan = issue(firm, lee, pub, "Open plan", kind="Story", description="Guests pay by card.")
     fine = issue(firm, lee, pub, "Fine epic", kind="Epic", description="Do it.", source={"reference": ok_plan},
                  reporter="ana")
-    got = firm.engine.context(agent, item_for(firm, run_of(firm, fine), "draft"))["context"]["provider:projects-source"]
+    got = firm.engine.context(agent, item_for(firm, run_of(firm, fine), "draft"))["context"]["provider:project-management-source"]
     assert got[0]["title"] == "Open plan" and "Guests pay by card" in got[0]["text"]
 
 
@@ -487,7 +483,7 @@ def test_a_draft_row_is_dropped_by_blanking_its_story_or_all_of_it_and_the_grid_
     code, _ = save(**{"1.title": "", "1.points": "", "1.description": ""})  # the whole row blanked
     assert [r["title"] for r in _rows(firm, epic)] == [rows[0]["title"]]
     # the step says how: it names the Edit and the Remove button
-    flow = open("modules/projects/workflows/projects-epic.toml").read()
+    flow = open("modules/project-management/workflows/project-management-epic.toml").read()
     assert "Remove" in flow and "under Draft stories" not in flow
 
 
@@ -520,7 +516,7 @@ def test_a_source_in_another_private_project_is_never_shared_whoever_is_named_it
     plan = issue(firm, lee, secret, "Private plan", kind="Story", description="The secret acquisition of Acme.")
 
     def given(epic):
-        return firm.engine.context(agent, item_for(firm, run_of(firm, epic), "draft"))["context"]["provider:projects-source"]
+        return firm.engine.context(agent, item_for(firm, run_of(firm, epic), "draft"))["context"]["provider:project-management-source"]
     for who in ("lee", "kim"):  # the reporter is editable: it decides nothing
         got = given(issue(firm, lee, other, f"Epic of {who}", kind="Epic", description="Do it.",
                           source={"reference": plan}, reporter=who))
@@ -571,7 +567,7 @@ def test_an_epic_put_in_progress_with_everything_under_it_complete_already_close
     assert state(firm, third) == "done"
 
 
-def test_the_former_parent_is_reached_only_by_the_run_its_change_started(firm):
+def test_the_former_owner_is_reached_only_by_the_run_its_change_started(firm):
     from nova import engine as enginemod
     lee, kim = firm.member("lee"), firm.member("kim")
     epic = _epic(firm)
@@ -579,12 +575,13 @@ def test_the_former_parent_is_reached_only_by_the_run_its_change_started(firm):
     one, last = _under(firm, epic, "Pay by card"), _under(firm, epic, "Saved carts")
     begin_epic(firm, epic, "kim")
     finish(firm, kim, one)
-    firm.update_record(lee, last, {"parent": None})
+    away = issue(firm, lee, proj, "Away", kind="Epic", reporter="lee")
+    firm.update_record(lee, last, {"owned_by": {"reference": away}})
     assert state(firm, epic) == "done"
-    regroup = next(r for r in firm.db.runs.find({"workflow_id": "projects-epic-regroup", "record": last}))
-    assert regroup["ctx"]["run"]["before"] == {"parent": {"reference": epic}}  # what the change altered, as it was
+    regroup = next(r for r in firm.db.runs.find({"workflow_id": "project-management-epic-regroup", "record": last}))
+    assert regroup["ctx"]["run"]["before"]["owned_by"] == {"reference": epic}  # what the change altered, as it was
     assert enginemod._advance_reaches(firm.engine, regroup, epic)
-    walking = next(r for r in firm.db.runs.find({"workflow_id": "projects-simple", "record": last}))
+    walking = next(r for r in firm.db.runs.find({"workflow_id": "project-management-simple", "record": last}))
     assert not enginemod._advance_reaches(firm.engine, walking, epic)  # a run the change did not start
     other = issue(firm, lee, proj, "Other epic", kind="Epic", reporter="lee")
     assert not enginemod._advance_reaches(firm.engine, regroup, other)
@@ -666,7 +663,7 @@ def test_a_person_who_is_not_on_the_project_is_refused_for_a_row_and_the_agent_o
     said = " ".join(refused(lambda: firm.update_record(lee, epic, {"breakdown": pat_team})))
     assert "Pat Doyle is not a member of this project, so cannot be picked" in said, said
     # ... and when the team changes after the lead picked, the stories are not made for a person who has left it
-    firm.authz.write([("role:project-member", "assignee", member_ref("pat"))])
+    firm.authz.write([("role:project-management-member", "assignee", member_ref("pat"))])
     firm.update_record(lee, proj, {"members": [*team, "pat"]})
     firm.update_record(lee, epic, {"breakdown": pat_team})
     firm.update_record(lee, proj, {"members": team})

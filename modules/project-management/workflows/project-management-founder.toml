@@ -1,0 +1,20 @@
+id = "project-management-founder"
+title = "Set up a new project"
+summary = """A new project makes whoever made it a member, and its lead a member too, and is private unless it says otherwise:
+so the people who start a project are in it, and it is closed to the rest until its members are listed."""
+record = "Project"
+
+# A companion of the project, no state of its own: it runs once, as the project is made, and writes only who is in it
+# and whether it is private. What a person typed is kept: a project made already private or open stays so, and a lead
+# or a member named is never replaced, only added to.
+
+[trigger]
+event = "record.created:Project"
+
+[start]
+label = "Made"
+
+[[start.do]]
+id = "found"
+title = "Add whoever made it, and its lead, to the members"
+action = "project-management.found"

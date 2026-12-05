@@ -5,7 +5,7 @@ GitHub by polling, so that a story follows GitHub's own review and merge. A pull
 to the stories it is for. A story shows where its pull requests stand and moves with them. A person may also send a
 comment to a pull request from Nova, and a repository may opt in to a review of its pull requests by an agent, posted as a
 comment. This page says what it holds, how it is set up, how a pull request finds its story, what it does to the story,
-how the review works, and what it will never do. It needs the projects module (`requires = ["projects>=10"]`) and
+how the review works, and what it will never do. It needs the project-management module (`requires = ["project-management>=10"]`) and
 core 1.10, for the clock work it polls with, the outside client it reads with, the action that moves a story by its
 own workflow and a page of a module's own (the demo's stand-in page). It assumes no kind of practice. On a hub that is already running, install it after approving everything the
 projects upgrade proposed (the `Issue` type and the epic view): the install is refused until then. A pack upgrade installs
@@ -35,7 +35,7 @@ the repository's name and the number, never from an address GitHub sent.
 A pull request is seen by the members of its project when the project is private (it falls under the project as an issue
 does). The data class `github` is read by **people only**: its title and branch name are written by whoever opened the
 pull request, and an agent that read them could be steered by them. The core cannot limit a grant to people, so the class
-is given to a role of its own, **`github-reader`** (and to `project-lead` and `project-admin`), and not to `project-member`,
+is given to a role of its own, **`github-reader`** (and to `project-management-lead` and `project-management-admin`), and not to `project-management-member`,
 which agents hold. A pack gives `github-reader` to its people and **never to an agent**; no role the module defines for an
 agent (the review agent's included) reads the class. A limit in the core (a grant an agent cannot hold) would be stronger
 than this. Nothing the module writes into a notice, a story's note or History names a pull request by its title
@@ -147,9 +147,8 @@ Matching is narrow on purpose: a wrong match costs a story moved on.
   Nova resolves a key as everywhere else (`Hub.find_key`), so a key a story had before it moved to another project still
   finds it, and is then refused as another project's.
 - A person links one by hand with “Link this pull request to an issue” (`github-link`: an issue of the pull request's own
-  project), for a pull request that does not name its issue, or that Nova did not link because of who opened it. The picker
-  lists only the issues of the pull request's own project (`same = "project"` on the input), and a start that names
-  another project's is refused before it begins, saying so. A pick that cannot be made (an issue that was never linked by
+  project), for a pull request that does not name its issue, or that Nova did not link because of who opened it. A start
+  that names an issue of another project is refused, saying so (the link is checked in the step, since an issue is in a project by its owners). A pick that cannot be made (an issue that was never linked by
   hand, one linked by its key in the text) ends the run with a plain “Not linked: …” and why; it is never a failed step. Linking a story the text already
   names by its key says it is already linked by its key and adds nothing; taking off a hand link made beside a key says the
   key still links it. A link made by a key in the text is not taken
@@ -197,7 +196,7 @@ not made:
   Once someone is assigned (or the story has moved on), the next poll follows its pull requests again, whether or not
   GitHub changed anything, so a story whose only pull request merged in the meantime is finished.
 - **The move to In progress needs an assignee.** The move to In review in a project that reviews is sent to a person who holds
-  `project-member` and is not the one who works the story: the pull request's own reviewer first (the first mapped person
+  `project-management-member` and is not the one who works the story: the pull request's own reviewer first (the first mapped person
   whose review was asked for, or who last reviewed), then the project's lead, then its other members (only those, when the
   project lists any), then anyone who holds the role: but only from among those the story's review step may be given to now
   (its own rules, such as who did the work, and the project's reach), so a pick the workflow would refuse is never made. When there is nobody, the story stays, and the lead is told once that
@@ -216,7 +215,7 @@ not made:
   on and keep what was written. The run then ends failed, not completed: its last step names the stories' keys, so the
   run shows it needs a person.
 - **A pull request that appears for a story that is already done or won't do** tells the project lead and the story's assignee,
-  once. Nothing is reopened (see "Not here yet" in docs/projects.md).
+  once. Nothing is reopened (see "Not here yet" in docs/project-management.md).
 - **A story whose pull requests were all closed without merging** and is still open: the lead is told once that the story is
   not finished.
 - **A story with a pull request but no one to work it** (To do, no assignee, the author mapped to no one): the lead is told
@@ -227,15 +226,15 @@ not made:
   request as `owner/name#number` (“Sent for review because pull request owner/name#12 is approved on GitHub”): never its
   title or branch, and never link markup.
 
-The projects module does not know any of this: `projects-simple` and `projects-review` are not changed, and a story's own
+The project-management module does not know any of this: `project-management-simple` and `project-management-review` are not changed, and a story's own
 workflow decides what it accepts. The agent's review (below) moves nothing: only GitHub's own review and merge do.
 
 ## Sending a comment
 
-A person with `project-member`, `project-lead` or `project-admin` who may read pull requests (the data class `github`)
+A person with `project-management-member`, `project-management-lead` or `project-management-admin` who may read pull requests (the data class `github`)
 starts **Comment on this pull request** (`github-comment`) on a pull request page, writes the comment, reads it once more and
 chooses Send to GitHub. Nothing is sent before they do. The run ends “Sent to GitHub”, or “Not sent: kept on the page” when
-it did not reach GitHub. **Only a person starts it**: an agent holds `project-member` too, and is refused at the start, in
+it did not reach GitHub. **Only a person starts it**: an agent holds `project-management-member` too, and is refused at the start, in
 words (`trigger.start_guard`), as is a person who may not read pull requests.
 
 - It is a comment on the pull request's conversation, to the issue-comments address of that repository and no other

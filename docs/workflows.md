@@ -159,7 +159,7 @@ body = "Your renewal was cancelled: {{cancel.reason}}"
 - **A workflow that only acts** (a sweep that must never move its record) has a `[start]` with automations
   (`[[start.do]]`) and no `to`, and no states or edges: the run ends once they are done. It may be started by an event as
   well as by hand or the clock: `trigger.event = "record.transitioned:Issue"` with a `trigger.where` over the record starts
-  one for each record that move concerns, and it only acts on it (the projects module's `projects-epic-close` is one: when
+  one for each record that move concerns, and it only acts on it (the project-management module's `project-management-epic-close` is one: when
   an issue is completed, it closes the epics above it, moving each by its own workflow's edge).
 - **A state with no edge out** is where the record ends. Every state with work needs an edge out, and an edge in.
 - **A follow-up that outlives the decision** (calling the patient, booking a visit) is a record of its own, started
@@ -820,7 +820,7 @@ action = "record.advance"
 ref = "{{each.ref}}"                 # the record, as Type/id
 to = "done"                          # the state its own workflow's edge leads to
 answer = { note = "Closed by Nova" } # the fields the open work asks, as its person's answer would carry
-assign = { "projects-review/review" = "kim" }   # who the work the move sets going is given to, as a person's pick
+assign = { "project-management-review/review" = "kim" }   # who the work the move sets going is given to, as a person's pick
 say = "Moved to Done: the release shipped"     # optional: why, in words a person reads; the record's History says them on the move
 ```
 

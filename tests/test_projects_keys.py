@@ -18,10 +18,10 @@ def web_made_epic(firm, web_):
     """A project, an epic and three stories under it, all made by the web form, as a person at the site would."""
     lee, tok = firm.member("lee"), token(firm, "lee")
     proj = project(firm, lee, "WEB")
-    made(web_, tok, "Epic", title="Customer accounts", project=proj)
+    made(web_, tok, "Epic", title="Customer accounts", owned_by=proj)
     epic = next(f"Epic/{r['id']}" for r in firm.records.search("Epic", limit=None))
     for title in ("Change Password", "Create Account", "User Authentication"):
-        made(web_, tok, "Story", title=title, project=proj, parent=epic)
+        made(web_, tok, "Story", title=title, owned_by=epic)
     return proj, epic, tok
 
 
@@ -44,7 +44,7 @@ def test_an_epics_under_this_epic_names_each_story_by_its_key_before_its_title(f
 def test_a_stories_breadcrumb_and_a_subtasks_name_the_epic_above_them_by_key(firm, web):
     proj, epic, tok = web_made_epic(firm, web)
     story = next(f"Story/{r['id']}" for r in firm.records.search("Story", limit=None) if r["title"] == "Create Account")
-    made(web, tok, "Subtask", title="Write the form", project=proj, parent=story)
+    made(web, tok, "Subtask", title="Write the form", owned_by=story)
     sub = next(f"Subtask/{r['id']}" for r in firm.records.search("Subtask", limit=None))
     epic_key, story_key = firm.key_of(epic), firm.key_of(story)
     code, page = call(web, "GET", f"/records/{sub}", tok)
@@ -56,19 +56,20 @@ def test_a_stories_breadcrumb_and_a_subtasks_name_the_epic_above_them_by_key(fir
 
 def test_what_links_to_a_record_is_named_by_key_in_linked_here_and_the_linked_tab(firm, web):
     proj, epic, tok = web_made_epic(firm, web)
-    code, page = call(web, "GET", f"/records/{proj}?tab=details", tok)  # the project's own page: its epics and stories link to it
+    code, page = call(web, "GET", f"/records/{proj}?tab=details", tok)  # the project's own page: its epic links to it
     assert code == 200 and "Linked here" in page
     linked = page.split('id="links"', 1)[1]
+    key = firm.key_of(epic)
+    assert re.search(rf'<span class="key">{key}</span> <a href="[^"]*">Customer accounts</a>', linked), linked
     story = next(r for r in firm.records.search("Story", limit=None) if r["title"] == "Create Account")
-    assert re.search(rf'<span class="key">{story["meta"]["key"]}</span> <a href="[^"]*">Create Account</a>', linked), linked
-    code, page = call(web, "GET", f"/records/{epic}?tab=links", tok)
+    code, page = call(web, "GET", f"/records/{epic}?tab=links", tok)  # the epic's: its stories
     assert re.search(rf'<span class="key">{story["meta"]["key"]}</span> <a href="[^"]*">Create Account</a>', page), page
 
 
 def test_linked_here_names_a_record_that_a_type_keys_none_by_its_title_alone(firm, web):
     proj, epic, tok = web_made_epic(firm, web)
     lee = firm.member("lee")
-    firm.create_record(lee, "Release", {"project": {"reference": proj}, "name": "2.0"})
+    firm.create_record(lee, "Release", {"owned_by": {"reference": proj}, "name": "2.0"})
     code, page = call(web, "GET", f"/records/{proj}?tab=details", tok)
     assert code == 200
     assert '<span class="key"></span>' not in page  # an empty key tag is never drawn
@@ -85,8 +86,8 @@ def test_the_add_under_buttons_sit_in_a_row_below_the_heading_with_the_usual_chi
         assert "Add " not in head, head  # the buttons are no part of the heading
         return re.findall(r"Add an? (\w+) under this one", under)
 
-    assert buttons(epic)[:4] == ["story", "task", "bug", "subtask"]  # then any other kind of the tree, by label
-    assert buttons(story)[0] == "subtask"
+    assert buttons(epic) == ["story"]  # an epic owns stories only
+    assert buttons(story) == ["subtask"]  # and a story, subtasks
 
 
 def test_adds_is_a_list_of_type_ids():

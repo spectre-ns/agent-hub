@@ -230,7 +230,7 @@ def test_record_advance_finishing_the_same_work_is_refused_the_same_way(parcels)
 
 
 def test_an_epic_with_open_issues_under_it_is_refused_at_the_call_with_its_work_still_open(firm):
-    """The projects module's case, as a person finishing an epic's work on its page makes it: refused in the
+    """The project-management module's case, as a person finishing an epic's work on its page makes it: refused in the
     dialog's words, the work still open to try again, and no run stuck, no step failed, nobody on the escalation
     role told."""
     lee, kim = firm.member("lee"), firm.member("kim")

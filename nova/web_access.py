@@ -525,6 +525,8 @@ def check_pack(pack) -> None:
                                  f"(which writes nothing) may do it. List it in [internet] agents, or give it another role")
     types = None   # the record types, read once and only if some workflow has outside work
     problems = []
+    no_web = "no agent with internet access holds the role"   # a practice with no web agent at all (no [internet]) may run a
+    #   module that carries a web workflow (project-management's research): nobody can take its step, so it never starts
     for wid, wf in workflows.items():
         if wf.record and has_outside_work(wf, roles, pack):
             if types is None:
@@ -536,6 +538,8 @@ def check_pack(pack) -> None:
             problems += [f"workflow {wid}: {p}" for p in work_problems(wf, roles, pack, record_states(wf, types))]
         else:
             problems += [f"workflow {wid}: {p}" for p in work_problems(wf, roles, pack)]
+    if not web:
+        problems = [p for p in problems if no_web not in p]
     if problems:
         raise ValueError(f"{where}: " + "; ".join(problems[:6]) + (f" (and {len(problems) - 6} more)"
                                                                     if len(problems) > 6 else ""))

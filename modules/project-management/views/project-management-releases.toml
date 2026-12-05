@@ -1,0 +1,19 @@
+id = "project-management-releases"
+title = "Releases"
+summary = "Releases still to go out, and the issues that name one and are not finished."
+roles = ["project-management-lead", "project-management-member"]
+
+[[widget]]
+kind = "table"
+title = "Unreleased"
+type = "Release"
+where = "record.status == 'unreleased'"
+columns = ["name", "owned_by", "on", "status"]
+sort = "on"
+
+[[widget]]
+kind = "table"
+title = "Open issues in a release"
+type = "Issue"
+where = "record.release != null and record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
+columns = ["title", "release", "owned_by", "assignee", "status"]

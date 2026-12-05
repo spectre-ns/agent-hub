@@ -58,7 +58,7 @@ A **pack** makes a Nova install a kind of practice. Three ship in `packs/`:
 |---|---|
 | `general-practice` | a family medicine clinic: visits, lab results, renewals, referrals, claims |
 | `accounting-office` | an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation (CSRS 4200), review (CSRE 2400) and audit (CAS) engagements |
-| `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the projects module's, and the pack names no module |
+| `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the project-management module's, and the pack names no module |
 
 An **overlay** is a pack that names another as its base. It is how one clinic or one office gets its own name,
 people and modules without copying the shared pack. An overlay normally lives in its own repository, not in Nova's:
@@ -67,7 +67,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 | Overlay (in `overlays/`) | What it is |
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
-| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
+| `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the project-management module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
 | `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
 
 This is a complete overlay:
@@ -310,7 +310,7 @@ then Goal, Scope, Design (with its decisions), Stages (each a `### Stage N: titl
 are more than five), Out of scope, Risks, Open questions, Verification and Sources (each source once). It never says it
 saved a page. "Keep…" under the answer, then "Keep as a wiki page", opens a new page with the plan in it: you make it, a draft in your own
 name, with a note that it was kept from the researcher after it read the web and should be checked, and the page is marked so,
-which Nova alone sets. "Plan an epic from this page" (docs/projects.md) then starts from that page.
+which Nova alone sets. "Plan an epic from this page" (docs/project-management.md) then starts from that page.
 
 **A pull request reviewer, as the same overlay has one.** `pr-reviewer` reads a pull request for a person who asks about one,
 in a chat, through GitHub's own MCP server (its five read tools only), and has no web search or page fetch
@@ -542,8 +542,8 @@ workflow, or whose profile has `direct_writes`; work given to it that does not l
 that would give one a write is refused the same way. Give a web agent a role that only reads, such as the one in
 `overlays/openteams`.
 
-**Asking for research on a page.** The wiki-research module brings a worked example. A wiki editor asks a question on a page
-that has no text yet. An agent with internet access (the researcher, role `wiki-researcher`, skill `wiki-research`) searches
+**Asking for research on a page.** The project-management module brings a worked example (research a wiki page). A wiki editor asks a question on a page
+that has no text yet. An agent with internet access (the researcher, role `project-management-researcher`, skill `project-management-research`) searches
 and reads pages for that question alone, and drafts the page with its sources and what it could not find. The person who asked
 reads the draft and opens its sources, then keeps it (the page gets the text, a note naming the agent and the date, and its
 Sources, and stays a draft) or drops it (nothing is written). A hard rule on the draft refuses a source the agent never read.
@@ -1069,7 +1069,7 @@ earlier install left may be there), so each must be idempotent: it reads what is
 module has it. A workflow the module no longer has is refused while runs of it are
 under way, unless the new version says it replaces it: `replaces = ["old-workflow"]` in `[module]` (each id begins with the
 module's own, and none is a workflow it still has) stops those runs, with the reason, in the upgrade itself. The projects
-module's epic workflow (`projects-epic`) is the example: its upgrade moves each open epic to the state of the new workflow that
+module's epic workflow (`project-management-epic`) is the example: its upgrade moves each open epic to the state of the new workflow that
 matches and the workflow takes it up there.
 
 **What a pack upgrade puts in force, and what it does not.** It puts in force the reviewed files' settings (the
@@ -1081,15 +1081,15 @@ module the pack or overlay now names, reach a hub that is running only through t
 policy owner. A hub set up fresh has them already, because `init` does all of it.
 
 To bring a running hub up to an overlay that has gained modules and agents (the `openteams` overlay is the example: it gained
-`wiki-epic`, `wiki-research` and `github`, and the agent `pr-reviewer`):
+`project-management` (as it was `wiki-epic` and `wiki-research`) and `github`, and the agent `pr-reviewer`):
 
 1. `nova pack review --as <owner>`, then `nova pack upgrade --as <another owner>`. Approve what it proposes in the web app, each by
    a policy owner other than the one who upgraded.
-2. For each module the hub already has that moved on (`nova module plan <id>` says; here `projects` and `wiki`):
-   `nova module review`, then `nova module upgrade` by another owner, and approve everything it proposes (for `projects`, the
+2. For each module the hub already has that moved on (`nova module plan <id>` says; here `project-management` and `wiki`):
+   `nova module review`, then `nova module upgrade` by another owner, and approve everything it proposes (for `project-management`, the
    `Issue` type and the epic view) before going on.
 3. For each module the overlay names that the hub does not have (`nova module list` shows what is installed), builds-on
-   modules first (`wiki-epic`, `wiki-research`, then `github`): `nova module review --as <owner> <id>`, then
+   modules first (`github` last): `nova module review --as <owner> <id>`, then
    `nova module install --as <another owner> <id>`. Add `--demo` only on a demo hub. An install is refused while a module it
    builds on has upgrade changes still waiting, and says which.
 4. For each agent the overlay has and the hub does not, add it, then its roles and its profile (an agent's skills, risk and
@@ -1104,9 +1104,9 @@ To bring a running hub up to an overlay that has gained modules and agents (the 
 
    The reviewer reads the web, so its profile has no direct writes (a hub that added it with `--direct-writes yes` takes
    them off with `--direct-writes no`). An
-   agent the hub has that gained a role and a skill (the researcher: `wiki-researcher` and `wiki-research`) is given them with
-   `nova member roles projects-researcher --role projects-researcher --role wiki-researcher` (every role it holds) and
-   `nova member profile projects-researcher --skill projects-researcher --skill wiki-research` (every skill it takes), each
+   agent the hub has that gained a role and a skill (the researcher: `project-management-researcher` and `project-management-research`) is given them with
+   `nova member roles projects-researcher --role projects-researcher --role project-management-researcher` (every role it holds) and
+   `nova member profile projects-researcher --skill projects-researcher --skill project-management-research` (every skill it takes), each
    approved the same way. An agent that reads the web must also be named in the pack's `[internet] agents`.
    A hub that was set up with the overlay's earlier separate planner (`projects-planner`) has the researcher plan in its
    place: give the researcher the new model with `nova member profile projects-researcher --model anthropic/claude-opus-5-5`

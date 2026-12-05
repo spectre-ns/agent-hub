@@ -1,0 +1,19 @@
+id = "project-management-mine"
+title = "My issues"
+summary = "The issues assigned to you that are not done, by what is due first."
+
+[[widget]]
+kind = "count"
+title = "Mine, open"
+type = "Issue"
+where = "record.assignee == me and record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
+grid = { x = 0, y = 0, w = 3, h = 2 }
+
+[[widget]]
+kind = "table"
+title = "Assigned to me"
+type = "Issue"
+where = "record.assignee == me and record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']"
+columns = ["title", "owned_by", "status", "priority", "due"]
+sort = "due"
+grid = { x = 0, y = 2, w = 12, h = 8 }

@@ -4,4 +4,4 @@
 base = "general-practice"
 
 # document control, quality (CAPA, SOPs), the practice wiki, stock and projects: installed with the practice
-modules = ["dms", "qms", "wiki", "wiki-sop", "inventory", "projects"]
+modules = ["dms", "qms", "wiki", "wiki-sop", "inventory", "project-management"]

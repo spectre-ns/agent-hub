@@ -365,6 +365,9 @@ required = true
   one of the parent's means is refused.
 - **Its owner is inherited and may be narrowed.** `owner = "..."` (a type or a list) is its parent's unless it names some of
   the parent's owners (a subset), never others; its `owned_by` reference narrows with it.
+  A family may make its owners its tree (`parent = "owned_by"` on the type that every kind of the family extends): an epic's stories and
+  their subtasks are then one tree, the types of the family walk it together, and a widget's `via = "owned_by"` reads every record below
+  the one it is of. The owner's scope (`[access]`, `[members]`) reaches every record it owns, listed or hidden, to any depth.
 - **Links are permitted by the type.** A type lists the link kinds it permits and the types each may point at:
   `[links]` with `links.blocks = ["Story", "Bug"]` (or `links.blocks = { to = [...], many = false, back = "Blocked by" }`),
   or `[[link]]` with `rel`, `to`, `many`, `label`, `help`, `back`; both are one list. A type under another has its
@@ -495,7 +498,7 @@ restricted = "private"  # optional boolean field: only a record with it true is 
 
 - **Who sees what.** A record under a scope is seen by the members its scope record lists (people and agents, one
   list) and by whoever holds one of the scope type's `override` roles (a person or an agent: a role is a role). The scope
-  record itself is seen by the same. A part (`part_of`) takes its owner's scope with no `[access]` of its own, to any depth.
+  record itself is seen by the same. A record with an `owner` (a part, or a record listed in its own right, as an issue is under its epic and its project) takes its owner's scope with no `[access]` of its own, to any depth; the owner records are followed when it moves.
   A type under a scope type is a scope too (`[members]` is its parent's, as `[access]` is); a record of a scoped type
   that names no scope (made before the field was required) is open to its readers.
 - **Nothing hides on upgrade.** With a `restricted` field only a scope that has it true is limited, the others stay open
@@ -526,7 +529,7 @@ restricted = "private"  # optional boolean field: only a record with it true is 
   (`LocalRecordStore.give_scopes` writes them anew).
 - **Refused in words.** Both only in Nova's own store (a FHIR server cannot be filtered in the query); `field` is a
   member field that holds a list; `override` names real roles; `[access] scope` is a required reference of one value that
-  points at scope types and nothing else; one hop only (a scope is never under a scope, a part has no `[access]`); and no
+  points at scope types and nothing else; one hop only (a scope is never under a scope, an owned record has no `[access]`); and no
   portal kind, upload or checklist is about a record in a scope (a person on the portal is no member).
 - **What it is not.** No team or role in the list (people and agents), no levels of membership (what a person may do is
   roles and fields), no implicit reach for a policy owner or admin (name the role), no default reach for agents. The
@@ -794,7 +797,7 @@ message = "the amount is the sum of its lines"         # the refusal, in the pac
 ```
 
 A check may instead name code, for a rule a condition cannot say, such as one that reads another record
-(`code = "projects.parent-is-open"`: a `CHECKS` function of the pack's or module's `pack.py`, given the record as it would
+(`code = "project-management.parent-is-open"`: a `CHECKS` function of the pack's or module's `pack.py`, given the record as it would
 be written and, as `before`, as it was, none for a new one). It says what does not hold itself, so it has no `must` or
 `message`.
 
@@ -880,7 +883,7 @@ wiki owner.
 A move can have code work out fields it writes (`writes`): `WRITES` in a pack's or module's pack.py, `fn(record, ...)`,
 given the record as it would be once moved (by its field names, as stored) and `hub`, `ref`, `today` and `record_type`
 when it takes them. It returns `{field: value}`, which the move writes in its own write, so a signature that makes it
-covers them (the projects module composes a release's kept notes again from its issues as the release is moved to
+covers them (the project-management module composes a release's kept notes again from its issues as the release is moved to
 released). It reads and never writes elsewhere; it runs for a move made by hand; a field that is not the type's, or is
 its state, is refused; code that is not loaded refuses the move.
 
@@ -888,7 +891,7 @@ its state, is refused; code that is not loaded refuses the move.
 [[lifecycle.transition]]
 from = ["unreleased"]
 to = "released"
-writes = "projects.release-notes"
+writes = "project-management.release-notes"
 ```
 
 A date the mover gives, but that is most often today, starts there on the move's screen (`today`): each is a date the

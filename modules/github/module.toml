@@ -26,8 +26,10 @@
 requires_core = "1.10"
 id = "github"
 name = "GitHub"
-version = "7"
-changes = """New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
+version = "8"
+changes = """Version 8: it builds on project-management (15), whose issues are owned (an epic by a project, a story by an epic): an issue's project is the one at the root of its owners, there is no Project field to read, and the epic page's extension reads everything below an epic by its owner. A link by hand names an issue of the pull request's own project, said in words when it is another's.
+
+Version 7 and before: New. Pull requests (GHPR) of the repositories a practice names, read from GitHub by polling with a read-only
 token held in an environment variable (named in [practice.github], never in git). Each is linked to the stories its
 title, branch or description names (a key of the repository's own project; in the description only on a line that
 starts Closes, Fixes, Resolves, For or Story), but only when Nova knows who opened it (a login the practice mapped, or one
@@ -40,7 +42,7 @@ and to Done once a pull request is merged and none is still open. A pull request
 project lead and the assignee; nothing is reopened. A person can send a comment to a pull request, signed with their
 name; a missing write token or a refusal by GitHub is said in words and the text kept. Nothing here approves or merges.
 Pull requests are read by people only: the class is given to the role github-reader (a pack gives it to its people, never
-to an agent), project-lead and project-admin, and not to project-member.
+to an agent), project-management-lead and project-management-admin, and not to project-management-member.
 A repository may opt in to the review agent (review = "comment" in [practice.github]): when a review is asked for on a
 pull request within the caps, an agent holding github-reviewer and the github-review skill reads the change (framed as
 words from outside) and posts its findings as a comment signed as the agent's, with a token of its own (review_env) and no
@@ -95,9 +97,9 @@ pull request's own answer does), so the poll reads that answer once for a listed
 records do not yet hold with who merged it, under the same deadline and caps as its other reads; when that read fails the
 pull request stays merged without who merged it, and the poll goes on. The stand-in is read the same way: its list carries
 no merged_by, and its own answer does.
-Needs projects 10 and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
+Needs project-management and the core's module clock work, outside client, record page panels and pages of a module's own (core 1.10)."""
 summary = "Pull requests of a project's repositories, read from GitHub: stories follow their review and merge, and a person can comment from Nova."
-requires = ["projects>=10"]
+requires = ["project-management>=15"]
 shortcuts = ["PullRequest"]
 
 [[events]]
@@ -162,7 +164,7 @@ description = "Pull requests read from GitHub: their title, who opened them, the
 
 # The class is read by PEOPLE: the core cannot limit a grant to people, so it is given to a role of its own that a pack
 # gives to people only (never to an agent: what a stranger wrote in a title could steer an agent that reads it), and not
-# to project-member, which agents hold. No role the module defines for an agent reads it, the review agent's included
+# to project-management-member, which agents hold. No role the module defines for an agent reads it, the review agent's included
 # (it is shown the pull request itself, as words from outside). A core-level limit would be stronger: a grant that agents
 # cannot hold.
 [[roles]]
@@ -173,10 +175,10 @@ description = "Reads the pull requests Nova follows (their title, branch, review
 [grants.github-reader]
 read = ["github"]
 
-[grants.project-lead]
+[grants.project-management-lead]
 read = ["github"]
 
-[grants.project-admin]
+[grants.project-management-admin]
 read = ["github"]
 
 [[roles]]

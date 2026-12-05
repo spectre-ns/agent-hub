@@ -93,8 +93,8 @@ def test_work_stopped_when_a_story_was_handed_to_another_workflow_stays_in_the_s
     web_ = project(firm, lee, "WEB")
     b = issue(firm, lee, web_, "Beta", assignee="kim")
     do(firm, kim, b, "begin", "started")
-    firm.update_record(lee, web_, {"workflow": "projects-review"})             # handed to the review workflow in progress
-    do(firm, kim, b, "work", "finished", assign={"projects-review/review": "lee"})
+    firm.update_record(lee, web_, {"workflow": "project-management-review"})             # handed to the review workflow in progress
+    do(firm, kim, b, "work", "finished", assign={"project-management-review/review": "lee"})
     do(firm, lee, b, "review", "approved")
     assert firm.read_record(lee, b)["status"] == "done"
     j = firm.record_journey(lee, b)

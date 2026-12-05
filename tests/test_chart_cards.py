@@ -33,7 +33,7 @@ def test_a_views_rows_hold_no_height_of_their_own_and_its_cards_are_not_stretche
 
 def test_the_epic_s_chart_sits_in_the_row_of_the_numbers_beside_it_and_the_issues_under_that(firm, web):
     epic = an_epic_with_two_stories(firm)
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     assert code == 200
     cells = re.findall(r'<div class="dash-cell k-(\w+)" style="grid-column:(\d+)/span (\d+);grid-row:(\d+)/span (\d+)"',
                        page)
@@ -48,7 +48,7 @@ def test_the_epic_s_chart_sits_in_the_row_of_the_numbers_beside_it_and_the_issue
 
 def test_the_views_that_chart_beside_numbers_ask_the_chart_for_one_row_like_the_numbers(firm):
     """A widget's rows place it; no view asks a chart for a row of its own that nothing else is in."""
-    for vid in ("projects-epic", "projects-release"):
+    for vid in ("project-management-epic", "project-management-release"):
         grids = {w["title"]: w["grid"] for w in firm.view(vid).widgets}
         numbers = [g for t, g in grids.items() if t != "By status" and g["x"] < grids["By status"]["x"]
                    and g["y"] == grids["By status"]["y"]]
@@ -57,7 +57,7 @@ def test_the_views_that_chart_beside_numbers_ask_the_chart_for_one_row_like_the_
 
 def test_each_bar_has_its_label_and_its_value_on_its_own_row(firm, web):
     epic = an_epic_with_two_stories(firm)
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     row = re.search(r"<tr><th scope='row'>To do</th><td><div class='bar-row'><span class='bar-track'>"
                     r"<span class='bar' style='width:100%'></span></span><span class='bar-n'>2</span></div></td></tr>",
                     page)
@@ -70,7 +70,7 @@ def test_a_bar_chart_is_as_tall_as_its_bars_and_the_numbers_beside_it_keep_their
     """Run in headless Chrome (NOVA_TEST_CHROME_LIBS=<dir>) on the epic's own markup: one bar leaves no block under it;
     five more bars make the chart's card taller and leave the card beside it as tall as it was."""
     epic = an_epic_with_two_stories(firm)
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     grid = page[page.index('<div class="dash-grid">'):]
     end = "</tbody></table></div></div>"  # the chart's cell: the tree's follows it
     grid = grid[:grid.index(end) + len(end)] + "</div>"
@@ -102,7 +102,7 @@ def test_a_bar_chart_is_as_tall_as_its_bars_and_the_numbers_beside_it_keep_their
 def test_the_rows_a_view_asks_for_are_closed_up_so_no_row_is_left_empty_between_its_cards(firm, web):
     """The Issues view asks for 2, 8 and 4 rows for its parts: the page has a row for each part, one after
     another, not fourteen rows of which most hold nothing."""
-    code, page = call(web, "GET", "/views/projects-issues", token(firm, "lee"))
+    code, page = call(web, "GET", "/views/project-management-issues", token(firm, "lee"))
     cells = re.findall(r'class="dash-cell k-(\w+)" style="grid-column:\d+/span \d+;grid-row:(\d+)/span (\d+)"', page)
     assert code == 200 and [(k, row, span) for k, row, span in cells] == [
         ("count", "1", "1"), ("count", "1", "1"), ("board", "2", "1"), ("table", "3", "1")], cells

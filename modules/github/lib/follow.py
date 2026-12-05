@@ -25,6 +25,12 @@ def _read(hub, ref):
     return hub.records.read(*str(ref).split("/", 1)) if ref and "/" in str(ref) else None
 
 
+def _project_ref(hub, story: dict) -> str | None:
+    """The project an issue is in: the project at the root of its owners (an issue is owned by an epic, a story or the project)."""
+    chain = hub.owner_chain(story) if story else []
+    return chain[-1] if chain else None
+
+
 def _refs(values) -> list[str]:
     return [r for r in (schema.ref_of(v) for v in values or []) if r]
 
@@ -58,7 +64,7 @@ def _merged_words(hub, sref: str, pr_ref: str, pr: dict) -> list[str]:
 
 def _lead(hub, story: dict) -> str | None:
     """The project lead of a story's project (a member id), or None."""
-    proj = _read(hub, schema.ref_of(story.get("project")))
+    proj = _read(hub, _project_ref(hub, story))
     return (proj or {}).get("lead") or None
 
 
@@ -69,7 +75,7 @@ def _person(hub, mid) -> bool:
 
 def _tell(engine, run, step, text: str, story_ref: str, story: dict, about: str | None = None) -> None:
     """A notice to the story's project lead (the role's holders when the lead cannot be told)."""
-    engine.alert(run, step, text, assignee=_lead(engine.hub, story), role="project-lead", about=about or story_ref)
+    engine.alert(run, step, text, assignee=_lead(engine.hub, story), role="project-management-lead", about=about or story_ref)
 
 
 def _write_told(hub, actor, run, pr_ref: str, told: list) -> None:
@@ -147,7 +153,7 @@ def act_assign(engine, run, step, params, actor):
 
 
 # ---------------------------------------------------------------------------------------------------------- moving
-REVIEW_FLOW, REVIEW_STEP = "projects-review", "review"   # the projects workflow with a review, and the work In review
+REVIEW_FLOW, REVIEW_STEP = "project-management-review", "review"   # the projects workflow with a review, and the work In review
 
 
 def _workflow_of(hub, story: dict) -> str | None:
@@ -155,7 +161,7 @@ def _workflow_of(hub, story: dict) -> str | None:
     wid = (story.get("meta") or {}).get("workflow")
     if wid:
         return wid
-    proj = _read(hub, schema.ref_of(story.get("project")))
+    proj = _read(hub, _project_ref(hub, story))
     return (proj or {}).get("workflow")
 
 
@@ -182,7 +188,7 @@ def _reviewer(engine, sref: str, story: dict, pr: dict) -> str | None:
     its members, one of them. The pull request's own reviewer first, then the project's lead, then the others. None when
     there is nobody."""
     hub = engine.hub
-    proj = _read(hub, schema.ref_of(story.get("project"))) or {}
+    proj = _read(hub, _project_ref(hub, story)) or {}
     members = [str(m).removeprefix("member:") for m in proj.get("members") or []]
     lead = str(proj.get("lead") or "").removeprefix("member:")
     mine = str(schema.ref_of(story.get("assignee")) or story.get("assignee") or "").removeprefix("member:")
@@ -196,7 +202,7 @@ def _reviewer(engine, sref: str, story: dict, pr: dict) -> str | None:
 
 def _answer(engine, sref: str, story: dict, pr: dict, frm: str, to: str, merged: list[str] | None = None):
     """What the story's open work is answered with when GitHub moves it, and who is given the work the move sets going:
-    ``(answer, assign)``; ``assign`` is the engine's picks (``{"projects-review/review": "<member>"}``), empty when none
+    ``(answer, assign)``; ``assign`` is the engine's picks (``{"project-management-review/review": "<member>"}``), empty when none
     is needed. ``(None, {})`` when it cannot be answered (a move to In progress with nobody assigned). Each answer names
     the pull request in plain words (the Pull requests tab has the link); the move's History line is ``_said``."""
     hub = engine.hub
@@ -446,7 +452,7 @@ def act_tell(engine, run, step, params, actor):
                         f"request {_pull_words(pr)} is {'a draft' if pr.get('state') == 'draft' else 'still open'} for "
                         f"it. Nothing was reopened: raise a follow-up issue if there is more to do.")
                 lead, mine = _lead(hub, story), story.get("assignee")
-                engine.alert(run, step, text, assignee=lead, role="project-lead", about=pr_ref)
+                engine.alert(run, step, text, assignee=lead, role="project-management-lead", about=pr_ref)
                 if mine and mine != lead and _person(hub, mine):
                     engine.alert(run, step, text, assignee=mine, about=pr_ref)
                 told.append(flag)
@@ -466,7 +472,7 @@ def act_tell(engine, run, step, params, actor):
         now.add(flag)
         if flag not in told:
             proj = _read(hub, schema.ref_of(pr.get("project"))) or {}
-            engine.alert(run, step, str(pr["held_why"]), assignee=proj.get("lead") or None, role="project-lead",
+            engine.alert(run, step, str(pr["held_why"]), assignee=proj.get("lead") or None, role="project-management-lead",
                          about=pr_ref)
             told.append(flag)
             said += 1
@@ -498,7 +504,7 @@ def act_link(engine, run, step, params, actor):
     if story is None or not hub.is_a(sref.split("/", 1)[0], "Issue"):
         return _not_linked("that is not a story, bug or task. Pick an issue.")
     name = _name(hub, sref, story)
-    if schema.ref_of(story.get("project")) != schema.ref_of(pr.get("project")):
+    if _project_ref(hub, story) != schema.ref_of(pr.get("project")):
         proj = _read(hub, schema.ref_of(pr.get("project"))) or {}
         return _not_linked(f"{name} is in another project. Pick an issue of {proj.get('title') or proj.get('code') or 'the same project'}"
                            f", the project of {pr.get('repo')}.")
@@ -528,7 +534,7 @@ def act_link(engine, run, step, params, actor):
     except Exception as exc:  # noqa: BLE001 - the link is made; what follows from it can be started again by a poll
         follow = None
         engine.alert(run, step, f"{name} is linked, but following the pull request did not start: {str(exc)[:200]}",
-                     assignee=_lead(hub, story), role="project-lead", about=pr_ref)
+                     assignee=_lead(hub, story), role="project-management-lead", about=pr_ref)
     words = "unlinked from" if change == "unlink" else "linked to"
     if change == "unlink" and sref in keyed:   # a hand link made before its key was written: the key still links it
         return {"linked": True, "stories": stories, "follow": follow,

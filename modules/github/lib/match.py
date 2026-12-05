@@ -56,7 +56,8 @@ def issue_ref(hub, code: str, number: int, project: str) -> str | None:
     if "/" not in ref or not hub.is_a(ref.split("/", 1)[0], "Issue"):
         return None
     rec = hub.records.read(*ref.split("/", 1))
-    return ref if rec is not None and schema.ref_of(rec.get("project")) == project else None
+    chain = hub.owner_chain(rec) if rec is not None else []
+    return ref if chain and chain[-1] == project else None
 
 
 def keyed(hub, code: str, project: str, *, title="", branch="", body="") -> list[str]:

@@ -1,0 +1,70 @@
+id = "project-management-epic-plan"
+title = "Plan an epic from this page"
+summary = """Makes an epic in the project you choose, planned from this page, and opens it. The project assistant drafts
+stories from this page, and you review them before any story is made. The page itself is not changed."""
+record = "WikiPage"
+
+# Started by hand on a wiki page that is not archived (its page offers it to a project lead). The run ends at once, so
+# a page may be planned from again for another epic. It acts only: it makes the epic, with the page as its source and
+# the lead as its reporter. The epic's own workflow (project-management-epic) does the rest: it starts in Drafting stories, the
+# assistant drafts, and the epic waits in Reviewing stories for the lead who planned it (its reporter) to make the
+# stories. The form asks only for the project and the title; the lead who started it lands on the new epic ([start] open).
+[trigger]
+starters = ["project-management-lead"]
+where = "record.status == 'published'"
+where_says = "publish the page first: an epic is planned only from a published page"
+
+[[input]]
+name = "project"
+label = "Project"
+type = "reference"
+target = ["Project"]
+of_record = false     # a project is no one the page is about
+required = true
+help = "the project the epic is made in"
+
+[[input]]
+name = "title"
+label = "Epic title"
+type = "string"
+default = "{{record.title}}"   # the page's title, filled in on the form; a leading "Plan:" is left off the epic's
+help = "starts as the page's title; a leading “Plan:” is left off"
+
+[[input]]
+name = "goal"
+label = "Goal"
+type = "text"
+hidden = true         # not asked on the form: the stories are drafted from the page; a call may still give it
+help = "what it is for, in a few sentences (the stories are drafted from this and from the page)"
+
+[start]
+label = "Epic planned"
+open = "make"         # the lead who planned it lands on the new epic, where its stories are being drafted
+
+[[start.do]]
+id = "named"
+title = "Name the epic"
+action = "project-management.epic-title"
+[start.do.params]
+title = "{{input.title}}"
+
+[[start.do]]
+id = "make"
+title = "Make the epic from the page"
+action = "record.create"
+[start.do.params]
+type = "Epic"
+[start.do.params.data]
+title = "{{named.title}}"
+description = "{{input.goal}}"
+owned_by = { reference = "{{input.project}}" }
+reporter = "{{run.started_by}}"
+source = { reference = "{{run.record}}" }
+
+# the epic's own page, said in the run's result, which links it (a reference in these words is a link)
+[[start.do]]
+id = "made"
+title = "Say where the epic is"
+action = "context.set"
+[start.do.params]
+summary = "Made the epic {{make.reference}}. Open it to read it and to see its stories."

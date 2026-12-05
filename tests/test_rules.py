@@ -3098,7 +3098,7 @@ def test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes(tmp_path,
     gp = packmod.load("general-practice", run_modules=False)
     hv = packmod.load("harbourview", run_modules=False)
     assert [m.id for m in gp.modules] == [] and [m.id for m in hv.modules] == ["dms", "qms", "wiki", "wiki-sop",
-                                                                         "inventory", "projects"]
+                                                                         "inventory", "project-management"]
     assert hv.id == gp.id == "general-practice" and hv.version == gp.version and hv.subject_type == "Patient"
     assert set(gp.type_sources) <= set(hv.type_sources) and set(gp.workflow_sources) <= set(hv.workflow_sources)
 
@@ -17363,7 +17363,7 @@ def test_a_widgets_add_offers_a_create_naming_the_viewed_record_only_to_whoever_
     (tests/test_projects_epic_page.py)."""
     import test_projects_epic_page as t
     with t.served(projects_firm) as web:
-        t.test_add_a_story_opens_the_create_with_the_epic_and_its_project_filled_in(projects_firm, web)
+        t.test_add_a_story_opens_the_create_with_the_epic_filled_in(projects_firm, web)
         lee = projects_firm.member("lee")  # an epic of its own: the first made the project WEB
         epic = t.issue(projects_firm, lee, t.project(projects_firm, lee, "ADD"), "Search", kind="Epic")
         t.test_add_is_offered_only_to_someone_who_may_create_one(projects_firm, web, monkeypatch, epic=epic)
@@ -17379,29 +17379,16 @@ def test_a_timelines_progress_counts_what_is_done_under_each_bar_of_what_the_rea
 
 
 def test_an_epic_closes_by_itself_when_nothing_under_it_is_open_and_by_hand_it_is_refused_while_anything_is(projects_firm):
-    """``projects-epic-close`` closes an epic through its own project's workflow once nothing under it at any level is
+    """``project-management-epic-close`` closes an epic through its own project's workflow once nothing under it at any level is
     open and at least one is done; closing it by hand with anything open under it is refused, naming what is open
     (tests/test_projects_epic_close.py)."""
     import test_projects_epic_close as t
-    t.test_an_epic_closes_once_everything_under_it_at_every_level_is_done_and_nested_epics_close_inside_out(projects_firm)
+    t.test_an_epic_closes_once_everything_under_it_at_every_level_is_done(projects_firm)
 
 
 def test_an_epic_with_everything_dropped_or_nobody_to_close_it_stays_open_and_the_lead_is_told(projects_firm):
     import test_projects_epic_close as t
     t.test_an_epic_with_everything_under_it_dropped_stays_open_and_the_lead_is_told(projects_firm)
-
-
-def test_one_epic_that_cannot_be_closed_never_undoes_another_s_close_and_the_lead_is_told_once(projects_firm, monkeypatch):
-    """Each epic's moves are their own savepoint: an inner epic stays closed when the outer one's move is refused, and a
-    move that did not happen for a reason other than nothing to do tells the lead, once (tests/test_projects_epic_close.py)."""
-    import test_projects_epic_close as t
-    t.test_an_inner_epic_stays_closed_when_the_move_of_the_one_outside_it_is_refused_and_the_lead_is_told(
-        projects_firm, monkeypatch)
-
-
-def test_nested_epics_tell_the_lead_of_one_that_cannot_be_closed_once_and_not_once_for_each_close(projects_firm, monkeypatch):
-    import test_projects_epic_close as t
-    t.test_nested_epics_tell_the_lead_once_not_once_for_each_close_that_settles_the_outer_one(projects_firm, monkeypatch)
 
 
 def test_closing_an_epic_by_hand_is_refused_while_anything_under_it_is_open(projects_firm):
@@ -17423,7 +17410,7 @@ def test_an_epic_already_complete_before_an_upgrade_closes_at_the_next_issue_com
 
 
 def test_an_epic_walks_a_workflow_of_its_own_from_drafting_stories_to_in_progress(projects_firm):
-    """The Epic type names ``projects-epic``: a new epic starts in Drafting stories, the draft moves it to Reviewing
+    """The Epic type names ``project-management-epic``: a new epic starts in Drafting stories, the draft moves it to Reviewing
     stories by itself, making the stories clears the draft and starts it (tests/test_projects_epics.py)."""
     import test_projects_epics as t
     t.test_a_new_epic_starts_in_drafting_stories_and_the_assistant_has_the_draft_to_do(projects_firm)
@@ -17444,7 +17431,7 @@ def test_making_the_stories_clears_the_table_hides_the_field_and_starts_the_epic
 
 def test_an_epic_with_nothing_to_work_on_is_not_started_and_is_told_what_to_do(projects_firm):
     """"This epic can't be started yet: it has no draft stories to make and nothing under it. Add a story under it, or
-    draft again, then make the stories and start it." (``projects.epic-has-work``; tests/test_projects_epics.py)."""
+    draft again, then make the stories and start it." (``project-management.epic-has-work``; tests/test_projects_epics.py)."""
     import test_projects_epic_page as page
     import test_projects_epics as t
     with page.served(projects_firm) as w:
@@ -17453,7 +17440,7 @@ def test_an_epic_with_nothing_to_work_on_is_not_started_and_is_told_what_to_do(p
 
 
 def test_each_story_is_made_with_the_person_its_row_names_and_none_is_made_while_a_row_has_no_one(projects_firm):
-    """The lead picks a person for each draft row while approving (``projects.story-people``; version 13 of projects)."""
+    """The lead picks a person for each draft row while approving (``project-management.story-people``; version 13 of projects)."""
     import test_projects_epics as t
     t.test_each_story_is_made_with_the_person_its_row_names_and_is_in_their_inbox(projects_firm)
 
@@ -17475,9 +17462,9 @@ def test_drafting_again_and_asking_for_more_stories_go_back_to_drafting_stories_
         projects_firm)
 
 
-def test_an_epic_that_is_not_in_progress_is_not_closed_and_what_is_above_it_waits(projects_firm):
+def test_an_epic_that_is_not_in_progress_is_not_closed_by_a_story_under_it_being_done(projects_firm):
     import test_projects_epic_close as t
-    t.test_an_epic_still_being_drafted_or_reviewed_is_not_closed_and_what_is_above_it_waits(projects_firm)
+    t.test_an_epic_still_being_drafted_is_not_closed_by_the_story_under_it_being_done(projects_firm)
 
 
 def test_the_projects_upgrade_carries_each_epic_to_the_state_that_matches(projects_firm):
@@ -17863,7 +17850,7 @@ def test_a_move_s_checks_are_decided_before_the_work_is_consumed(parcels):
 
 
 def test_an_epic_with_open_issues_under_it_is_not_closed_by_finishing_its_work(projects_firm):
-    """The same rule for the projects module's check on closing an epic: refused in the dialog, the work still open."""
+    """The same rule for the project-management module's check on closing an epic: refused in the dialog, the work still open."""
     import test_move_refused_first as t
     t.test_an_epic_with_open_issues_under_it_is_refused_at_the_call_with_its_work_still_open(projects_firm)
 

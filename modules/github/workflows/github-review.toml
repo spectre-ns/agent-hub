@@ -25,7 +25,7 @@ where = "record.review_wanted"
 when = "record.review_wanted and not before.review_wanted"
 ends_when_not = true
 one_open_per = "record"
-starters = ["project-lead"]
+starters = ["project-management-lead"]
 
 [start]
 to = "reviewing"
@@ -45,7 +45,7 @@ skill = "github-review"
 risk = "low"
 context = ["provider:github-pr"]
 due = "1h"
-people_role = "project-lead"
+people_role = "project-management-lead"
 instructions = """Read the change and give a verdict and your findings. The findings are posted on the pull request as a
 comment. From the review agent, it is signed as the review agent's, with nobody reading it first: keep to what you found
 in the change. From a person who took the review over, it is posted under that person's name, as their own comment."""
@@ -104,7 +104,7 @@ tone = "attention"
 id = "by-hand"
 title = "Send the review's findings, or drop them"
 kind = "task"
-role = "project-lead"
+role = "project-management-lead"
 persons_only = true
 context = ["review"]
 instructions = """The review's comment could not be posted. This page's History says why. Its findings are below, whether the

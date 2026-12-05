@@ -190,7 +190,7 @@ def test_a_private_projects_record_is_given_only_when_both_are_on_it(team):
     bug = _lake_bug(h)
     title = h.records.read(*bug.split("/", 1))["title"]
     ethan, noah = h.member(ETHAN), h.member("noah")
-    cases = [(ethan, "projects-assistant", True), (noah, "projects-assistant", False),
+    cases = [(ethan, "project-management-assistant", True), (noah, "project-management-assistant", False),
              (ethan, "projects-agent", False), (noah, "projects-agent", False)]
     for person, agent, given_ in cases:
         seen = scripted(h)
@@ -207,7 +207,7 @@ def test_a_private_projects_record_is_given_only_when_both_are_on_it(team):
     from nova.web.server import App
     from test_web import token
     app = App(h)
-    for who, agent, listed in [(ethan, "projects-assistant", True), (noah, "projects-assistant", False),
+    for who, agent, listed in [(ethan, "project-management-assistant", True), (noah, "project-management-assistant", False),
                                (ethan, "projects-agent", False)]:
         cid = chat_of(h).start(who, agent)["id"]
         st, _, out = app.handle("GET", f"/api/links/suggest?type=&q={title.split()[0]}&chat={cid}",

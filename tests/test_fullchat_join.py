@@ -72,7 +72,7 @@ def test_both_features_use_the_one_extension_point_once_each(team):
 
 def test_an_extension_tool_not_offered_is_refused_alike_and_one_offered_has_its_arguments_checked(team):
     # an agent that is neither: both features' tools are names it was not given
-    seen, cid, msgs = _talk(team, ETHAN, "projects-assistant", "hello",
+    seen, cid, msgs = _talk(team, ETHAN, "project-management-assistant", "hello",
                             {"calls": [{"name": "sources_search", "args": {"query": "x"}},
                                        {"name": "draft_change", "args": BUG},
                                        {"name": "approve_everything", "args": {}}]}, {"text": "ok"})
@@ -112,12 +112,12 @@ def test_the_picker_and_the_panel_know_each_kind_from_nova_not_from_a_guess(team
     app, tok = App(team), token(team, CHLOE)
     got = {x["id"]: [k["id"] for k in x["kinds"]] for x in _api(app, "GET", "/api/chats", tok)[1]["agents"]}
     assert got["config-assistant"] == ["configuration"] and got[aid] == ["documents"]
-    assert got["projects-researcher"] == ["internet"] and got["projects-assistant"] == []
+    assert got["projects-researcher"] == ["internet"] and got["project-management-assistant"] == []
     assert got["pr-reviewer"] == ["internet"] and "projects-planner" not in got   # the researcher alone plans
     # a profile that names sources makes nothing of an agent; the mark does
-    team.db.members.set("projects-assistant", {"profile": {**team.member("projects-assistant")["profile"], "sources": ["x"]}})
+    team.db.members.set("project-management-assistant", {"profile": {**team.member("project-management-assistant")["profile"], "sources": ["x"]}})
     got = {x["id"]: [k["id"] for k in x["kinds"]] for x in _api(app, "GET", "/api/chats", tok)[1]["agents"]}
-    assert got["projects-assistant"] == []
+    assert got["project-management-assistant"] == []
 
 
 def test_the_panel_lists_only_the_sources_the_viewer_may_read_and_counts_the_rest(team):
@@ -170,7 +170,7 @@ def test_a_workflow_state_the_types_status_field_lacks_is_a_problem_on_the_card(
     ops = [{"op": "add_state", "id": "on-hold", "label": "On hold", "tone": "waiting", "work": {"instructions": "Wait."}},
            {"op": "add_edge", "id": "pause", "label": "Pause", "from": "in-progress", "to": "on-hold"},
            {"op": "add_edge", "id": "resume", "label": "Resume", "from": "on-hold", "to": "in-progress"}]
-    for wid in ("projects-simple", "projects-review"):
+    for wid in ("project-management-simple", "project-management-review"):
         _, cid, msgs = _talk(team, SOPHIE, "config-assistant", "please", {"calls": [
             {"name": "draft_change", "args": {"what": "workflow", "target": wid, "summary": "w", "ops": ops}}]},
                              {"text": "ok"})
@@ -195,7 +195,7 @@ def test_that_problem_goes_once_the_type_has_the_state(team):
            {"op": "add_edge", "id": "pause", "label": "Pause", "from": "in-progress", "to": "on-hold"},
            {"op": "add_edge", "id": "resume", "label": "Resume", "from": "on-hold", "to": "in-progress"}]
     _, cid, msgs = _talk(team, SOPHIE, "config-assistant", "please", {"calls": [
-        {"name": "draft_change", "args": {"what": "workflow", "target": "projects-simple", "summary": "w", "ops": ops}}]},
+        {"name": "draft_change", "args": {"what": "workflow", "target": "project-management-simple", "summary": "w", "ops": ops}}]},
                          {"text": "ok"})
     part = next(p for m in msgs for p in (m.get("parts") or []) if p["kind"] == "draft")
     # the status check no longer names it (the type's own other check, where a cancelled state goes, is its own)
@@ -232,7 +232,7 @@ def test_the_demo_has_one_approved_wiki_helper_that_anyone_may_talk_with_and_the
 def _public_story(hub, words):
     """A story of the open Platform project (anyone who reads stories reads it), with words of its own."""
     proj = next(p for p in hub.records.search("Project") if p.get("code") == "PLAT")
-    s = next(r for r in hub.records.search("Story", limit=50) if r["project"]["reference"] == f"Project/{proj['id']}")
+    s = next(r for r in hub.records.search("Story", limit=50) if hub.owner_chain(r)[-1] == f"Project/{proj['id']}")
     hub.update_record(hub.member(CHLOE), f"Story/{s['id']}", {"description": words})
     return f"Story/{s['id']}"
 
@@ -287,9 +287,9 @@ def test_a_tree_source_that_reaches_a_record_out_of_scope_never_shows_it_to_the_
     h = team
     private, _proj = lake_story(h)
     open_story = _public_story(h, "Environments are cleaned up on Friday evening, the tangerine rule.")
-    epic = h.records.read(*open_story.split("/"))["parent"]["reference"]
+    epic = h.records.read(*open_story.split("/"))["owned_by"]["reference"]
     private_rec = h.records.read(*private.split("/"))
-    h.db.links.insert({"_id": f"{private}|parent|{epic}", "from_ref": private, "rel": "parent", "to_ref": epic})
+    h.db.links.insert({"_id": f"{private}|owned_by|{epic}", "from_ref": private, "rel": "owned_by", "to_ref": epic})
     aid = made_by(h, [f"tree:{epic}"], approver=a_third_policy_owner(h), name="Epic reader")
     assert private in {r["ref"] for r in sources.resolve(h, sources.active_version(h, aid)["sources"])}   # walked
     q = "tangerine rule rollback codeword"

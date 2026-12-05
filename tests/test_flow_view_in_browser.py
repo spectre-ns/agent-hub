@@ -168,7 +168,7 @@ def served(hub, path, script, width, height, propose=None):
 
 @pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
 def test_a_click_or_a_key_on_a_state_or_a_way_out_opens_its_details_beside_the_graph(firm, width, height):  # noqa: F811
-    got = served(firm, "/workflows/projects-epic", BREAKDOWN, width, height)
+    got = served(firm, "/workflows/project-management-epic", BREAKDOWN, width, height)
     assert got.get("error") is None, got.get("error")
     assert got["start"]["hidden"] and got["start"]["hint"]
     for words in ("agent here could do", "taken with no one", "runs 2 automations"):
@@ -230,10 +230,10 @@ def test_a_way_out_taken_with_no_click_is_dotted_and_says_auto_and_a_decision_sa
 
 
 def test_the_proposed_version_is_drawn_the_same_and_opens_its_details(firm):  # noqa: F811
-    source = firm.workflow("projects-epic")[1]["source"].replace("Put the drafted stories on the epic",
+    source = firm.workflow("project-management-epic")[1]["source"].replace("Put the drafted stories on the epic",
                                                                       "Put the drafted rows on the epic")
     firm.propose_workflow(firm.member("lee"), source, "Say it differently")
-    got = served(firm, "/workflows/projects-epic", PROPOSED, 1440, 900)
+    got = served(firm, "/workflows/project-management-epic", PROPOSED, 1440, 900)
     assert got.get("error") is None, got.get("error")
     assert got["ids"] == ["wf-boot", "v2-boot"]
     assert "Put the drafted rows on the epic" in got["proposed"]["text"] and not got["proposed"]["activeOpen"] and got["closed"]
@@ -273,7 +273,7 @@ def test_no_arrow_of_the_epic_workflow_runs_through_a_box_and_the_way_back_goes_
     in its row: the line out of its side ran through that box and out of the other side, so it read as if making the
     stories sent the epic back to drafting. A way that would pass through a box of its row leaves by the gap between
     the rows instead."""
-    got = served(firm, "/workflows/projects-epic", ROUTES, 1440, 900)
+    got = served(firm, "/workflows/project-management-epic", ROUTES, 1440, 900)
     assert got.get("error") is None, got.get("error")
     words = got["words"]
     assert got["lines"] and got["boxes"] > 10

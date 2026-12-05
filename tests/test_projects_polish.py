@@ -1,4 +1,4 @@
-"""Round-4 polish of the projects module and the pages under it: form defaults, the sidebar, list columns, a key's
+"""Round-4 polish of the project-management module and the pages under it: form defaults, the sidebar, list columns, a key's
 address with its query, the issue page's followers and links, the step's heading, the roadmap's axis and the card
 grip. Each takes the real path (the web form or route, the real workflow)."""
 
@@ -12,7 +12,7 @@ from nova.web import assets, timeline
 from nova.web.server import App
 from conftest import item_for, quiet
 from nova.agents.runner import run_all_local
-from test_projects import (assistant, do, firm, issue, project, run_of, sprint, sprint_work, start, today,  # noqa: F401 - fixtures
+from test_projects import (assistant, do, firm, issue, plan_of, project, run_of, sprint, sprint_work, start, today,  # noqa: F401 - fixtures
                            web)
 from test_web import call, token
 
@@ -28,12 +28,12 @@ def selected(page: str, name: str) -> str:
 def test_a_new_work_log_form_starts_on_today_and_on_whoever_is_logging(firm, web):
     lee = firm.member("lee")
     story = issue(firm, lee, project(firm, lee, "WEB"))
-    code, page = call(web, "GET", f"/records/WorkLog/new?issue={story}", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/WorkLog/new?owned_by={story}", token(firm, "lee"))
     assert code == 200
     assert re.search(rf'<input[^>]*type="date"[^>]*name="on"[^>]*value="{today(firm)}"', page) or \
         re.search(rf'<input[^>]*name="on"[^>]*value="{today(firm)}"', page), page
     assert selected(page, "who") == "lee"
-    code, page = call(web, "GET", f"/records/WorkLog/new?issue={story}", token(firm, "kim"))
+    code, page = call(web, "GET", f"/records/WorkLog/new?owned_by={story}", token(firm, "kim"))
     assert selected(page, "who") == "kim"  # whoever is making it, not a fixed person
 
 
@@ -41,7 +41,7 @@ def test_a_form_shown_again_after_a_refusal_keeps_what_was_typed_not_the_default
     lee = firm.member("lee")
     story = issue(firm, lee, project(firm, lee, "WEB"))
     code, page = call(web, "POST", "/records/WorkLog", token(firm, "lee"),
-                      form={"issue": story, "hours": "", "on": "2026-01-05", "who": ""})
+                      form={"owned_by": story, "hours": "", "on": "2026-01-05", "who": ""})
     assert code in (200, 422) and "2026-01-05" in page and f'value="{today(firm)}"' not in page
     assert selected(page, "who") == ""
 
@@ -50,10 +50,11 @@ def test_a_new_issue_form_starts_with_its_reporter_so_it_has_a_follower(firm, we
     lee = firm.member("lee")
     proj = project(firm, lee, "WEB")
     tok = token(firm, "lee")
-    code, page = call(web, "GET", f"/records/Story/new?project={proj}", tok)
+    plan = plan_of(firm, lee, proj)
+    code, page = call(web, "GET", f"/records/Story/new?owned_by={plan}", tok)
     assert code == 200 and selected(page, "reporter") == "lee"
     code, _ = call(web, "POST", "/records/Story", tok,
-                   form={"title": "Saved carts", "project": proj, "reporter": selected(page, "reporter")})
+                   form={"title": "Saved carts", "owned_by": plan, "reporter": selected(page, "reporter")})
     assert code in (200, 303)
     made = next(r for r in firm.records.search("Story", limit=None) if r["title"] == "Saved carts")
     assert [m["id"] for m in firm.following.followers(f"Story/{made['id']}", made)] == ["lee"]
@@ -138,9 +139,9 @@ def test_a_key_address_carries_its_query_to_the_page(firm):
     app = App(firm, dev=False)
     auth = {"authorization": f"Bearer {token(firm, 'lee')}"}
     for query in ("tab=history", "edit=1", "tab=links&x=1"):
-        status, headers, _ = app.handle("GET", f"/WEB-1?{query}", auth, b"")
+        status, headers, _ = app.handle("GET", f"/{firm.key_of(story)}?{query}", auth, b"")
         assert status == 303 and headers["Location"] == f"/records/{story}?{query}", headers
-    status, headers, _ = app.handle("GET", "/WEB-1", auth, b"")
+    status, headers, _ = app.handle("GET", f"/{firm.key_of(story)}", auth, b"")
     assert headers["Location"] == f"/records/{story}"
 
 
@@ -159,11 +160,11 @@ def test_a_view_s_tab_keeps_the_page_wide_with_the_side_column_as_a_row_of_cards
     lee = firm.member("lee")
     epic = issue(firm, lee, project(firm, lee, "WEB"), "Customer accounts", kind="Epic")
     pages = {}
-    for tab in ("details", "view-projects-epic", "signatures", "links", "history", "work"):
+    for tab in ("details", "view-project-management-epic", "signatures", "links", "history", "work"):
         code, pages[tab] = call(web, "GET", f"/records/{epic}?tab={tab}", token(firm, "lee"))
         assert code == 200, tab
-    assert 'aria-current=page>Epic<' in pages["view-projects-epic"]  # the view's own tab
-    assert '<div class="issue wide"><div>' in pages["view-projects-epic"]  # a view has the page's width
+    assert 'aria-current=page>Epic<' in pages["view-project-management-epic"]  # the view's own tab
+    assert '<div class="issue wide"><div>' in pages["view-project-management-epic"]  # a view has the page's width
     for tab in ("details", "signatures", "links", "history", "work"):
         assert '<div class="issue"><div>' in pages[tab] and "issue wide" not in pages[tab], tab  # the column at the right
     for tab, page in pages.items():
@@ -211,7 +212,7 @@ def test_every_direct_child_of_the_side_column_is_a_side_block_section_on_a_reco
     tok = token(firm, "lee")
     seen = set()
     for ref in (story, epic):
-        for tab in ("details", "view-projects-epic", "view-projects-story", "signatures", "links", "history", "work"):
+        for tab in ("details", "view-project-management-epic", "view-project-management-story", "signatures", "links", "history", "work"):
             code, page = call(web, "GET", f"/records/{ref}?tab={tab}", tok)
             if code != 200:
                 continue
@@ -280,9 +281,9 @@ def test_what_can_be_dragged_shows_a_grip():
 def test_the_views_of_charts_and_timelines_leave_no_empty_block_under_them(firm):
     """A widget's grid height is a minimum: a chart or timeline given more rows than it needs leaves an empty block in its
     card, so each says one row and grows to what it draws."""
-    for vid, kinds in (("projects-roadmap", ("timeline",)), ("projects-reports", ("chart", "history")),
-                       ("projects-sprint-report", ("history", "chart")), ("projects-epic", ("chart", "tree")),
-                       ("projects-release", ("chart", "table"))):
+    for vid, kinds in (("project-management-roadmap", ("timeline",)), ("project-management-reports", ("chart", "history")),
+                       ("project-management-sprint-report", ("history", "chart")), ("project-management-epic", ("chart", "tree")),
+                       ("project-management-release", ("chart", "table"))):
         v = firm.view(vid)
         for w in v.widgets:
             if w["kind"] in kinds:
@@ -311,7 +312,7 @@ def test_a_card_and_a_row_that_can_be_dragged_draw_a_grip_in_the_browser():
 def _backlog(firm, web, proj, tok):
     """The project's backlog page as it is drawn, and the places its rows offer (``data-place``, by the title
     each row shows)."""
-    code, page = call(web, "GET", f"/records/{proj}?tab=view-projects-backlog", tok)
+    code, page = call(web, "GET", f"/records/{proj}?tab=view-project-management-backlog", tok)
     assert code == 200, page
     rows = {}
     for m in re.finditer(r'<li data-place="([^"]+)" data-version="([^"]*)"[^>]*class="rank-row"[^>]*>(.*?)</li>', page, re.S):
@@ -335,9 +336,10 @@ def test_a_row_of_the_backlog_is_placed_by_the_record_it_is_not_the_family_its_l
     lee, proj, one, a, b, c = _kinds_backlog(firm)
     tok = token(firm, "lee")
     page, rows = _backlog(firm, web, proj, tok)
-    assert {k: v[0] for k, v in rows.items()} == {"Alpha": a, "Beta": b, "Gamma": c}, rows
+    assert {k: v[0] for k, v in rows.items() if k != "Plan"} == {"Alpha": a, "Beta": b, "Gamma": c}, rows  # (Plan: the epic they are in)
     assert "data-place=\"Issue/" not in page
-    titles = lambda: [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])]  # noqa: E731
+    titles = lambda: [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])  # noqa: E731
+                      if r["title"] != "Plan"]  # (the epic the stories are in is no part of what is dragged)
     # Gamma dropped above Alpha (a story above a story, with a bug below them): the page's own values
     place, ver = rows["Gamma"]
     code, got = call(web, "POST", f"/records/{place}/place", tok,
@@ -356,7 +358,7 @@ def test_a_row_of_the_backlog_is_placed_by_the_record_it_is_not_the_family_its_l
     place, ver = rows["Beta"]
     code, got = call(web, "POST", f"/records/{place}/place", tok,
                      form={"sections": "sprint", "section": one, "rank": "rank", "_version": ver,
-                           "view": "projects-backlog", "widget": "1", "of": proj, "_back": f"/records/{proj}"})
+                           "view": "project-management-backlog", "widget": "1", "of": proj, "_back": f"/records/{proj}"})
     assert code == 303, got
     assert schema.ref_of(firm.read_record(lee, b)["sprint"]) == one
 
@@ -369,20 +371,20 @@ def test_a_place_addressed_to_the_family_is_the_place_of_the_record_it_names(fir
     code, got = call(web, "POST", f"/records/Issue/{c.split('/')[1]}/place", tok,
                      form={"before": a, "rank": "rank", "_back": f"/records/{proj}"})
     assert code == 303, got
-    assert [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])] == [
-        "Gamma", "Alpha", "Beta"]
+    assert [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])
+            if r["title"] != "Plan"] == ["Gamma", "Alpha", "Beta"]
     code, got = call(web, "POST", "/records/Issue/nosuchid/place", tok, form={"before": a})
     assert code in (404, 422) and "nosuchid" in got
 
 
 def test_a_story_and_a_bug_dragged_in_the_backlog_in_the_browser_are_placed_by_the_real_route(firm, web):
-    """Run in headless Chrome (NOVA_TEST_CHROME_LIBS=<dir>): the projects module's own backlog page, drawn by the
+    """Run in headless Chrome (NOVA_TEST_CHROME_LIBS=<dir>): the project-management module's own backlog page, drawn by the
     server, with the real script; a story dragged above a bug and a bug dragged into a sprint post to the record's own
     type, and the real route writes what the drop asks."""
     from test_drag_in_browser import _form, _in_chrome
     lee, proj, one, a, b, c = _kinds_backlog(firm)
     tok = token(firm, "lee")
-    code, page = call(web, "GET", f"/records/{proj}?tab=view-projects-backlog", tok)
+    code, page = call(web, "GET", f"/records/{proj}?tab=view-project-management-backlog", tok)
     assert code == 200
     ranked = re.search(r"<div class='ranked'.*?</section></div>(?=</div>)", page, re.S)
     assert ranked, "the backlog draws no list in manual order"
@@ -402,7 +404,8 @@ def test_a_story_and_a_bug_dragged_in_the_backlog_in_the_browser_are_placed_by_t
     mine, theirs = (_form(p) for p in got["posted"])
     assert got["posted"][0]["url"] == f"/records/{c}/place" and mine["before"] == b
     assert got["posted"][1]["url"] == f"/records/{b}/place" and theirs["section"] == one
-    titles = lambda: [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])]  # noqa: E731
+    titles = lambda: [r["title"] for r in sorted(firm.search_records(lee, "Issue", limit=None), key=lambda r: r["rank"])  # noqa: E731
+                      if r["title"] != "Plan"]  # (the epic the stories are in is no part of what is dragged)
     for post, asked in zip(got["posted"], (mine, theirs)):
         code, text = call(web, "POST", post["url"], tok, form={**asked, "_back": f"/records/{proj}"})
         assert code == 303, text

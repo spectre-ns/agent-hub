@@ -5161,6 +5161,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         rt = self.record_type(rtype)
         if not rt or not rt.parent:
             return [rtype] if rt else []
+        if rt.owner and rt.parent == rt.owner["path"]:  # the owners are the tree: the types of one family walk it as one
+            kin = {rtype, *rt.ancestors} - {schema.ROOT} - set(schema.bases())
+            return [rtype] + [tid for tid, other in sorted(self.record_types().items())
+                              if tid != rtype and not other.abstract and other.owner and other.parent == other.owner["path"]
+                              and kin & ({tid, *other.ancestors} - {schema.ROOT} - set(schema.bases()))]
         mine = rt.field(rt.parent)["target"]
         base = schema.tree_base(rt)  # under a core base that names a parent: every type under it has the one tree
         out = [rtype]
@@ -6910,15 +6915,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         was, now = reachmod.scope_ref(self, before, plan), reachmod.scope_ref(self, rec, plan)
         if was == now:
             return
-        todo = [ref]
-        while todo:
-            owner = todo.pop()
-            for pt in self.part_types(owner.split("/", 1)[0]):
-                f = pt.field(pt.part_of["field"])
-                for row in self.db.links.find({"to_ref": owner, "rel": f["rel"] if f else pt.part_of["field"],
-                                               "from_ref": {"$regex": f"^{re.escape(pt.id)}/"}}):
-                    self.db.records.update({"_id": row["from_ref"]}, {"$set": {"scope": now}})
-                    todo.append(row["from_ref"])
+        for below in self.owned_below(ref):  # whatever it owns, parts or not, to any depth
+            self.db.records.update({"_id": below}, {"$set": {"scope": now}})
 
     def _rekeyed(self, rt: schema.RecordType, before: dict, after: dict) -> tuple[str, str, str | None, str] | None:
         """A record of a type keyed from a record (``key = { from = ... }``) that now points at another one is keyed

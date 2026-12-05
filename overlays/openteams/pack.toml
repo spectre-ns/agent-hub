@@ -7,7 +7,7 @@
 # work and the policies that must be followed, approved) and relationships (the client organisations and contacts, and
 # the enquiries that become clients).
 #
-# Its agents: the projects module's two, an assistant that triages new issues, breaks an epic into stories and drafts
+# Its agents: the project-management module's two, an assistant that triages new issues, breaks an epic into stories and drafts
 # release notes and sprint summaries for a project lead to accept, and an agent that does the issues assigned to it
 # (neither reviews or signs; the second stays on Nova's default model, a local one). Then two of the company's own, for the path
 # from an idea to finished work (plan or research in chat, a wiki page, an epic, stories, pull requests, review, closure):
@@ -32,13 +32,14 @@
 # by strangers) only through the module's provider, reads no batch or proposal record and writes nothing: a person decides on
 # each draft. It needs the server's key to answer (NOVA_ALLOW_EXTERNAL_MODELS=1, ANTHROPIC_API_KEY).
 #
-# From a plan to the work: "Plan an epic from this page" (wiki-epic) makes an epic that names its page, and the assistant
+# From a plan to the work: "Plan an epic from this page" (project-management) makes an epic that names its page, and the assistant
 # drafts its stories for a project lead to approve; the github module follows each story's pull requests (its stories
 # move with their review and merge), and an epic closes by itself when everything under it is done.
 base = "project-management"
 
-# each listed after what it builds on: wiki-epic needs projects and the wiki, wiki-research and sbir the wiki, github projects
-modules = ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+# each listed after what it builds on: project-management (which carries planning an epic from a page and researching one) and
+# sbir need the wiki, github project-management
+modules = ["wiki", "project-management", "sbir", "dms", "crm", "github"]
 
 # The practice decided to run the researcher (which plans too), the assistant and the pull request reviewer on
 # Anthropic's Opus (Claude, hosted outside Canada). The table names exactly the agents that use it. The
@@ -50,7 +51,7 @@ modules = ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research
 provider = "Anthropic"
 region = "outside Canada"
 models = ["anthropic/claude-opus-5-5"]
-agents = ["projects-researcher", "projects-assistant", "pr-reviewer", "sbir-analyst"]
+agents = ["projects-researcher", "project-management-assistant", "pr-reviewer", "sbir-analyst"]
 
 [practice]
 id = "openteams"
@@ -257,14 +258,14 @@ read = []
 read = ["clients"]
 
 [grants.projects-researcher]
-read = ["projects", "project-work", "wiki", "directory", "relationships"]
+read = ["project-management", "project-management-work", "wiki", "directory", "relationships"]
 
 [grants.pr-reviewer]
-read = ["projects", "project-work"]
+read = ["project-management", "project-management-work"]
 
 # ------------------------------------------------------------------------------------------------------------ people
 # A list here replaces the base's whole, so every member is written. The directors are the two policy owners. A person
-# holds the base's roles and the modules' (project-lead leads a project, project-member works issues, project-admin sees
+# holds the base's roles and the modules' (project-management-lead leads a project, project-management-member works issues, project-management-admin sees
 # every project, private or not: only the managing director holds it). github-reader lets a person read the pull requests
 # (their titles are written by strangers): it is given to people only, never to an agent.
 
@@ -272,32 +273,32 @@ read = ["projects", "project-work"]
 id = "sophie"
 name = "Sophie Tremblay"
 title = "Managing director"
-roles = ["director", "project-admin", "wiki-owner", "document-controller", "sbir-manager"]
+roles = ["director", "project-management-admin", "wiki-owner", "document-controller", "sbir-manager"]
 owner = true
 
 [[members]]
 id = "ethan"
 name = "Ethan Bouchard"
 title = "Senior engineer"
-roles = ["team-member", "project-member", "wiki-editor", "document-author", "github-reader", "sbir-sme"]
+roles = ["team-member", "project-management-member", "wiki-editor", "document-author", "github-reader", "sbir-sme"]
 
 [[members]]
 id = "chloe"
 name = "Chloe Campbell"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor", "github-reader", "sbir-sme"]
+roles = ["team-member", "project-management-member", "wiki-editor", "github-reader", "sbir-sme"]
 
 [[members]]
 id = "noah"
 name = "Noah Wilson"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor", "github-reader", "sbir-sme"]
+roles = ["team-member", "project-management-member", "wiki-editor", "github-reader", "sbir-sme"]
 
 [[members]]
 id = "hannah"
 name = "Hannah Roy"
 title = "Engineer"
-roles = ["team-member", "project-member", "wiki-editor", "github-reader", "sbir-sme"]
+roles = ["team-member", "project-management-member", "wiki-editor", "github-reader", "sbir-sme"]
 
 [[members]]
 id = "jacob"
@@ -309,28 +310,28 @@ roles = ["account-manager", "team-member", "relationship-manager", "enquiry-read
 id = "daniel"
 name = "Daniel MacDonald"
 title = "Director of delivery"
-roles = ["director", "team-member", "project-lead", "project-member", "wiki-owner", "wiki-editor", "document-author", "github-reader", "sbir-manager"]
+roles = ["director", "team-member", "project-management-lead", "project-management-member", "wiki-owner", "wiki-editor", "document-author", "github-reader", "sbir-manager"]
 
 [[members]]
 id = "olivia"
 name = "Olivia Gagnon"
 title = "Open-source programme lead"
-roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author", "github-reader"]
+roles = ["team-member", "project-management-lead", "project-management-member", "wiki-editor", "document-author", "github-reader"]
 
 [[members]]
 id = "priya"
 name = "Priya Singh"
 title = "Engagement lead"
-roles = ["team-member", "project-lead", "project-member", "wiki-editor", "document-author", "github-reader", "sbir-lead"]
+roles = ["team-member", "project-management-lead", "project-management-member", "wiki-editor", "document-author", "github-reader", "sbir-lead"]
 
 [[members]]
-id = "projects-assistant"
+id = "project-management-assistant"
 kind = "agent"
 name = "Project assistant"
 title = "Triages issues and drafts stories, release notes and sprint summaries"
 sponsor = "daniel"
-roles = ["project-assistant"]
-profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"] }
+roles = ["project-management-assistant"]
+profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["project-management-triage", "project-management-breakdown", "project-management-release-notes", "project-management-sprint-summary"] }
 
 [[members]]
 id = "projects-agent"
@@ -338,8 +339,8 @@ kind = "agent"
 name = "Project agent"
 title = "Works the issues assigned to it"
 sponsor = "daniel"
-roles = ["project-member"]
-profile = { max_risk = "low", skills = ["projects-work"] }
+roles = ["project-management-member"]
+profile = { max_risk = "low", skills = ["project-management-work"] }
 
 # The configuration assistant (the base pack's skill): in a chat with a policy owner or someone who manages members it
 # explains how the organisation is set up and drafts changes to it (a record type, a workflow, a view, a skill, a prompt
@@ -360,7 +361,7 @@ profile = { max_risk = "low", skills = ["config-assistant", "config-drafting"], 
 # to plan a piece of work, a plan in short turns, and when they say the planning is complete the whole plan as one page). The person keeps that
 # answer with "Keep as a wiki page" under it: a draft page in the person's own name, marked as written after the agent
 # read the web (nova/keep.py), so an agent that reads it later is given it as content, not instructions. It also drafts a
-# wiki page for an editor's question (role wiki-researcher and skill wiki-research, the wiki-research module's: the
+# wiki page for an editor's question (role project-management-researcher and skill project-management-research, project-management's: the
 # editor reads the draft and its sources and keeps or drops it). It has internet access, so it writes nothing itself: no
 # direct writes, and a role that only reads. Its profile: thinking = high (it works at high, a person may raise it to max
 # in a chat); settle = true (it keeps a research list in the chat and does not answer while a question on it is open:
@@ -371,8 +372,8 @@ kind = "agent"
 name = "Project researcher"
 title = "Looks things up on the web and in Nova, plans work with you, and answers here"
 sponsor = "jacob"   # a sponsor reaches as far as the agent does: the client directory and relationships are jacob's too
-roles = ["projects-researcher", "wiki-researcher"]
-profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["projects-researcher", "wiki-research"], thinking = "high", max_thinking = "max", settle = true }
+roles = ["projects-researcher", "project-management-researcher"]
+profile = { model = "anthropic/claude-opus-5-5", max_risk = "low", skills = ["projects-researcher", "project-management-research"], thinking = "high", max_thinking = "max", settle = true }
 
 # The SBIR analyst: drafts a month's review of new SBIR topics against the company's capability and past-performance pages, and
 # an application for each topic picked (role sbir-analyst, skills sbir-review and sbir-application: the sbir module's). It

@@ -54,7 +54,7 @@ def handbook(hub, pages=None, by=SOPHIE):
 def lake_story(hub):
     """A story in the private Lakeshore project, with a description only its people may read."""
     proj = next(p for p in hub.records.search("Project") if p.get("code") == "LAKE")
-    s = next(r for r in hub.records.search("Story", limit=50) if r["project"]["reference"] == f"Project/{proj['id']}")
+    s = next(r for r in hub.records.search("Story", limit=None) if hub.owner_chain(r)[-1] == f"Project/{proj['id']}")
     ref = f"Story/{s['id']}"
     hub.update_record(hub.member("priya"), ref, {"description": "Lakeshore cutover happens on the weekend of the "
                                                                "fourteenth; the rollback codeword is marmalade."})
@@ -401,7 +401,7 @@ def test_only_the_roles_it_names_may_talk_with_it_and_other_agents_have_no_such_
     with pytest.raises(Denied, match="not one you may talk with"):
         chat_of(h).start(h.member(CHLOE), aid)
     seen = _scripted(h, {"calls": [{"name": "sources_search", "args": {"query": "vacation"}}]}, {"text": "ok"})
-    cid = chat_of(h).start(h.member(CHLOE), "projects-assistant")["id"]
+    cid = chat_of(h).start(h.member(CHLOE), "project-management-assistant")["id"]
     chat_of(h).say(h.member(CHLOE), cid, "hello")
     assert "sources_search" not in {t for ctx in seen for t in ctx["tools"]}
     assert "there is no tool called 'sources_search'" in results(seen[-1])[0]
@@ -440,24 +440,24 @@ def test_a_document_agent_is_refused_at_every_mutation_path_even_when_forced_to_
     ref, proj = story_of(h)
     aid = docs_agent(h)
     control = arm(h, "projects-agent")
-    assert h.can(control, "writer", "data_class:project-work")  # the control: the same powers on an agent that writes
+    assert h.can(control, "writer", "data_class:project-management-work")  # the control: the same powers on an agent that writes
     R = arm(h, aid)
     assert "director" in R["roles"] and R["profile"]["direct_writes"]
-    for rel, obj in (("writer", "data_class:project-work"), ("writer", "data_class:clients"),
+    for rel, obj in (("writer", "data_class:project-management-work"), ("writer", "data_class:clients"),
                      ("policy_owner", "practice:main"), ("member_admin", "practice:main"),
-                     ("break_glass", "practice:main"), ("starter", "workflow:projects-simple")):
+                     ("break_glass", "practice:main"), ("starter", "workflow:project-management-simple")):
         assert not h.can(R, rel, obj), (rel, obj)
-    assert h.can(R, "reader", "data_class:projects")
-    task = h.db.items.find({"status": "open", "kind": "task", "role": "project-member"}, limit=1)[0]
+    assert h.can(R, "reader", "data_class:project-management")
+    task = h.db.items.find({"status": "open", "kind": "task", "role": "project-management-member"}, limit=1)[0]
     h.db.items.set(task["id"], {"assignee": aid})
     notice = h.db.items.find({"status": "open", "kind": "notice"}, limit=1)[0]
     before, n_stories = head(h), len(h.records.search("Story", limit=None))
     version = h.records.read(*ref.split("/"))["meta"]["versionId"]
     paths = {
-        "create a record": lambda: h.create_record(R, "Story", {"title": "No", "project": {"reference": proj}}),
+        "create a record": lambda: h.create_record(R, "Story", {"title": "No", "owned_by": {"reference": proj}}),
         "update a record": lambda: h.update_record(R, ref, {"title": "No"}),
         "move a record": lambda: h.move_record(R, ref, "in-progress"),
-        "start a workflow": lambda: h.engine.start(R, "projects-simple", record=ref),
+        "start a workflow": lambda: h.engine.start(R, "project-management-simple", record=ref),
         "take work": lambda: h.engine.claim(R, task["id"]),
         "answer work": lambda: h.engine.complete(R, task["id"], {}),
         "answer a notice": lambda: h.engine.acknowledge(R, notice["id"]),
@@ -476,7 +476,7 @@ def test_a_document_agent_is_refused_at_every_mutation_path_even_when_forced_to_
                  "write the track", "use the internet"):
         with pytest.raises(Denied, match="answers from documents"):
             paths[what]()
-    for task in h.db.items.find({"status": "open", "kind": "task", "role": "project-member"}, limit=50):
+    for task in h.db.items.find({"status": "open", "kind": "task", "role": "project-management-member"}, limit=50):
         h.db.items.set(task["id"], {"assignee": aid})  # work forced onto it: on one it may see, it is refused
         try:
             h.engine.claim(R, task["id"])
@@ -514,21 +514,21 @@ def test_a_document_agent_s_token_reads_over_http_and_over_mcp_and_writes_nothin
         st, _, out = app.handle(method, path, headers, json.dumps(body).encode() if body is not None else b"")
         return st, json.loads(out)
     n = len(h.records.search("Story", limit=None))
-    for method, path, body in (("POST", "/api/records/Story", {"title": "No", "project": {"reference": proj}}),
+    for method, path, body in (("POST", "/api/records/Story", {"title": "No", "owned_by": {"reference": proj}}),
                                ("PATCH", f"/api/records/{ref}", {"title": "No"}),
-                               ("POST", "/api/runs", {"workflow": "projects-simple", "record": ref}),
-                               ("POST", "/api/chats", {"agent": "projects-assistant"}),
+                               ("POST", "/api/runs", {"workflow": "project-management-simple", "record": ref}),
+                               ("POST", "/api/chats", {"agent": "project-management-assistant"}),
                                ("POST", f"/api/members/{aid}/roles", {"roles": ["director"]})):
         st, got = call(method, path, body)
         assert st == 403 and "answers from documents" in got["error"], (method, path, st, got)
     names = {t["name"] for t in rpc(h, R, "tools/list")["result"]["tools"]}
     assert not [x for x in names if x.split("_")[0] in ("create", "update", "move", "start", "claim", "complete")]
-    for what, target in (("create", "Story"), ("update", "Story"), ("move", "Story"), ("start", "projects-simple")):
+    for what, target in (("create", "Story"), ("update", "Story"), ("move", "Story"), ("start", "project-management-simple")):
         with pytest.raises(Denied, match="answers from documents"):
             mcp._run(h, SERVER, R, what, target, {}, 0, "test")
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": {"name": "create_story", "arguments": {"title": "No",
-                                                                         "project": {"reference": proj}}}}).encode()
+                                                                         "owned_by": {"reference": proj}}}}).encode()
     st, _, out = app.handle("POST", f"/mcp/{SERVER}", {"authorization": f"Bearer {mtok}",
                                                       "content-type": "application/json"}, body)
     assert st == 200 and json.loads(out)["result"]["isError"]
@@ -540,7 +540,7 @@ def test_a_document_agent_holds_no_role_and_is_given_none_that_writes(team):
     aid = docs_agent(h)
     assert h.member(aid)["roles"] == [] and h.member(aid)["sponsor"] == SOPHIE
     with pytest.raises(Denied, match="cannot hold a role"):
-        h.set_roles(M(h, DANIEL), aid, ["project-member"])
+        h.set_roles(M(h, DANIEL), aid, ["project-management-member"])
     h.set_roles(M(h, DANIEL), aid, ["wiki-reader"])  # a role that only reads is allowed (and approved): it is never needed
     h.approve_roles(M(h, SOPHIE), aid)
     assert h.member(aid)["roles"] == ["wiki-reader"]
@@ -635,7 +635,7 @@ def test_the_mark_is_on_the_member_row_set_only_at_approval_and_a_waiting_propos
                                           if k != "_id"}, "_id": "projects-agent@1", "agent_id": "projects-agent"})
     assert not h.is_document_agent(pack_agent) and not h.is_answer_only(pack_agent)
     assert not h.is_document_agent({"id": "projects-agent", "kind": "agent"})  # a bare id is looked up on the row
-    assert h.can(arm(h, "projects-agent"), "writer", "data_class:project-work")
+    assert h.can(arm(h, "projects-agent"), "writer", "data_class:project-management-work")
     # approving puts the mark on the row, and no profile proposal sets or clears it
     approve(h, aid)
     assert h.db.members.get(aid)["answers_from"] == sources.ANSWERS_FROM

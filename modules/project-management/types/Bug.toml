@@ -1,0 +1,12 @@
+# A bug: something that does not work as it should, raised in a project.
+id = "Bug"
+extends = "Issue"
+label = "Bug"
+plural = "Bugs"
+owner = "Project"
+summary = "Something that does not work as it should."
+
+[[field]]
+name = "owned_by"
+label = "Project"
+help = "the project it is raised in"

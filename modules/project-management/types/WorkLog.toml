@@ -1,0 +1,48 @@
+# Hours worked on an issue, part of that issue and shown on its page. Making one starts project-management-log-hours, which adds the hours to
+# the issue's Logged, so the issue's total is only ever what its logs add up to.
+id = "WorkLog"
+key = "WLOG"
+label = "Work log"
+plural = "Work logs"
+data_class = "project-management-work"
+object_references = true
+owner = "Issue"
+hidden = true
+date = "on"
+order = 50
+title = "{hours} h on {on}"
+summary = "Hours worked on an issue, on a day, by someone."
+
+[[field]]
+name = "owned_by"
+label = "Issue"
+help = "the issue the hours were worked on"
+
+[[field]]
+name = "hours"
+label = "Hours"
+type = "decimal"
+scale = 2
+min = 0.01
+unit = "h"
+required = true
+
+[[field]]
+name = "on"
+label = "Day"
+type = "date"
+required = true
+default = "today"
+
+[[field]]
+name = "who"
+label = "Who"
+type = "member"
+required = true
+default = "me"
+help = "who did the work"
+
+[[field]]
+name = "note"
+label = "What was done"
+type = "text"

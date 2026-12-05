@@ -1,0 +1,66 @@
+# An epic: a large piece of work that other issues are part of. Its own page lists what is under it. It walks a
+# workflow of its own (project-management-epic), not the one its project chooses for its other issues: Drafting stories, Reviewing
+# stories, In progress, then Done or Won't do (Issue's status says those two states of its own).
+id = "Epic"
+extends = "Issue"
+label = "Epic"
+plural = "Epics"
+owner = "Project"
+adds = ["Story"]   # the kinds its page offers to add under it: the ones an epic owns
+adds_when = "record.status != 'done' and record.status != 'wont-do'"   # none is offered under a closed epic
+summary = "A large piece of work that stories are part of."
+workflow = { id = "project-management-epic", when = "record.status in ['todo', 'drafting-stories', 'reviewing-stories', 'in-progress']" }
+
+# the roadmap draws an epic from the day it starts to its due date
+[[field]]
+name = "starts"
+label = "Starts"
+type = "date"
+
+# the stories the epic breaks into, drafted by an agent while the epic is in Drafting stories (project-management-epic) and kept,
+# changed, dropped or added to, row by row, by the project lead while it is in Reviewing stories; making the stories
+# makes each row a story under this epic and clears the table. The page shows it only while there are rows (show): an
+# epic that never had a draft, or whose stories are made, has no empty table or heading
+[[field]]
+name = "breakdown"
+label = "Draft stories"
+type = "table"
+show = "record.breakdown != null and record.breakdown != []"
+help = "the stories it breaks into: change a cell, press Remove on a row you do not want (or clear its story), add a row; making the stories makes each row a story"
+[[field.column]]
+name = "title"
+label = "Story"
+type = "string"
+required = true
+row_key = true   # a row left without its story is dropped, as a blank one is
+[[field.column]]
+name = "assignee"
+label = "Who has it"
+type = "member"
+roles = ["project-management-member"]
+agents = true
+help = "who has the story once it is made: the lead picks a person for each row (the agent suggests none), and the stories are not made while a row has no one"
+[[field.column]]
+name = "points"
+label = "Points"
+type = "number"
+min = 0
+[[field.column]]
+name = "description"
+label = "What it is"
+type = "text"
+
+# what the lead asked the agent to change when it drafts again (or to add, when the epic asked for more stories): the
+# agent is given it with the stories as they are (the project-management-redraft provider); it is shown only while it has words
+[[field]]
+name = "breakdown_note"
+label = "Asked of the draft"
+type = "text"
+by = "workflow"
+show = "record.breakdown_note != null and record.breakdown_note != ''"
+help = "what the lead asked the next draft to change"
+
+[[field]]
+name = "owned_by"
+label = "Project"
+help = "the project it is made in"

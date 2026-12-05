@@ -1,0 +1,12 @@
+# A subtask: a step of a story, always part of one.
+id = "Subtask"
+extends = "Issue"
+label = "Subtask"
+plural = "Subtasks"
+summary = "A step of a story."
+owner = "Story"
+
+[[field]]
+name = "owned_by"
+label = "Story"
+help = "the story it is a step of"

@@ -1,0 +1,28 @@
+id = "project-management-due"
+title = "Issues past their due date"
+summary = """Each morning, an open issue whose due date has passed is marked overdue since that date; the issue's page
+and its lists say so until its due date is moved on."""
+record = "Issue"
+
+# A sweep, not the issue's lifecycle: it only acts. Its [start] has automations and no state to enter, so the run ends
+# once they have run and the issue never moves. It writes only overdue_on, the due date it found past; a due date moved
+# later leaves the mark behind (the issue shows it only while it names the due date), and a new one passing is marked
+# again.
+
+[trigger]
+schedule = "daily 07:00"
+for_each = "Issue"
+where = """record.due != null and record.due < run.today and record.status in ['drafting-stories', 'reviewing-stories', 'todo', 'in-progress', 'in-review']
+and record.overdue_on != record.due"""
+
+[start]
+label = "The due date passed"
+
+[[start.do]]
+id = "mark"
+title = "Mark the issue overdue"
+action = "record.update"
+[start.do.params]
+ref = "{{run.record}}"
+[start.do.params.set]
+overdue_on = "{{record.due}}"

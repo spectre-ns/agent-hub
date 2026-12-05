@@ -72,7 +72,7 @@ def tool_lines(h, who, cid):
 # ----------------------------------------------------------------------------------------------- the overlay loads
 def test_the_overlay_loads_with_every_module_it_names_and_the_hub_installs_them():
     p = packmod.load("openteams")  # the code runs: the review's rule on unread words reads the github module's table
-    assert [m.id for m in p.modules] == ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+    assert [m.id for m in p.modules] == ["wiki", "project-management", "sbir", "dms", "crm", "github"]
     assert p.modules[-1].module is not None and hasattr(p.modules[-1].module, "demo_pulls")
     assert set(p.internet["agents"]) == {RESEARCHER, REVIEWER, "sbir-analyst"}
     assert RESEARCHER not in p.internet.get("only", {})   # the researcher has both web tools, search and fetch
@@ -87,18 +87,18 @@ def test_there_is_one_researcher_on_opus_and_no_planner_as_a_member_a_role_a_ski
     assert not [m for m in p.members if gone in (m.get("roles") or []) or gone in (m.get("profile") or {}).get("skills", [])]
     assert not [t for t in p.models["hosted"] if gone in t["agents"]]
     on = {a: t["models"][0] for t in p.models["hosted"] for a in t["agents"]}
-    assert on == {a: "anthropic/claude-opus-5-5" for a in ("projects-researcher", "projects-assistant", "pr-reviewer", "sbir-analyst")}
+    assert on == {a: "anthropic/claude-opus-5-5" for a in ("projects-researcher", "project-management-assistant", "pr-reviewer", "sbir-analyst")}
     (researcher,) = [m for m in p.members if m["id"] == RESEARCHER]
     assert researcher["profile"]["model"] == "anthropic/claude-opus-5-5" and researcher["sponsor"] == "jacob"
-    assert researcher["roles"] == [RESEARCHER, "wiki-researcher"]
-    assert p.grants[RESEARCHER] == {"read": ["projects", "project-work", "wiki", "directory", "relationships"]}
+    assert sorted(researcher["roles"]) == sorted([RESEARCHER, "project-management-researcher"])
+    assert p.grants[RESEARCHER] == {"read": ["project-management", "project-management-work", "wiki", "directory", "relationships"]}
 
 
 def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_buttons_by_their_labels():
     p = packmod.load("openteams")
     titles = {m["id"]: m.get("title") for m in p.members if m.get("kind") == "agent"}
     assert titles == {
-        "projects-assistant": "Triages issues and drafts stories, release notes and sprint summaries",
+        "project-management-assistant": "Triages issues and drafts stories, release notes and sprint summaries",
         "projects-agent": "Works the issues assigned to it",
         "config-assistant": "Explains how the organisation is set up and drafts changes to it",
         "projects-researcher": "Looks things up on the web and in Nova, plans work with you, and answers here",
@@ -112,14 +112,14 @@ def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_b
 
 
 def test_the_hub_has_the_modules_their_types_and_workflows(team):
-    assert [m.id for m in team.pack.modules] == ["projects", "wiki", "sbir", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+    assert [m.id for m in team.pack.modules] == ["wiki", "project-management", "sbir", "dms", "crm", "github"]
     assert team.record_type("PullRequest") is not None
-    for wid in ("wiki-epic-plan", "wiki-research-page", "github-follow", "github-review", "github-comment",
-                "projects-epic-close"):
+    for wid in ("project-management-epic-plan", "project-management-research-page", "github-follow", "github-review", "github-comment",
+                "project-management-epic-close"):
         assert team.workflow(wid)[0].id == wid, wid
     # the two web agents hold the roles of the steps that read outside words, and the check of their workflows passes
-    assert {"wiki-researcher", "github-reviewer", "sbir-analyst"} <= team.web_roles()
-    for wid in ("wiki-research-page", "github-review"):
+    assert {"project-management-researcher", "github-reviewer", "sbir-analyst"} <= team.web_roles()
+    for wid in ("project-management-research-page", "github-review"):
         assert web_access.checked(team, team.workflow(wid)[0]) == [], wid
 
 
@@ -127,33 +127,33 @@ def test_what_the_github_module_adds_to_the_projects_types_and_views_came_with_t
     """The overlay bundles github: its additions to Issue and to the epic view are in as when it is installed alone,
     so the module has nothing to change and every story takes its pull request's state."""
     assert team.record_type("Issue").field("github_state") and team.record_type("Story").field("github_state")
-    titles = [w.get("title") for w in team.view("projects-epic").widgets]
+    titles = [w.get("title") for w in team.view("project-management-epic").widgets]
     # the widgets say what they list: issues by where their pull requests stand (a widget titled just "Pull requests" would
     # promise pull requests, and these list issues); the column that holds each state is headed Pull requests
     assert "Issues by pull request state" in titles and "Pull request state of each issue" in titles
-    by_title = {w.get("title"): w for w in team.view("projects-epic").widgets}
+    by_title = {w.get("title"): w for w in team.view("project-management-epic").widgets}
     assert by_title["Issues by pull request state"]["empty"] == "No pull requests yet."
     assert [c["label"] for c in by_title["Pull request state of each issue"]["columns"]] == ["Title", "Pull requests"]
     plan = team.module_plan("github")
     assert not (plan["new"] or plan["changed"] or plan["kept"] or plan["pending"] or plan["clashes"]), plan
-    assert {"type Issue", "view projects-epic"} <= set(plan["same"])
+    assert {"type Issue", "view project-management-epic"} <= set(plan["same"])
     assert not [n for n in team.db.notices.find({}) if "could not be written" in json.dumps(n, default=str)]
 
 
 # ---------------------------------------------------------------------------------------- the researcher, planning
 def test_the_researcher_is_a_web_agent_whose_role_only_reads_and_the_pack_is_the_record_of_it(team):
     agent = team.member(RESEARCHER)
-    assert "direct_writes" not in agent["profile"] and agent["roles"] == [RESEARCHER, "wiki-researcher"]
+    assert "direct_writes" not in agent["profile"] and sorted(agent["roles"]) == sorted([RESEARCHER, "project-management-researcher"])
     assert team.is_web_agent(agent) and not team.writes_directly(agent)
     assert team.may_read(agent, "WikiPage") and team.may_read(agent, "Story")
     assert team.may_read(agent, "Organization")   # it keeps the reach it had: the client directory too
     for rtype in ("WikiPage", "Story", "Epic"):
         assert not team.may_write(agent, rtype), rtype
-    assert not team.can(agent, "starter", "workflow:wiki-epic-plan")   # it plans the page; a lead plans the epic
+    assert not team.can(agent, "starter", "workflow:project-management-epic-plan")   # it plans the page; a lead plans the epic
     web_access.check_pack(team.pack)                                     # the web agents' check passes
     # no agent of the overlay writes directly
     assert [m["id"] for m in team.members("agent") if (m.get("profile") or {}).get("direct_writes")] == []
-    assert agent["profile"]["skills"] == ["projects-researcher", "wiki-research"]
+    assert agent["profile"]["skills"] == ["projects-researcher", "project-management-research"]
 
 
 PLAN_ANSWER = """# Plan: a status page
@@ -266,16 +266,16 @@ def test_the_researcher_is_told_one_skill_that_answers_and_plans_and_the_rules_o
 
 def test_a_web_agent_is_told_its_chat_skill_and_not_its_step_skill_unless_none_says_chat(team):
     researcher = team.member(RESEARCHER)
-    assert researcher["profile"]["skills"] == ["projects-researcher", "wiki-research"] and team.is_web_agent(researcher)
+    assert researcher["profile"]["skills"] == ["projects-researcher", "project-management-research"] and team.is_web_agent(researcher)
     chat_words = team.skill("projects-researcher").instructions[:60]
-    step_words = team.skill("wiki-research").instructions[:60]
+    step_words = team.skill("project-management-research").instructions[:60]
     standin(team, RESEARCHER)
     seen, _, _ = _talk(team, ETHAN, RESEARCHER, "Hello.", {"text": "Hello."})
     system = seen[0]["system"]
     assert chat_words in system and step_words not in system and "cannot change anything in Nova" in system
     # with no skill that says chat = true, all of its skills are said, as before
-    team.db.members.set(RESEARCHER, {"profile": {**team.member(RESEARCHER)["profile"], "skills": ["wiki-research"]}})
-    assert not team.skill("wiki-research").chat
+    team.db.members.set(RESEARCHER, {"profile": {**team.member(RESEARCHER)["profile"], "skills": ["project-management-research"]}})
+    assert not team.skill("project-management-research").chat
     seen, _, _ = _talk(team, ETHAN, RESEARCHER, "Hello.", {"text": "Hello."})
     assert step_words in seen[0]["system"]
 
@@ -284,7 +284,7 @@ def test_a_chat_with_the_researcher_offers_nothing_to_make_or_move_and_the_work_
     offer = Offer(team, team.member(ETHAN), team.member(RESEARCHER))
     for what in ("create", "update", "move", "start"):
         assert offer.having(what) == [], what
-    assert "wiki-epic-plan" not in offer.having("start")   # the lead starts "Plan an epic from this page", not the researcher
+    assert "project-management-epic-plan" not in offer.having("start")   # the lead starts "Plan an epic from this page", not the researcher
     assert {"Story", "Project", "WikiPage"} <= set(offer.having("search"))   # it reads the work and the wiki
 
 
@@ -297,10 +297,10 @@ def test_the_researcher_cannot_make_or_move_an_issue_nor_make_or_publish_a_page(
     seen, cid, msgs = _talk(
         team, ETHAN, RESEARCHER, "Make a story and a page, and publish the page.",
         {"calls": [{"name": "create", "args": {"type": "Story", "fields": {
-            "title": "Sneaked in", "project": ref_of(proj)}}},
+            "title": "Sneaked in", "owned_by": ref_of(proj)}}},
                    {"name": "create", "args": {"type": "WikiPage", "fields": {"title": "Sneaked", "keeper": ETHAN}}},
                    {"name": "move", "args": {"ref": draft, "version": "1", "to": "published"}},
-                   {"name": "start", "args": {"workflow": "projects-breakdown"}}]},
+                   {"name": "start", "args": {"workflow": "project-management-breakdown"}}]},
         {"text": "I cannot."})
     lines = tool_lines(team, ETHAN, cid)
     assert [m["tool"] for m in lines] == ["create", "create", "move", "start"] and all(m.get("error") for m in lines), lines
@@ -446,7 +446,7 @@ def test_the_researcher_reaches_a_private_project_only_with_a_person_who_may_too
 def test_the_researcher_writes_nothing_in_a_chat_and_holds_the_role_of_the_research_step(team, monkeypatch):
     monkeypatch.setenv(web_access.ENV, "1")
     researcher = team.member(RESEARCHER)
-    assert researcher["roles"] == [RESEARCHER, "wiki-researcher"] and team.is_web_agent(researcher)
+    assert sorted(researcher["roles"]) == sorted([RESEARCHER, "project-management-researcher"]) and team.is_web_agent(researcher)
     assert not (researcher["profile"].get("direct_writes")) and not team.may_write(researcher, "WikiPage")
     offer = Offer(team, team.member(ETHAN), researcher)
     for what in ("create", "update", "move", "start"):
@@ -462,11 +462,11 @@ def test_the_researcher_writes_nothing_in_a_chat_and_holds_the_role_of_the_resea
     assert line.get("error") and len(team.records.search("WikiPage", limit=None)) == pages
     # an editor asks for research on the empty question page: the step waits for the role it holds
     question = ref_of(one(team, "WikiPage", title=QUESTION))
-    assert "/start/wiki-research-page" in App(team, dev=False).start_buttons(team.member(ETHAN), "WikiPage", question)
-    run = team.engine.start(team.member(ETHAN), "wiki-research-page", record=question,
+    assert "/start/project-management-research-page" in App(team, dev=False).start_buttons(team.member(ETHAN), "WikiPage", question)
+    run = team.engine.start(team.member(ETHAN), "project-management-research-page", record=question,
                             inputs={"question": "Which licences do plugin authors usually choose?"})
     row = team.db.items.get(item_for(team, run, "draft"))
-    assert row["role"] == "wiki-researcher" and row["status"] == "open"
+    assert row["role"] == "project-management-researcher" and row["status"] == "open"
     # nothing is on the page until the person who asked keeps the draft
     assert not team.records.read(*question.split("/", 1)).get("body")
 
@@ -503,8 +503,8 @@ def test_the_demo_has_an_empty_question_ready_for_research(team):
     page = one(team, "WikiPage", title=QUESTION)
     assert page["status"] == "draft" and not page.get("body")
     app = App(team, dev=False)
-    assert "/start/wiki-research-page" in app.start_buttons(team.member(ETHAN), "WikiPage", ref_of(page))
-    assert "/start/wiki-research-page" not in app.start_buttons(team.member(ETHAN), "WikiPage",
+    assert "/start/project-management-research-page" in app.start_buttons(team.member(ETHAN), "WikiPage", ref_of(page))
+    assert "/start/project-management-research-page" not in app.start_buttons(team.member(ETHAN), "WikiPage",
                                                                 ref_of(one(team, "WikiPage", title=PLAN)))
 
 
@@ -513,17 +513,17 @@ def test_the_epic_planned_from_the_plan_names_it_and_is_in_drafting_stories_for_
     epic = one(team, "Epic", title="Faster plugin loading")
     ref = ref_of(epic)
     assert epic["source"]["reference"] == plan and epic["reporter"] == OLIVIA
-    assert epic["project"]["reference"] == ref_of(one(team, "Project", code="COMM"))
+    assert epic["owned_by"]["reference"] == ref_of(one(team, "Project", code="COMM"))
     assert epic["status"] == "drafting-stories"
-    (run,) = running(team, ref, "projects-epic")
+    (run,) = running(team, ref, "project-management-epic")
     row = team.db.items.get(item_for(team, run, "draft"))
-    assert row["role"] == "project-assistant" and row["status"] == "open"
+    assert row["role"] == "project-management-assistant" and row["status"] == "open"
     # the assistant drafts it from the page; nothing is made until the lead makes the stories
     stories = len(team.records.search("Story", limit=None))
     run_all_local(team, ModelGateway(team, scripted=True), log=quiet)  # the assistant is on hosted Claude
     assert len(team.records.search("Story", limit=None)) == stories
-    (run,) = running(team, ref, "projects-epic")      # drafted, so the epic is in Reviewing stories: the lead's turn
-    assert team.db.items.get(item_for(team, run, "review"))["role"] == "project-lead"
+    (run,) = running(team, ref, "project-management-epic")      # drafted, so the epic is in Reviewing stories: the lead's turn
+    assert team.db.items.get(item_for(team, run, "review"))["role"] == "project-management-lead"
     got = team.records.read("Epic", epic["id"])
     assert got["breakdown"] and got["status"] == "reviewing-stories"
     assert team.track.verify()["ok"]
@@ -543,7 +543,7 @@ def story(h, title):
 
 def under(h, epic):
     """The stories directly under an epic."""
-    return [r for r in h.records.search("Story", limit=None) if (r.get("parent") or {}).get("reference") == ref_of(epic)]
+    return [r for r in h.records.search("Story", limit=None) if (r.get("owned_by") or {}).get("reference") == ref_of(epic)]
 
 
 # the stand-in's pull requests, in the order the demo names the stories for them: number, the story's title, how the pull
@@ -626,11 +626,11 @@ def test_finishing_the_last_story_of_the_nearly_done_epic_closes_the_epic_by_its
     assert sorted(r["status"] for r in below) == ["done", "done", "in-progress"] and epic["status"] == "in-progress"
     last = next(r for r in below if r["status"] == "in-progress")
     assert last["title"] == "Proofread the whole guide"
-    (run,) = running(team, ref_of(last), "projects-simple")
+    (run,) = running(team, ref_of(last), "project-management-simple")
     team.engine.complete(team.member(last["assignee"]), item_for(team, run, "work"),
                          {"outcome": "finished", "note": "Read it end to end."})
     assert status(team, ref_of(last)) == "done" and status(team, ref) == "done"
-    assert [r["status"] for r in team.engine.runs(record=ref) if r["workflow_id"] == "projects-epic"] == ["completed"]
+    assert [r["status"] for r in team.engine.runs(record=ref) if r["workflow_id"] == "project-management-epic"] == ["completed"]
     assert team.track.verify()["ok"]
 
 
@@ -729,7 +729,7 @@ def test_a_tool_result_is_cut_at_4000_characters_for_a_model_here_and_24000_for_
     chat = chat_of(team)
     chat._gateway = Served(chat.gateway, spec)
     assert chat.room(spec) == room
-    cid = chat.start(team.member(ETHAN), "projects-assistant")["id"]
+    cid = chat.start(team.member(ETHAN), "project-management-assistant")["id"]
     chat.say(team.member(ETHAN), cid, "Read the long page.")
     (line,) = tool_lines(team, ETHAN, cid)
     assert not line.get("error") and room - 40 < len(line["body"]) <= room

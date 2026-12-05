@@ -1,4 +1,4 @@
-"""Plan an epic from a wiki page (the wiki-epic module): a project lead starts it on a page, and the epic is made in a
+"""Plan an epic from a wiki page (the project-management module): a project lead starts it on a page, and the epic is made in a
 project they reach with the page as its source, its stories drafted from the page by the epic's own workflow."""
 
 import html
@@ -23,25 +23,25 @@ from test_web import call, opener
 
 @pytest.fixture
 def plan(monkeypatch):
-    """The accounting firm with the wiki, projects and wiki-epic installed. Lee leads and edits the wiki; Ana is a
+    """The accounting firm with the wiki and project-management installed. Lee leads and edits the wiki; Ana is a
     project lead of her own (no member of Lee's private project); Kim only works issues."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
 
     def build(h):
         h.install(PACK)
-        for name in ("wiki", "projects", "wiki-epic"):
+        for name in ("wiki", "project-management"):
             try:
                 h.install_module(INSTALLER, name)
             except Invalid as exc:
                 raise AssertionError(f"{exc}: {exc.problems}") from None
         lee = h.member("lee")
         h._create_member(lee, {"id": "ana", "kind": "person", "name": "Ana Roy", "roles": []})
-        h.authz.write([("role:project-lead", "assignee", member_ref("lee")),
-                       ("role:project-lead", "assignee", member_ref("ana")),
-                       ("role:project-member", "assignee", member_ref("lee")),
-                       ("role:project-member", "assignee", member_ref("kim")),
+        h.authz.write([("role:project-management-lead", "assignee", member_ref("lee")),
+                       ("role:project-management-lead", "assignee", member_ref("ana")),
+                       ("role:project-management-member", "assignee", member_ref("lee")),
+                       ("role:project-management-member", "assignee", member_ref("kim")),
                        ("role:wiki-editor", "assignee", member_ref("lee"))])
-    return snapshot_hub("wiki-epic:firm", PACK, build, modules=["wiki", "projects", "wiki-epic"])
+    return snapshot_hub("wiki-epic:firm", PACK, build, modules=["wiki", "project-management"])
 
 
 def page(h, title="Checkout plan", body="- Take card payments at checkout\n- Keep a saved cart for a week",
@@ -55,7 +55,7 @@ def page(h, title="Checkout plan", body="- Take card payments at checkout\n- Kee
 
 
 def plan_it(h, who, ref, proj, title="New checkout", **more):
-    return h.engine.start(who, "wiki-epic-plan", record=ref, inputs={"project": proj, "title": title, **more})
+    return h.engine.start(who, "project-management-epic-plan", record=ref, inputs={"project": proj, "title": title, **more})
 
 
 def epics(h):
@@ -76,12 +76,12 @@ def test_a_lead_makes_an_epic_from_a_page_which_names_it_as_its_source_and_the_l
     (epic,) = epics(plan)
     ref = f"Epic/{epic['id']}"
     assert epic["title"] == "New checkout" and epic["description"] == "A guest can pay."
-    assert epic["project"] == {"reference": web} and epic["source"] == {"reference": src}
+    assert epic["owned_by"] == {"reference": web} and epic["source"] == {"reference": src}
     assert epic["reporter"] == "lee"
     assert plan.key_of(ref) == "WEB-1"
     assert plan.read_record(lee, ref)["status"] == "drafting-stories"  # the epic's own workflow takes it from here
-    assert "projects-breakdown" not in [r["workflow_id"] for r in plan.engine.runs(record=ref)]  # nothing is asked for
-    assert [r["workflow_id"] for r in plan.engine.runs(record=ref) if r["status"] == "running"] == ["projects-epic"]
+    assert "project-management-breakdown" not in [r["workflow_id"] for r in plan.engine.runs(record=ref)]  # nothing is asked for
+    assert [r["workflow_id"] for r in plan.engine.runs(record=ref) if r["status"] == "running"] == ["project-management-epic"]
     assert plan.read_record(lee, src)["title"] == "Checkout plan"  # the page is not changed
     plan_it(plan, lee, src, web, title="Second epic")  # the same page, another epic
     assert len(epics(plan)) == 2
@@ -97,7 +97,7 @@ def test_the_stories_are_drafted_from_the_page_and_wait_for_the_lead(plan):
     ref = f"Epic/{epic['id']}"
     assert epic["status"] == "drafting-stories"
     (flow,) = [r for r in plan.engine.runs(record=ref) if r["status"] == "running"]
-    assert flow["workflow_id"] == "projects-epic"
+    assert flow["workflow_id"] == "project-management-epic"
     run_all_local(plan, log=quiet)
     assert plan.read_record(lee, ref)["status"] == "reviewing-stories"
     assert [r["title"] for r in plan.read_record(lee, ref)["breakdown"]] == [
@@ -123,11 +123,11 @@ def test_it_is_started_only_by_project_leads_and_not_offered_on_an_archived_page
     web = project(plan, lee, "WEB")
     src = page(plan)
     app = App(plan, dev=False)
-    assert "/start/wiki-epic-plan" in app.start_buttons(lee, "WikiPage", src)
-    assert "/start/wiki-epic-plan" not in app.start_buttons(kim, "WikiPage", src)  # a worker, not a lead
+    assert "/start/project-management-epic-plan" in app.start_buttons(lee, "WikiPage", src)
+    assert "/start/project-management-epic-plan" not in app.start_buttons(kim, "WikiPage", src)  # a worker, not a lead
     assert refused(lambda: plan_it(plan, kim, src, web), Exception)
     plan.update_record(lee, src, {"status": "archived"})
-    assert "/start/wiki-epic-plan" not in app.start_buttons(lee, "WikiPage", src)
+    assert "/start/project-management-epic-plan" not in app.start_buttons(lee, "WikiPage", src)
     assert refused(lambda: plan_it(plan, lee, src, web), Exception)
     assert epics(plan) == []
 
@@ -137,12 +137,12 @@ def test_an_epic_is_planned_only_from_a_published_page_and_a_draft_is_told_to_pu
     web = project(plan, lee, "WEB")
     src = page(plan, publish=False)
     app = App(plan, dev=False)
-    assert "/start/wiki-epic-plan" not in app.start_buttons(lee, "WikiPage", src)  # not offered on a draft
+    assert "/start/project-management-epic-plan" not in app.start_buttons(lee, "WikiPage", src)  # not offered on a draft
     said = refused(lambda: plan_it(plan, lee, src, web, stories=False), Exception)
     assert said == ["Publish the page first: an epic is planned only from a published page."], said
     assert epics(plan) == []
     plan.move_record(lee, src, "published")
-    assert "/start/wiki-epic-plan" in app.start_buttons(lee, "WikiPage", src)
+    assert "/start/project-management-epic-plan" in app.start_buttons(lee, "WikiPage", src)
     plan_it(plan, lee, src, web, stories=False)
     assert len(epics(plan)) == 1
 
@@ -158,7 +158,7 @@ def test_an_epic_with_no_title_given_is_called_what_the_page_is_and_the_run_link
     assert done["ctx"]["made"]["summary"] == f"Made the epic Epic/{epic['id']}. Open it to read it and to see its stories."
     named = plan_it(plan, lee, page(plan, title="Other"), web, title="  Its own   name ")
     assert plan.engine.run(named["id"])["ctx"]["named"]["title"] == "Its own name"  # the lead's words win, tidied
-    flow = tomllib.loads((Path(__file__).parent.parent / "modules" / "wiki-epic" / "workflows" / "wiki-epic-plan.toml").read_text())
+    flow = tomllib.loads((Path(__file__).parent.parent / "modules" / "project-management" / "workflows" / "project-management-epic-plan.toml").read_text())
     assert flow["start"]["label"] == "Epic planned"  # what the page's activity says it did
 
 
@@ -173,13 +173,13 @@ def test_the_drafted_stories_go_for_review_to_the_lead_who_planned_not_to_any_le
     run_all_local(plan, log=quiet)
     item = plan.engine.item(item_for(plan, [r for r in plan.engine.runs(record=f"Epic/{epic['id']}")
                                             if r["status"] == "running"][0], "review"))
-    assert item["assignee"] == "ana" and item["role"] == "project-lead"
+    assert item["assignee"] == "ana" and item["role"] == "project-management-lead"
     # raised by hand by someone who does not lead, it is a project lead's, any of them: the role has it
     other = issue(plan, lee, web, "Search", kind="Epic", description="Find things.", reporter="kim")
     run_all_local(plan, log=quiet)
     item = plan.engine.item(item_for(plan, [r for r in plan.engine.runs(record=other) if r["status"] == "running"][0],
                                      "review"))
-    assert not item["assignee"] and item["role"] == "project-lead"
+    assert not item["assignee"] and item["role"] == "project-management-lead"
 
 
 # ------------------------------------------------------------------------------- planning from a page, on the web
@@ -211,14 +211,14 @@ def test_the_form_asks_only_the_project_and_the_title_filled_in_from_the_page_an
     lee = plan.member("lee")
     project(plan, lee, "WEB")
     src = page(plan, title="Plan: faster plugin loading")
-    code, form = call(web, "GET", f"/start/wiki-epic-plan?record={src.replace('/', '%2F')}", tok(plan, "lee"))
+    code, form = call(web, "GET", f"/start/project-management-epic-plan?record={src.replace('/', '%2F')}", tok(plan, "lee"))
     assert code == 200
     assert re.search(r'name="title"[^>]*value="Plan: faster plugin loading"', form), form  # the page's title
     assert 'name="project"' in form and 'name="goal"' not in form and 'name="stories"' not in form
     assert ("The project assistant drafts stories from this page, and you review them before any story is made."
             in html.unescape(form))
     # started with no title said (a call, a form left as it came), the page's title is the value, tidied
-    run = plan.engine.start(lee, "wiki-epic-plan", record=src, inputs={"project": f"Project/{epics_project(plan)}"})
+    run = plan.engine.start(lee, "project-management-epic-plan", record=src, inputs={"project": f"Project/{epics_project(plan)}"})
     assert plan.engine.run(run["id"])["ctx"]["named"]["title"] == "Faster plugin loading"  # no "Plan:", a capital
 
 
@@ -228,7 +228,7 @@ def epics_project(h):
 
 def test_a_start_input_read_from_the_record_reads_it_as_the_starter_and_is_empty_with_no_record(plan):
     lee = plan.member("lee")
-    wf = plan.workflow("wiki-epic-plan")[0]
+    wf = plan.workflow("project-management-epic-plan")[0]
     src = page(plan, title="Checkout plan")
     title = next(f for f in plan.engine.start_inputs(wf, plan.read_record(lee, src)) if f["name"] == "title")
     assert title["default"] == "Checkout plan"
@@ -240,14 +240,14 @@ def test_planning_from_the_page_lands_on_the_epic_which_shows_the_page_beside_it
     lee = plan.member("lee")
     web_proj = project(plan, lee, "WEB")
     src = page(plan, title="Checkout plan")
-    code, to = where(web, "/start", tok(plan, "lee"), {"_workflow": "wiki-epic-plan", "_record": src, "_fixed": "1",
+    code, to = where(web, "/start", tok(plan, "lee"), {"_workflow": "project-management-epic-plan", "_record": src, "_fixed": "1",
                                                        "project": web_proj, "title": "New checkout"})
     (epic,) = epics(plan)
     assert code == 303 and to == f"/records/Epic/{epic['id']}", to  # the new epic, not back on the page
     code, shown = call(web, "GET", to, tok(plan, "lee"))
     top = shown.split('class="rs-item rs-back"', 1)[1][:600]
     assert "Planned from" in top and f'href="/records/{src}"' in top and "Checkout plan" in top
-    flow = plan.workflow("wiki-epic-plan")[0]
+    flow = plan.workflow("project-management-epic-plan")[0]
     assert flow.shape["start"]["open"] == "make"
 
 
@@ -256,7 +256,7 @@ def test_an_epic_with_no_description_shows_no_bare_dash_under_its_details_and_on
     lee = plan.member("lee")
     web_proj = project(plan, lee, "WEB")
     src = page(plan, title="Checkout plan")
-    code, to = where(web, "/start", tok(plan, "lee"), {"_workflow": "wiki-epic-plan", "_record": src, "_fixed": "1",
+    code, to = where(web, "/start", tok(plan, "lee"), {"_workflow": "project-management-epic-plan", "_record": src, "_fixed": "1",
                                                        "project": web_proj, "title": "New checkout"})
     assert code == 303
     (epic,) = epics(plan)
@@ -303,7 +303,7 @@ def test_page_to_plan_to_approval_the_epic_shows_its_stories_and_the_page_its_ep
     walled = project(plan, lee, "SEC", members=["lee"], private=True)  # Ana is no member of it
     src = page(plan, title="Checkout plan")
     lees = tok(plan, "lee")
-    code, to = where(web, "/start", lees, {"_workflow": "wiki-epic-plan", "_record": src, "_fixed": "1",
+    code, to = where(web, "/start", lees, {"_workflow": "project-management-epic-plan", "_record": src, "_fixed": "1",
                                            "project": web_proj, "title": "New checkout"})
     (epic,) = epics(plan)
     ref = f"Epic/{epic['id']}"
@@ -425,7 +425,7 @@ def test_a_run_that_names_a_record_out_of_reach_shows_none_of_its_free_words_to_
 def test_a_failure_notice_does_not_quote_the_error_of_a_run_that_names_another_scope(plan):
     src, run, ref, walled = _private_epic(plan)
     assert plan.engine._why_failed(plan.engine.run(run["id"]), Exception("SECRETLAKE exploded")) == ""
-    other = plan.engine.start(plan.member("lee"), "wiki-epic-plan", record=src,
+    other = plan.engine.start(plan.member("lee"), "project-management-epic-plan", record=src,
                               inputs={"project": project(plan, plan.member("lee"), "WEB"), "title": "Web",
                                       "stories": False})
     assert plan.engine._why_failed(plan.engine.run(other["id"]), Exception("boom")) == ": boom"  # the page's own

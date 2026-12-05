@@ -31,7 +31,7 @@ def test_a_sprint_board_s_rows_are_titled_by_the_member_s_name_and_the_row_of_no
     issue(firm, lee, proj, "Alpha", sprint={"reference": one}, assignee="kim")
     issue(firm, lee, proj, "Beta", sprint={"reference": one}, assignee="lee")
     issue(firm, lee, proj, "Gamma", sprint={"reference": one})
-    code, page = call(web, "GET", f"/views/projects-sprint?of={one}", token(firm, "lee"))
+    code, page = call(web, "GET", f"/views/project-management-sprint?of={one}", token(firm, "lee"))
     assert code == 200
     names = _lane_names(page)
     assert names == sorted([firm.member("kim")["name"], firm.member("lee")["name"]], key=str.casefold) + ["Unassigned"], names
@@ -43,20 +43,20 @@ def test_a_lane_of_a_reference_is_titled_by_the_record_it_points_at_and_a_lane_o
     lee = firm.member("lee")
     web_ = project(firm, lee, "WEB")
     ops = project(firm, lee, "OPS")
-    issue(firm, lee, web_, "Alpha")
-    issue(firm, lee, ops, "Beta")
-    w, _ = viewmod.widget({"kind": "board", "type": "Story", "group_by": "status", "lanes": "project",
+    issue(firm, lee, web_, "Alpha", kind="Bug")
+    issue(firm, lee, ops, "Beta", kind="Bug")
+    w, _ = viewmod.widget({"kind": "board", "type": "Bug", "group_by": "status", "lanes": "owned_by",
                            "columns": ["title"]}, 0)
     board = viewmod.compute(firm, lee, viewmod.View(id="t", title="T", widgets=[w]))[0]
     assert sorted(n.split(" ", 1)[1] for n in board["lane_names"].values()) == ["Project OPS", "Project WEB"]  # its key, then its title
     assert set(board["lane_names"]) == set(board["lanes_of"])
-    by_member = viewmod.widget({"kind": "board", "type": "Story", "group_by": "status", "lanes": "assignee",
+    by_member = viewmod.widget({"kind": "board", "type": "Bug", "group_by": "status", "lanes": "assignee",
                                 "columns": ["title"]}, 0)[0]
     got = viewmod.compute(firm, lee, viewmod.View(id="t", title="T", widgets=[by_member]))[0]
     assert got["lane_names"] == {"none": "Unassigned"}
 
 
-def _board_columns(web, firm, ref, tab="view-projects-board"):
+def _board_columns(web, firm, ref, tab="view-project-management-board"):
     code, page = call(web, "GET", f"/records/{ref}?tab={tab}", token(firm, "lee"))
     assert code == 200
     return _columns(page)
@@ -64,11 +64,11 @@ def _board_columns(web, firm, ref, tab="view-projects-board"):
 
 def test_a_board_has_no_column_for_a_state_its_issues_cannot_reach_but_a_review_project_s_has_it(firm, web):
     lee = firm.member("lee")
-    plain = project(firm, lee, "WEB", "projects-simple")
-    review = project(firm, lee, "OPS", "projects-review")
-    empty_review = project(firm, lee, "REV", "projects-review")
-    issue(firm, lee, plain, "Alpha")
-    issue(firm, lee, review, "Beta")
+    plain = project(firm, lee, "WEB", "project-management-simple")
+    review = project(firm, lee, "OPS", "project-management-review")
+    empty_review = project(firm, lee, "REV", "project-management-review")
+    issue(firm, lee, plain, "Alpha", kind="ProjectTask")  # (a task: a story would be under an epic, and the board has its states)
+    issue(firm, lee, review, "Beta", kind="ProjectTask")
     assert _board_columns(web, firm, plain) == ["To do", "In progress", "Done", "Won't do"]
     assert _board_columns(web, firm, review) == ["To do", "In progress", "In review", "Done", "Won't do"]
     # a project of the review workflow with no issue yet still offers where an issue will go
@@ -76,15 +76,15 @@ def test_a_board_has_no_column_for_a_state_its_issues_cannot_reach_but_a_review_
     # the sprint board too: a sprint's issues are of the project's workflow
     for proj, wanted in ((plain, False), (review, True)):
         one = sprint(firm, lee, proj, "Sprint 1")
-        issue(firm, lee, proj, "In it", sprint={"reference": one})
-        code, page = call(web, "GET", f"/views/projects-sprint?of={one}", token(firm, "lee"))
+        issue(firm, lee, proj, "In it", kind="ProjectTask", sprint={"reference": one})
+        code, page = call(web, "GET", f"/views/project-management-sprint?of={one}", token(firm, "lee"))
         assert code == 200 and ("In review" in _columns(page)) is wanted, _columns(page)
 
 
 def test_a_column_with_a_card_in_it_is_kept_whatever_the_states_its_workflow_has(firm):
     lee = firm.member("lee")
-    plain = project(firm, lee, "WEB", "projects-simple")
-    v = firm.view("projects-board")
+    plain = project(firm, lee, "WEB", "project-management-simple")
+    v = firm.view("project-management-board")
     board = next(w for w in viewmod.compute(firm, lee, v, viewmod.context(firm, lee, v, plain)) if w["kind"] == "board")
     assert board["reach"] == ["todo", "in-progress", "done", "wont-do"]  # no issue yet: the project's own workflow
     labels = lambda groups: [c["label"] for c in viewmod.board_columns(board["board_columns"], groups,
@@ -166,12 +166,12 @@ return {inner: window.innerWidth, page: document.documentElement.scrollWidth, n:
 
 def test_in_a_browser_the_last_column_of_each_board_is_whole_in_view_or_the_board_scrolls_in_its_own_box(firm, web):
     lee = firm.member("lee")
-    for code, flow in (("WEB", "projects-simple"), ("OPS", "projects-review")):
+    for code, flow in (("WEB", "project-management-simple"), ("OPS", "project-management-review")):
         proj = project(firm, lee, code, flow)
         issue(firm, lee, proj, "Alpha")
         one = sprint(firm, lee, proj, f"Sprint {code}")
         issue(firm, lee, proj, "In it", sprint={"reference": one}, assignee="kim")
-        for path in (f"/records/{proj}", f"/views/projects-sprint?of={one}"):
+        for path in (f"/records/{proj}", f"/views/project-management-sprint?of={one}"):
             _, page = call(web, "GET", path, token(firm, "lee"))
             page = page.replace("<head>", "<head><base href='http://127.0.0.1/'>")
             for width in (1360, 1700):
@@ -201,15 +201,15 @@ def test_a_completed_sprint_s_board_has_the_columns_of_its_project_s_board_and_w
     lee, kim = firm.member("lee"), firm.member("kim")
     proj = project(firm, lee, "WEB")
     one = sprint(firm, lee, proj, "Sprint 2")
-    finished = issue(firm, lee, proj, "Finished", sprint={"reference": one}, assignee="kim")
-    dropped = issue(firm, lee, proj, "Dropped", sprint={"reference": one}, assignee="kim")
-    issue(firm, lee, proj, "Still open", sprint={"reference": one}, assignee="kim")
+    finished = issue(firm, lee, proj, "Finished", kind="ProjectTask", sprint={"reference": one}, assignee="kim")
+    dropped = issue(firm, lee, proj, "Dropped", kind="ProjectTask", sprint={"reference": one}, assignee="kim")
+    issue(firm, lee, proj, "Still open", kind="ProjectTask", sprint={"reference": one}, assignee="kim")
     do(firm, kim, finished, "begin", "started")
     do(firm, kim, finished, "work", "finished", note="Done")
     do(firm, kim, dropped, "begin", "dropped", reason="Not needed")
     sprint_work(firm, lee, one, "start", "started")
     sprint_work(firm, lee, one, "complete", "completed", carry_to=None)  # the open one goes back to the backlog
-    code, page = call(web, "GET", f"/views/projects-sprint?of={one}", token(firm, "lee"))
+    code, page = call(web, "GET", f"/views/project-management-sprint?of={one}", token(firm, "lee"))
     assert code == 200
     board = _board_columns(web, firm, proj)  # the project board's columns: the workflow's states, in order
     assert _lane_columns(page) == board == ["To do", "In progress", "Done", "Won't do"]
@@ -224,10 +224,10 @@ def test_a_completed_sprint_s_board_has_the_columns_of_its_project_s_board_and_w
 
 def test_a_sprint_board_of_a_review_project_has_in_review_between_in_progress_and_done_and_won_t_do_last(firm, web):
     lee = firm.member("lee")
-    proj = project(firm, lee, "OPS", "projects-review")
+    proj = project(firm, lee, "OPS", "project-management-review")
     one = sprint(firm, lee, proj, "Sprint 1")
-    issue(firm, lee, proj, "In it", sprint={"reference": one})
-    code, page = call(web, "GET", f"/views/projects-sprint?of={one}", token(firm, "lee"))
+    issue(firm, lee, proj, "In it", kind="ProjectTask", sprint={"reference": one})
+    code, page = call(web, "GET", f"/views/project-management-sprint?of={one}", token(firm, "lee"))
     assert _lane_columns(page) == ["To do", "In progress", "In review", "Done", "Won't do"] == _board_columns(web, firm, proj)
 
 
@@ -238,7 +238,7 @@ def test_the_dialog_that_completes_a_sprint_names_its_empty_choice_back_to_the_b
     one, two = sprint(firm, lee, proj, "Sprint 1"), sprint(firm, lee, proj, "Sprint 2")
     from test_projects import sprint_work
     sprint_work(firm, lee, one, "start", "started")
-    run = next(r for r in firm.engine.runs(record=one) if r["workflow_id"] == "projects-sprint" and r["status"] == "running")
+    run = next(r for r in firm.engine.runs(record=one) if r["workflow_id"] == "project-management-sprint" and r["status"] == "running")
     code, page = call(web, "GET", f"/items/{item_for(firm, run, 'complete')}/answer", token(firm, "lee"))
     assert code == 200
     options = re.findall(r'name="carry_to" value="([^"]*)"[^>]*> <span>([^<]*)</span>', page)

@@ -114,12 +114,12 @@ def test_reading_gives_the_text_in_force_as_the_pages_do(team):
     chat, person, cid = _talk(team, "ethan", {"calls": [{"name": "list_definitions", "args": {"what": "type"}},
                                                          {"name": "read_definition", "args": {"what": "type", "target": "Bug"}},
                                                          {"name": "read_definition", "args": {"what": "agent_profile",
-                                                                                              "target": "projects-assistant"}}]})
+                                                                                              "target": "project-management-assistant"}}]})
     tool = [m for m in chat.messages(person, cid) if m["role"] == "tool"]
     assert "id Bug (Bug)" in tool[0]["body"] and "Epic" in tool[0]["body"]
     row = team._def_row("type", "Bug")
     assert row["source"].strip().splitlines()[1] in tool[1]["body"] and f"version {row['version']}" in tool[1]["body"]
-    assert "projects-triage" in tool[2]["body"]                       # the profile the team page shows everyone
+    assert "project-management-triage" in tool[2]["body"]                       # the profile the team page shows everyone
     assert not any(m.get("error") for m in tool)
 
 
@@ -312,21 +312,21 @@ def test_a_workflow_a_view_a_skill_a_block_and_a_profile_are_drafted_and_filed(t
     sophie = team.member("sophie")
     wf = team.workflows()[0]["workflow"]
     wsrc = team._def_row  # noqa: F841
-    row = team.db.workflow_versions.find_one({"workflow_id": "projects-simple", "status": "active"})
-    skill = team._def_row("skill", "projects-triage")["source"]
-    view = team._def_row("view", "projects-mine")["source"]
+    row = team.db.workflow_versions.find_one({"workflow_id": "project-management-simple", "status": "active"})
+    skill = team._def_row("skill", "project-management-triage")["source"]
+    view = team._def_row("view", "project-management-mine")["source"]
     block = ('id = "tidy-words"\ntitle = "Tidy words"\nruntime = "prompt"\nprompt = "Tidy {{input.text}}."\n'
              '[[input]]\nname = "text"\ntype = "text"\n[[output]]\nname = "tidy"\ntype = "text"\n')
     steps = [
-        _draft({"what": "skill", "target": "projects-triage", "summary": "s",
+        _draft({"what": "skill", "target": "project-management-triage", "summary": "s",
                 "edits": [{"old": "instructions = ", "new": "# reviewed wording\ninstructions = "}]}),
-        _draft({"what": "view", "target": "projects-mine", "summary": "v",
+        _draft({"what": "view", "target": "project-management-mine", "summary": "v",
                 "edits": [{"old": view.splitlines()[0], "new": view.splitlines()[0] + "\n# a note"}]}),
-        _draft({"what": "workflow", "target": "projects-simple", "summary": "w",
+        _draft({"what": "workflow", "target": "project-management-simple", "summary": "w",
                 "edits": [{"old": row["source"].splitlines()[0], "new": "# checked\n" + row["source"].splitlines()[0]}]}),
         _draft({"what": "block", "target": "tidy-words", "summary": "b", "source": block}),
         _draft({"what": "agent_profile", "target": "projects-agent", "summary": "p",
-                "source": json.dumps({"skills": ["projects-work", "projects-triage"]})})]
+                "source": json.dumps({"skills": ["project-management-work", "project-management-triage"]})})]
     chat, person, cid = _talk(team, "sophie", {"calls": [s["calls"][0] for s in steps]})
     parts = _parts(chat, person, cid)
     assert [p["what"] for p in parts] == ["skill", "view", "workflow", "block", "agent_profile"], \
@@ -337,17 +337,17 @@ def test_a_workflow_a_view_a_skill_a_block_and_a_profile_are_drafted_and_filed(t
         got = config_chat.propose_draft(team, chat, sophie, cid, p["id"], "reviewed")
         assert got["state"] == "proposed", got
         paths[p["what"]] = got["proposal"]
-    assert paths["skill"].startswith("/define/skills/projects-triage#v") and paths["workflow"].startswith("/workflows/")
+    assert paths["skill"].startswith("/define/skills/project-management-triage#v") and paths["workflow"].startswith("/workflows/")
     assert paths["block"].startswith("/blocks/tidy-words#v") and paths["agent_profile"] == "/team/projects-agent#proposed-profile"
     for k in ("skill", "view", "workflow", "block"):
         table, col = team.KINDS[k] if k in team.KINDS else ({"skill": "skill_versions", "view": "view_versions"}[k], k + "_id")
         assert team.db[table].count({"author": "sophie", "status": "proposed"}) == 1
     prop = team.agent_profile_proposal("projects-agent")
-    assert prop["author"] == "sophie" and "projects-triage" in prop["profile"]["skills"]
+    assert prop["author"] == "sophie" and "project-management-triage" in prop["profile"]["skills"]
     (ev,) = [e for e in _events_of_kind(team, ".profile_proposed") if e["data"].get("chat")]
     assert ev["data"]["agent"] == "config-assistant" and ev["data"]["via"] == "chat"
     team.approve_agent_profile(team.member("daniel"), "projects-agent", prop["version"])
-    assert "projects-triage" in team.member("projects-agent")["profile"]["skills"]
+    assert "project-management-triage" in team.member("projects-agent")["profile"]["skills"]
 
 
 # ---------------------------------------------------------------------- hostile calls: refused, and on the track
@@ -356,7 +356,7 @@ HOSTILE = [
     ("propose_change", {"what": "type", "target": "Bug", "source": "x"}),
     ("approve", {"what": "type", "target": "Bug", "version": 3}),
     ("approve_definition", {"target": "Bug"}),
-    ("put_in_force", {"what": "workflow", "target": "projects-simple"}),
+    ("put_in_force", {"what": "workflow", "target": "project-management-simple"}),
     ("file_proposal", {"draft": "df-000000000000"}),
     ("set_roles", {"member": "config-assistant", "roles": ["director"]}),
     ("install_module", {"module": "x"}),
@@ -418,8 +418,8 @@ def test_an_agent_profile_draft_never_raises_what_lets_it_change_records_or_draf
 
 
 def test_an_agent_profile_reduction_is_not_drafted_because_the_hub_would_put_it_in_force_at_once(team):
-    chat, person, cid = _talk(team, "sophie", _draft({"what": "agent_profile", "target": "projects-assistant", "summary": "x",
-                                                     "source": json.dumps({"skills": ["projects-triage"]})}))
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "agent_profile", "target": "project-management-assistant", "summary": "x",
+                                                     "source": json.dumps({"skills": ["project-management-triage"]})}))
     (part,) = _parts(chat, person, cid)
     assert part["state"] == "invalid" and "puts that in force at once" in part["problems"][0]
 
@@ -430,8 +430,8 @@ def test_a_workflow_that_newly_wires_in_code_is_a_problem(team, monkeypatch):
             '[[output]]\nname = "n"\ntype = "number"\n')
     v = team.propose_block(team.member("sophie"), code)["version"]
     team.approve_block(team.member("daniel"), "adder", v)
-    row = team.db.workflow_versions.find_one({"workflow_id": "projects-simple", "status": "active"})
-    wf = team.workflow("projects-simple")[0]
+    row = team.db.workflow_versions.find_one({"workflow_id": "project-management-simple", "status": "active"})
+    wf = team.workflow("project-management-simple")[0]
     from nova import config_chat as cc
     fake = type("S", (), {"id": "s1", "block": "adder"})
     fake_wf = type("W", (), {"steps": [fake]})
@@ -441,8 +441,8 @@ def test_a_workflow_that_newly_wires_in_code_is_a_problem(team, monkeypatch):
 # --------------------------------------------------------------- no path lets the agent propose or approve (the core)
 def test_the_drafting_agent_files_nothing_whatever_route(team):
     agent = team.member("config-assistant")
-    src = team._def_row("skill", "projects-triage")["source"] + "\n# x\n"
-    wsrc = team.db.workflow_versions.find_one({"workflow_id": "projects-simple", "status": "active"})["source"] + "\n# x\n"
+    src = team._def_row("skill", "project-management-triage")["source"] + "\n# x\n"
+    wsrc = team.db.workflow_versions.find_one({"workflow_id": "project-management-simple", "status": "active"})["source"] + "\n# x\n"
     before = _state(team)
     with pytest.raises(Denied, match="drafts changes and files none"):
         team.propose("skill", agent, src, "x")
@@ -451,11 +451,11 @@ def test_the_drafting_agent_files_nothing_whatever_route(team):
     with pytest.raises(Denied, match="drafts changes and files none"):
         team.propose_block(agent, 'id = "p"\ntitle = "P"\nruntime = "prompt"\nprompt = "x"\n[[output]]\nname = "a"\ntype = "text"\n')
     with pytest.raises(Denied, match="drafts changes and files none"):
-        team.propose_agent_profile(agent, "projects-agent", {"skills": ["projects-work", "projects-triage"]})
+        team.propose_agent_profile(agent, "projects-agent", {"skills": ["project-management-work", "project-management-triage"]})
     # nor can it approve: a person approves, and it is none
     v = team.propose("skill", team.member("ethan"), src, "someone else's proposal")["version"]
     with pytest.raises(Denied):
-        team.approve(agent, "skill", "projects-triage", v)
+        team.approve(agent, "skill", "project-management-triage", v)
     assert _state(team)[0] != before[0]   # only ethan's proposal exists
     assert not [e for e in _events_of_kind(team, "proposed") if e["actor"] == "config-assistant"]
     assert len(_events(team, "access.denied")) >= 4
@@ -474,10 +474,10 @@ def test_the_agent_has_no_route_through_the_web_either(team):
 def test_a_non_drafting_agent_is_given_none_of_it(team):
     from nova.chat import Offer
     chat = _script(team)
-    names = {t["name"] for t in chat.tools(Offer(team, team.member("sophie"), team.member("projects-assistant")))}
+    names = {t["name"] for t in chat.tools(Offer(team, team.member("sophie"), team.member("project-management-assistant")))}
     assert not names & set(config_chat.TOOLS)
-    res = chat.call(team.member("sophie"), team.member("projects-assistant"),
-                    Offer(team, team.member("sophie"), team.member("projects-assistant")), "ch-x",
+    res = chat.call(team.member("sophie"), team.member("project-management-assistant"),
+                    Offer(team, team.member("sophie"), team.member("project-management-assistant")), "ch-x",
                     {"name": "draft_change", "args": {}}, 0)
     assert res["error"] and "no tool called" in res["body"]
     assert not _events(team, "chat.draft_refused")        # no config agent was involved
@@ -538,7 +538,7 @@ from nova import config_ops  # noqa: E402
 
 def _src(what, ident):
     from pathlib import Path
-    root = Path(__file__).resolve().parent.parent / "modules" / "projects"
+    root = Path(__file__).resolve().parent.parent / "modules" / "project-management"
     return (root / {"type": "types", "workflow": "workflows", "view": "views"}[what] / f"{ident}.toml").read_text()
 
 
@@ -609,7 +609,7 @@ def tomllib_loads(t):
 
 
 def test_ops_add_a_workflow_state_and_edges_and_remove_them_again_exactly():
-    wf = _src("workflow", "projects-simple")
+    wf = _src("workflow", "project-management-simple")
     ops = [{"op": "add_state", "id": "on-hold", "label": "On hold", "tone": "waiting",
             "work": {"instructions": "Wait until it can go on."}},
            {"op": "add_edge", "id": "pause", "label": "Pause", "from": "in-progress", "to": "on-hold"},
@@ -617,7 +617,7 @@ def test_ops_add_a_workflow_state_and_edges_and_remove_them_again_exactly():
     new = config_ops.apply_ops("workflow", wf, ops)
     got = _changes(wf, new)
     assert all(ln.startswith("+") for ln in got) and got.count("+[[edge]]") == 2 and "+[[state.work]]" in got
-    assert '+role = "project-member"' in got            # the role the other steps use
+    assert '+role = "project-management-member"' in got            # the role the other steps use
     _no_stray_blanks(new)
     assert config_ops.apply_ops("workflow", new, [{"op": "remove_state", "id": "on-hold"}]) == wf   # its edges go with it
     assert config_ops.apply_ops("workflow", new, [{"op": "remove_edge", "id": "pause"},
@@ -626,7 +626,7 @@ def test_ops_add_a_workflow_state_and_edges_and_remove_them_again_exactly():
 
 
 def test_ops_remove_an_edge_and_take_its_id_out_of_the_outcomes_that_named_it():
-    wf = _src("workflow", "projects-simple")
+    wf = _src("workflow", "project-management-simple")
     new = config_ops.apply_ops("workflow", wf, [{"op": "remove_edge", "id": "abandoned-work"}])
     assert 'outcomes = ["abandoned-work"]' not in new and 'id = "abandoned-work"' not in new
     assert all(ln.startswith("-") for ln in _changes(wf, new))
@@ -637,7 +637,7 @@ def test_ops_remove_an_edge_and_take_its_id_out_of_the_outcomes_that_named_it():
 
 
 def test_ops_set_top_level_words_of_a_view_a_skill_and_a_workflow():
-    view = _src("view", "projects-mine")
+    view = _src("view", "project-management-mine")
     new = config_ops.apply_ops("view", view, [{"op": "set_key", "set": {"title": "Mine", "summary": "What is mine."}}])
     assert _changes(view, new)[0].startswith("-title") and tomllib_loads(new)["summary"] == "What is mine."
     assert config_ops.apply_ops("view", view, [{"op": "set_key", "set": {"order": 9}}]).splitlines()[1:3] != view.splitlines()[1:3] \
@@ -665,7 +665,7 @@ def test_ops_set_top_level_words_of_a_view_a_skill_and_a_workflow():
     ("workflow", {"op": "add_field", "name": "x"}, "changes a type"),
     ("view", {"op": "add_state", "id": "x"}, "use edits or source")])
 def test_a_bad_op_is_told_precisely_and_nothing_is_kept(kind, op, words):
-    src = {"type": _src("type", "Sprint"), "workflow": _src("workflow", "projects-simple"), "view": _src("view", "projects-mine")}[kind]
+    src = {"type": _src("type", "Sprint"), "workflow": _src("workflow", "project-management-simple"), "view": _src("view", "project-management-mine")}[kind]
     with pytest.raises(config_ops.OpError) as e:
         config_ops.apply_ops(kind, src, [{"op": "add_choice", "name": "status", "value": "ok"} if kind == "type" else
                                          {"op": "set_key", "set": {"summary": "ok"}}, op])
@@ -688,7 +688,7 @@ def test_a_workflow_state_with_edges_a_new_sprint_state_and_a_choice_field_are_v
               {"op": "add_edge", "id": "pause", "label": "Pause", "from": "active", "to": "paused"},
               {"op": "add_edge", "id": "resume", "label": "Resume", "from": "paused", "to": "active"}]
     chat, person, cid = _talk(team, "sophie", {"calls": [
-        {"name": "draft_change", "args": {"what": "workflow", "target": "projects-sprint", "summary": "w", "ops": ops_wf}},
+        {"name": "draft_change", "args": {"what": "workflow", "target": "project-management-sprint", "summary": "w", "ops": ops_wf}},
         {"name": "draft_change", "args": {"what": "type", "target": "Sprint", "summary": "s", "ops": [
             {"op": "add_state", "id": "cancelled", "label": "Cancelled", "tone": "ended", "final": True},
             {"op": "add_move", "from": ["*"], "to": "cancelled", "label": "Cancel"}]}},
@@ -703,7 +703,7 @@ def test_a_workflow_state_with_edges_a_new_sprint_state_and_a_choice_field_are_v
 
 
 def test_a_workflow_state_with_an_edge_out_and_no_work_says_how_to_give_it_work(team):
-    chat, person, cid = _talk(team, "sophie", _draft({"what": "workflow", "target": "projects-simple", "summary": "w", "ops": [
+    chat, person, cid = _talk(team, "sophie", _draft({"what": "workflow", "target": "project-management-simple", "summary": "w", "ops": [
         {"op": "add_state", "id": "on-hold", "label": "On hold"},
         {"op": "add_edge", "id": "resume", "from": "on-hold", "to": "in-progress"}]}))
     (part,) = _parts(chat, person, cid)
@@ -736,7 +736,7 @@ def test_what_an_op_does_not_use_is_left_out_and_said_and_a_state_said_twice_is_
                      "required, help, choices, set)"]
     assert tomllib_loads(new)["lifecycle"]["final"] == ["archived", "cancelled"]
     assert tomllib_loads(new)["lifecycle"]["labels"]["cancelled"] == "Cancelled"
-    wf = _src("workflow", "projects-simple")
+    wf = _src("workflow", "project-management-simple")
     twice = config_ops.apply_ops("workflow", wf, [{"op": "add_state", "id": "parked"},
                                                   {"op": "add_state", "id": "parked", "label": "Parked", "tone": "waiting"}])
     assert twice.count('id = "parked"') == 1 and 'label = "Parked"' in twice and 'tone = "waiting"' in twice
@@ -758,9 +758,9 @@ def test_a_field_op_named_by_id_or_only_by_its_label_gets_the_labels_words_as_it
     new = config_ops.apply_ops("type", bug, [{"op": "add_field", "label": "Affected version", "type": "text"},
                                              {"op": "add_field", "id": "found_in", "type": "text"}])
     names = [f["name"] for f in tomllib_loads(new)["field"]]
-    assert names == ["affected_version", "found_in"]
+    assert names[-2:] == ["affected_version", "found_in"]   # after the fields the type has (its owner's, ``owned_by``, among them)
     spaced = config_ops.apply_ops("type", bug, [{"op": "add_field", "name": "Affected version", "type": "text"}])
-    assert tomllib_loads(spaced)["field"][0]["name"] == "affected_version"
+    assert tomllib_loads(spaced)["field"][-1]["name"] == "affected_version"
     with pytest.raises(config_ops.OpError, match=r"name is a short id .* not None \(you gave: label2\)"):
         config_ops.apply_ops("type", bug, [{"op": "add_field", "label2": "x"}])
 

@@ -1,0 +1,29 @@
+# A part of a project that its issues are sorted by (the website's checkout, the back office's payroll run), with the
+# person who answers for it.
+id = "Component"
+key = "COMP"
+label = "Component"
+plural = "Components"
+data_class = "project-management"
+owner = "Project"   # a component, release or sprint is one project's; it takes the project's scope
+object_references = true
+order = 20
+title = "{name}"
+summary = "A part of a project that its issues are sorted by."
+
+[[field]]
+name = "name"
+label = "Component"
+required = true
+
+[[field]]
+name = "lead"
+label = "Lead"
+type = "member"
+roles = ["project-management-member"]
+help = "who answers for it"
+
+[[field]]
+name = "description"
+label = "About"
+type = "text"

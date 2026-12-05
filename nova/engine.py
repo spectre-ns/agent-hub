@@ -1326,8 +1326,12 @@ class Engine:
         rt = self.hub.record_type(rec.get("resourceType") or "")
         scope = {}
         if rt is not None and rt.key_from:
-            ref = self.hub.resolve_ref(schema.ref_of(schema.first(rec, rt.key_from["path"])))
-            scope = (self.hub.records.read(*ref.split("/", 1)) if ref else None) or {}
+            found = self.hub.owner_scope(rec, None, rt) if rt.owner and rt.key_from["field"] == rt.owner["field"] else None
+            if found:   # keyed from its owner: the nearest owner with a code of its own (a story's project, not its epic)
+                scope = found[1]
+            else:
+                ref = self.hub.resolve_ref(schema.ref_of(schema.first(rec, rt.key_from["path"])))
+                scope = (self.hub.records.read(*ref.split("/", 1)) if ref else None) or {}
         return {"record": rec, "scope": scope, "run": {"today": self.now().date().isoformat()}}
 
     def where_refusal(self, wf, record: str | None) -> str | None:

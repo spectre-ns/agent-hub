@@ -114,7 +114,7 @@ def test_the_openteams_overlay_lists_four_agents_on_hosted_claude_all_on_opus():
     from nova import pack as packmod
     p = packmod.load(str(Path(__file__).parent.parent / "overlays" / "openteams"))
     got = {s: h["agents"] for h in p.models["hosted"] for s in h["models"]}
-    assert got == {"anthropic/claude-opus-5-5": ["pr-reviewer", "projects-assistant", "projects-researcher", "sbir-analyst"]}
+    assert got == {"anthropic/claude-opus-5-5": ["pr-reviewer", "project-management-assistant", "projects-researcher", "sbir-analyst"]}
     on = {m["id"]: (m.get("profile") or {}).get("model") for m in p.members}
     assert on["projects-researcher"] == "anthropic/claude-opus-5-5"
     assert {a: on[a] for a in got["anthropic/claude-opus-5-5"]} == {

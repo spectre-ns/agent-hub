@@ -14,8 +14,8 @@ nothing about any one business. Read these before writing anything:
 - `docs/workflows.md`: states and edges, work, automations, "A module adding to another module's workflow"
 - `nova/schema.py` docstring: the whole type language
 - The closest shipped module: `modules/wiki-sop` (smallest: one workflow, one action), `modules/wiki` (a type, a
-  workflow, a view), `modules/crm` (a skill, an agent, stand-ins), `modules/projects` (types under an abstract type,
-  a key from a scope record, a workflow each project picks, members and private scopes; `docs/projects.md`),
+  workflow, a view), `modules/crm` (a skill, an agent, stand-ins), `modules/project-management` (types under an abstract type,
+  a key from a scope record, a workflow each project picks, members and private scopes; `docs/project-management.md`),
   `modules/inventory` and `modules/plm` (full ones: `plm` builds on `inventory`, `dms` and `qms`;
   `docs/inventory.md`)
 
@@ -23,14 +23,14 @@ nothing about any one business. Read these before writing anything:
 
 | The capability | Write |
 |---|---|
-| Any kind of practice could use it (documents, quality, stock, a wiki, a CRM, projects) | a module |
+| Any kind of practice could use it (documents, quality, stock, a wiki, a CRM, project management) | a module |
 | Only one kind of business (anything clinical, a T1 return) | it belongs in that pack (`packs/<pack>`) |
 | One client's choices of modules and people | an overlay (the `add-overlay` skill; `base = "<pack>"`, e.g. `overlays/harbourview`) |
 | Something the core cannot do yet | add it to the core as something any practice could use, then the module |
 
 If the core needs a change, it must stay neutral: `test_the_core_names_no_pack_type` in
 `tests/test_other_practice.py` fails if the core starts assuming patients (or any pack's type),
-`tests/test_core_is_neutral.py` if it uses one trade's words (a module with words of its own, as projects has sprints
+`tests/test_core_is_neutral.py` if it uses one trade's words (a module with words of its own, as project-management has sprints
 and epics, adds them to that test's list), and `test_the_mcp_core_names_no_module_or_practice` in `tests/test_mcp.py`
 if it names a module.
 
@@ -157,7 +157,7 @@ The old `[[steps]]` form is abandoned. Write every workflow as the record's stat
 
 - A skill's output fields are asked in order: put the field the model writes from first.
 - A skill whose work is in no trade's words says `practice_rules = false`, so the practice's own rules for its
-  agents (`[practice] agent_rules`, about its trade) are not put in front of it (projects' skills do).
+  agents (`[practice] agent_rules`, about its trade) are not put in front of it (project-management skills do).
 - A skill that says how an agent talks with a person in a chat says `chat = true`: only those are said to an agent in a
   chat (a web agent with none is told all its skills).
 - Every skill an agent may do needs a `STANDINS` entry: the suite and the demo's past run on stand-ins
@@ -196,7 +196,7 @@ was already installed; a module that builds on this one cannot be installed unti
   `tests/test_rules.py` asserts for it. Shared packs (`general-practice`, `accounting-office`) stay module-free.
 - `README.md`: a bullet under "## Modules" (what it keeps, who does what, what is signed, what it needs) and its id
   on the `modules/` line under "## Layout". A module with much to say gets a page of its own, `docs/<id>.md`,
-  linked from that bullet (`docs/projects.md`, `docs/inventory.md`). `docs/customizing.md` §5 names the shipped
+  linked from that bullet (`docs/project-management.md`, `docs/inventory.md`). `docs/customizing.md` §5 names the shipped
   modules only in passing, so it needs nothing.
 - If the core changed: the rule's row in `AGENTS.md` "Where the rules live", and a test in `tests/test_rules.py`
   that states it.
@@ -240,7 +240,7 @@ export NOVA_DATABASE='mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection
 export NOVA_DATABASE_NAME=<id>_check
 S=$(mktemp -d)
 .venv/bin/python -m nova.cli --state $S init --pack harbourview --demo --force
-# a module it requires that harbourview lacks (harbourview runs dms, qms, wiki, wiki-sop, inventory and projects): plan,
+# a module it requires that harbourview lacks (harbourview runs dms, qms, wiki, wiki-sop, inventory and project-management): plan,
 # review and install that one first, the same way. A module harbourview already names was installed by `init`:
 # for a change to one of those, use `module plan`, `module review` and `module upgrade` (docs/customizing.md §8)
 .venv/bin/python -m nova.cli --state $S module plan <id>

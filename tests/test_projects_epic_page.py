@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from nova import views as viewmod
 from nova.web.server import App, make_handler
 from test_drag_in_browser import _in_chrome
-from test_projects import _epic_widgets, _three_levels, do, firm, issue, project, web  # noqa: F401 - fixtures
+from test_projects import do, firm, issue, project, web  # noqa: F401 - fixtures
 from test_web import call, token
 
 
@@ -26,6 +26,27 @@ def served(firm):
         yield f"http://127.0.0.1:{httpd.server_port}"
     finally:
         httpd.shutdown()
+
+
+def _three_levels(firm):
+    """Epic > story (5 points, done) and story (3) > two subtasks (2 and 4): the epic's subtree is four issues deep."""
+    lee, kim = firm.member("lee"), firm.member("kim")
+    proj = project(firm, lee, "WEB")
+    epic = issue(firm, lee, proj, "Checkout", kind="Epic", points=50)  # the epic's own points are never its own subtree's
+    first = issue(firm, lee, proj, "Pay by card", kind="Story", parent={"reference": epic}, points=5, assignee="kim")
+    second = issue(firm, lee, proj, "Saved carts", kind="Story", parent={"reference": epic}, points=3)
+    task = issue(firm, lee, proj, "Keep the cart", kind="Subtask", parent={"reference": second}, points=2)
+    bug = issue(firm, lee, proj, "Cart is empty", kind="Subtask", parent={"reference": second}, points=4)
+    other = issue(firm, lee, proj, "Search", kind="Epic")
+    issue(firm, lee, proj, "Index titles", kind="Story", parent={"reference": other}, points=8)  # not under the epic
+    do(firm, kim, first, "begin", "started")
+    do(firm, kim, first, "work", "finished", note="Done")
+    return proj, epic, {"first": first, "second": second, "task": task, "bug": bug}
+
+
+def _epic_widgets(firm, who, epic):
+    v = firm.view("project-management-epic")
+    return {w["title"]: w for w in viewmod.compute(firm, who, v, viewmod.context(firm, who, v, epic))}
 
 
 def _section(page: str, title: str) -> str:
@@ -45,7 +66,7 @@ def test_the_epic_says_how_far_it_is_by_issue_and_by_points_and_the_bars_agree_w
     _, epic, made = _three_levels(firm)
     _started(firm, made)
     got = _epic_widgets(firm, lee, epic)
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     assert code == 200
     by_issue = html.unescape(re.search(r"<div class='stackbar' role='img' aria-label='([^']*)'",
                                        _section(page, "Progress")).group(1))
@@ -87,7 +108,7 @@ def test_an_epic_s_outline_puts_stage_2_before_stage_10(firm, web):
     epic = issue(firm, lee, proj, "Plan", kind="Epic")
     for n in (10, 2, 0, 11, 1):
         issue(firm, lee, proj, f"Stage {n}: part", kind="Story", parent={"reference": epic})
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     titles = re.findall(r'<a href="[^"]*">(Stage \d+: part)</a>', _section(page, "Its issues"))
     assert code == 200 and titles == [f"Stage {n}: part" for n in (0, 1, 2, 10, 11)], titles
 
@@ -96,35 +117,35 @@ def test_the_epic_s_issues_are_a_table_of_key_title_status_assignee_and_points_a
     lee = firm.member("lee")
     _, epic, made = _three_levels(firm)
     _started(firm, made)
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     tree = _section(page, "Its issues")
     assert code == 200 and "<ul class='tree cols'>" in tree
     head = re.search(r"<li class='tree-head' aria-hidden='true'>(.*?)</li>", tree).group(1)
     assert re.findall(r"<span[^>]*>([^<]+)</span>", head) == ["Name", "Status", "Assignee", "Points"], head
     rows = re.findall(r'<li style="--depth:(\d)"><span class="key">([A-Z]+-\d+)</span> <a href="[^"]*">([^<]+)</a>(.*?)</li>',
                       tree)
-    assert [(d, t) for d, _, t, _ in rows] == [("0", "Pay by card"), ("0", "Saved carts"), ("1", "Keep the cart"),
-                                               ("2", "Cart is empty")]
+    assert [(d, t) for d, _, t, _ in rows][:2] == [("0", "Pay by card"), ("0", "Saved carts")]
+    assert sorted((d, t) for d, _, t, _ in rows[2:]) == [("1", "Cart is empty"), ("1", "Keep the cart")]  # under Saved carts
     first = rows[0][3]  # its status as a lozenge, who has it, its points; each column named for a screen reader
     assert re.search(r"<span class=\"vh\">Status: </span><span class=['\"]loz[^>]*>Done<", first), first
     assert "<span class=\"vh\">Assignee: </span>" in first and ">5</span>" in first
     assert re.search(r">In progress<", rows[1][3]) and re.search(r">To do<", rows[2][3])
 
 
-def test_add_a_story_opens_the_create_with_the_epic_and_its_project_filled_in(firm, web):
+def test_add_a_story_opens_the_create_with_the_epic_filled_in(firm, web):
     lee = firm.member("lee")
     proj, epic, _ = _three_levels(firm)
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     tree = _section(page, "Its issues")
     link = re.search(r'<a class="btn secondary" href="([^"]+)" data-modal>Add a story</a>', tree)
     assert code == 200 and link, tree[:600]
     href = html.unescape(link.group(1))
-    assert href == "/records/Story/new?" + urllib.parse.urlencode({"parent": epic})
+    assert href == "/records/Story/new?" + urllib.parse.urlencode({"owned_by": epic})
     code, form = call(web, "GET", href, token(firm, "lee"))
-    assert code == 200 and epic.split("/")[1] in form and proj.split("/")[1] in form  # the epic and its project
+    assert code == 200 and epic.split("/")[1] in form  # the epic (its project is the epic's)
     # made as any create: the new story is under the epic
     story = issue(firm, lee, proj, "Pay later", kind="Story", parent={"reference": epic})
-    assert story.split("/")[1] in _section(call(web, "GET", f"/records/{epic}?tab=view-projects-epic",
+    assert story.split("/")[1] in _section(call(web, "GET", f"/records/{epic}?tab=view-project-management-epic",
                                                 token(firm, "lee"))[1], "Its issues")
 
 
@@ -132,7 +153,7 @@ def test_add_is_offered_only_to_someone_who_may_create_one(firm, web, monkeypatc
     epic = epic or _three_levels(firm)[1]
     from nova.web.records_pages import RecordPages
     monkeypatch.setattr(RecordPages, "_may_create", lambda self, me, rtype: me["id"] != "lee")
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     assert code == 200 and "Add a story" not in _section(page, "Its issues")
 
 
@@ -140,7 +161,7 @@ def test_an_epic_with_no_stories_says_so_in_its_own_words_and_still_offers_to_ad
     lee = firm.member("lee")
     proj = project(firm, lee, "WEB")
     epic = issue(firm, lee, proj, "Empty", kind="Epic")
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     tree = _section(page, "Its issues")
     assert code == 200 and "No stories yet. Plan them from a page, or add one." in tree and "Add a story" in tree
     assert "Nothing under it yet." in _section(page, "Progress")
@@ -151,7 +172,7 @@ def test_the_board_and_the_backlog_say_each_issue_s_epic(firm, web):
     lee = firm.member("lee")
     proj, epic, _ = _three_levels(firm)
     tok = token(firm, "lee")
-    for tab in ("view-projects-board", "view-projects-backlog"):
+    for tab in ("view-project-management-board", "view-project-management-backlog"):
         code, page = call(web, "GET", f"/records/{proj}?tab={tab}", tok)
         assert code == 200
         card = page[page.index("Saved carts</"):][:1500]  # open, so on the backlog too
@@ -164,18 +185,19 @@ def test_the_roadmap_says_how_much_of_each_epic_is_done_of_what_the_reader_may_r
     firm.update_record(lee, epic, {"starts": "2026-11-01", "due": "2026-12-31"})
     dropped = issue(firm, lee, proj, "Gift cards", kind="Story", parent={"reference": epic})
     do(firm, lee, dropped, "begin", "dropped", reason="Not this year")  # not counted: it will not be done
-    v = firm.view("projects-roadmap")
+    v = firm.view("project-management-roadmap")
 
     def bar(who):
         return next(b for w in viewmod.compute(firm, who, v, viewmod.context(firm, who, v, None))
                     if w["title"] == "Epics" for b in w["bars"] if b["title"] == "Checkout")
     assert (bar(lee)["done"], bar(lee)["of"]) == (1, 4)  # every level under it, as its page counts them
-    # a part of the tree in a private project the reader is no member of is not counted for her
+    # a part of the tree in a private project the reader is no member of is not counted for her: the subtasks of a
+    # story in another project's scope (a part takes its owner's scope) are left out of her count
     private = project(firm, lee, "SEC", members=["lee"], private=True)
-    row = firm.db.records.get(made["task"])
-    firm.db.records.set(made["task"], {"data": {**row["data"], "project": {"reference": private}}, "scope": private})
-    assert (bar(lee)["done"], bar(lee)["of"]) == (1, 4) and (bar(ana)["done"], bar(ana)["of"]) == (1, 3)
-    code, page = call(web, "GET", "/views/projects-roadmap", token(firm, "lee"))
+    row = firm.db.records.get(made["second"])
+    firm.db.records.set(made["second"], {"data": row["data"], "scope": private})
+    assert (bar(lee)["done"], bar(lee)["of"]) == (1, 4) and (bar(ana)["done"], bar(ana)["of"]) == (1, 2)
+    code, page = call(web, "GET", "/views/project-management-roadmap", token(firm, "lee"))
     said = html.unescape(page)
     assert code == 200 and "1 of 4 done" in said and "tl-done" in page, said[said.find("Epics"):][:2000]
 
@@ -187,19 +209,19 @@ def _check(firm, **kw):
 
 
 def test_the_new_view_options_are_checked_as_any_view_s_are(firm):
-    ok = dict(kind="tree", type="Issue", via="parent", columns=["status"])
+    ok = dict(kind="tree", type="Issue", via="owned_by", columns=["status"])
     assert _check(firm, **ok, add="Story", empty="None yet.") == []
     assert "add: there is no record type 'Storey'" in " ".join(_check(firm, **ok, add="Storey"))
     assert "is a family of types" in " ".join(_check(firm, **ok, add="Issue"))
     assert "add is for a widget of records with via" in " ".join(
         _check(firm, kind="tree", type="Issue", add="Story"))
     assert "empty is the words" in " ".join(_check(firm, **ok, empty=" "))
-    chart = dict(kind="chart", type="Issue", via="parent", group_by="status")
+    chart = dict(kind="chart", type="Issue", via="owned_by", group_by="status")
     assert _check(firm, **chart, stack=True, column=[{"label": "Done", "states": ["done"]}]) == []
     assert "stack" in " ".join(_check(firm, **chart, stack="yes"))
     assert "wip" in " ".join(_check(firm, **chart, stack=True, column=[{"label": "Done", "states": ["done"], "wip": 2}]))
     assert "column is for a board" in " ".join(_check(firm, **chart, column=[{"label": "Done", "states": ["done"]}]))
-    good = {"type": "Issue", "via": "parent", "done": "record.status == 'done'"}
+    good = {"type": "Issue", "via": "owned_by", "done": "record.status == 'done'"}
     w, wrong = viewmod.widget({"source": "records", "kind": "timeline", "type": "Epic", "start": "starts",
                                "end": "due", "progress": good}, 0)
     assert wrong == [] and firm.check_view(viewmod.View(id="t", title="T", widgets=[w])) == []
@@ -217,7 +239,7 @@ def test_the_epic_page_in_the_browser_draws_its_bars_as_wide_as_their_shares_and
     in their shares, side by side; each column of the issues lines up under its name; "Add a story" is shown."""
     _, epic, made = _three_levels(firm)
     _started(firm, made)
-    code, page = call(web, "GET", f"/records/{epic}?tab=view-projects-epic", token(firm, "lee"))
+    code, page = call(web, "GET", f"/records/{epic}?tab=view-project-management-epic", token(firm, "lee"))
     grid = page[page.index('<div class="dash-grid">'):]
     end = grid.index("</ul>", grid.index("<ul class='tree cols'>")) + len("</ul>")
     grid = grid[:end] + "</div></div></div>"  # through the tree's card

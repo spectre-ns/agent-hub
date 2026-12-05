@@ -57,23 +57,23 @@ def review_hub(monkeypatch, pack_dir):
 
     def build(h):
         h.install(pack_dir)
-        for name in ("projects", "github"):
+        for name in ("wiki", "project-management", "github"):
             try:
                 h.install_module(INSTALLER, name)
             except Invalid as exc:
                 raise AssertionError(f"{exc}: {exc.problems}") from None
         lee = h.member("lee")
         h._create_member(lee, {"id": "ana", "kind": "person", "name": "Ana Roy", "roles": []})
-        h.authz.write([("role:project-lead", "assignee", member_ref("lee")),
-                       ("role:project-member", "assignee", member_ref("lee")),
-                       ("role:project-member", "assignee", member_ref("kim")),
-                       ("role:project-member", "assignee", member_ref("ana")),
+        h.authz.write([("role:project-management-lead", "assignee", member_ref("lee")),
+                       ("role:project-management-member", "assignee", member_ref("lee")),
+                       ("role:project-management-member", "assignee", member_ref("kim")),
+                       ("role:project-management-member", "assignee", member_ref("ana")),
                        ("role:github-reviewer", "assignee", member_ref(AGENT))])
         h.db.members.set(AGENT, {"profile": {"model": "standin", "max_risk": "low", "skills": ["github-review"]}})
-        project(h, lee, "WEB", "projects-review")
-        project(h, lee, "OPS", "projects-simple")
+        project(h, lee, "WEB", "project-management-review")
+        project(h, lee, "OPS", "project-management-simple")
         h.db.set_setting("practice_local", SETTINGS_REVIEW)
-    h = snapshot_hub("github:review", pack_dir, build, modules=["projects", "github"])
+    h = snapshot_hub("github:review", pack_dir, build, modules=["wiki", "project-management", "github"])
     for name, value in TOKENS.items():
         monkeypatch.setenv(name, value)
     h._lib = h.pack.actions["github.settle"].__globals__["lib"]
@@ -914,7 +914,7 @@ def test_a_role_of_the_review_is_not_given_to_an_agent_without_internet_access(g
     with pytest.raises(Denied, match="Plain bot has no internet access"):
         gh.set_roles(lee, "plain-bot", ["github-reviewer"])
     assert "github-reviewer" not in gh.member("plain-bot")["roles"]
-    gh.set_roles(lee, "plain-bot", ["project-member"])                                   # any other role: as before
+    gh.set_roles(lee, "plain-bot", ["project-management-member"])                                   # any other role: as before
     assert gh.web_roles() >= {"github-reviewer"}
 
 

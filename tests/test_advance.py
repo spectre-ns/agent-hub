@@ -14,7 +14,7 @@ import pytest
 from conftest import M, item_for
 from nova import web_access
 from nova.following import following_of
-from test_wiki_research import firm, internet, pack_dir, researched  # noqa: F401 - fixtures of the wiki-research firm
+from test_wiki_research import firm, internet, pack_dir, researched  # noqa: F401 - fixtures of the page-research firm
 
 ROOT = Path(__file__).parent.parent
 
@@ -542,15 +542,15 @@ def test_a_signed_move_has_its_code_too(chores, monkeypatch):
 
 # ------------------------------------------- the real predicate, joined to the action on a real outside-work workflow
 def _draft_decision_hub(firm, internet):
-    """The firm with the wiki and wiki-research: a page, the research agent's draft written from the web, and the
-    page's type walked by ``wiki-research-page`` itself (as a type's own workflow is what ``record.advance`` finds the
+    """The firm with the wiki and project-management: a page, the research agent's draft written from the web, and the
+    page's type walked by ``project-management-research-page`` itself (as a type's own workflow is what ``record.advance`` finds the
     work of). Nothing of the check is stubbed: the workflow, the agent's role and the internet table are the module's."""
     hub = firm
     ref, run_id = researched(hub)
     lee = hub.member("lee")
     text = (ROOT / "modules" / "wiki" / "types" / "WikiPage.toml").read_text()
     swapped = text.replace('''workflow = { id = "wiki-check", when = "record.status == 'needs-check'" }''',
-                           '''workflow = { id = "wiki-research-page" }''')
+                           '''workflow = { id = "project-management-research-page" }''')
     assert swapped != text
     row = hub.propose("type", hub.member("kim"), swapped, "walked by the research flow")
     hub.approve(lee, "type", "WikiPage", row["version"])
@@ -560,11 +560,11 @@ def _draft_decision_hub(firm, internet):
 def test_the_work_that_decides_on_an_outside_draft_is_not_taken_by_the_real_predicate(firm, internet):
     hub, ref, run_id = _draft_decision_hub(firm, internet)
     walked = hub.engine.run(run_id)
-    approve = hub.workflow("wiki-research-page")[0].step("approve")
-    draft = hub.workflow("wiki-research-page")[0].step("draft")
+    approve = hub.workflow("project-management-research-page")[0].step("approve")
+    draft = hub.workflow("project-management-research-page")[0].step("draft")
     # the real rule says it: the web agent's step is outside work, the person's step reads its draft
-    assert web_access.decides_on_draft(hub.workflow("wiki-research-page")[0], approve, hub.web_roles(), hub.pack)
-    assert not web_access.decides_on_draft(hub.workflow("wiki-research-page")[0], draft, hub.web_roles(), hub.pack)
+    assert web_access.decides_on_draft(hub.workflow("project-management-research-page")[0], approve, hub.web_roles(), hub.pack)
+    assert not web_access.decides_on_draft(hub.workflow("project-management-research-page")[0], draft, hub.web_roles(), hub.pack)
     assert walked["steps"]["approve"]["state"] == "active"
     src = CLOSER.replace("{wid}", "close-the-page").replace("{rtype}", "WikiPage").replace("{to}", "kept")
     src = src.replace('starters = ["physician"]', 'starters = ["partner"]')

@@ -1,0 +1,37 @@
+id = "project-management-roadmap"
+title = "Roadmap"
+summary = "Epics, sprints and releases over time, a band for each project, with a line for today."
+
+# Read-only: nothing here moves anything. An epic is drawn from the day it starts to its due date, a sprint from its start
+# to its end, and a release on the day it is planned for; one with no date is counted under the chart, not drawn. An epic's
+# bar shows how much of it is done: the issues under it at every level (its own tree field, as the epic's page counts them)
+# that are done, of those not dropped ("4 of 9 done").
+[[widget]]
+kind = "timeline"
+title = "Epics"
+type = "Epic"
+start = "starts"
+end = "due"
+group_by = "owned_by"
+where = "record.status != 'wont-do'"
+progress = { type = "Issue", via = "owned_by", done = "record.status == 'done'", where = "record.status != 'wont-do'" }
+grid = { x = 0, y = 0, w = 12, h = 1 }
+
+[[widget]]
+kind = "timeline"
+title = "Sprints"
+type = "Sprint"
+start = "starts"
+end = "ends"
+group_by = "owned_by"
+grid = { x = 0, y = 1, w = 12, h = 1 }
+
+[[widget]]
+kind = "timeline"
+title = "Releases"
+type = "Release"
+start = "on"
+end = "on"
+group_by = "owned_by"
+where = "record.status != 'archived'"
+grid = { x = 0, y = 2, w = 12, h = 1 }

@@ -1,7 +1,7 @@
 """A project-based organisation. The pack itself is lean (who the work is for, its directors and its people); the work is
-the projects module's. What is here is the demo: the records of a services company, a client engagement, an internal
+the project-management module's. What is here is the demo: the records of a services company, a client engagement, an internal
 platform and a community release, made as projects with their issues and a sprint, and (for the modules a practice runs)
-a small handbook, a statement of work and a few client contacts. A practice that runs the wiki-epic, wiki-research and
+a small handbook, a statement of work and a few client contacts. A practice that runs the project-management (with its epic planning and research) and
 github modules also gets the whole path from an idea to finished work, with no model and no network: a researcher's kept
 answer and a plan made with it as draft wiki pages, an epic planned from the plan, an epic whose stories are followed by
 pull requests in every state (the connection to GitHub is the module's stand-in), and an epic one story from closing.
@@ -14,7 +14,7 @@ from nova.hub import member_ref
 
 # the modules' own demos are written for any practice (a clinic's handbook, a lab result's procedure, a tax enquiry);
 # this organisation's demo makes its own, for the modules it runs
-DEMO_REPLACES = ["projects", "wiki", "dms", "crm", "wiki-epic", "wiki-research", "github"]
+DEMO_REPLACES = ["project-management", "wiki", "dms", "crm", "github"]
 
 
 def summarize(rec: dict) -> str | None:
@@ -76,7 +76,7 @@ def demo(hub) -> None:
         client[key] = make("Client", {"name": name, "kind": kind, "contact_name": contact, "email": email,
                                       "account_manager": keeper, "active": True})
     made = {}
-    if _runs(hub, "projects"):
+    if _runs(hub, "project-management"):
         made = _projects(hub, make, people, owners, client)
     if _runs(hub, "wiki"):
         _wiki(hub, people, owners)
@@ -100,11 +100,11 @@ def _open_item(hub, ref: str) -> dict | None:
 
 def _projects(hub, make, people, owners, client) -> None:
     ids = [m["id"] for m in people]
-    _grant(hub, "project-member", people)
-    _grant(hub, "project-lead", owners)
-    leads = [m["id"] for m in _holders(hub, "project-lead")] or [owners[0]["id"]]
+    _grant(hub, "project-management-member", people)
+    _grant(hub, "project-management-lead", owners)
+    leads = [m["id"] for m in _holders(hub, "project-management-lead")] or [owners[0]["id"]]
     # those who work issues, people who do not lead first: the leads keep to their projects
-    workers = sorted((m["id"] for m in _holders(hub, "project-member")), key=lambda i: i in leads) or ids
+    workers = sorted((m["id"] for m in _holders(hub, "project-management-member")), key=lambda i: i in leads) or ids
 
     def who(n):  # the n-th person who works issues, round again when there are fewer
         return workers[n % len(workers)]
@@ -116,10 +116,10 @@ def _projects(hub, make, people, owners, client) -> None:
     mid = leads[1] if len(leads) > 2 else boss  # a third who leads (the community release)
     mate = else_than(1, other)  # reviews the private project's lead's work, and is reviewed by them
     p0, p1 = other, mate or other
-    assistant = _agent(hub, "project-assistant", "projects-assistant", "Project assistant",
-                       ["projects-triage", "projects-breakdown", "projects-release-notes", "projects-sprint-summary"],
+    assistant = _agent(hub, "project-management-assistant", "project-management-assistant", "Project assistant",
+                       ["project-management-triage", "project-management-breakdown", "project-management-release-notes", "project-management-sprint-summary"],
                        boss)
-    agent = _agent(hub, "project-member", "projects-agent", "Project agent", ["projects-work"], boss)
+    agent = _agent(hub, "project-management-member", "projects-agent", "Project agent", ["project-management-work"], boss)
     # the practice's researcher (an agent that answers and plans in a chat and reads the projects it and the person may
     # both reach), when it has one: on the private engagement as the assistant is, or it could read nothing of it
     researcher = [m["id"] for m in hub.members("agent")
@@ -143,7 +143,7 @@ def _projects(hub, make, people, owners, client) -> None:
         if item is None:
             return
         actor = hub.member(by or item["assignee"] or who(0))
-        pick = {"projects-review/review": review_by} if review_by else None
+        pick = {"project-management-review/review": review_by} if review_by else None
         hub.engine.complete(actor, item["id"], {**({"outcome": outcome} if outcome else {}),
                                                 **({"assignee": assignee} if assignee else {}),
                                                 **answer}, assign=pick, assign_required=bool(pick))
@@ -169,51 +169,54 @@ def _projects(hub, make, people, owners, client) -> None:
 
     with at(22, "09:00"):
         lake = make("Project", {
-            "name": "Lakeshore reporting migration", "code": "LAKE", "lead": p0, "workflow": "projects-review",
+            "name": "Lakeshore reporting migration", "code": "LAKE", "lead": p0, "workflow": "project-management-review",
             "starts": earlier(20), "ends": later(80), "status": "active", "private": True,
             "members": list(dict.fromkeys([p0, p1, who(2), assistant, *researcher])),
             "description": "Move Lakeshore Credit Union's nightly reports onto an open-source data stack, and teach "
                            "their analysts to run it. Private to the people on the engagement. Each piece of work is "
                            "reviewed by someone other than whoever did it."})
         plat = make("Project", {
-            "name": "Internal platform", "code": "PLAT", "lead": boss, "workflow": "projects-simple",
+            "name": "Internal platform", "code": "PLAT", "lead": boss, "workflow": "project-management-simple",
             "starts": earlier(40), "ends": later(60), "status": "active", "private": False,
             "members": list(dict.fromkeys([boss, who(0), who(1), who(2), who(3)])),
             "description": "The environments and tooling the teams build on: self-service environments, monitoring "
                            "and the build pipeline. Open to everyone who works here."})
         comm = make("Project", {
-            "name": "Community release", "code": "COMM", "lead": mid, "workflow": "projects-simple",
+            "name": "Community release", "code": "COMM", "lead": mid, "workflow": "project-management-simple",
             "starts": earlier(35), "ends": later(30), "status": "active", "private": False,
             "members": list(dict.fromkeys([mid, who(1), who(2), who(3), agent])),
             "description": "The next release of Sandpiper, an open-source library the community maintains: its fixes, "
                            "its plugin documentation and its notes."})
-        pipelines = make("Component", {"project": ref(lake), "name": "Pipelines", "lead": p1})
-        training = make("Component", {"project": ref(lake), "name": "Training", "lead": who(2)})
-        envs = make("Component", {"project": ref(plat), "name": "Environments", "lead": who(1)})
-        watch = make("Component", {"project": ref(plat), "name": "Monitoring", "lead": who(2)})
-        core = make("Component", {"project": ref(comm), "name": "Core library", "lead": who(1)})
-        docs = make("Component", {"project": ref(comm), "name": "Documentation", "lead": who(2)})
-        phase1 = make("Release", {"project": ref(lake), "name": "Phase 1", "on": later(40)})
-        monthly = make("Release", {"project": ref(plat), "name": "2026.12", "on": later(14)})
-        old = make("Release", {"project": ref(comm), "name": "3.1", "on": earlier(14)})
-        new = make("Release", {"project": ref(comm), "name": "3.2", "on": later(21)})
+        pipelines = make("Component", {"owned_by": ref(lake), "name": "Pipelines", "lead": p1})
+        training = make("Component", {"owned_by": ref(lake), "name": "Training", "lead": who(2)})
+        envs = make("Component", {"owned_by": ref(plat), "name": "Environments", "lead": who(1)})
+        watch = make("Component", {"owned_by": ref(plat), "name": "Monitoring", "lead": who(2)})
+        core = make("Component", {"owned_by": ref(comm), "name": "Core library", "lead": who(1)})
+        docs = make("Component", {"owned_by": ref(comm), "name": "Documentation", "lead": who(2)})
+        phase1 = make("Release", {"owned_by": ref(lake), "name": "Phase 1", "on": later(40)})
+        monthly = make("Release", {"owned_by": ref(plat), "name": "2026.12", "on": later(14)})
+        old = make("Release", {"owned_by": ref(comm), "name": "3.1", "on": earlier(14)})
+        new = make("Release", {"owned_by": ref(comm), "name": "3.2", "on": later(21)})
 
-        def issue(kind, project, title, **kw):
-            return make(kind, {"title": title, "project": ref(project),
-                               "reporter": p0 if project == lake else who(0), **kw})
+        lake_side = [lake]   # the project and its epics: whose issues the engagement's own people raise
+
+        def issue(kind, owner, title, **kw):
+            """An issue under its owner: an epic, a bug or a task is a project's, a story an epic's, a subtask a story's."""
+            return make(kind, {"title": title, "owned_by": ref(owner),
+                               "reporter": p0 if owner in lake_side else who(0), **kw})
 
         # the internal platform (simple): an epic with stories under it, a bug past its due date, work done and dropped
         epic = issue("Epic", plat, "Self-service environments", priority="high", starts=earlier(30), due=later(30),
                      release=ref(monthly), assignee=who(0),
                      description="A team creates a working environment from a template, and it is cleaned up when "
                                  "they are done with it.")
-        create = issue("Story", plat, "Create an environment from a template", parent=ref(epic), priority="high",
+        create = issue("Story", epic, "Create an environment from a template", priority="high",
                        points=5, component=ref(envs), release=ref(monthly), due=later(10), estimate="12.00",
                        assignee=who(1), description="A team picks a template and has an environment in minutes.")
-        issue("Story", plat, "Tear down idle environments", parent=ref(epic), points=3, component=ref(envs),
+        issue("Story", epic, "Tear down idle environments", points=3, component=ref(envs),
               release=ref(monthly), description="An environment nobody has used for two weeks is removed, with a "
                                                 "warning first.")
-        tests = issue("Subtask", plat, "Write the template tests", parent=ref(create), assignee=who(1),
+        tests = issue("Subtask", create, "Write the template tests", assignee=who(1),
                       priority="medium")
         cert = issue("Bug", plat, "Staging certificate expires without a warning", priority="highest",
                      component=ref(watch), due=earlier(3), assignee=who(2), release=ref(monthly),
@@ -235,7 +238,10 @@ def _projects(hub, make, people, owners, client) -> None:
         installer = issue("Bug", comm, "Installer fails on case-sensitive file systems", priority="high", points=3,
                           component=ref(core), release=ref(new), assignee=who(1), due=later(5),
                           description="The installer looks for a file with a different capital letter and stops.")
-        api_docs = issue("Story", comm, "Document the new plugin API", priority="medium", points=5,
+        api_epic = issue("Epic", comm, "Plugin API", priority="medium", starts=earlier(20), due=later(20),
+                         release=ref(new), assignee=who(2),
+                         description="Document the plugin API so authors can write against it.")
+        api_docs = issue("Story", api_epic, "Document the new plugin API", priority="medium", points=5,
                          component=ref(docs), release=ref(new), assignee=who(2),
                          description="Each call of the plugin API has a page: what it does, what it returns and an "
                                      "example.")
@@ -252,12 +258,12 @@ def _projects(hub, make, people, owners, client) -> None:
                      assignee=who(3))
 
     with at(22, "09:30"):
-        sprint1 = make("Sprint", {"project": ref(plat), "name": "Sprint 1", "goal": "Tidy the monitoring and retire "
+        sprint1 = make("Sprint", {"owned_by": ref(plat), "name": "Sprint 1", "goal": "Tidy the monitoring and retire "
                                   "the old build server.", "starts": earlier(21), "ends": earlier(8)})
-        sprint2 = make("Sprint", {"project": ref(plat), "name": "Sprint 2",
+        sprint2 = make("Sprint", {"owned_by": ref(plat), "name": "Sprint 2",
                                   "goal": "Environments from a template, with tests.",
                                   "starts": earlier(7), "ends": later(6)})
-        make("Sprint", {"project": ref(plat), "name": "Sprint 3", "goal": "Tear down idle environments.",
+        make("Sprint", {"owned_by": ref(plat), "name": "Sprint 3", "goal": "Tear down idle environments.",
                         "starts": later(7), "ends": later(20)})
     with at(22, "16:00"):
         in_sprint(sprint1, dash, old_ci, alerts, tags)
@@ -265,6 +271,7 @@ def _projects(hub, make, people, owners, client) -> None:
         sprint_step(sprint1, "started")
     with at(20):
         start_epic(epic, boss, who(0))
+        start_epic(api_epic, mid, who(2))
         step(shipped, "started", assignee=who(3))
     with at(19):
         step(dash, "started", assignee=who(3))
@@ -296,20 +303,21 @@ def _projects(hub, make, people, owners, client) -> None:
                           due=later(60), release=ref(phase1),
                           description="Move the nightly reports to the new data stack. Inventory the old jobs. Stand "
                                       "up the new pipeline in staging. Train the client's analysts.")
+        lake_side.append(lake_epic)
         inventory = issue("ProjectTask", lake, "Inventory the old reporting jobs", component=ref(pipelines),
                           release=ref(phase1), assignee=p1, estimate="6.50", points=3)
         timeout = issue("Bug", lake, "Nightly export times out on large files", priority="high", assignee=p0,
                         component=ref(pipelines), points=2)
-        staging = issue("Story", lake, "Stand up the new pipeline in staging", priority="medium",
-                        component=ref(pipelines), assignee=p1, points=5, parent=ref(lake_epic))
+        staging = issue("Story", lake_epic, "Stand up the new pipeline in staging", priority="medium",
+                        component=ref(pipelines), assignee=p1, points=5)
         issue("ProjectTask", lake, "Plan the analysts' training days", priority="medium", component=ref(training),
               due=later(20), assignee=p0)
         # a second story under the epic, still to do: an epic closes by itself once everything under it is done, and its
         # breakdown (drafted below) is only for an epic that is open
-        issue("Story", lake, "Run the training days for the client's analysts", priority="medium",
-              component=ref(training), assignee=p0, points=3, parent=ref(lake_epic),
+        issue("Story", lake_epic, "Run the training days for the client's analysts", priority="medium",
+              component=ref(training), assignee=p0, points=3, 
               description="Two days with the client's analysts on the new data stack, once the pipeline runs in staging.")
-        lake_sprint = make("Sprint", {"project": ref(lake), "name": "Sprint 1",
+        lake_sprint = make("Sprint", {"owned_by": ref(lake), "name": "Sprint 1",
                                       "goal": "Know what runs today and fix the export.",
                                       "starts": earlier(5), "ends": later(9)})
     with at(6, "16:00"):
@@ -339,16 +347,16 @@ def _projects(hub, make, people, owners, client) -> None:
     with at(2, "15:00"):
         step(alerts, "finished", note="The wording says what to do next.")
     with at(3, "16:00"):
-        make("WorkLog", {"issue": ref(create), "hours": "3.50", "on": earlier(3), "who": who(1),
+        make("WorkLog", {"owned_by": ref(create), "hours": "3.50", "on": earlier(3), "who": who(1),
                          "note": "Sketched the template format"})
     with at(2, "16:00"):
-        make("WorkLog", {"issue": ref(create), "hours": "2.25", "on": earlier(2), "who": who(1),
+        make("WorkLog", {"owned_by": ref(create), "hours": "2.25", "on": earlier(2), "who": who(1),
                          "note": "Built the first template"})
     with at(1, "16:00"):
-        make("WorkLog", {"issue": ref(tests), "hours": "1.00", "on": earlier(1), "who": who(1), "note": "First tests"})
-        make("WorkLog", {"issue": ref(cert), "hours": "0.75", "on": earlier(1), "who": who(2),
+        make("WorkLog", {"owned_by": ref(tests), "hours": "1.00", "on": earlier(1), "who": who(1), "note": "First tests"})
+        make("WorkLog", {"owned_by": ref(cert), "hours": "0.75", "on": earlier(1), "who": who(2),
                          "note": "Found which certificate it was"})
-        make("WorkLog", {"issue": ref(inventory), "hours": "2.00", "on": earlier(1), "who": p1,
+        make("WorkLog", {"owned_by": ref(inventory), "hours": "2.00", "on": earlier(1), "who": p1,
                          "note": "Listed the first twelve jobs"})
 
     # the community release has its fixes in progress; a new issue waits for triage, and the assistant has work waiting
@@ -357,17 +365,17 @@ def _projects(hub, make, people, owners, client) -> None:
         step(api_docs, "started", assignee=who(2))
 
     # the community release's guide: an epic with all but one of its stories done. Finishing the last one closes the epic
-    # by itself (projects-epic-close); the demo leaves that for whoever walks it
+    # by itself (project-management-epic-close); the demo leaves that for whoever walks it
     with at(5, "10:00"):
         guide = issue("Epic", comm, "Finish the plugin guide", priority="medium", starts=earlier(5), due=later(10),
                       release=ref(new), assignee=who(2),
                       description="Everything a plugin author needs in one guide: what a plugin is, an example to copy "
                                   "and a read-through before it ships.")
-        g_intro = issue("Story", comm, "Write the plugin guide's overview", parent=ref(guide), points=3,
+        g_intro = issue("Story", guide, "Write the plugin guide's overview", points=3,
                         component=ref(docs), release=ref(new), assignee=who(2))
-        g_example = issue("Story", comm, "Add an example plugin to the guide", parent=ref(guide), points=3,
+        g_example = issue("Story", guide, "Add an example plugin to the guide", points=3,
                           component=ref(docs), release=ref(new), assignee=who(1))
-        g_read = issue("Story", comm, "Proofread the whole guide", parent=ref(guide), points=2, component=ref(docs),
+        g_read = issue("Story", guide, "Proofread the whole guide", points=2, component=ref(docs),
                        release=ref(new), assignee=who(2))
     with at(5, "11:00"):
         start_epic(guide, mid, who(2))
@@ -386,7 +394,7 @@ def _projects(hub, make, people, owners, client) -> None:
                     release=ref(new), assignee=mid,
                     description="A command line tool that is quieter, reads its settings from a file and says what is "
                                 "wrong in plain words.")
-        parts = [issue("Story", comm, title, parent=ref(cli), priority=prio, points=pts, component=ref(core),
+        parts = [issue("Story", cli, title, priority=prio, points=pts, component=ref(core),
                        release=ref(new), description=text)
                  for title, prio, pts, text in (
                      ("Add a global --quiet flag", "medium", 2, "Every command is silent unless it fails."),
@@ -417,7 +425,7 @@ def _projects(hub, make, people, owners, client) -> None:
     step(lake_epic, None, by=assistant, stories=[
         "Cut the nightly reports over | 5 | Run the new pipeline beside the old one for a week, then switch the reports.",
         "Retire the old reporting jobs | 3 | Turn off each old job once its report is right on the new stack."])
-    hub.engine.start(hub.member(mid), "projects-release-notes", record=new)
+    hub.engine.start(hub.member(mid), "project-management-release-notes", record=new)
     _count_open_work_from_now(hub)
     return {"comm": comm, "lead": mid, "boss": boss, "epics": {"cli": cli, "guide": guide}, "pulls": gh}
 
@@ -568,7 +576,7 @@ def _path(hub, owners, made) -> None:
         return hub.create_record(actor, "WikiPage", data)
 
     research = None
-    if _runs(hub, "wiki-research"):
+    if _runs(hub, "project-management"):
         # what the project researcher answered, as a person kept it ("Keep as a wiki page"): its note, the answer, the
         # sources the answer used, all built by the keep code, a draft until someone publishes it
         researcher = hub.db.members.get("projects-researcher")
@@ -597,7 +605,7 @@ settled here."""
         # a question for "Research this page": an empty draft page, titled as the question
         page(me, "Which licences do plugin authors usually choose?", "")
 
-    if _runs(hub, "wiki-epic") and _runs(hub, "projects") and made.get("comm"):
+    if _runs(hub, "project-management") and made.get("comm"):
         # the plan a person made with the project researcher: its last answer is the whole page, and the person kept it
         # ("Keep as a wiki page"), built by the keep code as the chat's keep builds it, a draft in the person's name
         # marked as written after the researcher read the web (it reads the web, so it writes nothing itself). Where the
@@ -686,7 +694,7 @@ and a plugin taken out of the list is not loaded.
         hub.move_record(keeper, f"WikiPage/{plan_page['id']}", "published")
         # the lead makes an epic from it: the plan is the epic's source, and the assistant drafts the stories, which wait
         # for the lead to keep, change or drop them
-        hub.engine.start(keeper, "wiki-epic-plan", record=f"WikiPage/{plan_page['id']}",
+        hub.engine.start(keeper, "project-management-epic-plan", record=f"WikiPage/{plan_page['id']}",
                          inputs={"project": made["comm"], "title": "Faster plugin loading",
                                  "goal": "Sandpiper loads its plugins quickly and says which one failed.",
                                  "stories": True})

@@ -32,7 +32,7 @@ from test_web import token as api_token
 
 ROOT = Path(__file__).parent.parent
 RESEARCHER = "projects-researcher"
-SERVER = "projects"   # the MCP server of the projects module (its Story, Project and workflows)
+SERVER = "project-management"   # the MCP server of the project-management module (its Story, Project and workflows)
 READS = {"find", "search", "read", "describe"}
 # how the hub says a step is not one a web agent may take (``web_access.work_barred``)
 WORK_REFUSED = re.compile("internet access|outside the practice|outside words|a person's own decision")
@@ -114,14 +114,14 @@ def arm(hub, mid):
     """Force every write power onto a member the way a pack never would: the roles that write and administer, and
     direct writes in its profile. A web agent is refused anyway, because the refusal is in the core."""
     hub.authz.write([(f"role:{r}", "assignee", member_ref(mid)) for r in
-                     ("project-member", "project-lead", "wiki-editor", "relationship-manager", "director")])
+                     ("project-management-member", "project-management-lead", "wiki-editor", "relationship-manager", "director")])
     hub.db.members.set(mid, {"profile": {**hub.member(mid)["profile"], "direct_writes": True}})
     return hub.member(mid)
 
 
 def story(hub):
     rec = hub.records.search("Story", limit=1)[0]
-    return f"Story/{rec['id']}", rec["project"]["reference"]
+    return f"Story/{rec['id']}", rec["owned_by"]["reference"]
 
 
 def own_events(hub, mid, after=0):
@@ -158,12 +158,12 @@ def test_the_pack_pins_its_internet_table_and_an_overlay_may_set_it():
     base = packmod.load("project-management", run_code=False, run_modules=False)
     assert base.internet == {}  # the base says nothing: only an overlay (or a pack) names its web agents
     sch = [r for r in p.roles if r["id"] == RESEARCHER]
-    assert sch and p.grants[RESEARCHER] == {"read": ["projects", "project-work", "wiki", "directory", "relationships"]}
+    assert sch and p.grants[RESEARCHER] == {"read": ["project-management", "project-management-work", "wiki", "directory", "relationships"]}
     (agent,) = [m for m in p.members if m["id"] == RESEARCHER]
     assert agent["profile"]["model"] == "anthropic/claude-opus-5-5"
-    # it also drafts a wiki page for an editor's question (the wiki-research module's role and skill)
-    assert agent["roles"] == [RESEARCHER, "wiki-researcher"]
-    assert agent["profile"]["skills"] == ["projects-researcher", "wiki-research"]
+    # it also drafts a wiki page for an editor's question (project-management's research role and skill)
+    assert sorted(agent["roles"]) == sorted([RESEARCHER, "project-management-researcher"])
+    assert agent["profile"]["skills"] == ["projects-researcher", "project-management-research"]
 
 
 def test_the_table_is_read_strictly_and_each_refusal_says_why():
@@ -297,7 +297,7 @@ def test_a_real_overlay_that_gives_the_web_agent_a_write_role_is_not_loaded(tmp_
     d = tmp_path / "bad"
     d.mkdir()
     toml = (ROOT / "overlays" / "openteams" / "pack.toml").read_text().replace(
-        'roles = ["projects-researcher", "wiki-researcher"]\nprofile', 'roles = ["projects-researcher", "director"]\nprofile')
+        'roles = ["projects-researcher", "project-management-researcher"]\nprofile', 'roles = ["projects-researcher", "director"]\nprofile')
     assert toml != (ROOT / "overlays" / "openteams" / "pack.toml").read_text()
     (d / "pack.toml").write_text(toml)
     (d / "skills").mkdir()
@@ -306,7 +306,7 @@ def test_a_real_overlay_that_gives_the_web_agent_a_write_role_is_not_loaded(tmp_
     with pytest.raises(ValueError, match="the agent projects-researcher has internet access.*writes clients"):
         packmod.load(str(d), run_code=False, run_modules=False)
     # an MCP server for an agent that is not a web agent, in the same overlay, is refused too
-    good = toml.replace('roles = ["projects-researcher", "director"]', 'roles = ["projects-researcher", "wiki-researcher"]')
+    good = toml.replace('roles = ["projects-researcher", "director"]', 'roles = ["projects-researcher", "project-management-researcher"]')
     (d / "pack.toml").write_text(good.replace('allow_domains = []', 'allow_domains = []\n\n[[internet.mcp]]\n'
                                               'id = "docs"\ntransport = "http"\nurl = "https://example.org/mcp"\n'
                                               'agents = ["projects-agent"]\n').replace(
@@ -336,9 +336,9 @@ def test_a_web_agent_is_given_no_write_role_by_the_team_page_nor_when_it_is_made
     h = team
     held = list(M(h, RESEARCHER)["roles"])    # the overlay gives it its own reading roles (the projects and the wiki ones)
     for owner in ("daniel", "sophie"):
-        with pytest.raises(Denied, match="has internet access, so it cannot hold a role that writes project-work"):
-            h.set_roles(M(h, owner), RESEARCHER, [RESEARCHER, "project-member"])
-    assert M(h, RESEARCHER)["roles"] == held and "project-member" not in held
+        with pytest.raises(Denied, match="has internet access, so it cannot hold a role that writes project-management-work"):
+            h.set_roles(M(h, owner), RESEARCHER, [RESEARCHER, "project-management-member"])
+    assert M(h, RESEARCHER)["roles"] == held and "project-management-member" not in held
     h.set_roles(M(h, "sophie"), RESEARCHER, [*held, "wiki-reader"])  # a read-only role: fine
     with pytest.raises(Invalid, match="write directly"):
         h.propose_agent_profile(M(h, "daniel"), RESEARCHER, {"direct_writes": True})
@@ -350,17 +350,17 @@ def test_a_web_agent_is_refused_at_every_mutation_path_even_when_forced_to_hold_
     h = team
     ref, proj = story(h)
     control = arm(h, "projects-agent")  # the same powers on an agent that has no internet access: it may write
-    assert h.can(control, "writer", "data_class:project-work")
-    made = h.create_record(control, "Story", {"title": "A control", "project": {"reference": proj}})
+    assert h.can(control, "writer", "data_class:project-management-work")
+    made = h.create_record(control, "Story", {"title": "A control", "owned_by": {"reference": proj}})
     assert made["title"] == "A control"
     R = arm(h, RESEARCHER)
     assert "director" in R["roles"] and R["profile"]["direct_writes"]
-    for rel, obj in (("writer", "data_class:project-work"), ("writer", "data_class:clients"),
+    for rel, obj in (("writer", "data_class:project-management-work"), ("writer", "data_class:clients"),
                      ("policy_owner", "practice:main"), ("member_admin", "practice:main"),
-                     ("break_glass", "practice:main"), ("starter", "workflow:projects-simple")):
+                     ("break_glass", "practice:main"), ("starter", "workflow:project-management-simple")):
         assert not h.can(R, rel, obj), (rel, obj)
-    assert h.can(R, "reader", "data_class:projects")  # it still reads
-    tasks = h.db.items.find({"status": "open", "kind": "task", "role": "project-member"}, limit=50)
+    assert h.can(R, "reader", "data_class:project-management")  # it still reads
+    tasks = h.db.items.find({"status": "open", "kind": "task", "role": "project-management-member"}, limit=50)
     for task in tasks:  # work forced onto it: on one it may see (not every project is open to it)
         h.db.items.set(task["id"], {"assignee": RESEARCHER})
         try:
@@ -374,10 +374,10 @@ def test_a_web_agent_is_refused_at_every_mutation_path_even_when_forced_to_hold_
     before, n_stories = head(h), len(h.records.search("Story", limit=None))
     story_version = h.records.read(*ref.split("/"))["meta"]["versionId"]
     paths = {
-        "create a record": lambda: h.create_record(R, "Story", {"title": "No", "project": {"reference": proj}}),
+        "create a record": lambda: h.create_record(R, "Story", {"title": "No", "owned_by": {"reference": proj}}),
         "update a record": lambda: h.update_record(R, ref, {"title": "No"}),
         "move a record": lambda: h.move_record(R, ref, "in-progress"),
-        "start a workflow": lambda: h.engine.start(R, "projects-simple", record=ref),
+        "start a workflow": lambda: h.engine.start(R, "project-management-simple", record=ref),
         "take work": lambda: h.engine.claim(R, task["id"]),
         "answer work": lambda: h.engine.complete(R, task["id"], {}),
         "answer a notice": lambda: h.engine.acknowledge(R, notice["id"]),
@@ -438,9 +438,9 @@ def test_a_web_agent_s_token_reads_over_http_and_writes_nothing(team):
     n = len(h.records.search("Story", limit=None))
     task = an_open_task(h)
     for method, path, body in (
-            ("POST", "/api/records/Story", {"title": "No", "project": {"reference": proj}}),
+            ("POST", "/api/records/Story", {"title": "No", "owned_by": {"reference": proj}}),
             ("PATCH", f"/api/records/{ref}", {"title": "No"}),
-            ("POST", "/api/runs", {"workflow": "projects-simple", "record": ref}),
+            ("POST", "/api/runs", {"workflow": "project-management-simple", "record": ref}),
             ("POST", f"/api/items/{task['id']}/claim", {}),
             ("POST", f"/api/items/{task['id']}/complete", {"output": {}}),
             ("POST", "/api/outbox/1/claim", {}),
@@ -487,14 +487,14 @@ def test_nova_s_own_mcp_server_gives_a_web_agent_the_reads_and_runs_no_write_for
     assert not [n for n in got if n.split("_")[0] in ("create", "update", "move", "start", "claim", "complete",
                                                       "release", "propose")], got
     n = len(h.records.search("Story", limit=None))
-    for name, args in (("create_story", {"title": "No", "project": {"reference": proj}}),
+    for name, args in (("create_story", {"title": "No", "owned_by": {"reference": proj}}),
                        ("update_story", {"id": ref.split("/")[1], "version": "1", "title": "No"}),
                        ("start_projects_simple", {"input": {}, "record": ref}),
                        ("claim_item", {"item": "x"})):
         out = rpc(h, R, "tools/call", {"name": name, "arguments": args})
         assert "error" in out or out["result"]["isError"], name
     # a call the tool list does not mention, made straight at the server's runner, is refused all the same
-    for what, target in (("create", "Story"), ("update", "Story"), ("move", "Story"), ("start", "projects-simple"),
+    for what, target in (("create", "Story"), ("update", "Story"), ("move", "Story"), ("start", "project-management-simple"),
                          ("claim", None), ("complete", None)):
         with pytest.raises(Denied, match="internet access"):
             mcp._run(h, SERVER, R, what, target, {}, 0, "test")
@@ -502,7 +502,7 @@ def test_nova_s_own_mcp_server_gives_a_web_agent_the_reads_and_runs_no_write_for
     # and over HTTP with its MCP token
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": {"name": "create_story", "arguments": {"title": "No",
-                                                                         "project": {"reference": proj}}}}).encode()
+                                                                         "owned_by": {"reference": proj}}}}).encode()
     st, _, out = App(h).handle("POST", f"/mcp/{SERVER}", {"authorization": f"Bearer {tok}",
                                                          "content-type": "application/json"}, body)
     assert st == 200 and json.loads(out)["result"]["isError"]
@@ -678,7 +678,7 @@ def test_a_web_agent_still_answers_in_the_chat_and_a_model_cannot_reach_a_write_
         h,
         {"calls": [{"name": "web_search", "args": {"query": "nova"}},
                    {"name": "create", "args": {"type": "Story", "fields": {"title": "Injected",
-                                                                           "project": {"reference": proj}}}},
+                                                                           "owned_by": {"reference": proj}}}},
                    {"name": "web_fetch", "args": {"url": "https://example.org/nova"}}]},
         {"text": "Nova is a platform (https://example.org/nova)."})
     chat = chat_of(h)

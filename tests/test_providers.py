@@ -170,23 +170,23 @@ def _open(hub, App, make_handler, ThreadingHTTPServer, threading):
 
 
 def test_the_record_page_of_a_sprint_with_open_work_opens_on_a_demo_served_as_serve_serves_it(tmp_path, monkeypatch):
-    """The 500 seen on a demo hub: GET on the page of a sprint with open work. The projects module's providers are in
-    the hub opened on the state, and the page shows the work (its sprint choice reads projects-sprints)."""
+    """The 500 seen on a demo hub: GET on the page of a sprint with open work. The project-management module's providers are in
+    the hub opened on the state, and the page shows the work (its sprint choice reads project-management-sprints)."""
     from test_web import call
     state, Hub, App, make_handler, token, Server, threading = _served_demo(tmp_path, monkeypatch)
     hub = Hub(state)
     assert not hub.module_problems, hub.module_problems
-    assert {"projects-sprints", "projects-sprint-issues"} <= set(hub.pack.providers)
+    assert {"project-management-sprints", "project-management-sprint-issues"} <= set(hub.pack.providers)
     sprint = next(r for r in hub.records.search("Sprint", limit=None) if r.get("status") == "active")
     ref = f"Sprint/{sprint['id']}"
-    run = next(r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "projects-sprint" and r["status"] == "running")
+    run = next(r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "project-management-sprint" and r["status"] == "running")
     from conftest import item_for
     # The demo has two projects and the private one's sprint comes first: its work is assigned to that project's lead,
     # and the lead of the other project is not in reach of it. Act as whoever the work is assigned to.
     lead = hub.db.items.find_one({"id": item_for(hub, run, "complete")})["assignee"]
-    assert lead in {m["id"] for m in hub.active_holders("project-lead") if m["kind"] == "person"}
+    assert lead in {m["id"] for m in hub.active_holders("project-management-lead") if m["kind"] == "person"}
     ctx = hub.engine.context(M(hub, lead), item_for(hub, run, "complete"))
-    assert "provider:projects-sprints" in ctx["context"]
+    assert "provider:project-management-sprints" in ctx["context"]
     httpd = _open(hub, App, make_handler, Server, threading)
     try:
         code, page = call(f"http://127.0.0.1:{httpd.server_port}", "GET", f"/records/{ref}", token(hub, lead))
@@ -207,25 +207,25 @@ def test_the_record_page_of_a_sprint_whose_module_changed_opens_and_says_why(tmp
     shutil.copytree(packmod.MODULES_DIR, mods, ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
     state, Hub, App, make_handler, token, Server, threading = _served_demo(tmp_path, monkeypatch)
-    (mods / "projects" / "pack.py").write_text((mods / "projects" / "pack.py").read_text() + "\n# changed since\n")
+    (mods / "project-management" / "pack.py").write_text((mods / "project-management" / "pack.py").read_text() + "\n# changed since\n")
     hub = Hub(state)
-    assert "projects" in hub.module_problems and "projects-sprints" not in hub.pack.providers
+    assert "project-management" in hub.module_problems and "project-management-sprints" not in hub.pack.providers
     sprint = next(r for r in hub.records.search("Sprint", limit=None) if r.get("status") == "active")
     ref = f"Sprint/{sprint['id']}"
-    run = next(r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "projects-sprint" and r["status"] == "running")
+    run = next(r for r in hub.engine.runs(record=ref) if r["workflow_id"] == "project-management-sprint" and r["status"] == "running")
     from conftest import item_for
     # The demo has two projects and the private one's sprint comes first: its work is assigned to that project's lead,
     # and the lead of the other project is not in reach of it. Act as whoever the work is assigned to.
     lead = hub.db.items.find_one({"id": item_for(hub, run, "complete")})["assignee"]
-    assert lead in {m["id"] for m in hub.active_holders("project-lead") if m["kind"] == "person"}
-    with pytest.raises(ProviderMissing, match="data provider 'projects-sprints' is not loaded: the projects module"):
+    assert lead in {m["id"] for m in hub.active_holders("project-management-lead") if m["kind"] == "person"}
+    with pytest.raises(ProviderMissing, match="data provider 'project-management-sprints' is not loaded: the project-management module"):
         hub.engine.context(M(hub, lead), item_for(hub, run, "complete"))
     httpd = _open(hub, App, make_handler, Server, threading)
     try:
         code, page = call(f"http://127.0.0.1:{httpd.server_port}", "GET", f"/records/{ref}", token(hub, lead))
     finally:
         httpd.shutdown()
-    assert code == 200 and "the projects module is not running" in page and "reviews and upgrades it" in page
+    assert code == 200 and "the project-management module is not running" in page and "reviews and upgrades it" in page
 
 
 def test_the_command_line_says_a_module_is_not_running_when_it_opens_the_hub(tmp_path, monkeypatch, capsys):
@@ -236,8 +236,8 @@ def test_the_command_line_says_a_module_is_not_running_when_it_opens_the_hub(tmp
     shutil.copytree(packmod.MODULES_DIR, mods, ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
     state, Hub, *_ = _served_demo(tmp_path, monkeypatch)
-    (mods / "projects" / "pack.py").write_text((mods / "projects" / "pack.py").read_text() + "\n# changed since\n")
+    (mods / "project-management" / "pack.py").write_text((mods / "project-management" / "pack.py").read_text() + "\n# changed since\n")
     capsys.readouterr()
     cli.main(["--state", str(state), "verify"])
     err = capsys.readouterr().err
-    assert "warning: the projects module is not running" in err and "reviews and upgrades it" in err
+    assert "warning: the project-management module is not running" in err and "reviews and upgrades it" in err

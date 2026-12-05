@@ -24,7 +24,7 @@ from test_source_agents import _post, page
 from test_web import token
 
 ETHAN, CHLOE, SOPHIE = "ethan", "chloe", "sophie"
-ASSISTANT = "projects-assistant"
+ASSISTANT = "project-management-assistant"
 BUG = {"what": "type", "target": "Bug", "summary": "a field",
        "ops": [{"op": "add_field", "name": "seen_in", "label": "Seen in", "type": "text"}]}
 WAIT = "Wait for the answer to finish, then archive the conversation."

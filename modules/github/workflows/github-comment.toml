@@ -8,8 +8,8 @@ says so."""
 record = "PullRequest"
 
 [trigger]
-starters = ["project-member", "project-lead", "project-admin"]
-# A comment is a person's: an agent (which holds project-member) is refused at the start, in words, as is a person who
+starters = ["project-management-member", "project-management-lead", "project-management-admin"]
+# A comment is a person's: an agent (which holds project-management-member) is refused at the start, in words, as is a person who
 # may not read pull requests, and a draft that would be refused when it is sent (lib/review.py ``comment_start``).
 start_guard = "github-comment.start"
 

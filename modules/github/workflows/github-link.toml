@@ -2,14 +2,14 @@ id = "github-link"
 title = "Link this pull request to an issue"
 summary = """A member links a pull request to an issue of the same project by hand (or removes a link they made), for a pull
 request that does not name its issue by key, or that Nova did not link because of who opened it. A link by hand counts for a
-pull request by anyone. Only an issue of the pull request's own project is offered, and a start that names another project's is
-refused. One that cannot be linked (not linked by hand) ends the run with “Not linked” and why, never as a failure. The issue then follows the pull request as any other: its GitHub state is
+pull request by anyone. Only an issue of the pull request's own project is taken: a start that names another project's is
+refused, in words. One that cannot be linked (not linked by hand) ends the run with “Not linked” and why, never as a failure. The issue then follows the pull request as any other: its GitHub state is
 worked out again and it moves as the pull request asks. A link made by the story's key in the pull request's title, branch
 or description is not taken off here: the key comes out of the text on GitHub."""
 record = "PullRequest"
 
 [trigger]
-starters = ["project-member", "project-lead", "project-admin"]
+starters = ["project-management-member", "project-management-lead", "project-management-admin"]
 
 [[input]]
 name = "story"
@@ -17,8 +17,7 @@ label = "The story, bug or task"
 type = "reference"
 target = ["Issue"]
 required = true
-same = "project"      # only an issue of the pull request's own project is offered, and only one is taken
-help = "an issue of the pull request's own project"
+help = "an issue of the pull request's own project (the link is refused, in words, for another project's)"
 
 [[input]]
 name = "change"

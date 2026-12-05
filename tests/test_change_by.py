@@ -85,8 +85,8 @@ def test_the_projects_module_gives_private_and_lead_the_same_change_by_as_member
     import tomllib
     from pathlib import Path
     fields = {f["name"]: f for f in tomllib.loads(
-        (Path(__file__).resolve().parent.parent / "modules/projects/types/Project.toml").read_text())["field"]}
-    want = {"fields": ["lead"], "roles": ["project-admin"]}
+        (Path(__file__).resolve().parent.parent / "modules/project-management/types/Project.toml").read_text())["field"]}
+    want = {"fields": ["lead"], "roles": ["project-management-admin"]}
     assert [fields[n].get("change_by") for n in ("members", "private", "lead")] == [want] * 3
 
     # and a type that gives two fields the one rule: a member who may write the record changes neither

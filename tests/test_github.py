@@ -33,21 +33,21 @@ def built(monkeypatch):
 
     def build(h):
         h.install(PACK)
-        for name in ("projects", "github"):
+        for name in ("wiki", "project-management", "github"):
             try:
                 h.install_module(INSTALLER, name)
             except Invalid as exc:
                 raise AssertionError(f"{exc}: {exc.problems}") from None
         lee = h.member("lee")
         h._create_member(lee, {"id": "ana", "kind": "person", "name": "Ana Roy", "roles": []})
-        h.authz.write([("role:project-lead", "assignee", member_ref("lee")),
-                       ("role:project-member", "assignee", member_ref("lee")),
-                       ("role:project-member", "assignee", member_ref("kim")),
-                       ("role:project-member", "assignee", member_ref("ana"))])
-        project(h, lee, "WEB", "projects-review")
-        project(h, lee, "OPS", "projects-simple")
+        h.authz.write([("role:project-management-lead", "assignee", member_ref("lee")),
+                       ("role:project-management-member", "assignee", member_ref("lee")),
+                       ("role:project-management-member", "assignee", member_ref("kim")),
+                       ("role:project-management-member", "assignee", member_ref("ana"))])
+        project(h, lee, "WEB", "project-management-review")
+        project(h, lee, "OPS", "project-management-simple")
         h.db.set_setting("practice_local", SETTINGS)
-    h = snapshot_hub("github:firm", PACK, build, modules=["projects", "github"])
+    h = snapshot_hub("github:firm", PACK, build, modules=["wiki", "project-management", "github"])
     for name, value in TOKENS.items():
         monkeypatch.setenv(name, value)
     h._lib = h.pack.actions["github.settle"].__globals__["lib"]
@@ -491,12 +491,12 @@ def test_a_link_by_key_cannot_be_taken_off_by_hand_and_another_projects_story_ca
     run = gh.engine.start(lee, "github-link", record=ref, inputs={"story": mine, "change": "unlink"})
     assert gh.engine.run(run["id"])["status"] == "completed"           # a wrong pick ends the run: never a stuck one
     said = result_of(gh, run, "link")["summary"]
-    # another project's issue is refused at the start, in words, before any work is made (the picker never offers it)
-    with pytest.raises(Invalid) as refused:
-        gh.engine.start(lee, "github-link", record=ref, inputs={"story": theirs, "change": "link"})
-    assert any("is not of the same project as this pull request: choose an issue of its own project" in p
-               for p in refused.value.problems), refused.value.problems
-    assert not gh.db.runs.find_one({"workflow_id": "github-link", "ctx.input.story": theirs})
+    # another project's issue is not linked: the run ends "Not linked", in words (no link is made, no escalation)
+    run2 = gh.engine.start(lee, "github-link", record=ref, inputs={"story": theirs, "change": "link"})
+    assert gh.engine.run(run2["id"])["status"] == "completed"
+    refused = result_of(gh, run2, "link")
+    assert refused["linked"] is False and refused["summary"].startswith("Not linked: ") \
+        and "is in another project" in refused["summary"], refused
     assert [schema.ref_of(r) for r in read(gh, ref)["stories"]] == [mine]
     assert said.startswith("Not linked: ") and "by its key" in said and "GitHub" in said
     assert not [i for i in gh.db.items.find({"kind": "notice"}) if "link" in i["title"].lower()]   # no escalation for a slip
@@ -506,7 +506,9 @@ def test_a_link_by_key_cannot_be_taken_off_by_hand_and_another_projects_story_ca
     assert "is not linked to" in result_of(gh, run, "link")["summary"]
 
 
-def test_the_link_dialog_offers_only_issues_of_the_pull_requests_own_project(gh, ghweb):
+def test_the_link_dialog_names_the_issue_and_another_projects_is_refused_in_words(gh, ghweb):
+    """The dialog offers the issues (the picker no longer narrows by project: an issue's project is the end of its owners);
+    a pick of another project's issue is answered in the run's result, in words, and nothing is linked."""
     mine, theirs = story(gh, "OPS", "Mine here"), story(gh, "WEB", "Theirs there")
     gh._fake.put(OPS, pull(OPS, 13, "No key here"))
     sync(gh)
@@ -515,38 +517,13 @@ def test_the_link_dialog_offers_only_issues_of_the_pull_requests_own_project(gh,
     code, page = call(ghweb, "GET", f"/start/github-link?record={ref}", token(gh, "lee"))
     assert code == 200
     picker = page.split('name="story"', 1)[1].split("</select>", 1)[0]
-    assert f'value="{mine}"' in picker and f'value="{theirs}"' not in picker, picker
-    # a start that names another project's issue anyway is refused, and the dialog says why (not only that it has problems)
-    code, page = call(ghweb, "POST", "/start", token(gh, "lee"), form={
+    assert f'value="{mine}"' in picker
+    code, _ = call(ghweb, "POST", "/start", token(gh, "lee"), form={
         "_workflow": "github-link", "_record": ref, "_fixed": "1", "story": theirs, "change": "link"})
-    assert code == 422 and "is not of the same project as this pull request" in page, (code, page[:500])
-
-
-def test_the_link_dialog_does_not_narrow_by_a_field_the_reader_may_not_read(gh, ghweb):
-    """The start form reads the record as its reader sees it: a project the pull request's data class withholds from
-    them neither narrows the issues offered nor is shown, and a reader who may read it still gets the narrowed list."""
-    mine, theirs = story(gh, "OPS", "Mine here"), story(gh, "WEB", "Theirs there")
-    gh._fake.put(OPS, pull(OPS, 14, "No key here"))
-    sync(gh)
-    ref = f"PullRequest/{prs(gh)[14]['id']}"
-    from test_web import call, token
-    rt = gh.record_type("PullRequest")
-    field = next(f for f in rt.fields if f["name"] == "project")
-
-    def picker():
-        code, page = call(ghweb, "GET", f"/start/github-link?record={ref}", token(gh, "lee"))
-        assert code == 200
-        return page.split('name="story"', 1)[1].split("</select>", 1)[0]
-    shown = picker()
-    assert f'value="{mine}"' in shown and f'value="{theirs}"' not in shown  # as it reads it, it narrows
-    field["data_class"] = "unreadable-by-anyone"  # the field is withheld from every reader of the pull request
-    try:
-        assert gh.can(gh.member("lee"), "reader", "data_class:unreadable-by-anyone") is False
-        assert "project" not in gh.redact(gh.member("lee"), gh.records.read(*ref.split("/", 1)))
-        hidden = picker()
-    finally:
-        field.pop("data_class")
-    assert f'value="{mine}"' in hidden and f'value="{theirs}"' in hidden  # nothing narrowed it: nothing was read
+    assert code in (200, 302, 303), code
+    assert [schema.ref_of(r) for r in read(gh, ref)["stories"]] == []
+    run = gh.db.runs.find_one({"workflow_id": "github-link", "record": ref})
+    assert "is in another project" in result_of(gh, run, "link")["summary"]
 
 
 # ----------------------------------------------------------------------------------------------- comments
@@ -780,19 +757,19 @@ def test_the_pull_request_class_is_read_by_people_and_not_by_the_role_agents_hol
     import tomllib
     from nova.hub import member_ref
     can = lambda name: gh.can(gh.member(name), "reader", "data_class:github")   # noqa: E731
-    assert can("lee") and not can("kim") and not can("ana")      # a project-member does not read it; the lead does
+    assert can("lee") and not can("kim") and not can("ana")      # a project-management-member does not read it; the lead does
     gh.authz.write([("role:github-reader", "assignee", member_ref("kim"))])
     assert can("kim") and not can("ana")                         # whoever the pack gives github-reader (a person)
     doc = tomllib.loads((ROOT / "modules" / "github" / "module.toml").read_text())
     readers = sorted(r for r, g in doc["grants"].items() if "github" in g.get("read", []) + g.get("write", []))
-    assert readers == ["github-reader", "project-admin", "project-lead"]    # no role an agent holds (not project-member, not the reviewer)
+    assert readers == ["github-reader", "project-management-admin", "project-management-lead"]    # no role an agent holds (not project-management-member, not the reviewer)
     assert "github-reader" in {r["id"] for r in doc["roles"]}
     overlay = tomllib.loads((ROOT / "overlays" / "openteams" / "pack.toml").read_text())
     for m in overlay["members"]:
         roles = set(m.get("roles") or [])
         if m.get("kind") == "agent":
-            assert not roles & {"github-reader", "project-lead", "project-admin"}, m["id"]
-        elif roles & {"project-member", "project-lead"}:
+            assert not roles & {"github-reader", "project-management-lead", "project-management-admin"}, m["id"]
+        elif roles & {"project-management-member", "project-management-lead"}:
             assert "github-reader" in roles, m["id"]
     assert not any("github" in (g.get("read") or []) for g in overlay["grants"].values())
 
@@ -876,7 +853,7 @@ def test_a_move_the_story_s_workflow_refuses_says_why_in_words_leaves_no_trace_a
     assert len(claims_by_the_follow(gh)) == before             # the "taken by" event of the refused move was undone
     said = [n for n in notes(gh) if "could not be moved" in n]
     assert len(said) == 1 and "the answer has problems" not in said[0]
-    assert "project-member" in said[0] and said[0].rstrip().endswith("Move it yourself on its page.")
+    assert "project-management-member" in said[0] and said[0].rstrip().endswith("Move it yourself on its page.")
     assert f"{WEB}#41" in said[0] and "](" not in said[0]
 
 
@@ -1020,7 +997,7 @@ def test_a_story_page_has_a_development_panel_with_its_pull_requests_by_state_re
 def test_a_story_of_a_project_with_no_repository_and_no_pull_request_has_no_development_panel(gh, ghweb):
     from test_projects import project
     lee = gh.member("lee")
-    project(gh, lee, "DOC", "projects-simple")
+    project(gh, lee, "DOC", "project-management-simple")
     s = story(gh, "DOC", "Write the guide")
     assert side_panel(page_of(gh, ghweb, s, "lee"), "Development") is None
     s2 = story(gh, "OPS", "Nothing yet")                                              # a repository, no pull request
@@ -1177,7 +1154,7 @@ def test_the_sync_s_work_is_named_in_words_on_the_banner_and_in_history_and_the_
         seen += page.count("GitHub sync")
     assert seen, "the sync is named where it acted (banner, History)"
     assert "GitHub sync" in gh.actor_words("tick:github.sync")
-    assert gh.actor_words("tick:projects.nothing") == "Scheduled work (projects)"   # no name given: its module
+    assert gh.actor_words("tick:project-management.nothing") == "Scheduled work (project-management)"   # no name given: its module
     assert gh.actor_words("clock") == "Nova" and gh.actor_words("lee") is None
     page = page_of(gh, ghweb, pr, "lee")
     assert "Pull request, kept with GitHub<br>" in page                             # the class's own name, not lowercased
@@ -1282,7 +1259,7 @@ def test_an_agent_cannot_start_a_comment_and_nor_can_a_person_who_may_not_read_p
     gh._fake.put(OPS, pull(OPS, 130, f"{gh.key_of(s)} x"))
     sync(gh)
     ref = f"PullRequest/{prs(gh)[130]['id']}"
-    bot = worker(gh)                                                  # an agent holding project-member
+    bot = worker(gh)                                                  # an agent holding project-management-member
     with pytest.raises(Invalid, match="only for a person"):
         gh.engine.start(bot, "github-comment", record=ref, inputs={"body": "Hi"})
     with pytest.raises(Invalid, match="may not read pull requests"):

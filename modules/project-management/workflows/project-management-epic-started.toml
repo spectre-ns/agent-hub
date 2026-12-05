@@ -1,0 +1,27 @@
+id = "project-management-epic-started"
+title = "Close an epic put In progress with everything under it complete already"
+summary = """When an epic is put In progress (its stories made, or started by hand) and everything under it, at every level,
+is complete already (its stories were done while it was being drafted or reviewed), with at least one done, it is closed
+at once: its own edge to Done, as when the last story is completed. Nothing moves otherwise."""
+record = "Epic"
+
+# Started by the epic's own workflow (edge ``approved``) when the epic put In progress is complete already (no one starts
+# it by hand); it acts only. An epic's own run cannot finish its own work, so this is a run of its own, as
+# project-management-epic-close and project-management-epic-regroup are: it does for the epic itself what they do for the epics above an issue.
+
+[start]
+label = "An epic was put In progress"
+
+[[start.do]]
+id = "settle"
+title = "Find out whether it is complete already"
+action = "project-management.epic-settled"
+[start.do.params]
+self = true
+
+[[start.do]]
+id = "close"
+title = "Close it when it is"
+action = "project-management.close-epics"
+[start.do.params]
+moves = "{{settle.moves}}"

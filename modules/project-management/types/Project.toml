@@ -1,0 +1,121 @@
+# A project: the place issues are kept and worked, and the scope that gives them their keys and their workflow. Its code
+# starts every issue's key (a project coded WEB has WEB-1, WEB-2; one coded OPS has OPS-1), and the workflow it chooses
+# is the one each of its issues walks: a simple one (To do, In progress, Done) or one with a review, done by someone
+# other than whoever did the work. A project's code stays once an issue carries it; its workflow may be switched, and an
+# issue then walks the new one from where it is.
+#
+# It is also the scope of who sees what (version 9): a project lists its members, and a private one, with every issue,
+# component, release and sprint in it, is seen only by them and by project admins. Its lead is one of its members and
+# answers for it; only the lead or a project admin changes the members, who the lead is, or whether it is private. A project made before version 9 has no one on
+# its list and is not private, so it stays open to everyone who may read projects until someone switches it on.
+id = "Project"
+key = "PRJ"
+label = "Project"
+plural = "Projects"
+data_class = "project-management"
+object_references = true
+order = 10
+title = "{name}"
+summary = "A project: its code starts its issues' keys, and its workflow is the one they walk."
+
+[[field]]
+name = "name"
+label = "Project"
+required = true
+help = "what it is called, in a few words"
+
+[[field]]
+name = "code"
+label = "Code"
+required = true
+key_code = true
+help = "one to eight capital letters and digits, starting with a letter (WEB): it starts each issue's key (WEB-12)"
+
+[[field]]
+name = "lead"
+label = "Lead"
+type = "member"
+roles = ["project-management-lead"]
+required = true
+default = "me"
+change_by = { fields = ["lead"], roles = ["project-management-admin"] }
+help = "the project lead, who answers for it: one of its members. Only the lead or a project admin names another"
+
+[[field]]
+name = "members"
+label = "Members"
+type = "member"
+list = true
+agents = true
+change_by = { fields = ["lead"], roles = ["project-management-admin"] }
+help = "who works in the project and sees it: the lead is one, and so is whoever made it. Only the lead or a project admin changes the list"
+
+[[field]]
+name = "private"
+label = "Private"
+type = "boolean"
+default = true
+change_by = { fields = ["lead"], roles = ["project-management-admin"] }
+help = "a private project is seen only by its members and by project admins, issues and all; one that is not is seen by everyone who may read projects. Left blank, a new project is made private. Only the lead or a project admin changes it"
+
+[[field]]
+name = "workflow"
+label = "Workflow"
+type = "choice"
+choices = ["project-management-simple", "project-management-review"]
+labels = { project-management-simple = "Simple: To do, In progress, Done", project-management-review = "With a review: In review, by someone other than whoever did the work" }
+required = true
+help = "the steps its issues walk; changing it moves each issue on to the new one, from where it is"
+
+[[field]]
+name = "triage"
+label = "Triage new issues"
+type = "boolean"
+help = "an agent suggests each new issue's kind, priority, component and duplicates, and the project lead accepts or changes it"
+
+[[field]]
+name = "description"
+label = "About"
+type = "markdown"
+
+[[field]]
+name = "starts"
+label = "Starts"
+type = "date"
+
+[[field]]
+name = "ends"
+label = "Ends"
+type = "date"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["active", "archived"]
+
+[members]
+field = "members"
+override = ["project-management-admin"]
+restricted = "private"
+
+[[check]]
+when = "record.members"
+must = "record.lead in record.members"
+message = "the lead is one of the members"
+
+[lifecycle]
+field = "status"
+initial = "active"
+labels = { active = "Active", archived = "Archived" }
+tones = { active = "active", archived = "ended" }
+
+[[lifecycle.transition]]
+from = ["active"]
+to = "archived"
+label = "Archive"
+
+[[lifecycle.transition]]
+from = ["archived"]
+to = "active"
+label = "Restore"

@@ -102,14 +102,14 @@ def _plan(rts: dict) -> Plan:
                 p.labels[t] = rts[p.falls[t][0]].label.lower()
                 p.access[t] = {"path": f["path"]}
     grew = True
-    while grew:  # a part falls under its owner's scope, to any depth
+    while grew:  # a record falls under its owner's scope (a part, or an owned record), to any depth
         grew = False
         for t, rt in rts.items():
-            if t in p.scoped or not rt.part_of:
+            if t in p.scoped or not rt.owner:
                 continue
-            owners = [o for o in p.scoped if any(rts[o].is_a(x) for x in rt.part_of["target"])]
+            owners = [o for o in p.scoped if any(rts[o].is_a(x) for x in rt.owner["target"])]
             if owners:
-                p.scoped[t] = rt.part_of["field"]
+                p.scoped[t] = rt.owner["field"]
                 p.falls[t] = tuple(dict.fromkeys(r for o in owners for r in p.falls[o]))
                 p.labels[t] = p.labels[owners[0]]
                 grew = True
@@ -132,7 +132,7 @@ def scope_ref(hub, rec: dict | None, plan: Plan | None = None, _depth: int = 0, 
         ref = schema.ref_of(schema.first(rec, plan.access[t]["path"]))
         return ref if ref and ref.partition("/")[0] in plan.scopes else None
     rt = hub.record_type_for_reading(t)
-    owner = schema.ref_of(schema.first(rec, rt.part_of["path"])) if rt is not None and rt.part_of else None
+    owner = schema.ref_of(schema.first(rec, rt.owner["path"])) if rt is not None and rt.owner else None
     if not owner or _depth > 20:
         return None
     row = hub.db.records.get(owner)
