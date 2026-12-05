@@ -97,9 +97,9 @@ def firm(monkeypatch, pack_dir):
         h.db.set_setting("practice_local", SETTINGS)
         lb = _lib(h)
         me = {"id": "pack:sbir", "kind": "automation", "name": "Demo", "status": "active"}   # a page made published, as a demo does
-        home = h.create_record(me, "WikiPage", {"title": "SBIR opportunities", "owner": "lee", "status": "published"})
+        home = h.create_record(me, "WikiPage", {"title": "SBIR opportunities", "keeper": "lee", "status": "published"})
         for title, body in lb.demo.pages_as("Lighthouse Accounting").items():
-            h.create_record(me, "WikiPage", {"title": title, "body": body.strip(), "owner": "lee", "status": "published",
+            h.create_record(me, "WikiPage", {"title": title, "body": body.strip(), "keeper": "lee", "status": "published",
                                               "parent": {"reference": f"WikiPage/{home['id']}"}})
     h = snapshot_hub("sbir:firm", pack_dir, build, modules=["wiki", "sbir"])
     h._lib = _lib(h)
@@ -337,7 +337,7 @@ def test_the_clock_opens_one_batch_a_month_and_a_start_by_hand_in_the_same_month
     firm.engine._now = NOON
     firm.engine.tick(NOON)
     (b,) = batches(firm)
-    assert b["period"] == "2026-12" and b["owner"] == "lee" and b["status"] in ("pending", "drafting")
+    assert b["period"] == "2026-12" and b["keeper"] == "lee" and b["status"] in ("pending", "drafting")
     firm.engine.tick(NOON + timedelta(hours=3))                 # the same slot: nothing more
     assert len(batches(firm)) == 1
     why = refused(lambda: firm.engine.start(firm.member("lee"), "sbir-monthly"))
@@ -367,7 +367,7 @@ def test_a_settings_problem_is_said_in_words_and_the_lead_must_hold_the_role(fir
     assert "https address" in refused(lambda: firm.engine.start(firm.member("lee"), "sbir-monthly"))[0]
     settings_with(firm, lead="kim")                              # Kim holds no lead role: the starter, a lead, owns it
     firm.engine.start(firm.member("lee"), "sbir-monthly")
-    assert batches(firm)[0]["owner"] == "lee"
+    assert batches(firm)[0]["keeper"] == "lee"
 
 
 # --------------------------------------------------------------------------------------------------------- collecting
@@ -744,7 +744,7 @@ def test_keeping_the_review_writes_the_batch_s_own_body_marked_as_outside_words_
     wiki_before = {p["title"] for p in firm.records.search("WikiPage", limit=None)}
     ref = kept(firm)
     b = read(firm, ref)
-    assert b["title"] == "SBIR topics: December 2026" and b["owner"] == "lee" and b["status"] == "under-review"
+    assert b["title"] == "SBIR topics: December 2026" and b["keeper"] == "lee" and b["status"] == "under-review"
     assert {p["title"] for p in firm.records.search("WikiPage", limit=None)} == wiki_before     # no wiki page is made for the review
     assert b["meta"]["kept"]["outside"] is True and b["meta"]["kept"]["by"] == "SBIR analyst"
     assert "Drafted by SBIR analyst" in b["body"] and "kept by Lee Marsh" in b["body"] and "check what it says" in b["body"]
@@ -971,7 +971,7 @@ def test_the_proposals_keys_are_written_back_into_the_body_s_table_and_the_batch
     assert row("DEMO-C01-01").endswith(f"| @kim | [[{one}|{one}]] |") and row("DEMO-N02-01").endswith(f"| @ana | [[{two}|{two}]] |")
     assert row("DEMO-C01-03").rstrip().endswith("|  |  |")                          # a topic not pursued has no proposal
     # nothing else on the page changed, and the batch is as it was: its lead, its title, its place and its mark as made of an agent's words
-    assert page["owner"] == before["owner"] == "lee" and page["status"] == "closed" and page["title"] == before["title"]
+    assert page["keeper"] == before["keeper"] == "lee" and page["status"] == "closed" and page["title"] == before["title"]
     assert page["meta"]["kept"] == before["meta"]["kept"] and page["parent"] == before["parent"]
     assert [ln for ln in lines if not ln.startswith("|")] == [ln for ln in before["body"].splitlines() if not ln.startswith("|")]
     # the page links to each proposal, and each proposal names its batch; the write is a version of its own, in the History
@@ -1410,7 +1410,7 @@ def test_a_workflow_that_lets_the_agent_s_draft_write_before_a_person_decides_is
     text = (MODULE / "workflows" / "sbir-batch.toml").read_text()
     firm.check_workflow(text)
     # the person's decision is no longer a person's alone
-    assert refused(lambda: firm.check_workflow(text.replace('persons_only = true\nassign_to = "{{record.owner}}"\nskill = "sbir-review"   # for its guard: keeping',
+    assert refused(lambda: firm.check_workflow(text.replace('persons_only = true\nassign_to = "{{record.keeper}}"\nskill = "sbir-review"   # for its guard: keeping',
                                                           'role = "sbir-analyst"\nskill = "sbir-review"   # for its guard: keeping', 1)), workflows.DefinitionError)
     # the agent's edge saves something
     assert refused(lambda: firm.check_workflow(text.replace('id = "drafted"\nlabel = "Reviewed"', 'id = "drafted"\nlabel = "Reviewed"\n[[edge.do]]\nid = "w"\naction = "record.update"\n[edge.do.params]\nref = "{{run.record}}"\n[edge.do.params.set]\noutcome = "{{review.title}}"\n#', 1)), workflows.DefinitionError)
@@ -1441,7 +1441,7 @@ def test_the_demo_makes_the_company_s_pages_and_a_collected_batch_and_does_nothi
     cf = firm._lib.config
     assert earlier["period"] == cf.month_before(cf.month_of(firm)) and b["period"] == cf.month_of(firm)
     # last month's batch is closed and holds the two topics the feed still offers: this month shows 8 new and 2 left out
-    assert earlier["status"] == "closed" and earlier["outcome"] == "Rejected: No topic picked" and earlier["owner"] == "lee"
+    assert earlier["status"] == "closed" and earlier["outcome"] == "Rejected: No topic picked" and earlier["keeper"] == "lee"
     assert [r["topic_number"] for r in earlier["topics"]] == ["DEMO-C00-01", "DEMO-C00-02"] and earlier["topic_count"] == 2
     assert earlier["title"] == "SBIR topics: " + cf.month_words(earlier["period"]) and b["title"] == "SBIR topics: " + cf.month_words(b["period"])
     assert earlier["body"].startswith("## Assign the topics") and not b.get("body")   # last month's was dropped to its table; this month's has no review yet
@@ -2033,7 +2033,7 @@ def test_the_space_is_made_when_it_is_missing_published_and_owned_by_the_lead(fi
     assert not [p for p in firm.records.search("WikiPage", limit=None) if p["title"] == "SBIR files"]
     ref = opened(firm)
     space = space_page(firm, "SBIR files")
-    assert space["status"] == "published" and space["owner"] == "lee"
+    assert space["status"] == "published" and space["keeper"] == "lee"
     assert "batches sit under this page" in space["body"] and "SBIR roles" in space["body"]
     from nova import schema
     assert schema.ref_of(read(firm, ref)["parent"]) == ref_of("WikiPage", space)
@@ -2123,5 +2123,5 @@ def test_the_words_on_screen_are_the_video_script_s_and_the_statuses_read_as_the
     assert words("SbirBatch", ["pending", "drafting", "redrafting", "to-load", "under-review", "closed"]) == [
         "Collecting topics", "Being reviewed", "Being redrafted", "Waiting for the export", "Assigning topics", "Closed"]
     assert firm.record_type("SbirProposal").field("body")["label"] == "Application" and firm.record_type("SbirBatch").field("body")["label"] == "Review"
-    assert firm.record_type("SbirBatch").field("owner")["label"] == "Lead"
+    assert firm.record_type("SbirBatch").field("keeper")["label"] == "Lead"
 

@@ -466,7 +466,7 @@ def _wiki(hub, people, owners) -> None:
     owner = owners[0]["id"]
 
     def page(title, body, parent=None, status="published", labels=()):
-        data = {"title": title, "body": body.strip(), "status": status, "owner": owner, "labels": list(labels)}
+        data = {"title": title, "body": body.strip(), "status": status, "keeper": owner, "labels": list(labels)}
         if parent:
             data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
         return hub.create_record(me, "WikiPage", data)
@@ -560,7 +560,7 @@ def _path(hub, owners, made) -> None:
     today = hub.engine.now().date().isoformat()
 
     def page(actor, title, body, **more):
-        data = {"title": title, "status": "draft", "owner": lead, **more}
+        data = {"title": title, "status": "draft", "keeper": lead, **more}
         if body:
             data["body"] = body
         if home:

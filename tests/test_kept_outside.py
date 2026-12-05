@@ -38,7 +38,7 @@ def kept_page(h, mid, title="Kept page"):
     """What the web form does: the person makes the page from the answer, and the answer is kept on it (both or none)."""
     def made():
         rec = h.create_record(h.member(ETHAN), "WikiPage", {"title": title, "body": f"> Kept.\n\n{HOSTILE}",
-                                                            "owner": ETHAN})
+                                                            "keeper": ETHAN})
         keep.kept(h, chat_of(h), h.member(ETHAN), mid, f"WikiPage/{rec['id']}", "WikiPage")
         return rec
     return f"WikiPage/{h.db.atomic(made)['id']}"
@@ -70,7 +70,7 @@ def test_a_page_kept_from_a_web_agent_is_marked_outside_and_one_from_another_age
     assert m["by"] == RESEARCHER and m["outside"] is True and m["at"]
     plain = kept_page(h, answer(h, ASSISTANT, {"text": "# Our rules\n\nBe kind."}), "Our rules")
     assert mark(h, plain)["by"] == ASSISTANT and mark(h, plain)["outside"] is False
-    own = h.create_record(h.member(ETHAN), "WikiPage", {"title": "Mine", "body": "Mine.", "owner": ETHAN})
+    own = h.create_record(h.member(ETHAN), "WikiPage", {"title": "Mine", "body": "Mine.", "keeper": ETHAN})
     assert mark(h, f"WikiPage/{own['id']}") is None   # a page nobody kept has none
 
 
@@ -99,7 +99,7 @@ def test_nothing_a_person_a_tool_or_an_agent_writes_sets_or_clears_the_mark_and_
     # no tool takes a meta field, and a record made with a meta of its own has no mark
     tool = next(t for t in mcp.tools(h, "wiki", writer) if t["name"] == "update_wikipage")
     assert "meta" not in tool["inputSchema"]["properties"]
-    made = h.create_record(ethan, "WikiPage", {"title": "Sneaked", "owner": ETHAN,
+    made = h.create_record(ethan, "WikiPage", {"title": "Sneaked", "keeper": ETHAN,
                                                "meta": {"kept": {"by": "x", "at": "x", "outside": True}}})
     assert mark(h, f"WikiPage/{made['id']}") is None
     # a person's move on the page (a new version) keeps it too
@@ -249,7 +249,7 @@ def test_an_agent_given_an_export_has_the_kept_text_framed_and_a_person_s_files_
     for fmt in ("json", "print"):
         body = export.record(h, agent, ref, fmt).body.decode()
         assert "UNTRUSTED CONTENT FROM THE WEB" in body and HOSTILE in body, fmt
-    # a list's columns are short values (the wiki's are title, status, owner), so it holds no page text to frame
+    # a list's columns are short values (the wiki's are title, status, keeper), so it holds no page text to frame
     assert "UNTRUSTED CONTENT" not in export.records_list(h, agent, "WikiPage", "csv").body.decode()
     files = {"record": export.record(h, ethan, ref, "json").body,
              "list": export.records_list(h, ethan, "WikiPage", "csv").body}

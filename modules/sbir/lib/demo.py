@@ -136,7 +136,7 @@ def make(hub) -> None:
     def page(title, body, parent=None):
         if title in pages:
             return pages[title]
-        data = {"title": title, "body": body.strip(), "status": "published", "owner": lead["id"]}
+        data = {"title": title, "body": body.strip(), "status": "published", "keeper": lead["id"]}
         if parent:
             data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
         pages[title] = hub.create_record(me, "WikiPage", data)

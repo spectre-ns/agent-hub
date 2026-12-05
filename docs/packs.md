@@ -360,9 +360,11 @@ required = true
   gets a last tab, named by its label, of the fields it adds, so its own fields are on every form). Its id, label,
   plural, slug and `abstract` are its own.
 - **It never changes what is its parent's.** Its data class, `[base]`, lifecycle, `[number]`, `reverses`,
-  `covers`, `[period]`, `[closing]`, `[members]`, `[access]`, `part_of`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`,
-  `subject`, `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature meaning what
+  `covers`, `[period]`, `[closing]`, `[members]`, `[access]`, `part_of`, `hidden`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`,
+  `subject`, `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature or link meaning what
   one of the parent's means is refused.
+- **Its owner is inherited and may be narrowed.** `owner = "..."` (a type or a list) is its parent's unless it names some of
+  the parent's owners (a subset), never others; its `owned_by` reference narrows with it.
 - **Links are permitted by the type.** A type lists the link kinds it permits and the types each may point at:
   `[links]` with `links.blocks = ["Story", "Bug"]` (or `links.blocks = { to = [...], many = false, back = "Blocked by" }`),
   or `[[link]]` with `rel`, `to`, `many`, `label`, `help`, `back`; both are one list. A type under another has its

@@ -23,7 +23,7 @@ def _draft(hub, title="A new page", body="Words."):
     home = _page(hub, "Clinic handbook")
     return hub.create_record(hub.member("rana"), "WikiPage",
                              {"title": title, "parent": {"reference": f"WikiPage/{home['id']}"}, "body": body,
-                              "owner": "rana"})
+                              "keeper": "rana"})
 
 
 def test_the_editor_is_given_the_title_and_for_a_draft_the_publish_move(wiki):  # noqa: F811

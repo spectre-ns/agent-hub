@@ -64,7 +64,7 @@ def ensure_space(hub, actor, cfg: dict, owner: str) -> dict:
     name = cfg["space"]
     if re.fullmatch(r"[A-Z]+-\d+", name):
         raise ValueError(f"[practice.sbir] space names {name!r}, a page key that is not there: name the page by its title, or make it")
-    return hub.create_record(actor, "WikiPage", {"title": name[:MAX_TITLE], "owner": owner, "status": "published", "body": SPACE_LINE})
+    return hub.create_record(actor, "WikiPage", {"title": name[:MAX_TITLE], "keeper": owner, "status": "published", "body": SPACE_LINE})
 
 
 # ---------------------------------------------------------------------------------------------------- what is kept

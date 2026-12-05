@@ -793,11 +793,38 @@ class CatalogMixin:
                     return f"the {schema.mid_sentence(o.label)} {self.title(row['data'])}", ref
         return None
 
+    def _owner_key_problems(self, rt: schema.RecordType) -> list[str]:
+        """A type keyed from its owner (``key = { from = "owner" }``) is keyed by the code of the nearest owner up its
+        chain that has one: every chain of owners it may have ends in a type with a ``key_code`` field (or the field
+        its ``from`` names), or the key could not be made."""
+        kf, out = rt.key_from, []
+        for start in rt.owner["target"]:
+            seen, todo, found = set(), [start], False
+            while todo and not found:
+                t = todo.pop(0)
+                if t in seen or t in ("*", schema.ROOT):
+                    continue
+                seen.add(t)
+                st = rt if t == rt.id else self.record_type(t)
+                if st is None:
+                    found = True  # there is no such type: its own check says so
+                elif (st.field(kf["code"]) if kf.get("code") else st.code_field) is not None:
+                    found = True
+                else:
+                    todo += (st.owner or {}).get("target") or []
+            if not found:
+                out.append(f"key.from: no owner of {start} up its chain has "
+                           + (f"a field {kf['code']!r}" if kf.get("code") else "a field marked key_code = true")
+                           + f", the code that starts a key of {rt.plural.lower()}")
+        return out
+
     def _key_from_problems(self, rt: schema.RecordType) -> list[str]:
         """What a type keyed from a record (``key = { from = "client.code" }``) needs of the type it points at: the
         field that holds the code, marked ``key_code``. Records it keyed before stay keyed as they were: a type is
         not switched from a key of its own (or the reverse) once its records carry one."""
         kf, out = rt.key_from, []
+        if kf.get("owner"):
+            return self._owner_key_problems(rt)
         target = rt if kf["target"] == rt.id else self.record_type(kf["target"])
         if target is None:
             return out  # check_type says there is no such type
@@ -908,8 +935,7 @@ class CatalogMixin:
             problems += lifecycle_fit(rt, wf)
         problems += self._from_problems(rt)  # the workflows its scope record chooses between
         for other in self.from_types():  # and a scope type's own change: the workflows it lists are still sound
-            if other.id != rt.id and any(t != "*" and (rt.id == t or rt.is_a(t)) for t in other.field(
-                    schema.scope_of(other)[0])["target"]):
+            if other.id != rt.id and any(t != "*" and (rt.id == t or rt.is_a(t)) for t in self.workflow_scope_types(other)):
                 problems += [f"{other.label}: {p}" for p in self._from_problems(other, {rt.id: rt})]
         return problems
 
@@ -996,13 +1022,31 @@ class CatalogMixin:
                 f"limited to its members; {len(empty)} of them list none ({', '.join(empty[:3])}"
                 f"{'...' if len(empty) > 3 else ''}) and would be seen only by an override role: give them members first"]
 
+    def workflow_scope_types(self, rt) -> list[str]:
+        """The types whose records choose the workflow of a type's records (``workflow.from``): what its reference field
+        points at; for a type that follows its owner (``from = "owner"``), the types up its owner chain that have the
+        choice field (an owner in the middle of the chain has none: the root does)."""
+        ref_name, choice = schema.scope_of(rt)
+        if not (rt.workflow or {}).get("owner"):
+            return list(rt.field(ref_name)["target"])
+        out = []
+        for t in schema.owner_chain_types(rt, self.record_type):
+            st = rt if t == rt.id else self.record_type(t)
+            f = st.field(choice) if st is not None else None
+            if f is not None and f["type"] == "choice":
+                out.append(t)
+        return out
+
     def _scope_choices(self, rt, scopes: dict) -> tuple[list[str], list[str]]:
         """The workflows the scope record of a type whose workflow is chosen (``workflow.from``) lists, in the order
         its scope types list them, and what is wrong with where they are listed. ``scopes``: types to read instead of
         the ones in force (a scope type being checked)."""
         ref_name, choice = schema.scope_of(rt)
         ids, problems = [], []
-        for t in rt.field(ref_name)["target"]:
+        if (rt.workflow or {}).get("owner") and not self.workflow_scope_types(rt):
+            problems.append(f"workflow.from: none of the owners of {rt.plural.lower()} has a choice field {choice!r} that "
+                            f"lists the workflows they follow")
+        for t in self.workflow_scope_types(rt):
             st = scopes.get(t) or (rt if t == rt.id else self.record_type(t))
             if t == "*":
                 problems.append(f"workflow.from: {ref_name} may point at any record; name the type whose {choice} "
@@ -1812,7 +1856,7 @@ class CatalogMixin:
         for rt in self.from_types():
             ids, _ = self._scope_choices(rt, {})
             if wid == rt.workflow["id"] or wid in ids:
-                where = ", ".join(sorted({self.record_type(t).label for t in rt.field(schema.scope_of(rt)[0])["target"]
+                where = ", ".join(sorted({self.record_type(t).label for t in self.workflow_scope_types(rt)
                                           if t != "*" and self.record_type(t)}))
                 out.append(f"the {rt.label} record type's scope ({where}) names it")
         n = self.db.records.count({"workflow": wid})

@@ -18,7 +18,7 @@ layout = "page"
 [keep]                  # a person may keep a chat answer as a page of this type (nova/keep.py)
 text = "body"
 title = "title"
-by = "owner"
+by = "keeper"
 
 [navigator]             # a second column beside the page: the spaces, then the open space's page tree
 tops = "Spaces"
@@ -49,9 +49,9 @@ type = "list"
 help = "words to find the page by, one per line"
 
 [[field]]
-name = "owner"
+name = "keeper"
 type = "member"
-default = "me"          # whoever makes the page starts as its owner: the one who publishes it
+default = "me"          # whoever makes the page starts as its keeper: the one who publishes it
 help = "who keeps the page current, and publishes it (a wiki owner may too)"
 
 [[field]]
@@ -63,7 +63,7 @@ choices = ["draft", "published", "needs-check", "archived"]
 name = "checked"
 label = "Last checked"
 type = "date"
-by = "workflow"         # written by the check's confirm alone, beside the owner's signature: no form offers it
+by = "workflow"         # written by the check's confirm alone, beside the keeper's signature: no form offers it
 help = "when a wiki owner last confirmed the page is current"
 
 [lifecycle]
@@ -76,8 +76,8 @@ from = ["draft"]
 to = "published"
 label = "Publish"
 # A page kept from an agent's answer may hold words from outside: whoever keeps it checks them before it is published, so
-# the page's owner publishes it, or a wiki owner when the owner has left. Nobody else who writes in the wiki does.
-only_by = { fields = ["owner"], roles = ["wiki-owner"] }
+# the page's keeper publishes it, or a wiki owner when the keeper has left. Nobody else who writes in the wiki does.
+only_by = { fields = ["keeper"], roles = ["wiki-owner"] }
 
 [[lifecycle.transition]]
 from = ["published"]
