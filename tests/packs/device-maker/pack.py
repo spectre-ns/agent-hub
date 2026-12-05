@@ -240,7 +240,7 @@ STANDINS = {"complaint-triage": standin_triage, "mdr-draft": standin_draft}
 
 
 # ---- the demo
-IMPORTER = {"id": "import:medical-device", "kind": "automation", "name": "Import from the old quality system",
+IMPORTER = {"id": "import:device-maker", "kind": "automation", "name": "Import from the old quality system",
             "status": "active"}
 
 

@@ -1,8 +1,9 @@
-# A small medical device manufacturer's quality system, to ISO 13485:2016 and 21 CFR 820 (the Quality Management
+# A TEST FIXTURE, not a shipped pack (it was packs/medical-device until the pack was withdrawn): the rules tests that
+# need a rich practice (tests/device_maker.py) run on it. A small medical device manufacturer's quality system, to ISO 13485:2016 and 21 CFR 820 (the Quality Management
 # System Regulation, which takes in ISO 13485 by reference), with the post-market rules it sells under: 21 CFR 803
 # (medical device reports) and 806 (corrections and removals) in the United States, and the Medical Devices
 # Regulations' mandatory problem reports and recalls in Canada. Fictional: the company, its people and its devices
-# are made up, and nothing here is regulatory advice. docs/medical-device.md maps each clause to what does it.
+# are made up, and nothing here is regulatory advice.
 #
 # It is written on modules, installed with it ([practice] requires): dms (controlled documents and training), qms
 # (CAPA, internal audits and management reviews), inventory (parts, lots and serials, builds and their genealogy;
@@ -48,7 +49,7 @@
 # 5: the product is called Nova: the adverse event report's help and confirmation and the reporting workflows say Nova
 #  sends nothing to a regulator, not "the hub".
 # 6: the demo's quality engineer is Kayla Doucet, member id kayla (was Ines Doucet, ines), here, in the demo's records
-#  and in the Ironbound overlay's people; her title, roles and work are unchanged.
+#  and in a former overlay's people; her title, roles and work are unchanged.
 # 7: [subject] is written [[subjects]] (a practice may name more than one; the device is the main one). A practice
 #  installed before keeps its device as its subject on its own; the rest waits for a policy owner's upgrade.
 version = "7"
@@ -56,7 +57,7 @@ version = "7"
 [practice]
 requires_core = "1.2"
 id = "fundy-medical"
-kind = "medical-device"
+kind = "device-maker"
 name = "Fundy Medical Instruments"
 jurisdiction = "Nova Scotia, Canada"
 data_residency = "Canada"

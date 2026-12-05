@@ -427,7 +427,7 @@ def test_every_wording_the_portal_asks_for_exists():
 # too, for the whole words of the trades the shipped packs and modules serve.
 TRADE = re.compile(r"\b(invoices?|ledgers?|fiscal|debits?|credits?|tax(?:es)?|hst|gst|bookkeep\w*|accounting|"
                    r"accountants?|"
-                   # a device maker's (packs/medical-device)
+                   # a device maker's (the fixture tests/packs/device-maker, and the quality modules)
                    r"medical devices?|mdrs?|udis?|dhrs?|13485|qmsr|fda|health canada|reportab\w*|adverse events?|"
                    r"spiromet\w*|"
                    # a project tracker's (modules/projects)

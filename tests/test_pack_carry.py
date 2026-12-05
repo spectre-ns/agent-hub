@@ -18,8 +18,7 @@ from nova.hub import Hub
 from nova.web.server import App, make_handler
 
 # the pack, the subject it names, and the path of its pages
-PACKS = [("general-practice", "Patient", "patients"), ("accounting-office", "Client", "clients"),
-         ("medical-device", "Device", "devices")]
+PACKS = [("general-practice", "Patient", "patients"), ("accounting-office", "Client", "clients")]
 
 
 def _as_installed_before(hub):

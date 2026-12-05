@@ -16,7 +16,7 @@ from conftest import M, follow_up_run, item_for, quiet, visit_run
 from nova.agents.runner import AgentRunner, HttpClient
 from nova.web.server import App, make_handler
 from test_crm import firm  # noqa: F401 - a fixture: an accounting firm with the relationships module
-from test_medical_device import company  # noqa: F401 - a fixture: the device maker's hub
+from device_maker import company  # noqa: F401 - a fixture: the device maker's hub (tests/device_maker.py)
 from test_rules import PAPER, _first, _in_force, _jobs
 from test_web import _ellen, _moves, addr, call, follow, passphrase, server, token  # noqa: F401 - server is a fixture
 
@@ -746,7 +746,7 @@ def test_a_view_of_one_patient_is_a_tab_on_their_file_and_its_own_page_asks_whic
 # ------------------------------------------------------------------------------------------- refusals and pickers
 @pytest.fixture
 def company_web(company):
-    """The device maker's hub (tests/test_medical_device.py's ``company``), served."""
+    """The device maker's hub (tests/device_maker.py's ``company``), served."""
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(company, dev=False)))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield company, f"http://127.0.0.1:{httpd.server_port}"
@@ -1083,7 +1083,7 @@ def test_a_list_draws_a_flag_in_its_tone_and_a_good_value_never_as_an_alarm(comp
     that is not one, for a value that is not one of the choices or on a field with none is refused."""
     from nova import schema
     from nova.workflows import DefinitionError
-    from test_medical_device import _one, _ref, _today
+    from device_maker import _one, _ref, _today
     hub, web = company_web
     omar, ken = token(hub, "omar"), hub.member("ken")
 

@@ -147,6 +147,33 @@ def test_each_setting_of_the_root_that_names_a_module_s_thing_is_checked_against
         broken(lambda t: t.replace('type = "Widget"\nlabel', 'type = "Gadget"\nlabel'))
 
 
+def test_a_subject_naming_a_type_nobody_defines_is_refused_as_the_practice_loads(tmp_path):
+    """A practice's ``[[subjects]]`` name types, each defined by the practice itself or by a module it requires or
+    names: one that nobody defines is refused when the practice loads, naming it, not only when the first page of it
+    is asked for. (Here the portal names no workflow of the subject, so nothing else would catch it.)"""
+    d = tmp_path / "thin"
+    shutil.copytree(THIN, d)
+    toml = (d / "pack.toml").read_text()
+    portal = toml.index("[portal]")
+    cut = toml[:portal] + toml[toml.index("[calendar]"):]  # no portal: nothing else names the subject's type
+    (d / "pack.toml").write_text(cut)
+    assert packmod.load(str(d), run_code=False).subject_type == "Widget"  # the module's type, as it is
+    (d / "pack.toml").write_text(cut.replace('type = "Widget"\nlabel', 'type = "Gadget"\nlabel'))
+    with pytest.raises(ValueError, match=r"\[\[subjects\]\] Gadget: no record type of that name is defined by the "
+                                         r"practice or by any module it requires or names"):
+        packmod.load(str(d), run_code=False)
+    # a second subject is checked as the first is; a near miss is offered
+    (d / "pack.toml").write_text(cut + '\n[[subjects]]\ntype = "Widgit"\nlabel = "Widgit"\n')
+    with pytest.raises(ValueError, match=r"Widgit: no record type.*did you mean 'Widget'"):
+        packmod.load(str(d), run_code=False)
+    # an overlay on a shipped pack is held to it too
+    (tmp_path / "northside").mkdir()
+    (tmp_path / "northside" / "pack.toml").write_text(
+        'base = "general-practice"\n[[subjects]]\ntype = "Patient"\n[[subjects]]\ntype = "Boat"\n')
+    with pytest.raises(ValueError, match="Boat: no record type"):
+        packmod.load(str(tmp_path / "northside"), run_code=False, run_modules=False)
+
+
 # ------------------------------------------------------------------------------------- review, digest, upgrade
 def test_a_root_with_no_code_is_reviewed_and_upgraded_like_one_with_code(marina, tmp_path, monkeypatch):
     lee, kai = M(marina, "lee"), M(marina, "kai")

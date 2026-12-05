@@ -52,13 +52,12 @@ reference for what a workflow can say.
 
 ## 2. Your own practice on a shipped pack: an overlay
 
-A **pack** makes a Nova install a kind of practice. Four ship in `packs/`:
+A **pack** makes a Nova install a kind of practice. Three ship in `packs/`:
 
 | Pack | What it is |
 |---|---|
 | `general-practice` | a family medicine clinic: visits, lab results, renewals, referrals, claims |
 | `accounting-office` | an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation (CSRS 4200), review (CSRE 2400) and audit (CAS) engagements |
-| `medical-device` | a medical device maker's quality system (ISO 13485, 21 CFR 820): design, risk, production, complaints, adverse event reports, recalls ([medical-device.md](medical-device.md)) |
 | `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the projects module's, and the pack names no module |
 
 An **overlay** is a pack that names another as its base. It is how one clinic or one office gets its own name,
@@ -68,7 +67,6 @@ people and modules without copying the shared pack. An overlay normally lives in
 | Overlay (in `overlays/`) | What it is |
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
-| `ironbound` | an overlay on `medical-device`: a device maker in New Jersey, with the company wiki |
 | `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
 | `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
 
@@ -160,7 +158,7 @@ A type the practice does not have is passed over. A practice that names none get
 `review_inputs_required` names the inputs every management review covers, by the topics of a review's inputs. A review
 being prepared starts with a row for each, what it showed left to write, and it is not recorded as held until each
 says what it showed; the refusal names those that do not, in words. A practice that names none gets no rows laid out,
-and its reviews are held to the rows they have. The medical-device pack names the twelve inputs ISO 13485 5.6.2 asks for:
+and its reviews are held to the rows they have. A practice built on ISO 13485 can name the twelve inputs its clause 5.6.2 asks for:
 
 ```toml
 [practice.qms]

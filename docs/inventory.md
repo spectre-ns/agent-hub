@@ -172,7 +172,7 @@ module covers:
   practice's own processes.
 - **Calibration (7.6).** Inventory checks the equipment a result names against its calibration due date and its
   status. Calibrating it, judging what it measured once it is found out of tolerance, and keeping the equipment
-  records belong to the practice (the medical-device pack keeps `Equipment` and asks for each calibration when it
+  records belong to the practice (a practice that needs it keeps an `Equipment` type and asks for each calibration when it
   falls due). A result that names only an identifier is not checked.
 - **Retention.** Records are never deleted, but Nova sets no retention period and never disposes of anything when
   one ends. The practice sets its own and keeps the database and its backups for that long.

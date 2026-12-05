@@ -803,6 +803,15 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
     for m in pack.modules:
         add_module(pack, m)
+    if kind == "practice":  # [[subjects]] name types: each is defined by the practice or a module it requires or names
+        defined = {t for part in pack.all_parts() for t in part.type_sources}
+        for sub in pack.subjects:
+            if sub["type"] not in defined:
+                import difflib
+                near = difflib.get_close_matches(sub["type"], sorted(defined), 1)
+                raise ValueError(f"the practice {pack_dir.name}: [[subjects]] {sub['type']}: no record type of that "
+                                 f"name is defined by the practice or by any module it requires or names"
+                                 + (f" (did you mean {near[0]!r}?)" if near else ""))
     if kind == "practice":  # [portal] names roles, workflows and members of the practice and its modules: checked
         from .portal import check_config  # once they are all read, with every problem named at once
         problems = check_config(pack)

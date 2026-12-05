@@ -11,7 +11,7 @@ from bson import json_util
 
 from conftest import M, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
-from test_medical_device import company  # noqa: F401 - company is a fixture: the device maker's hub
+from device_maker import company  # noqa: F401 - company is a fixture: the device maker's hub (tests/device_maker.py)
 from nova.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
 from nova.hub import Denied, Invalid, NotFound, member_ref
 from nova import decimals, models, visibility
@@ -1439,7 +1439,7 @@ def test_work_due_by_a_date_its_record_holds_is_due_when_the_record_says(company
     from datetime import datetime, timedelta
     from nova import clock
     from nova import workflows as wfmod
-    from test_medical_device import _agents, _complaint, _decided, _item, _today
+    from device_maker import _agents, _complaint, _decided, _item, _today
     work = lambda due: wfmod.parse(
         'id = "w"\ntitle = "W"\nrecord = "Patient"\n[trigger]\nstarters = ["x"]\n[start]\nto = "s"\n'
         '[[edge]]\nid = "e"\nfrom = "s"\nto = "t"\n[[state]]\nid = "t"\n'
@@ -9943,7 +9943,7 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
             "only its workflow moves it to in review"
     # a complaint at its close, seen by whoever investigated it: a close and a close with a corrective action both
     # lead to Closed, and are two actions, each said in its own words
-    from test_medical_device import _at_closing
+    from device_maker import _at_closing
     complaint = _at_closing(hub)
     assert may_not("kayla", complaint) == [
         (label, "you did 'Investigate the complaint': whoever did it does not also do this")
@@ -10215,7 +10215,7 @@ def _triage_refused_once(hub):
     """A complaint read by the complaint agent, its stand-in's first answer saying no one was hurt (refused by the
     pack's guard: the complaint says someone was), its second the stand-in's own. Returns the complaint and the gateway
     and the item, the work not yet handled."""
-    from test_medical_device import _complaint, _item, _today
+    from device_maker import _complaint, _item, _today
     standin = hub.pack.module.STANDINS["complaint-triage"]
     answers = []
 
