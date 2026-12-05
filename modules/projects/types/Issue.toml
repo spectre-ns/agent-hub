@@ -201,21 +201,21 @@ required = true
 [[link]]
 rel = "blocks"
 label = "Blocks"
-to = ["*"]
+to = ["Issue"]
 help = "work that cannot go on until this is done"
 back = "Blocked by"
 
 [[link]]
 rel = "relates-to"
 label = "Relates to"
-to = ["*"]
+to = ["Issue", "Project", "Component", "Release", "Sprint"]
 help = "work or a record it has to do with"
 back = "Relates to"
 
 [[link]]
 rel = "duplicates"
 label = "Duplicates"
-to = ["*"]
+to = ["Issue"]
 help = "the issue this one repeats"
 back = "Duplicated by"
 

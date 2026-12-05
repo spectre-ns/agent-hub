@@ -209,7 +209,7 @@ choices = ["open", "disposition", "rework", "verification", "closed", "void"]
 [[link]]
 rel = "corrective-action"
 label = "Corrective action"
-to = ["*"]
+to = ["Record"]
 help = "the corrective action opened for it"
 back = "Nonconformance it corrects"
 

@@ -541,10 +541,10 @@ class CatalogMixin:
         """Reference targets with each replaced by its family's types that records are created as (none abstract)."""
         rts, out = None, []
         for t in targets:
-            if rts is None and t not in ("*", schema.ROOT):
+            if rts is None and t != "*":
                 rts = self.record_types()
             members = [c for c, rt in (rts or {}).items() if rt.is_a(t) and not rt.abstract] \
-                if t in (rts or {}) or t in schema.bases() else [t]
+                if t in (rts or {}) or t in schema.bases() or t == schema.ROOT else [t]
             for c in members:
                 if c not in out:
                     out.append(c)
@@ -892,6 +892,7 @@ class CatalogMixin:
         problems += self._key_problems(rt)
         problems += self._reach_problems(rt)
         problems += self._part_problems(rt, known)
+        problems += self._link_reach_problems(rt)
         if rt.number and not hasattr(self.records, "number_fn"):
             problems.append("number: this practice keeps its records in a store of their own (a FHIR server), which "
                             "numbers nothing: a type numbers its records ([number]) only in Nova's own store")
@@ -1084,6 +1085,48 @@ class CatalogMixin:
                                     f"shared state the same way")
         return problems
 
+    def _module_reach(self, mid: str) -> set[str]:
+        """The modules a module stands on: those it requires, and those they require (not itself)."""
+        reach, todo = set(), [mid]
+        while todo:
+            for r in self.module_requires(todo.pop()):
+                if r not in reach:
+                    reach.add(r)
+                    todo.append(r)
+        return reach
+
+    def _link_reach_problems(self, rt: schema.RecordType) -> list[str]:
+        """Where a link of a module's type may point: at the core's types, its own module's and those of the modules
+        it requires (as a type extends only those: ``_chain_problems``), never at any record (``*``). A link one
+        module added to another's type by ``extends/`` is that module's, and reaches as far as it does. A link a type
+        takes from its parent as it is, or narrows, was checked on the parent. A practice's own type points where it
+        likes (a practice stands on every module it has)."""
+        mine = self._owner_of("type", rt.id)
+        if not mine:
+            return []
+        parent = self.record_type(rt.extends) if rt.extends and rt.extends not in schema.bases() else None
+        had = {x["rel"]: x for x in parent.links} if parent else {}
+        added = {rel: mid for mid, text in schema.module_additions(rt.source)
+                 for rel in schema.link_rels(tomllib.loads(schema.links_as_tables(text)))}
+        out = []
+        for x in rt.links:
+            old = had.get(x["rel"])
+            if old and ("*" in old["to"] or set(x["to"]) <= set(old["to"])):
+                continue
+            who = added.get(x["rel"], mine)
+            reach = {who} | self._module_reach(who)
+            for t in x["to"]:
+                if t == "*":
+                    out.append(f"link {x['rel']!r}: to = [\"*\"] is for a practice's own types: a module's link names the "
+                               f"record types it may point at")
+                    continue
+                theirs = None if t in schema.bases() or t == schema.ROOT else self._owner_of("type", t)
+                if theirs is not None and theirs not in reach:
+                    whose = f"the {theirs} module's" if theirs else "the practice's own"
+                    out.append(f"link {x['rel']!r}: {t} is {whose}, and the {who} module stands on its own: its links "
+                               f"point at the core's types, its own and those of the modules it requires")
+        return out
+
     def _chain_problems(self, rt: schema.RecordType) -> list[str]:
         """Where a type under one of the hub's may be: a module's type is under the core's, its own module's or
         those of the modules it requires (a module stands on its own); and only in the hub's own store, which finds
@@ -1095,12 +1138,7 @@ class CatalogMixin:
                        f"not {rt.extends}")
         mine, theirs = self._owner_of("type", rt.id), self._owner_of("type", rt.extends)
         if mine and theirs != mine:
-            reach, todo = set(), [mine]
-            while todo:
-                for r in self.module_requires(todo.pop()):
-                    if r not in reach:
-                        reach.add(r)
-                        todo.append(r)
+            reach = self._module_reach(mine)
             if theirs not in reach:
                 whose = f"the {theirs} module's" if theirs else "the practice's own"
                 out.append(f"extends: {rt.extends} is {whose}, and the {mine} module stands on its own: its types "

@@ -153,7 +153,7 @@ def test_its_types_family_and_fields(firm):
     assert not any(rts[t].field("parent").get("required") for t in ("Epic", "Story", "Bug", "ProjectTask"))
     assert rts["Subtask"].field("parent")["required"]  # a subtask is always part of one
     assert {x["rel"] for x in rts["Issue"].links} == {"blocks", "relates-to", "duplicates"}
-    assert all(x["to"] == ["*"] for x in rts["Issue"].links)
+    assert all("*" not in x["to"] for x in rts["Issue"].links)  # a module names the types a link reaches
     lee = firm.member("lee")
     web = project(firm, lee, "WEB")
     with pytest.raises(Invalid):  # nothing is only an issue: it is an epic, a story, a bug, a task or a subtask

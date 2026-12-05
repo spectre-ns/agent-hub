@@ -375,6 +375,7 @@ its ids; a record moved to another type of its family keeps its key and number.
 from __future__ import annotations
 
 import difflib
+import json
 import re
 import tomllib
 import unicodedata
@@ -657,7 +658,7 @@ KEYS = {
     "": {"id", "label", "plural", "data_class", "subject", "strict", "object_references", "date", "flag", "flag_tones", "version", "alert", "active",
          "order",
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
-         "part_of", "slug", "link", "key",
+         "part_of", "slug", "link", "links", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
          "period", "closing", "check", "contact", "followers", "keep", "adds", "adds_when", "members", "access"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
@@ -1160,6 +1161,7 @@ def revising_states(states: list, trans: list, in_use, final=()) -> list:
 
 def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | None) -> RecordType:
     problems: list[str] = _unknown("top level", doc, "")
+    doc = fold_links_table(doc, problems)
     tid = str(doc.get("id", ""))
     if not TYPE_ID.fullmatch(tid) or tid.lower() == "new":
         problems.append("id: give the record type an id of letters, digits and dashes, starting with a letter")
@@ -1188,7 +1190,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                 problems.append(why or f"extends: {ext!r} is neither one of the core's base types "
                                        f"({', '.join(sorted(bases()))}) nor a record type in force here")
         if parent is not None:
-            doc, more = _merge(parent, own)
+            doc, more = _merge(parent, own, catalog)
             problems += more
     else:
         parent = None
@@ -2821,7 +2823,7 @@ def parse_all(sources: dict[str, str]) -> dict[str, RecordType]:
     return out
 
 
-def _merge(parent: RecordType, own: dict) -> tuple[dict, list[str]]:
+def _merge(parent: RecordType, own: dict, catalog=None) -> tuple[dict, list[str]]:
     """A type's definition under ``parent``: its parent's (as merged with its own parents'), with what it says itself
     merged in, and what it says that would change its parent's. ``extends`` becomes the core base at the root, if
     any, which ``_inherit`` reads the base fields of."""
@@ -2858,6 +2860,10 @@ def _merge(parent: RecordType, own: dict) -> tuple[dict, list[str]]:
                 merged[i] = new
             elif k == "screen":  # a screen of the same id is its own
                 merged[i] = x
+            elif k == "link" and isinstance(x, dict) and isinstance(merged[i], dict):  # a link it narrows
+                old, new = merged[i], {**merged[i], **x}
+                problems += _link_narrowing(parent, own, old, x, catalog)
+                merged[i] = new
             else:
                 what = {"signature": "signatures", "link": "links"}[k]
                 problems.append(f"{k} {x.get(name)!r} is {parent.id}'s: a type under it adds {what}, never changes one")
@@ -2871,6 +2877,30 @@ def _merge(parent: RecordType, own: dict) -> tuple[dict, list[str]]:
                          if isinstance(sc, dict) and sc.get("id") not in mine and isinstance(sc.get("tab", []), list)
                          else sc for sc in out["screen"]]
     return out, problems
+
+
+def _link_narrowing(parent: RecordType, own: dict, old: dict, x: dict, catalog) -> list[str]:
+    """What a type under ``parent`` says of a link its parent has that would widen it: it may point at fewer of the
+    types its parent's does (or at one under them: the type itself, or one the practice has), and may make a link a
+    single one, not the other way round. Read without a catalog (a pack's files), a name it cannot place is left to
+    the check the hub makes when the type is installed."""
+    out, rel = [], old.get("rel")
+    to = [x["to"]] if isinstance(x.get("to"), str) else x.get("to")
+    was = [old["to"]] if isinstance(old.get("to"), str) else (old.get("to") or [])
+    if isinstance(to, list) and catalog is not None and "*" not in was:
+        def under(t):
+            if t in was:
+                return True
+            if t == own.get("id"):  # the type itself: under what its parent is
+                return any(parent.is_a(w) for w in was)
+            return any(catalog.is_a(t, w) for w in was)
+        more = [t for t in to if isinstance(t, str) and not under(t)]
+        if more:
+            out.append(f"link {rel!r} is {parent.id}'s, which points at {', '.join(was)}: a type under it narrows a "
+                       f"link to some of those (or to types under them), not to {', '.join(more)}")
+    if "many" in x and x["many"] is True and old.get("many") is False:
+        out.append(f"link {rel!r} is {parent.id}'s, which makes one: a type under it does not allow more")
+    return out
 
 
 def _narrowed(parent: RecordType, own: dict, fields: list[dict], doc: dict, catalog) -> list[str]:
@@ -3487,6 +3517,56 @@ def validate(rt: RecordType, rec: dict, *, partial_ok: bool = False, members=Non
 LINK_REL = re.compile(r"[a-z][a-z0-9_-]*")
 
 
+def fold_links_table(doc: dict, problems: list[str]) -> dict:
+    """``[links]`` (``links.blocks = ["Story", "Bug"]``, or ``links.blocks = { to = [...], many = false, back = "..." }``)
+    is the short way to write ``[[link]]``: each rel becomes an entry of ``link``, so everything after reads one form.
+    Returns the document with ``links`` folded in (the one given is not changed)."""
+    if "links" not in doc:
+        return doc
+    table, doc = doc["links"], {k: v for k, v in doc.items() if k != "links"}
+    if not isinstance(table, dict):
+        problems.append("links: a table of rel = [the record types it may point at] (links.blocks = [\"Story\"])")
+        return doc
+    mine = list(doc["link"]) if isinstance(doc.get("link"), list) else []
+    have = {x.get("rel") for x in mine if isinstance(x, dict)}
+    for rel, v in table.items():
+        if rel in have:
+            problems.append(f"links.{rel}: the link {rel!r} is written twice (in [links] and as [[link]])")
+        elif isinstance(v, dict):
+            mine.append({"rel": rel, **v})
+        elif isinstance(v, (str, list)):
+            mine.append({"rel": rel, "to": v})
+        else:
+            problems.append(f"links.{rel}: the record types it may point at (a list), or a table with its `to`")
+    return {**doc, "link": mine}
+
+
+def link_rels(doc: dict) -> set[str]:
+    """The rels a (raw) type document writes, in either form."""
+    out = {str(x.get("rel")) for x in doc.get("link") or [] if isinstance(x, dict) and x.get("rel")} \
+        if isinstance(doc.get("link"), list) else set()
+    return out | ({str(k) for k in doc["links"]} if isinstance(doc.get("links"), dict) else set())
+
+
+def links_as_tables(fragment: str) -> str:
+    """A module's addition written with ``[links]`` as ``[[link]]`` tables instead: added after a type's own text,
+    which may hold a ``[links]`` of its own, it would be that table twice."""
+    try:
+        doc = tomllib.loads(fragment)
+    except tomllib.TOMLDecodeError:
+        return fragment
+    if not isinstance(doc.get("links"), dict):
+        return fragment
+    body = re.sub(r"^\[links\][ \t]*(?:#.*)?\n(?:(?!\[).*\n?)*", "", fragment, count=1, flags=re.M)
+    folded = fold_links_table({"links": doc["links"]}, [])["link"]
+    out = []
+    for x in folded:
+        out.append("[[link]]")
+        for k, v in x.items():
+            out.append(f"{k} = {json.dumps(v)}")  # JSON text of a string, list of strings or true/false is TOML's
+    return body.rstrip() + "\n\n" + "\n".join(out) + "\n"
+
+
 def _check_links(raw, rt: RecordType) -> tuple[list[dict], list[str]]:
     """``[[link]]``: the links a person may make from a record of this type to another record, by hand (a referral
     letter to its referral, a CAPA to the complaint that raised it): a rel, a label, the types it may point at, and
@@ -3751,7 +3831,7 @@ def _added_names(text: str) -> dict[str, set]:
         return {}
     pick = lambda key, k: {str(x.get(k)) for x in doc.get(key, []) if isinstance(x, dict) and x.get(k)}  # noqa: E731
     return {"field": pick("field", "name"), "signature": pick("signature", "meaning"),
-            "column": pick("column", "field"), "widget": pick("widget", "id")}
+            "column": pick("column", "field"), "widget": pick("widget", "id"), "link": link_rels(doc)}
 
 
 def keep_module_additions(source: str, in_force: str | None) -> tuple[str, list[str]]:

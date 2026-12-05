@@ -562,8 +562,12 @@ def _extensions(d: Path) -> dict:
             doc = tomllib.loads(src)
             def additions(v):
                 return isinstance(v, list) and all(isinstance(x, dict) for x in v)
+            def link_table(k, v):  # a type's [links]: links.budget = ["Document"], or one with its own table
+                return kind == "type" and k == "links" and isinstance(v, dict) and v and all(
+                    isinstance(x, dict) or (isinstance(x, list) and all(isinstance(t, str) for t in x)) for x in v.values())
             bad = [k for k, v in doc.items()
-                   if not (additions(v) or (isinstance(v, dict) and v and all(additions(x) for x in v.values())))]
+                   if not (additions(v) or link_table(k, v)
+                           or (isinstance(v, dict) and v and all(additions(x) for x in v.values())))]
             if kind == "workflow":
                 bad += [k for k in doc if k not in ("state", "edge") and k not in bad]
             if bad:
