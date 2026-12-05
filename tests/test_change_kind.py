@@ -74,7 +74,7 @@ def test_change_kind_from_the_record_page(hub, server, family):
     code, page = call(server, "GET", f"/records/Tale/{rec['id']}", tok)
     assert code == 200 and f"/records/Tale/{rec['id']}/kind" in page
     code, dialog = call(server, "GET", f"/records/Tale/{rec['id']}/kind", tok)
-    assert code == 200 and "Glitch" in dialog and 'name="severity"' in dialog and "Lone" not in dialog
+    assert code == 200 and "Glitch" in dialog and 'name="severity"' in dialog and "/records/Lone" not in dialog and ">Lone<" not in dialog and 'value="Lone"' not in dialog
     code, _ = call(server, "POST", f"/records/Tale/{rec['id']}/kind", tok, form={"to": "Glitch"})
     assert code == 422 and hub.records.read("Tale", rec["id"])
     code, _ = call(server, "POST", f"/records/Tale/{rec['id']}/kind", tok, form={"to": "Glitch", "severity": "high"})

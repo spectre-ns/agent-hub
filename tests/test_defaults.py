@@ -63,15 +63,25 @@ def test_a_view_counts_and_searches_as_any_view_does(yard):  # noqa: F811
     assert counted[0]["total"] == 2 and len(counted[1]["rows"]) == 2
 
 
-def test_it_is_not_in_the_sidebar_until_the_practice_stands_on_the_base(yard, monkeypatch):  # noqa: F811
+def test_a_generated_list_is_in_the_sidebar_only_where_the_type_has_no_entry(yard):  # noqa: F811
     hub, _ = yard
     mel = hub.member("mel")
-    assert [v.id for v in hub.views_for(mel)] == ["yard-board"] and not defaults.enabled(hub)
-    monkeypatch.setattr(defaults, "enabled", lambda c: True)
-    ids = [v.id for v in hub.views_for(mel)]
-    assert ids[0] == "yard-board" and "base-job-list" in ids and "base-survey-list" in ids
+    ids = [v.id for v in hub.views_for(mel)]   # the practice stands on the base, so every type has its list
+    assert ids[0] == "yard-board" and "base-job-list" in ids and "base-survey-list" in ids and "base-holder-list" in ids
     assert not any(i.startswith("base-survey-in") for i in ids)          # an owner's tab is no sidebar link
-    assert 'href="/views/base-job-list"' in _get(_app(hub), "/")[1]
+    side = [v.id for v in _app(hub)._sidebar_views(mel)]
+    assert "base-holder-list" not in side and "base-vessel-list" not in side   # the subjects' own entries cover them
+    assert {"yard-board", "base-job-list", "base-survey-list"} <= set(side)
+    page = _get(_app(hub), "/")[1]
+    assert 'href="/views/base-job-list"' in page and 'href="/views/base-holder-list"' not in page
+
+
+def test_the_defaults_are_off_where_the_practice_is_not_on_the_base(yard, monkeypatch):  # noqa: F811
+    hub, _ = yard
+    mel = hub.member("mel")
+    monkeypatch.setattr(defaults, "enabled", lambda c: False)
+    assert [v.id for v in hub.views_for(mel)] == ["yard-board"]
+    assert [x.id for x in hub.record_views(mel, "Vessel")] == []
 
 
 def test_a_stored_view_of_the_same_id_wins(yard):  # noqa: F811
@@ -96,14 +106,12 @@ def test_a_view_that_declares_itself_the_default_replaces_the_generated_ones(yar
         __import__("nova.views", fromlist=["parse"]).parse(bad)
 
 
-def test_an_owned_type_gets_the_records_its_owner_owns_as_a_tab_on_the_owner(yard, monkeypatch):  # noqa: F811
+def test_an_owned_type_gets_the_records_its_owner_owns_as_a_tab_on_the_owner(yard):  # noqa: F811
     hub, ids = yard
     made = defaults.generate(hub)
     v = made["base-survey-in-vessel"]       # a survey is part of a vessel
     assert v.of == "Vessel" and not v.nav and v.widgets[0]["via"] == "vessel"
     assert made["base-job-in-holder"].of == "Holder"
-    assert [x.id for x in hub.record_views(hub.member("mel"), "Vessel")] == []       # not on the base: no tab
-    monkeypatch.setattr(defaults, "enabled", lambda c: True)
     assert [x.id for x in hub.record_views(hub.member("mel"), "Vessel")] == ["base-survey-in-vessel"]
     app = _app(hub)
     code, page = _get(app, f"/vessels/{ids['Vessel']}")
@@ -148,7 +156,7 @@ def test_a_type_with_its_own_tree_gets_an_outline(yard):  # noqa: F811
     assert made["base-berth-tree"].widgets[0]["kind"] == "tree" and "base-berth-list" in made
 
 
-def test_a_type_with_many_fields_and_no_screen_gets_one_built_from_them(yard, monkeypatch):  # noqa: F811
+def test_a_type_with_many_fields_and_no_screen_gets_one_built_from_them(yard):  # noqa: F811
     hub, _ = yard
     una, finn = hub.member("una"), hub.member("finn")
     fields = "".join(f'[[field]]\nname = "f{i}"\nlabel = "Field {i}"\ntype = "string"\n' +
@@ -157,8 +165,6 @@ def test_a_type_with_many_fields_and_no_screen_gets_one_built_from_them(yard, mo
     hub.approve(finn, "type", "Mooring", hub.propose("type", una, src, "wide")["version"])
     rt = hub.record_type("Mooring")
     app = _app(hub)
-    assert app._on_screen(rt, "create") is None                          # not on the base: the form shows every field
-    monkeypatch.setattr(defaults, "enabled", lambda c: True)
     tabs = app._on_screen(rt, "create")
     assert [t["label"] for t in tabs] == ["Details", "More"]
     assert [f["name"] for f in tabs[0]["fields"]] == ["f0", "f1", "f2", "f3", "f4"]
