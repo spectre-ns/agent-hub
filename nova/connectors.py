@@ -187,6 +187,7 @@ def add_connector(pack: packmod.Pack, c: packmod.Pack) -> None:
     clash = sorted(ids & {r["id"] for r in c.roles})
     if clash:
         raise ValueError(f"connector {c.id}: roles {', '.join(clash)} already exist in this practice")
+    packmod.words_on_roles(pack, c)
     if c not in pack.connectors:
         pack.connectors.append(c)
     for what in packmod.CODE_TABLES:

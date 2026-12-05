@@ -411,7 +411,7 @@ class MovesMixin:
         top = lambda f: f["path"].split(".")[0]
         fields = [f for f in rt.fields if "*" not in f["path"] and not (lc and f["path"] == lc["path"])]
         versions = self.db.record_versions.find({"type": rtype, "id": rid}, sort=[("version", ASC)])
-        events = self.db.events.find({"subject": ref, "action": {"$in": ["record.created", "record.updated",
+        events = self.db.events.find({"subject": {"$in": self.refs_of(ref)}, "action": {"$in": ["record.created", "record.updated",
                                                                           "record.transitioned", "record.signed"]}},
                                      sort=[("seq", ASC)])
         # what a restriction of its subject withholds from this viewer is not read here either: the whole record's

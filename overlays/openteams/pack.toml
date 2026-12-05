@@ -440,3 +440,17 @@ company_pages = [
   "Past performance: Scientific workflow engine",
   "Past performance: Machine learning for sensor and image data",
 ]
+
+# The practice's own words for the contracts module's roles (name and description only; the ids and the grants are the module's):
+# [role_words.<role id>] (not [roles.*]: the overlay has [[roles]] of its own). They show on the members page and wherever a person is picked for the work.
+[role_words.contracts-lead]
+name = "SBIR lead"
+
+[role_words.contracts-manager]
+name = "SBIR manager"
+
+[role_words.contracts-sme]
+name = "SBIR subject-matter expert"
+
+[role_words.contracts-analyst]
+name = "SBIR analyst"

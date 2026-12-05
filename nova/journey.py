@@ -66,7 +66,7 @@ class JourneyMixin:
         built, so a page that asks again and again is answered from a few index reads."""
         ids = [r["id"] for r in self.db.runs.find({"record": ref}, fields=["id"])]
         a = self.db.events.max("seq", {"run_id": {"$in": ids}}, default=0) if ids else 0
-        b = self.db.events.max("seq", {"subject": ref, "action": {"$in": _OWN_ACTIONS}}, default=0)
+        b = self.db.events.max("seq", {"subject": {"$in": self.refs_of(ref)}, "action": {"$in": _OWN_ACTIONS}}, default=0)
         c = self.db.thoughts.max("tick", {"run_id": {"$in": ids}}, default=0) if ids else 0  # a model thinking
         return hashlib.sha256(f"{viewer.get('id')}|{ref}|{a}|{b}|{c}".encode()).hexdigest()[:24]
 

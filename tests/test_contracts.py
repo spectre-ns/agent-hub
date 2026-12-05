@@ -296,7 +296,7 @@ def test_its_class_is_read_by_people_s_roles_and_never_by_the_role_an_agent_hold
     readers = sorted(r for r, g in doc["grants"].items() if "contracts" in g.get("read", []) + g.get("write", []))
     assert readers == ["contracts-lead", "contracts-manager", "contracts-sme"]
     assert doc["grants"]["contracts-analyst"] == {"read": ["wiki"]}   # the company's own pages, and nothing of a batch or a proposal
-    assert doc["module"]["requires"] == ["wiki>=14"] and doc["module"]["requires_core"] == "1.18"
+    assert doc["module"]["requires"] == ["wiki>=14"] and doc["module"]["requires_core"] == "1.19"
     assert {r["id"] for r in doc["roles"]} == {"contracts-lead", "contracts-manager", "contracts-sme", "contracts-analyst"}
 
 
@@ -314,6 +314,15 @@ def test_the_overlay_gives_the_roles_to_people_and_the_analyst_only_its_own():
         if m.get("kind") == "agent":
             assert not set(m.get("roles") or []) & {"contracts-lead", "contracts-manager", "contracts-sme"}, m["id"]
     assert overlay["practice"]["contracts"]["stand_in"] is True and overlay["practice"]["contracts"]["lead"] in members
+
+
+def test_the_overlay_says_its_own_words_for_the_module_s_roles():
+    from nova import pack as packmod
+    pack = packmod.load(str(ROOT / "overlays" / "openteams"), run_code=False)
+    names = {r["id"]: r["name"] for p in pack.all_parts() for r in p.roles if r["id"].startswith("contracts-")}
+    assert names == {"contracts-lead": "SBIR lead", "contracts-manager": "SBIR manager",
+                     "contracts-sme": "SBIR subject-matter expert", "contracts-analyst": "SBIR analyst"}
+    assert set(pack.role_words) == set(names) and all(set(w) == {"name"} for w in pack.role_words.values())
 
 
 # --------------------------------------------------------------------------------------------- the module installs
