@@ -1,0 +1,31 @@
+id = "Gadget"
+label = "Gadget"
+plural = "Gadgets"
+data_class = "gadgets"
+extends = "Subject"
+strict = true
+title = "{name}"
+
+[base]
+identifier = "serial"
+contact = "phone"
+responsible = false
+
+[[field]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+match = true
+
+[[field]]
+name = "serial"
+label = "Serial number"
+type = "string"
+fact = true
+
+[[field]]
+name = "phone"
+label = "Phone"
+type = "string"
+fact = true

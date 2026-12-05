@@ -1,0 +1,30 @@
+# A minimal domain module for the base-organization tests (tests/test_base_org.py): one subject type, a role, a data
+# class and its grants. Invented, and neutral on purpose.
+
+[module]
+requires_core = "1"
+id = "gadgets"
+name = "Gadgets"
+version = "2"
+summary = "Gadgets, and who keeps them."
+requires = []
+
+[[roles]]
+id = "gadget-keeper"
+name = "Gadget keeper"
+description = "Keeps the gadgets."
+
+[[data_classes]]
+id = "gadgets"
+name = "Gadgets"
+record_types = ["Gadget"]
+
+[grants.gadget-keeper]
+read = ["gadgets"]
+write = ["gadgets"]
+policy_owner = true
+member_admin = true
+
+[[events]]
+id = "gadget.registered"
+label = "Gadget registered"

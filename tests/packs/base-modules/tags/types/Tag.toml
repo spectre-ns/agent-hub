@@ -1,0 +1,10 @@
+id = "Tag"
+label = "Tag"
+plural = "Tags"
+data_class = "tags"
+
+[[field]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
