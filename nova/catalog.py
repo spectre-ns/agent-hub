@@ -597,16 +597,17 @@ class CatalogMixin:
             text = schema.render_title(base.title, values or vals())
             if text:
                 return text
-        # the last resort, an id on the screen, says something is wrong: its type gives no title that renders and
-        # the pack's code names nothing (or is not running). Said in the log as well, once for each type.
+        if rt is not None:  # a type nothing titles is at least its kind: it is a type of this practice, so nothing is wrong
+            return rt.label or rtype
+        # the last resort, an id on the screen, says something is wrong: its type is not one of this practice's. Said in
+        # the log as well, once for each type.
         told = self.__dict__.setdefault("_untitled", set())
         if rtype not in told:
             told.add(rtype)
             why = getattr(self, "pack_problem", None) or (
-                "its type has no title that renders and the pack's summarize names nothing" if self.pack
-                else "its type has no title that renders and there is no pack")
+                "it is not a record type of this practice" if self.pack else "there is no pack")
             logging.getLogger(__name__).warning("%s/%s is named by its type and id: %s", rtype, rec.get("id", ""), why)
-        return f"{rt.label if rt else rtype} {rec.get('id', '')}".strip()
+        return f"{rtype} {rec.get('id', '')}".strip()
 
     def short_title(self, rec: dict | None, *, seen: bool = False) -> str:
         """What a record is called where its name travels on screen (the browser tab, breadcrumbs, headings,
