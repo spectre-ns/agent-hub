@@ -76,8 +76,6 @@ def shelf(tmp_path, monkeypatch):
     (mods / "shelf" / "module.toml").write_text(MODULE_TOML)
     (mods / "shelf" / "pack.py").write_text(PACK_PY)
     (mods / "shelf" / "workflows" / "shelf-check.toml").write_text(FLOW)
-    for name in ("clinic", "correspondence"):  # the modules general-practice runs
-        (mods / name).symlink_to(packmod.MODULES_DIR / name)
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
     overlay = tmp_path / "packs" / "northside"
     overlay.mkdir(parents=True)
