@@ -1,0 +1,9 @@
+# Core root type: every record type is a Record. It keeps no fields of its own, so nothing is fixed for every
+# record beyond what the core itself holds (an id, its type, a version and a track); a type says its own title.
+# A type that extends nothing is under it, and so is every base type: ``Page`` is a Record that makes one tree of
+# its kinds. It is a place to say what holds for any record (a screen, a view or a handling written against it
+# works for every type), never a family: keys, numbers and counters are kept per type chain, not per Record.
+id = "Record"
+label = "Record"
+abstract = true
+summary = "Any record: the root every record type is under."

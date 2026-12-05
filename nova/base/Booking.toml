@@ -3,6 +3,7 @@
 id = "Booking"
 label = "Booking"
 abstract = true
+extends = "Record"
 summary = "Time held with members, for a subject."
 title = "{start}[ {reason}]"
 date = "start"

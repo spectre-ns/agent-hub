@@ -315,7 +315,8 @@ The core reads such a record only through ``project`` (the base fields, as the b
 through ``compose``. That is the contract between core and pack (``contract.py`` exports it as Avro schemas).
 
 A type may extend any of the hub's own types as well: a module's, the practice's or an overlay's. A chain runs from a
-type that extends nothing or a core base, through at most eight types, and never loops; a module's types extend only
+type that extends nothing (so is under ``Record``, the root of every type) or a core base, through at most eight
+types counting from Record, and never loops; a module's types extend only
 the core's, the module's own and those of the modules it requires. A type under another is its parent and more: its
 definition is its parent's as in force, with what it says itself merged in.
 
@@ -530,7 +531,8 @@ class RecordType:
     members: Members | None = None  # [members]: it is a scope: its records list who is in them (_check_members)
     access: str | None = None  # [access] scope: the reference field naming the scope record its records fall under
     checks: list[dict] = field(default_factory=list)  # [[check]]: {when, must, message, parts}: every write keeps them
-    ancestors: tuple = ()  # the types above it, its parent first, up to the core base type at the root (if any)
+    ancestors: tuple = ()  # the types above it, its parent first, up to the core base type at the root (if any);
+    #   never Record, which every type is under (``is_a``)
     base: str | None = None  # the core base type at the root of its chain: what project and compose read it through
     doc: dict = field(default_factory=dict, repr=False, compare=False)  # its definition merged with its parents'
     chain: tuple = field(default=(), repr=False, compare=False)  # ((id, version, sha), ...): itself and its parents
@@ -539,6 +541,12 @@ class RecordType:
         """The tabs of the screen shown to create, edit or view a record (None: no screen says, so every field)."""
         sc = next((s for s in self.screens.values() if op in s["on"]), None)
         return sc["tabs"] if sc else None
+
+    @property
+    def depth(self) -> int:
+        """How many types lie between Record and it, itself and a core base type included (a type that extends
+        nothing is 1: Record itself is 0 and is never in ``ancestors``, every type being under it)."""
+        return 0 if self.id == ROOT else len(self.ancestors) + 1
 
     def is_a(self, base: str) -> bool:
         """Whether its records may stand where ``base`` is asked for: itself, any type above it, or any record."""
@@ -1164,6 +1172,12 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             problems.append(f"{k}: text, not {doc[k]!r}")
             doc.pop(k)
     abstract = doc.get("abstract") is True
+    if doc.get("extends") == ROOT:  # every type is under Record: to say so is to extend nothing else
+        doc.pop("extends")
+    if tid == ROOT and not base_ok:
+        problems.append(f"id: {ROOT} is the core's own root type; give the record type another id")
+    elif not base_ok and tid in bases():
+        problems.append(f"id: {tid} is one of the core's base types; give the record type another id")
     own, ext = doc, doc.get("extends")
     unresolved = False
     if ext is not None and ext not in bases() and not base_ok:  # one of the hub's types: its definition, then ours
@@ -1211,13 +1225,18 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         problems.append("base: a table of base field = the field that holds it")
         spec = None
     if ext is not None and base_ok:
-        problems.append("extends: a core base type extends nothing")
+        problems.append(f"extends: a core base type extends only {ROOT}")
     elif ext is not None and ext in bases():
         base = bases()[ext]
         fields, base_map, ps = _inherit(base, fields, spec or {})
         problems += ps
     elif spec and ext is None:
         problems.append("base: says which fields hold a base type's fields; say which type it extends")
+    if not unresolved:  # how far below Record it sits (Record is 0), whatever its chain is made of
+        depth = (len(parent.ancestors) + 2) if parent else 2 if base else 1
+        if depth > MAX_CHAIN:
+            problems.append(f"extends: a chain runs through at most {MAX_CHAIN} types counting from {ROOT}, and "
+                            f"{tid} would be {depth} below it")
     seen: dict = {}
     for f in fields:  # a form with two "Status" boxes: nobody can tell which is which
         other = seen.setdefault(f["label"].strip().lower(), f["name"])
@@ -2762,7 +2781,7 @@ def _inherit(base: RecordType, fields: list[dict], spec: dict) -> tuple[list[dic
     return out, bmap, problems
 
 
-MAX_CHAIN = 8  # the most types a chain runs through, the core base at its root aside
+MAX_CHAIN = 8  # the most types a chain runs through, counting from Record (its depth: ``RecordType.depth``)
 # What a type under another says of its own: each of these is its parent's, and it may not say it otherwise.
 FIXED_KEYS = ("data_class", "base", "lifecycle", "number", "reverses", "covers", "period", "closing",
               "part_of", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag", "flag_tones",

@@ -5,6 +5,7 @@
 id = "Subject"
 label = "Subject"
 abstract = true
+extends = "Record"
 summary = "Who or what the work is about."
 title = "{name}"
 

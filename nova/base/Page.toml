@@ -4,6 +4,7 @@
 id = "Page"
 label = "Page"
 abstract = true
+extends = "Record"
 summary = "A page of formatted text, in a tree of pages."
 title = "{title}"
 parent = "parent"      # the types under this base share one tree, each through its own parent field

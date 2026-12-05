@@ -6,6 +6,7 @@
 id = "Restriction"
 label = "Restriction"
 abstract = true
+extends = "Record"
 summary = "A subject's limit on who sees what of their file, and who is still allowed."
 title = "Restriction"
 

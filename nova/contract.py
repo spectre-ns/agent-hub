@@ -142,7 +142,8 @@ def pack_type(rt: schema.RecordType) -> dict:
 def export(types=None) -> dict:
     """The contract: every base type, and (given a pack's record types) how each one that extends a base holds it."""
     out = {"protocol": "NovaCore", "namespace": NAMESPACE, "version": CORE_CONTRACT,
-           "types": [avro(b) for _, b in sorted(schema.bases().items())]}
+           "types": [avro(b) for k, b in sorted(schema.bases().items())
+                     if k != schema.ROOT]}  # Record has no fields: every type is under it, so it is implicit
     if types:
         out["extensions"] = [pack_type(rt) for rt in sorted(types, key=lambda r: r.id) if rt.extends]
     return out

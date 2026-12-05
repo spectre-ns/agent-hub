@@ -223,7 +223,8 @@ class CatalogMixin:
 
     def type_parent(self, ext: str, child: str) -> tuple[schema.RecordType | None, str | None]:
         """The type ``child`` extends, as in force, and None with why when it cannot: there is no such type, the
-        chain would loop or would run through more than ``schema.MAX_CHAIN`` types, or that type cannot be read."""
+        chain would loop or would run through more than ``schema.MAX_CHAIN`` types counting from Record, or that type
+        cannot be read."""
         chain, t = [child], ext
         while t is not None and t not in schema.bases():
             if t in chain:
@@ -237,6 +238,9 @@ class CatalogMixin:
                 return None, (f"extends: there is no record type {t!r}" if t == ext else
                               f"extends: {chain[-2]}, which it is under, extends {t!r}, which is not a record type here")
             t = self._extends_of(row["source"])
+        if t is not None and t != schema.ROOT and len(chain) + 1 > schema.MAX_CHAIN:  # the core base is one more
+            return None, (f"extends: a chain runs through at most {schema.MAX_CHAIN} types counting from "
+                          f"{schema.ROOT}, and {' → '.join(chain)} → {t} is longer")
         rt = self.record_type(ext)
         if rt is None:
             why = self.__dict__.get("broken_types", {}).get(ext)
