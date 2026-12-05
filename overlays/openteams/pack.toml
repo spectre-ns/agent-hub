@@ -244,17 +244,17 @@ name = "Pull request reviewer"
 description = "Reads projects and their issues and the pull requests of the company's repositories. Reads; writes nothing in Nova. For an agent with internet access, which never writes."
 
 [grants.director]
-write = ["clients"]
+write = ["crm-clients"]
 read = []
 policy_owner = true
 member_admin = true
 
 [grants.account-manager]
-write = ["clients"]
+write = ["crm-clients"]
 read = []
 
 [grants.team-member]
-read = ["clients"]
+read = ["crm-clients"]
 
 [grants.projects-researcher]
 read = ["projects", "project-work", "wiki", "directory", "relationships"]
@@ -272,7 +272,7 @@ read = ["projects", "project-work"]
 id = "sophie"
 name = "Sophie Tremblay"
 title = "Managing director"
-roles = ["director", "project-admin", "wiki-owner", "document-controller", "sbir-manager"]
+roles = ["director", "relationship-manager", "project-admin", "wiki-owner", "document-controller", "sbir-manager"]
 owner = true
 
 [[members]]

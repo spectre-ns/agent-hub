@@ -1,10 +1,10 @@
-id = "client-setup"
+id = "crm-client-setup"
 title = "Set up a client"
 record = "Client"
 summary = "A new client, internal team or community is set up: an account manager is named and says what the work for them will be."
 
 [trigger]
-starters = ["director", "account-manager"]
+starters = ["relationship-manager"]
 event = "client.registered"
 
 [start]
@@ -20,9 +20,9 @@ tone = "active"
 id = "set-up"
 title = "Set up the client"
 kind = "task"
-role = "account-manager"
+role = "relationship-manager"
 due = "5d"
-escalate_to = "director"
+escalate_to = "relationship-manager"
 instructions = "Name who here answers for them and their main contact, and say what the first piece of work is."
 [[state.work.fields]]
 name = "first_work"

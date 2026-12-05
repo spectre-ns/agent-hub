@@ -376,9 +376,10 @@ and a configuration agent is never one of those.
 ### Configuration by prompt: an agent drafts a change to how the practice is set up
 
 A policy owner, or someone who manages members, can ask in a chat for a change to the practice's set-up in their own
-words: "add an optional Affected version field to bugs". The project-management pack has an agent for it, the
-**configuration assistant** (`config-assistant`; a hub installed before it gets the agent from the pack's upgrade
-`3-config-assistant`, its skill and `drafts_config` proposed for a policy owner to approve). An agent is one that
+words: "add an optional Affected version field to bugs". The base organization carries the skills for it (`base/skills/`: `config-assistant`, `config-drafting`, every practice's);
+the project-management pack names an agent that holds them, the **configuration assistant** (`config-assistant`; a hub
+installed before it gets the agent from the pack's upgrade `3-config-assistant`, its skill and `drafts_config` proposed
+for a policy owner to approve). An agent is one that
 drafts when its reviewed profile says `drafts_config = true` (never for an agent with internet access).
 
 The agent only **drafts**. It reads the definitions in force (`list_definitions`, `read_definition`: record types, views,

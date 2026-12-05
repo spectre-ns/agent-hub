@@ -44,10 +44,14 @@
 #  search hint), the portal's sign-in date of birth is written as a check ([portal.identity] check, and the register
 #  form's autocomplete), and a lab result's flag says how its codes read (HH and LL critical, N normal). A practice
 #  installed before keeps its patient as its subject on its own; the rest waits for a policy owner's upgrade.
-version = "5.5"
+# 5.6: the data class correspondence is the correspondence module's, shared with other trades; the pack requires it. The
+#  FHIR Communication stays this pack's own (it replaces the module's by id: a FHIR resource's standard, its handling
+#  lifecycle and its patient-question workflow are type-level, which a module's additions cannot give).
+version = "5.6"
 
 [practice]
 requires_core = "1.1"
+requires = ["correspondence"]   # the shared data class (modules/correspondence)
 id = "harbourview"
 kind = "general-practice"
 name = "Harbourview Family Medicine"
@@ -186,11 +190,6 @@ id = "clinical"
 name = "Clinical record"
 record_types = ["Composition", "Observation", "Condition", "AllergyIntolerance", "MedicationRequest",
                 "MedicationStatement", "ServiceRequest", "DiagnosticReport", "Immunization", "Task"]
-
-[[data_classes]]
-id = "correspondence"
-name = "Messages and letters"
-record_types = ["Communication"]
 
 [[data_classes]]
 id = "billing"

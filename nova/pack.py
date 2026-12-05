@@ -784,12 +784,25 @@ def digest(pack_dir: Path) -> str:
     """One hash over every file of a pack (its code and its definitions), so a review covers all of it; a custom
     overlay's covers its base's files too, so a change to either is reviewed."""
     layers = _layers(pack_dir, "practice") if (pack_dir / "pack.toml").exists() else [pack_dir]
-    if len(layers) > 1:
+    shared = _base_skills_dir(layers) if (pack_dir / "pack.toml").exists() else None
+    if len(layers) > 1 or shared is not None:
         h = hashlib.sha256()
         for d in layers:
             h.update(_files_digest(d).encode() + b"\0")
+        if shared is not None:  # the base organization's skills are part of what the practice runs
+            h.update(_files_digest(shared).encode() + b"\0")
         return h.hexdigest()
     return _files_digest(pack_dir)
+
+
+def _base_skills_dir(layers: list[Path]) -> Path | None:
+    """The base organization's ``skills/`` when the practice is not standing on the base organization (a pack, or an
+    overlay on a pack): its skills (the configuration assistant's) are every practice's, so they reach it here. A
+    practice that stands on the base has them as its first layer."""
+    if (layers[0] / "base.toml").exists():
+        return None
+    d = BASE_DIR.resolve() / "skills"
+    return d if d.is_dir() and any(d.glob("*.toml")) else None
 
 
 def _files_digest(pack_dir: Path) -> str:
@@ -840,7 +853,8 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     elif on_base_org:  # the base organization names no practice: the overlay's directory is its id unless it says
         doc["practice"].setdefault("id", pack_dir.name)
     skills = {}
-    for p in [p for d in layers for p in sorted((d / "skills").glob("*.toml"))]:
+    shared = _base_skills_dir(layers) if kind == "practice" else None
+    for p in [p for d in ([shared.parent] if shared else []) + layers for p in sorted((d / "skills").glob("*.toml"))]:
         try:
             sk = parse_skill(p.read_text())
         except ValueError as exc:

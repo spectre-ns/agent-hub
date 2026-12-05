@@ -50,9 +50,9 @@ def _project(h, code):
 
 
 # ------------------------------------------------------------------------------------------------- the base pack
-def test_the_pack_names_no_module_and_asks_the_core_for_what_every_pack_does():
+def test_the_pack_requires_only_crm_and_asks_the_core_for_what_every_pack_does():
     p = packmod.load(str(ROOT / "packs" / BASE))
-    assert p.modules == [] and not p.requires and p.practice["kind"] == BASE
+    assert p.requires == ["crm"] and [m.id for m in p.modules] == ["crm"] and p.practice["kind"] == BASE
     assert p.subject["type"] == "Client" and p.practice["escalation_role"] in {r["id"] for r in p.roles}
     owners = [m for m in p.members if m.get("owner")]
     assert len(owners) == 1

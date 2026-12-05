@@ -7503,10 +7503,9 @@ def test_a_commercial_message_goes_only_with_consent_that_holds_checked_when_que
     from nova.hub import Hub
     from nova import schema
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    pack = str(Path(__file__).parent / "packs" / "accounting")   # a practice that is not a clinic, with the CRM
+    pack = str(Path(__file__).parent / "packs" / "accounting-crm")   # a practice that is not a clinic, with the CRM
     h = Hub(None, pack=pack)
     h.install(pack)
-    h.install_module({"id": "installer", "kind": "installer", "name": "Installer", "status": "active"}, "crm")
     from nova.hub import member_ref
     h.authz.write([("role:relationship-manager", "assignee", member_ref("lee")),
                    ("data_class:messages", "reader", member_ref("lee"))])  # the firm names no message class
@@ -8192,9 +8191,8 @@ def relations(monkeypatch):
 
     def build(h):
         h.install(test_crm.PACK)
-        h.install_module(test_crm.INSTALLER, "crm")
         h.authz.write([("role:relationship-manager", "assignee", member_ref("lee"))])
-    return snapshot_hub("crm:firm", test_crm.PACK, build, modules=["crm"])
+    return snapshot_hub("crm:firm", test_crm.PACK, build)
 
 
 def test_a_wait_another_run_ends_by_changing_the_record_names_that_runs_workflow(relations, monkeypatch):

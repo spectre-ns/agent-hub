@@ -27,10 +27,15 @@
 # 4: the demo walks the whole path for a practice that runs wiki-epic, wiki-research and github: a researcher's kept
 # answer, a plan made with the researcher as draft wiki pages, an epic planned from the plan, an epic of stories that pull requests in
 # every state follow, an epic one story from closing, and a question waiting for research. Nothing else changes.
-version = "4"
+# 5: Client and its set-up workflow (client-setup, now crm-client-setup) are the crm module's, which the pack requires, with
+# the data class crm-clients (was clients); the account manager and the directors also hold the crm module's relationship
+# manager role, which sets a client up. Who answers for a client is the field responsible (was account_manager). The two
+# configuration skills (config-assistant, config-drafting) are the base organization's.
+version = "5"
 
 [practice]
 requires_core = "1.1"
+requires = ["crm"]   # Client and its set-up workflow (modules/crm)
 id = "fieldstone"
 kind = "project-management"
 name = "Fieldstone Digital"
@@ -62,47 +67,37 @@ id = "team-member"
 name = "Team member"
 description = "Does the work. Reads clients, so the work says who it is for."
 
-[[data_classes]]
-id = "clients"
-name = "Clients"
-description = "Who the work is done for: clients, the organisation's own teams and communities. Business data."
-
 [grants.director]
-write = ["clients"]
+write = ["crm-clients"]
 read = []
 policy_owner = true
 member_admin = true
 
 [grants.account-manager]
-write = ["clients"]
+write = ["crm-clients"]
 read = []
 
 [grants.team-member]
-read = ["clients"]
-
-[[events]]
-id = "client.registered"
-label = "A client was set up"
-fields = []
+read = ["crm-clients"]
 
 [[members]]
 id = "ava"
 name = "Ava Fraser"
 title = "Managing director"
-roles = ["director"]
+roles = ["director", "relationship-manager"]
 owner = true
 
 [[members]]
 id = "ben"
 name = "Ben Thompson"
 title = "Director of delivery"
-roles = ["director", "team-member"]
+roles = ["director", "relationship-manager", "team-member"]
 
 [[members]]
 id = "chloe"
 name = "Chloe Martin"
 title = "Account manager"
-roles = ["account-manager", "team-member"]
+roles = ["account-manager", "relationship-manager", "team-member"]
 
 [[members]]
 id = "ethan"

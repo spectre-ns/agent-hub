@@ -1,4 +1,6 @@
-# A message or letter to or from a patient, a pharmacy, a specialist.
+# A message or letter to or from a patient, a pharmacy, a specialist. It is the FHIR resource of the same name, so it
+# replaces the correspondence module's Communication (by id): a standard, a lifecycle and a workflow are the type's own,
+# not additions a module may make. The data class (correspondence) is the module's.
 id = "Communication"
 key = "MSG"
 label = "Message"

@@ -74,7 +74,7 @@ def demo(hub) -> None:
             ("community", "Sandpiper open-source community", "community", "The maintainers' list",
              "maintainers@sandpiper.example")):
         client[key] = make("Client", {"name": name, "kind": kind, "contact_name": contact, "email": email,
-                                      "account_manager": keeper, "active": True})
+                                      "responsible": keeper, "active": True})
     made = {}
     if _runs(hub, "projects"):
         made = _projects(hub, make, people, owners, client)

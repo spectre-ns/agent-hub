@@ -102,6 +102,12 @@ therefore shows nothing to change. Because the additions come after every defini
 and views cannot use a field or widget that another module installed with it adds; install such a module afterwards
 with `nova module install`.
 
+Two shared modules: `correspondence` brings `Communication` (a message to or from the subject it is about, owned by
+it: `owner = "Subject"`) and the data class `correspondence`, so a practice names the class once whatever its trade; a
+trade adds fields to it in `extends/types/Communication.toml`. A trade whose messages need type-level rules an
+extension cannot add (a FHIR standard, a lifecycle of its own, a workflow) replaces the type by id in its own types
+(the clinic pack does), keeping the module's data class. `crm` brings `Client` (a core `Subject`) and `crm-client-setup`.
+
 ### Models off the premises (`[[models.hosted]]`)
 
 Some models send what they are given off the premises:
@@ -1291,6 +1297,10 @@ A reference in a condition (`record.client == 'Client/7f3a'`) is the record it n
 or with its display, in a list widget and in a number worked out in the database alike.
 
 ## Skills
+
+The base organization (`base/skills/`) carries skills every practice has (the configuration assistant's, `config-assistant`
+and `config-drafting`): a practice on the base has them as its first layer, and a pack, or an overlay on a pack, is given
+them under its own (a skill of the same id in the pack replaces the base's).
 
 ```toml
 id = "return-prep"

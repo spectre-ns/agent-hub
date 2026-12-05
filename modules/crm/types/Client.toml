@@ -1,0 +1,80 @@
+# Who the practice's work is for: a client, one of the organisation's own teams, a community. It extends the core's
+# Subject, so the core's pages, pickers and every module see it as the one the work is about, and it is the general
+# client: a trade adds to it (a client number, the services it does for them, the partner who answers for them) in an
+# extension (extends/types/Client.toml: fields) or in kinds of its own under it (an individual, a business), which share
+# its key (CLI) and its data class.
+#
+# What the core's Subject fields are here: name (the client's name), identifier (the client number, when the practice
+# gives one), contact (set to email: how to reach them) and responsible (the member who answers for the relationship).
+id = "Client"
+key = "CLI"
+label = "Client"
+plural = "Clients"
+data_class = "crm-clients"
+extends = "Subject"
+title = "{name}[ · {kind}]"
+summary = "Who the work is done for."
+
+[base]
+contact = "email"
+
+[[field]]
+name = "name"
+label = "Name"
+type = "string"
+required = true
+match = true
+
+[[field]]
+name = "identifier"
+label = "Client number"
+type = "string"
+help = "the number the practice knows them by, when it gives one"
+
+[[field]]
+name = "kind"
+label = "Kind"
+type = "choice"
+choices = ["client", "internal", "community"]
+labels = { client = "Client", internal = "Internal team", community = "Community" }
+fact = true
+
+[[field]]
+name = "contact_name"
+label = "Main contact"
+type = "string"
+fact = true
+
+[[field]]
+name = "email"
+label = "Email"
+type = "string"
+fact = true
+
+[[field]]
+name = "phone"
+label = "Phone"
+type = "string"
+fact = true
+
+[[field]]
+name = "address"
+label = "Mailing address"
+type = "text"
+
+[[field]]
+name = "responsible"
+label = "Account manager"
+type = "member"
+help = "who here answers for the relationship"
+
+[[field]]
+name = "notes"
+label = "Notes"
+type = "markdown"
+
+[[field]]
+name = "active"
+label = "Active"
+type = "boolean"
+help = "false once they are no longer a client"
