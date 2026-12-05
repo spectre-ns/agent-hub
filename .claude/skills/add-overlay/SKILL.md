@@ -113,14 +113,15 @@ Writing `[[members]]` replaces the base's whole list, so the overlay writes ever
   people: the sponsor must be an active person who reaches whatever the agent's roles reach.
 - **Keep the `[portal] member`** (accounting-office: `client-portal`); the loader refuses an overlay without it.
 - **Keep two policy owners**: people holding a role whose `[grants.<role>]` has `policy_owner = true` (the accounting
-  office's partner and manager). Every change is proposed by one and approved by another.
+  office's `accounting-partner` and `accounting-manager`, from the accounting module). Every change is proposed by one and approved by another.
 - **Leave no role empty that the base gives work to.** Work an agent hands back, or a person's step, goes to people
   holding its role. If the practice has no one for a role (no staff accountant, no payroll administrator), give that
   role to someone who does the work, or tell the user that work will wait with nobody to take it. Find the roles
-  with `grep -ho 'role = "[^"]*"' packs/<base>/workflows/*.toml | sort | uniq -c`.
+  with `grep -ho 'role = "[^"]*"' packs/<base>/workflows/*.toml modules/<each required module>/workflows/*.toml | sort | uniq -c`
+  (a base that is a thin root over modules keeps its workflows, roles and grants in them).
 - **The base's code names the base's people.** `pack.py`'s `demo()` and its stand-ins are the base's code. The
-  accounting office's demo makes clients with `partner_in_charge = "anne"`, so an overlay without `anne` fails
-  `init --demo` ("Partner in charge: there is no member 'anne'"). List the member ids the base's code names:
+  accounting office's demo makes clients with `responsible = "anne"`, so an overlay without `anne` fails
+  `init --demo` ("Account manager: there is no member 'anne'"). List the member ids the base's code names:
 
   ```sh
   b=packs/<base>; for id in $(grep -A1 '^\[\[members\]\]' $b/pack.toml | grep -o '^id = "[^"]*"' | cut -d'"' -f2)

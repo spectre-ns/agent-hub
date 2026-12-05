@@ -14,7 +14,7 @@ from decimal import Decimal
 
 import pytest
 
-from conftest import quiet
+from conftest import acct, quiet
 from test_accounting_office import IMPORTER, _accept, _engagement, _sign
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read, _send
@@ -40,7 +40,7 @@ def _no(text):
 
 
 def _ledger(firm):
-    return firm.pack.module.lib.ledger
+    return acct(firm).lib.ledger
 
 
 def _bakery(firm, name="Harbourview Bakery Ltd.", business_type="ccpc"):
@@ -49,7 +49,7 @@ def _bakery(firm, name="Harbourview Bakery Ltd.", business_type="ccpc"):
     year = firm.engine.now().year
     c = firm.create_record(firm.member("sophie"), "Business", {
         "name": name, "email": "books@bakery.example", "business_type": business_type,
-        "services": ["bookkeeping"], "partner_in_charge": "anne"})
+        "services": ["bookkeeping"], "responsible": "anne"})
     cref = f"Business/{c['id']}"
     eng = firm.create_record(firm.member("sophie"), "Engagement", {
         "client": cref, "client_name": name, "service": "bookkeeping", "year": year, "fee": 2400,
@@ -122,12 +122,12 @@ def _one(firm, type_, cref, **match):
 # ---------------------------------------------------------------------------------------------------------- the chart
 def test_a_signed_bookkeeping_engagement_copies_the_client_s_chart_from_the_firm_s_standard_one(firm):
     led = _ledger(firm)
-    # the 1.17 upgrade makes the firm's standard charts, for it to review; made again, none is made twice
-    got = firm.pack.module.upgrade_books_in_the_hub(firm, IMPORTER)
+    # the firm's standard charts are made, for it to review; made again, none is made twice
+    got = {"charts_made": led.seed_charts(firm, IMPORTER)}
     assert len(got["charts_made"]) == 3
     assert {c["form"] for c in firm.records.search("StandardChart", limit=None)} == {"ccpc", "sole-proprietor",
                                                                                      "landlord"}
-    assert firm.pack.module.upgrade_books_in_the_hub(firm, IMPORTER) == {"charts_made": []}
+    assert led.seed_charts(firm, IMPORTER) == []
     cref = _bakery(firm)
     accts = _accounts(firm, cref)
     ccpc = next(c for c in led.STANDARD_CHARTS if c["form"] == "ccpc")
@@ -298,7 +298,7 @@ def test_a_month_is_drafted_from_its_statement_posted_reconciled_and_closed_by_a
     assert (drafted["status"], drafted["date"], drafted["statement"]["reference"] if isinstance(
         drafted["statement"], dict) else drafted["statement"]) [:2] == ("draft", through.isoformat())
     accts = {f"Account/{a['id']}": n for n, a in _accounts(firm, cref).items()}
-    rows = [(accts[firm.pack.module._ref(r["account"])], r.get("debit"), r.get("credit")) for r in drafted["lines"]]
+    rows = [(accts[acct(firm)._ref(r["account"])], r.get("debit"), r.get("credit")) for r in drafted["lines"]]
     assert rows == [("1010", D("2150.00"), None), ("4000", None, D("2150.00")),
                     ("1010", None, D("612.40")), ("5000", D("612.40"), None),
                     ("1010", None, D("900.00")), ("5220", D("900.00"), None),
@@ -369,7 +369,7 @@ def test_a_month_is_drafted_from_its_statement_posted_reconciled_and_closed_by_a
     run_all_local(firm, log=quiet)
     assert _read(firm, cl)["status"] == "closed"
     # the books' view of the client, over the month: each account at its end and what moved in it
-    v = firm.view("client-books")
+    v = firm.view("accounting-client-books")
     ctx = viewmod.context(firm, rob, v, cref, frm.isoformat(), through.isoformat())
     at_end, moved, waiting, *_ = viewmod.compute(firm, rob, v, ctx)
     assert moved["counts"] == {"1010 TD account ending 0000": D("1832.65"), "1300 Prepaid expenses": D("200.00"),
@@ -411,7 +411,7 @@ def test_a_receipt_paid_personally_is_drafted_against_what_is_due_to_the_shareho
     e = _read(firm, ref)
     assert (e["kind"], e["source"], e["status"]) == ("entry", "code", "approval")  # worked out here: approved
     accts = {f"Account/{a['id']}": n for n, a in _accounts(firm, cref).items()}
-    assert [(accts[firm.pack.module._ref(r["account"])], r.get("debit"), r.get("credit")) for r in e["lines"]] == [
+    assert [(accts[acct(firm)._ref(r["account"])], r.get("debit"), r.get("credit")) for r in e["lines"]] == [
         ("5000", D("45.20"), None), ("2300", None, D("45.20"))]
     assert led.draft_from_receipt(firm, IMPORTER, RUN, f"Receipt/{rc['id']}") is None  # once
 
@@ -420,7 +420,7 @@ def test_a_receipt_paid_personally_is_drafted_against_what_is_due_to_the_shareho
 def test_a_sole_proprietor_s_t1_from_their_books_is_the_t1_from_their_statements(firm):
     """The consultant of test_t1_calc: the same lines, as entries posted in their books, give the same return."""
     import test_t1_calc as calc
-    mod = firm.pack.module
+    mod = acct(firm)
     chart = next(c for c in mod.lib.ledger.STANDARD_CHARTS if c["form"] == "sole-proprietor")
     accounts = [{"resourceType": "Account", "id": f"a{r['number']}", "status": "active", **r}
                 for r in chart["accounts"]]

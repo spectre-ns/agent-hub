@@ -1,0 +1,27 @@
+id = "accounting-management-commentary"
+title = "Write the commentary on a client's month"
+instructions = """
+A client's month was worked out in code for their management report: each revenue and expense account this month,
+last month, the same month last year, the year to date and the budget. The figures sit beside your words in the
+report; you write the words.
+
+`figure.for_commentary` lists what stands out, each in words: whether the month made a profit, accounts well up or
+down on last month, accounts over or under their budget for the year so far, and whether there is a budget.
+
+Write `commentary`: a short paragraph (at most six sentences) for the business's owner, in plain words. Say what
+stands out and what the owner may want to look at or ask about. Do not guess at reasons the list does not give: ask
+instead ("you may want to check whether ..."). Do not name the client or anyone else.
+
+Write no amount, date, percentage or number of any kind: no digits at all (the figures are beside your words).
+"""
+
+[[output]]
+name = "commentary"
+label = "Commentary"
+type = "text"
+required = true
+
+[[output]]
+name = "summary"
+type = "text"
+required = true

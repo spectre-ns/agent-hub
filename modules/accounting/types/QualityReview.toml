@@ -1,0 +1,151 @@
+# The engagement quality review (CSQM 2): an objective evaluation of the significant judgements the team made and the
+# conclusions it reached, by a partner who is not on the team, completed before the report is dated. Part of its
+# engagement file; made when the work is complete, for a kind of engagement the firm's policy names ([practice.accounting.assurance]
+# quality_review: every audit). The reviewer answers its checklist and signs it completed, and the report is not dated
+# until they have. Whoever is on the engagement team is not the reviewer: the file refuses a reviewer on its team, the
+# review refuses to be signed by one, and the report is not signed unless the reviewer is off the team as it stands.
+# Sent back to the work, the review is opened again and done again.
+id = "QualityReview"
+key = "EQR"
+label = "Engagement quality review"
+plural = "Engagement quality reviews"
+data_class = "accounting-engagement-file"
+strict = true
+title = "Quality review[ · {client_name}]"
+date = "completed_on"
+part_of = "file"
+order = 6
+unique = [["file"]]
+summary = "The engagement quality review, by a partner off the team, completed before the report is signed."
+workflow = { id = "accounting-quality-review", when = "record.status == 'reviewing'" }
+
+[[field]]
+name = "file"
+label = "Engagement file"
+type = "reference"
+target = ["EngagementFile"]
+required = true
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "client_name"
+label = "Client name"
+type = "string"
+
+[[field]]
+name = "reviewer"
+label = "Quality reviewer"
+type = "member"
+required = true
+
+[[field]]
+name = "engagement_partner"
+label = "Engagement partner"
+type = "member"
+by = "workflow"
+
+[[field]]
+name = "team"
+label = "Engagement team"
+type = "member"
+list = true
+by = "workflow"
+help = "Copied from the file: none of them signs the quality review"
+
+[[field]]
+name = "checklist"
+label = "Checklist"
+type = "table"
+help = "Each matter the reviewer evaluates: yes, no, or not applicable, with a comment for a no"
+[[field.column]]
+name = "item"
+label = "Item"
+type = "text"
+[[field.column]]
+name = "answer"
+label = "Answer"
+type = "choice"
+choices = ["yes", "no", "n-a"]
+[[field.column]]
+name = "comment"
+label = "Comment"
+type = "text"
+
+[[field]]
+name = "conclusion"
+label = "Conclusion"
+type = "text"
+max_length = 2000
+help = """Whether the reviewer is aware of anything that leads them to believe the team's significant judgements, or \
+the conclusions it reached, were not appropriate"""
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["reviewing", "completed"]
+required = true
+
+[[field]]
+name = "completed_by"
+label = "Completed by"
+type = "member"
+
+[[field]]
+name = "completed_on"
+label = "Completed on"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+when = "record.team != null"
+must = "not (record.reviewer in record.team)"
+message = "the quality reviewer is not on the engagement team (CSQM 2.18)"
+
+[[signature]]
+meaning = "I completed the engagement quality review"
+roles = ["accounting-partner"]
+states = ["reviewing"]
+not_by = ["record.team", "record.engagement_partner"]
+
+[lifecycle]
+field = "status"
+initial = "reviewing"
+# what the reviewer signed is what is on it: reviewed again to change it
+locked = ["completed"]
+
+[[lifecycle.transition]]
+from = ["reviewing"]
+to = "completed"
+label = "Completed"
+asks = ["conclusion"]
+requires = ["conclusion", "checklist"]
+sign = "I completed the engagement quality review"
+stamp = ["completed_by", "completed_on"]
+[[lifecycle.transition.check]]
+must = "record.completed_by == record.reviewer"
+message = "the quality reviewer the file names completes it"
+[[lifecycle.transition.check]]
+must = "count(record.checklist.*, it.answer == null) == 0"
+message = "each checklist item is answered first (yes, no, or not applicable)"
+[[lifecycle.transition.check]]
+must = "count(record.checklist.*, it.answer == 'no' and it.comment == null) == 0"
+message = "a checklist item answered no says why, in its comment"
+
+[[lifecycle.transition]]
+from = ["completed"]
+to = "reviewing"
+label = "Review again"
+asks = ["note"]
+requires = ["note"]

@@ -16,6 +16,7 @@ title = "{name}[ · {kind}]"
 summary = "Who the work is done for."
 
 [base]
+identifier = "identifier"
 contact = "email"
 
 [[field]]

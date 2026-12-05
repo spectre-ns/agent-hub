@@ -1,0 +1,125 @@
+id = "accounting-receipt-intake"
+title = "Read a receipt and put it on the return"
+record = "Receipt"
+summary = """
+A receipt a client sent (a photo or a PDF, of something bought for their business or rental) is read by the documents
+agent: the shop, the day, the total and its GST/HST, how it was paid, what was bought. It is then matched, in code, to
+a line of the client's bank or card statements: one that is a statement's line counts there. One no statement has is
+put on a line of the client's statement of business activities (T2125) or of rental income (T776) by the bookkeeping
+agent, from what was read of it alone, and the return counts it. A receipt of a client with neither is kept, read.
+"""
+
+[trigger]
+starters = ["accounting-partner", "accounting-manager", "accounting-senior", "accounting-staff", "accounting-bookkeeper", "accounting-admin", "accounting-client-portal"]
+
+# Written as the receipt's states and the edges between them (see nova/states.py). Received, the documents agent
+# reads it (or a person records what it says, on its page). Read, it is checked (accounting.t1-receipt-check, in code): a client
+# with no business or rental keeps it; one a statement's line already is, is that line's. Otherwise the bookkeeping
+# agent places it, shown only what was read of it (the check's fields, each named): the receipt is a client's document,
+# which the bookkeeping agent does not read. The placing is written on the receipt, and accounting.t1-receipt-categorised asks the
+# client about one no one could place and drafts a return already drafted again.
+[start]
+to = "received"
+label = "Received"
+
+[[state]]
+id = "received"
+label = "Received"
+tone = "waiting"
+
+[[state.work]]
+id = "read"
+title = "Read the receipt"
+kind = "task"
+role = "accounting-document-clerk"
+skill = "accounting-receipt-read"
+risk = "low"
+due = "1d"
+people_role = "accounting-staff"
+context = ["record:accounting-client-documents", "file:file"]
+own_record_only = true
+
+[[edge]]
+id = "read"
+label = "Read"
+from = "received"
+to = "read"
+
+[[state]]
+id = "read"
+label = "Read"
+tone = "active"
+
+[[state.work]]
+id = "check"
+title = "Match it to the client's statements"
+kind = "automation"
+action = "accounting.t1-receipt-check"
+
+[[edge]]
+id = "kept"
+label = "Nothing on the return"
+from = "read"
+to = "kept"
+when = "check.keep == true"
+
+[[edge]]
+id = "matched"
+label = "A statement's line"
+from = "read"
+to = "matched"
+when = "check.matched == true"
+
+[[edge]]
+id = "to-categorise"
+label = "To categorise"
+from = "read"
+to = "categorising"
+
+[[state]]
+id = "categorising"
+label = "Categorising"
+tone = "active"
+
+[[state.work]]
+id = "categorise"
+title = "Put it on the return"
+kind = "task"
+role = "accounting-bookkeeping-assistant"
+skill = "accounting-receipt-categorise"
+risk = "medium"
+due = "2d"
+people_role = "accounting-bookkeeper"
+# what was read of it, field by field (not the check's whole output, which is about a client's document)
+context = ["check.vendor", "check.date", "check.total", "check.sales_tax", "check.paid_by", "check.items",
+           "check.schedules", "check.business", "provider:accounting-t1-placed-before"]
+
+[[edge]]
+id = "categorised"
+label = "Categorised"
+from = "categorising"
+to = "categorised"
+
+[[edge.do]]
+id = "count"
+title = "Ask the client, and count it on the return"
+action = "accounting.t1-receipt-categorised"
+[edge.do.params]
+drafted_by = "{{categorise.by}}"
+category = "{{categorise.category}}"
+question = "{{categorise.question}}"
+
+[[state]]
+id = "categorised"
+label = "On the return"
+tone = "done"
+
+[[state]]
+id = "matched"
+label = "On a statement"
+tone = "done"
+
+[[state]]
+id = "kept"
+label = "Kept"
+tone = "done"

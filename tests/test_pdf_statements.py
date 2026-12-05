@@ -11,7 +11,7 @@ export, when it comes, sets the unread one aside: its lines are the export's."""
 
 from decimal import Decimal
 
-from conftest import quiet
+from conftest import acct, quiet
 from test_accounting_office import _signed_up, _the_return
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read, _send
@@ -20,7 +20,7 @@ from nova import filetext
 from nova import pack as packmod
 from nova.agents.runner import run_all_local
 
-mod = packmod.load("accounting-office").module
+mod = packmod.load_module("accounting").module
 D = Decimal
 
 

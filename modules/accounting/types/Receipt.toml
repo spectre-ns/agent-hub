@@ -1,0 +1,198 @@
+# A receipt a client sent for something bought for their business or rental: a store's or a supplier's, a photo or a
+# PDF. It is part of the client. The documents agent reads it (receipt-intake): the shop, the day, the total and its
+# GST/HST, how it was paid and what was bought. Read, it is matched in code to a line of the client's bank or card
+# statements (the same amount, paid that day or within the week after, on the same card when both say which): a
+# receipt that is a statement's line is that line's, and counts there, never twice. One no statement has (paid in
+# cash, or on a card whose statements the firm does not have) is placed by the bookkeeping agent on the return, as a
+# statement's line is, and the return counts it. A receipt of a client with no business or rental is kept, read, for
+# nothing on their return. A slip the documents agent read as a receipt (a photo sent as one) becomes one of these.
+id = "Receipt"
+key = "RCPT"
+label = "Receipt"
+plural = "Receipts"
+data_class = "accounting-client-documents"
+strict = true
+title = "Receipt[ from {vendor}][ · {date}]"
+date = "received_on"
+part_of = "client"
+order = 22
+summary = "A receipt for something bought for a business or rental, what was read from it, and its place on the return."
+workflow = { id = "accounting-receipt-intake", when = "record.status == 'received'", again = "record.status == 'received'" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["received", "read", "categorising", "categorised", "matched", "kept", "rejected"]
+required = true
+
+[[field]]
+name = "vendor"
+label = "From"
+type = "string"
+help = "The shop or supplier, as printed"
+
+[[field]]
+name = "date"
+label = "Bought on"
+type = "date"
+
+[[field]]
+name = "year"
+label = "Tax year"
+type = "number"
+min = 2000
+max = 2100
+help = "The year of the day it was bought"
+
+[[field]]
+name = "total"
+label = "Total paid"
+type = "decimal"
+scale = 2
+min = 0
+
+[[field]]
+name = "sales_tax"
+label = "GST/HST"
+type = "decimal"
+scale = 2
+min = 0
+help = "The GST or HST in the total, as printed"
+
+[[field]]
+name = "paid_by"
+label = "Paid by"
+type = "choice"
+choices = ["cash", "debit", "card", "cheque", "e-transfer", "other"]
+labels = { card = "Credit card", e-transfer = "Interac e-Transfer" }
+
+[[field]]
+name = "card"
+label = "Card"
+type = "string"
+help = "The card's last four digits only (…1234), when the receipt prints them: the full number is never kept"
+
+[[field]]
+name = "items"
+label = "What was bought"
+type = "text"
+help = "One a line, as printed"
+
+[[field]]
+name = "category"
+label = "On the return"
+type = "choice"
+choices = ["sales", "other-income", "advertising", "meals", "bad-debts", "insurance", "interest", "bank-charges", "business-taxes", "office", "supplies", "professional", "management", "rent", "repairs", "salaries", "travel", "utilities", "fuel", "delivery", "vehicle", "other", "home-heat", "home-utilities", "home-insurance", "home-maintenance", "home-mortgage-interest", "home-property-tax", "capital-8", "capital-10", "capital-10.1", "capital-12", "capital-50", "rent-received", "rental-advertising", "rental-insurance", "rental-interest", "rental-office", "rental-professional", "rental-management", "rental-repairs", "rental-property-tax", "rental-utilities", "rental-salaries", "rental-other", "rental-capital-1", "rental-capital-8", "gst-hst", "transfer", "personal", "ask"]
+labels = { sales = "T2125 sales (8299)", other-income = "T2125 other income (8230)", advertising = "T2125 advertising (8521)", meals = "T2125 meals, 50% (8523)", bad-debts = "T2125 bad debts (8590)", insurance = "T2125 insurance (8690)", interest = "T2125 interest and bank charges (8710)", bank-charges = "T2125 interest and bank charges (8710)", business-taxes = "T2125 business taxes, licences (8760)", office = "T2125 office expenses (8810)", supplies = "T2125 supplies (8811)", professional = "T2125 legal, accounting (8860)", management = "T2125 management fees (8871)", rent = "T2125 rent (8910)", repairs = "T2125 repairs (8960)", salaries = "T2125 salaries (9060)", travel = "T2125 travel (9200)", utilities = "T2125 telephone, utilities (9220)", fuel = "T2125 fuel, not the vehicle (9224)", delivery = "T2125 delivery, freight (9275)", vehicle = "T2125 motor vehicle, business share (9281)", other = "T2125 other expenses (9270)", home-heat = "Home office: heat", home-utilities = "Home office: utilities", home-insurance = "Home office: insurance", home-maintenance = "Home office: maintenance", home-mortgage-interest = "Home office: mortgage interest", home-property-tax = "Home office: property taxes", capital-8 = "Capital: class 8 (furniture, equipment)", capital-10 = "Capital: class 10 (vehicle)", "capital-10.1" = "Capital: class 10.1 (passenger vehicle)", capital-12 = "Capital: class 12 (tools, software under $500)", capital-50 = "Capital: class 50 (computers)", rent-received = "T776 rent received (8141)", rental-advertising = "T776 advertising (8521)", rental-insurance = "T776 insurance (8690)", rental-interest = "T776 interest (8710)", rental-office = "T776 office (8810)", rental-professional = "T776 legal, accounting (8860)", rental-management = "T776 management (8871)", rental-repairs = "T776 repairs (8960)", rental-property-tax = "T776 property taxes (9180)", rental-utilities = "T776 utilities (9220)", rental-salaries = "T776 salaries (9060)", rental-other = "T776 other (9270)", rental-capital-1 = "T776 capital: class 1 (the building)", rental-capital-8 = "T776 capital: class 8 (appliances)", gst-hst = "GST/HST paid or collected", transfer = "A transfer between their accounts", personal = "Personal", ask = "Ask the client" }
+
+[[field]]
+name = "why"
+label = "Why"
+type = "string"
+
+[[field]]
+name = "question"
+label = "Asked of the client"
+type = "text"
+help = "What the client was asked, when no one could tell what it was for"
+
+[[field]]
+name = "statement"
+label = "On the statement"
+type = "reference"
+target = ["Statement"]
+help = "The statement whose line this receipt is: the line counts, and the receipt says what it bought"
+
+[[field]]
+name = "statement_line"
+label = "Line"
+type = "number"
+
+[[field]]
+name = "source"
+label = "How it came"
+type = "choice"
+choices = ["portal", "email", "upload", "mail"]
+
+[[field]]
+name = "received_on"
+label = "Received"
+type = "date"
+
+[[field]]
+name = "file"
+label = "File"
+type = "attachment"
+help = "A PDF or a photo of the receipt"
+
+[[field]]
+name = "document"
+label = "From the document"
+type = "reference"
+target = ["ReceivedDocument"]
+help = "The file the client sent that this receipt is pages of"
+
+[[field]]
+name = "slip"
+label = "Sent as"
+type = "reference"
+target = ["TaxSlip"]
+help = "The slip it was first read as (a photo sent on its own), when it was"
+
+[[field]]
+name = "text"
+label = "Text of the receipt"
+type = "text"
+from_file = "file"
+help = "The file's words, read when it is attached (a PDF's text); a photo's, as an agent or a person read them"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[lifecycle]
+field = "status"
+initial = "received"
+tones = { rejected = "ended" }
+# Read, a receipt is what the books count: people change nothing on it. One read or placed wrongly is read again
+# (back to received), the note saying what to change.
+locked = ["categorised", "matched", "kept", "rejected"]
+abandoned = { received = "rejected", read = "kept", categorising = "kept" }
+
+[[lifecycle.transition]]
+from = ["received"]
+to = "read"
+label = "Record what it says"
+asks = ["vendor", "date", "total", "sales_tax", "paid_by", "card", "items", "text"]
+requires = ["vendor", "date", "total"]
+
+[[lifecycle.transition]]
+from = ["categorising"]
+to = "categorised"
+label = "Place it on the return"
+asks = ["category", "why", "question"]
+requires = ["category"]
+
+[[lifecycle.transition]]
+from = ["categorised", "matched", "kept"]
+to = "received"
+label = "Read it again"
+asks = ["note"]
+requires = ["note"]
+
+[[lifecycle.transition]]
+from = ["received", "categorised", "matched", "kept"]
+to = "rejected"
+label = "Reject (not a receipt, a duplicate, another client's)"
+asks = ["note"]
+requires = ["note"]

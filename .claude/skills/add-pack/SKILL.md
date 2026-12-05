@@ -14,7 +14,7 @@ often, so read them each time instead of trusting a summary here:
 - `docs/workflows.md`: workflows as states and edges, work, risk, context, change control
 - the docstring of `nova/schema.py`: the whole type language
 - `tests/packs/accounting`: the smallest pack that works (about 300 lines)
-- `packs/accounting-office`: a full pack; `overlays/harbourview`: an overlay (overlays are not kept in `packs/`; `find` refuses a pack that names a `base` there)
+- `packs/accounting-office`: a thin root over the accounting module (a full pack's practice part: members, portal, demo); `overlays/harbourview`: an overlay (overlays are not kept in `packs/`; `find` refuses a pack that names a `base` there)
 
 ## 1. Decide what it is
 

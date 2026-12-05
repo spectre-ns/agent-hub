@@ -1,0 +1,321 @@
+# What the firm agreed to do for a client: one service for one year (a T1 for 2025, the 2025 bookkeeping, a T2 for
+# the year ending 2025-12-31). It is part of its client. A partner accepts it for the firm first, signed (CSQM 1: the
+# firm takes on, or keeps, only work it can do and a client it can act for), every year: no letter goes out before.
+# The engagement workflow then sends the letter, waits for the client's signature (on the portal, or recorded from
+# paper), opens the work (for a T1, the year's T1 return) and, once the work is done, closes and plans next year's,
+# which waits for its season and is accepted again.
+#
+# An assurance engagement (a compilation, a review or an audit of a year's financial statements) names its team, its
+# engagement partner and (for an audit the firm's policy says needs one) a quality reviewer from outside the team; the
+# basis of accounting and what the statements are for are agreed in its letter. Each member of the team declares their
+# independence of the client (Independence, part of the engagement) before a partner can accept it (CSQM 1, CAS 220).
+# Once signed it opens the engagement file (EngagementFile), where the work is done.
+id = "Engagement"
+key = "ENG"
+label = "Engagement"
+plural = "Engagements"
+data_class = "accounting-engagement"
+strict = true
+title = "{service} {year}[ · {client_name}]"
+short_title = "{service} {year}[ · {client_name}]"
+date = "sent_on"
+part_of = "client"
+order = 30
+# one engagement per service per year for a client: next year's is its own
+unique = [["client", "service", "year"]]
+summary = "One service for one year, as the client signed it."
+workflow = { id = "accounting-engagement", when = "record.status in ['acceptance', 'planned', 'independence']" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "client_name"
+label = "Client name"
+type = "string"
+
+[[field]]
+name = "service"
+label = "Service"
+type = "choice"
+choices = ["t1", "bookkeeping", "t2", "gst-hst", "payroll", "compilation", "review", "audit"]
+labels = { t1 = "Personal tax (T1)", bookkeeping = "Bookkeeping", t2 = "Corporate year-end (T2)", gst-hst = "GST/HST", payroll = "Payroll", compilation = "Compilation (CSRS 4200)", review = "Review engagement (CSRE 2400)", audit = "Audit (CAS)" }
+required = true
+
+[[field]]
+name = "year"
+label = "Year"
+type = "number"
+required = true
+min = 2000
+max = 2100
+help = "The tax year (T1), the fiscal year (T2), or the calendar year the service runs in"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["planned", "acceptance", "independence", "not-accepted", "drafting", "proposed", "overdue", "signed", "active", "closed", "declined"]
+required = true
+
+[[field]]
+name = "books_kept"
+label = "Where the books are kept"
+type = "choice"
+choices = ["here", "quickbooks-online", "xero", "sage-50", "other"]
+labels = { here = "Here, by the firm", quickbooks-online = "In the client's QuickBooks Online", xero = "In the client's Xero", sage-50 = "In the client's Sage 50", other = "In the client's own software" }
+help = "For bookkeeping: kept elsewhere, the client's books come in as files from their software, and months are not closed here"
+
+[[field]]
+name = "management_reports"
+label = "Management report each month"
+type = "boolean"
+help = "For bookkeeping: as each month closes, the client is sent their month's figures with a commentary"
+
+[[field]]
+name = "filing_frequency"
+label = "GST/HST filing frequency"
+type = "choice"
+choices = ["monthly", "quarterly", "annual"]
+help = """For bookkeeping, when the firm does the client's GST/HST: a return is made as its period's last month \
+closes (quarterly when not said)"""
+
+[[field]]
+name = "engagement_partner"
+label = "Engagement partner"
+type = "member"
+help = "For a compilation, review or audit: the partner who answers for the engagement and signs its report"
+
+[[field]]
+name = "team"
+label = "Engagement team"
+type = "member"
+list = true
+help = """For a compilation, review or audit: everyone who works on it, the engagement partner too. Each declares \
+their independence of the client before it is accepted."""
+
+[[field]]
+name = "quality_reviewer"
+label = "Engagement quality reviewer"
+type = "member"
+help = """For an engagement the firm's policy gives a quality review (every audit, [practice.accounting.assurance] \
+quality_review; CSQM 2): a partner who is not on the team reviews the \
+engagement before its report is signed. Not one of the team."""
+
+[[field]]
+name = "basis"
+label = "Basis of accounting"
+type = "choice"
+choices = ["aspe", "income-tax", "cash", "other"]
+labels = { aspe = "ASPE", income-tax = "Income tax basis", cash = "Cash basis", other = "Other special purpose" }
+help = "For a compilation, review or audit: the basis the statements are prepared on, as agreed in the letter"
+
+[[field]]
+name = "intended_use"
+label = "What the statements are for"
+type = "text"
+max_length = 600
+help = """For a compilation, review or audit: who will read them and why (the bank that lends to the business, its \
+shareholders, filing with the T2), as agreed in the letter"""
+
+[[field]]
+name = "fee"
+label = "Fee (before HST)"
+type = "decimal"
+scale = 2
+min = 0
+
+[[field]]
+name = "fee_basis"
+label = "Fee basis"
+type = "choice"
+choices = ["fixed", "monthly", "hourly"]
+
+[[field]]
+name = "scope"
+label = "What we do"
+type = "text"
+
+[[field]]
+name = "acceptance_note"
+label = "Acceptance: what the partner considered"
+type = "text"
+help = "Independence, conflicts, the firm's competence and time, the client's integrity: why the firm takes it on, or not"
+
+[[field]]
+name = "accepted_by"
+label = "Accepted by"
+type = "member"
+help = "The partner who accepted the engagement for the firm: the move that accepts it says so"
+
+[[field]]
+name = "accepted_on"
+label = "Accepted on"
+type = "date"
+
+[[field]]
+name = "letter"
+label = "Engagement letter"
+type = "markdown"
+
+[[field]]
+name = "sent_on"
+label = "Sent"
+type = "date"
+
+[[field]]
+name = "client_signed_on"
+label = "Client signed on"
+type = "date"
+
+[[field]]
+name = "client_signed_how"
+label = "How the client signed"
+type = "choice"
+choices = ["portal", "paper", "email"]
+labels = { portal = "On the portal", paper = "On paper", email = "Signed copy by email" }
+
+[[field]]
+name = "signed_by_name"
+label = "Signed by"
+type = "string"
+help = "The name of the person who signed: the client, or a company's signing officer"
+
+[[field]]
+name = "previous"
+label = "Last year's engagement"
+type = "reference"
+target = ["Engagement"]
+rel = "previous"
+
+[[field]]
+name = "work"
+label = "The work"
+type = "reference"
+target = ["*"]
+rel = "work"
+help = "The record the engagement opened: the year's T1 return, the year-end"
+
+[[field]]
+name = "completed_on"
+label = "Work done on"
+type = "date"
+help = "When the work it opened was done (a T1: assessed); the engagement then closes"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+# The team, for an assurance engagement: its engagement partner is on it, and its quality reviewer is not.
+[[check]]
+when = "record.engagement_partner != null"
+must = "record.team != null and record.engagement_partner in record.team"
+message = "the engagement partner is one of the team"
+
+[[check]]
+when = "record.quality_reviewer != null"
+must = "record.team == null or not (record.quality_reviewer in record.team)"
+message = "the engagement quality reviewer is not one of the team"
+
+[[signature]]
+meaning = "I accept this engagement for the firm"
+roles = ["accounting-partner"]
+states = ["acceptance", "independence"]
+
+[lifecycle]
+field = "status"
+initial = "acceptance"
+
+# A partner accepts it, signed, and the letter is written; or does not, and that is the end of it. A compilation,
+# review or audit names its team first and asks each of them to declare their independence (code asks: an
+# Independence for each); a partner accepts it once they have.
+[[lifecycle.transition]]
+from = ["acceptance"]
+to = "drafting"
+label = "Accept the engagement"
+sign = "I accept this engagement for the firm"
+asks = ["acceptance_note"]
+requires = ["acceptance_note"]
+stamp = ["accepted_by", "accepted_on"]
+[[lifecycle.transition.check]]
+must = "not (record.service in ['compilation', 'review', 'audit'])"
+message = "a compilation, review or audit asks its team to declare their independence first (Ask for independence)"
+
+[[lifecycle.transition]]
+from = ["acceptance"]
+to = "independence"
+label = "Ask for independence"
+[[lifecycle.transition.check]]
+must = "record.service in ['compilation', 'review', 'audit']"
+message = "only a compilation, review or audit asks its team to declare their independence"
+[[lifecycle.transition.check]]
+must = "record.engagement_partner != null and record.team != null and record.basis != null"
+message = "a compilation, review or audit names its engagement partner, its team and the basis of accounting first"
+
+[[lifecycle.transition]]
+from = ["independence"]
+to = "acceptance"
+label = "Change the team"
+
+[[lifecycle.transition]]
+from = ["independence"]
+to = "drafting"
+label = "Accept the engagement"
+sign = "I accept this engagement for the firm"
+asks = ["acceptance_note"]
+requires = ["acceptance_note"]
+stamp = ["accepted_by", "accepted_on"]
+[[lifecycle.transition.check]]
+must = "record.engagement_partner != null and record.team != null and record.basis != null"
+message = "a compilation, review or audit names its engagement partner, its team and the basis of accounting first"
+# a compilation may go ahead when someone is not independent (its report says so); a review or an audit may not
+[[lifecycle.transition.check]]
+when = "record.service == 'compilation'"
+must = """count(parts.Independence.*, it.record.status in ['declared', 'not-independent'] \
+and it.record.member in record.team) == count(record.team.*)"""
+message = "each of the team says whether they are independent of the client first (Independence, on this page)"
+[[lifecycle.transition.check]]
+when = "record.service in ['review', 'audit']"
+must = """count(parts.Independence.*, it.record.status == 'declared' and it.record.member in record.team) \
+== count(record.team.*)"""
+message = """each of the team declares their independence of the client first (Independence, on this page): a \
+review or an audit is not accepted while anyone on it is not independent"""
+[[lifecycle.transition.check]]
+when = "record.quality_reviewer != null"
+must = """count(parts.Independence.*, it.record.status == 'declared' \
+and it.record.member == record.quality_reviewer) > 0"""
+message = "the engagement quality reviewer declares their independence of the client first"
+[[lifecycle.transition.check]]
+code = "accounting.assurance-quality-reviewer-named"
+
+[[lifecycle.transition]]
+from = ["acceptance", "independence"]
+to = "not-accepted"
+label = "Do not accept it"
+asks = ["acceptance_note"]
+requires = ["acceptance_note"]
+
+[[lifecycle.transition]]
+from = ["proposed", "overdue"]
+to = "signed"
+label = "Record the client's signature"
+asks = ["client_signed_on", "client_signed_how", "signed_by_name"]
+requires = ["client_signed_on", "client_signed_how"]
+
+[[lifecycle.transition]]
+from = ["active"]
+to = "closed"
+label = "Close: the work is done"
+asks = ["completed_on"]
+
+[[lifecycle.transition]]
+from = ["planned", "acceptance", "independence", "drafting", "proposed", "overdue", "signed"]
+to = "declined"
+label = "Declined by the client"
+asks = ["note"]

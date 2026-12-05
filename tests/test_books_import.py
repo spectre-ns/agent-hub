@@ -15,7 +15,7 @@ from decimal import Decimal
 
 import pytest
 
-from conftest import quiet
+from conftest import acct, quiet
 from test_accounting_office import IMPORTER, _accept, _engagement, _sign
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read
@@ -36,7 +36,7 @@ def _no(text):
 
 
 def _imp(firm):
-    return firm.pack.module.lib.importing
+    return acct(firm).lib.importing
 
 
 def _client(firm, name="Chen Design Inc.", business_type="ccpc", kept="quickbooks-online", fye="06-30"):
@@ -45,7 +45,7 @@ def _client(firm, name="Chen Design Inc.", business_type="ccpc", kept="quickbook
     year = firm.engine.now().year
     c = firm.create_record(firm.member("sophie"), "Business", {
         "name": name, "email": "books@chen.example", "business_type": business_type, "fiscal_year_end": fye,
-        "services": ["bookkeeping"], "partner_in_charge": "anne"})
+        "services": ["bookkeeping"], "responsible": "anne"})
     cref = f"Business/{c['id']}"
     eng = firm.create_record(firm.member("sophie"), "Engagement", {
         "client": cref, "client_name": name, "service": "bookkeeping", "year": year, "fee": 2400,
@@ -135,7 +135,7 @@ TOTAL,,,,,,"$7,650.00","$7,650.00"
 def test_books_kept_in_their_own_software_copy_no_chart_and_close_no_month_here(firm):
     cref = _client(firm)
     assert _imp(firm).corporation(firm, cref)
-    assert firm.pack.module.lib.ledger.kept_in(firm, cref) == "quickbooks-online"
+    assert acct(firm).lib.ledger.kept_in(firm, cref) == "quickbooks-online"
     assert _accounts(firm, cref) == {}
     frm = firm.engine.now().date().replace(day=1)
     nxt = (frm + timedelta(days=32)).replace(day=1)
@@ -232,7 +232,7 @@ def test_an_imported_entry_is_final_and_a_wrong_one_is_reversed(firm):
     firm.move_record(firm.member("rob"), rev, "posted", signature=APPROVE)
     run_all_local(firm, log=quiet)
     assert _read(firm, rev)["status"] == "posted"
-    moved = firm.pack.module.lib.ledger.movements([e, _read(firm, rev)], None, date(9999, 12, 31))
+    moved = acct(firm).lib.ledger.movements([e, _read(firm, rev)], None, date(9999, 12, 31))
     assert all(v == 0 for v in moved.values())
 
 
@@ -495,7 +495,7 @@ def test_an_account_s_type_gives_its_kind_and_its_detail_only_a_finer_group_of_t
 
 
 def test_every_gifi_code_proposed_is_one_an_account_is_given_in_its_kind_s_range(firm):
-    imp, gifi = _imp(firm), firm.pack.module.lib.gifi
+    imp, gifi = _imp(firm), acct(firm).lib.gifi
     for kind, rules in imp.GIFI_BY_NAME.items():
         for _, code in rules:
             assert code is None or (code in gifi.CODES and gifi.in_range(code, kind)), (kind, code)
@@ -531,11 +531,3 @@ def test_the_account_map_guard_keeps_each_account_of_its_kind_and_each_code_in_r
     assert imp.guard_account_map({"accounts": ["1: cash - (bank)", "2: revenue - (sales)", "3: operating -"]},
                                  sole) == []
 
-
-def test_the_1_18_upgrade_proposes_the_account_map_skill_for_the_bookkeeping_agent(firm):
-    mod = firm.pack.module
-    row = firm.db.members.get("bookkeeping-agent")
-    firm.db.members.set("bookkeeping-agent", {"profile": {**row["profile"], "skills": []}})
-    assert mod.upgrade_bookkeeping_agent_maps_accounts(firm, firm.member("anne")) == {"profiles_proposed": 1}
-    waiting = firm.agent_profile_proposal("bookkeeping-agent")["profile"]
-    assert "account-map" in waiting["skills"]

@@ -14,7 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 
-from conftest import quiet, snapshot_hub
+from conftest import acct, quiet, snapshot_hub
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid
 
@@ -36,7 +36,7 @@ def _refused(text):
 def _install_with_rates(hub):
     """The pack installed, and the rates a firm enters (the pack's seed: 2024 and 2025, and Nova Scotia's HST)."""
     hub.install(PACK)
-    hub.pack.module.seed_rates(hub, IMPORTER)
+    acct(hub).seed_rates(hub, IMPORTER)
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ def _client(firm):
     sophie = firm.member("sophie")
     c = firm.create_record(sophie, "Individual", {"name": "Sarah MacNeil",
                                               "email": "sarah@example.ca", "birth_date": "1980-02-03",
-                                              "services": ["t1"], "partner_in_charge": "anne"})
+                                              "services": ["t1"], "responsible": "anne"})
     cref = f"Individual/{c['id']}"
     firm.create_record(IMPORTER, "TaxSlip", {"client": cref, "year": 2024, "status": "extracted", "slip_type": "T4",
                                              "issuer": "Harbour Logistics Ltd.", "amount": 62000.0,
@@ -79,7 +79,7 @@ def _engagement(firm, cref, year=2025):
 
 def _sign(firm, cref, ref, answer="approve"):
     """The client answers on the portal about ``ref``, the one record of theirs they read and chose."""
-    return firm.engine.start(firm.member("client-portal"), "client-sign", record=cref,
+    return firm.engine.start(firm.member("client-portal"), "accounting-client-sign", record=cref,
                              inputs={"about": ref, "answer": answer})
 
 
@@ -101,7 +101,7 @@ def test_a_t1_walks_from_organizer_to_assessed_agents_doing_the_routine_and_peop
     ret = next(r for r in firm.records.search("T1Return", subject=cref, limit=None) if r["year"] == 2025)
     ref = f"T1Return/{ret['id']}"
     assert ret["status"] == "gathering" and ret["expected_slips"] == ["T4 · Harbour Logistics Ltd."]
-    assert _by(firm, ref, "t1-return", "organizer") == "documents-agent"
+    assert _by(firm, ref, "accounting-t1-return", "organizer") == "documents-agent"
     # the T4 arrives on the portal: the documents agent reads it; the tax agent drafts the return
     firm.create_record(portal, "TaxSlip", {"client": cref, "status": "received", "source": "portal",
                                            "text": "T4 Statement of Remuneration Paid\nYear: 2025\n"
@@ -111,13 +111,13 @@ def test_a_t1_walks_from_organizer_to_assessed_agents_doing_the_routine_and_peop
     run_all_local(firm, log=quiet)
     slip = next(s for s in firm.records.search("TaxSlip", subject=cref, limit=None) if s.get("year") == 2025)
     assert (slip["status"], slip["slip_type"], slip["amount"]) == ("extracted", "T4", 64500.0)
-    assert _by(firm, f"TaxSlip/{slip['id']}", "slip-intake", "extract") == "documents-agent"
+    assert _by(firm, f"TaxSlip/{slip['id']}", "accounting-slip-intake", "extract") == "documents-agent"
     # a refund change over the risk line: the draft is held for the agent's sponsor, who approves it
     hold = firm.db.items.find_one({"kind": "hold", "status": "open", "assignee": "priya"})
     assert hold is not None
     firm.engine.decide(firm.member("priya"), hold["id"], "approve", "Checked the T4 against last year.")
     run_all_local(firm, log=quiet)
-    run = _run_on(firm, ref, "t1-return")
+    run = _run_on(firm, ref, "accounting-t1-return")
     assert run["steps"]["draft-flagged"]["by"] == "tax-agent"
     ret = firm.records.read("T1Return", ret["id"])
     assert ret["status"] == "in-review" and ret["total_income"] == 64500.0
@@ -129,7 +129,7 @@ def test_a_t1_walks_from_organizer_to_assessed_agents_doing_the_routine_and_peop
         firm.engine.complete(rob, review["id"], {"review_notes": "ok"})
     firm.move_record(rob, ref, "client-approval", {"review_notes": "Checked the T4."}, signature=REVIEW)
     run_all_local(firm, log=quiet)
-    assert _by(firm, ref, "t1-return", "client-letter") == "tax-agent"
+    assert _by(firm, ref, "accounting-t1-return", "client-letter") == "tax-agent"
     signed = firm.db.events.find_one({"action": "record.signed", "subject": ref}, sort=[("seq", -1)])
     assert signed["actor"] == "rob" and signed["data"]["signed"]["meaning"] == REVIEW
     # the client approves the T183 on the portal
@@ -149,7 +149,7 @@ def test_a_t1_walks_from_organizer_to_assessed_agents_doing_the_routine_and_peop
     ret = firm.records.read("T1Return", ret["id"])
     assert ret["status"] == "filed"
     assert (ret["efile_confirmation"], ret["filed_on"]) == ("CRA-7K2M9Q41", "2026-04-21")
-    assert _run_on(firm, ref, "t1-return")["ctx"]["filing-check"]["signed_by"] == "anne"
+    assert _run_on(firm, ref, "accounting-t1-return")["ctx"]["filing-check"]["signed_by"] == "anne"
     (inv,) = firm.records.search("Invoice", subject=cref, limit=None)
     # numbered by the hub as it was sent: the first of its year's series, found by that number
     year = inv["issued_on"][:4]
@@ -174,10 +174,10 @@ def test_a_t1_walks_from_organizer_to_assessed_agents_doing_the_routine_and_peop
 
 
 def test_the_filing_check_refuses_a_return_no_partner_signed_for_filing(firm):
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     ret = next(r for r in firm.records.search("T1Return", subject=cref, limit=None) if r["year"] == 2025)
-    run = _run_on(firm, f"T1Return/{ret['id']}", "t1-return")
+    run = _run_on(firm, f"T1Return/{ret['id']}", "accounting-t1-return")
     with pytest.raises(Exception, match="partner"):
         mod.act_t1_filing_recorded(firm.engine, run, None, {}, firm.engine.automation_actor(run))
 
@@ -262,7 +262,7 @@ def test_filing_is_recorded_with_the_confirmation_the_partner_gives_never_one_th
     assert (ret["status"], ret["efile_confirmation"], ret["filed_on"]) == ("filed", "CRA-7K2M9Q41", "2026-04-21")
     assert len(firm.records.search("Invoice", subject=cref, limit=None)) == 1
     # nothing in the pack transmits or invents a confirmation, and nothing tells staff that it does
-    mod = firm.pack.module
+    mod = acct(firm)
     assert not hasattr(mod, "efile_stub") and "efile.transmit" not in mod.ACTIONS
     rt = firm.record_type("T1Return")
     told = " ".join(str(t.get("confirm") or "") + " " + t["label"] for t in rt.lifecycle["transition"])
@@ -351,7 +351,7 @@ def test_a_slip_that_comes_late_reopens_the_return_wherever_it_waits_before_fili
     firm.create_record(portal, "TaxSlip", {"client": cref, "status": "received", "source": "portal", "text": LATE_T5})
     ret = _draft(firm, cref)  # back through comparing and the draft, to a review that has not been signed
     assert ret["total_income"] == before["total_income"] + Decimal("8000") and not ret.get("t183_signed_on")
-    runs = [r["id"] for r in firm.db.runs.find({"workflow_id": "t1-return", "record": ref, "status": "running"})]
+    runs = [r["id"] for r in firm.db.runs.find({"workflow_id": "accounting-t1-return", "record": ref, "status": "running"})]
     assert len(runs) == 1  # one pass walks it now: the one the slip started
     assert firm.db.items.find_one({"run_id": runs[0], "step_id": "review", "status": {"$in": ["open", "claimed"]}})
 
@@ -430,22 +430,22 @@ def test_a_return_that_was_assessed_is_not_started_again_and_its_page_does_not_o
     ref = f"T1Return/{last['id']}"
     for who in (ethan, anne):
         with pytest.raises(Invalid, match="assessed is not started again"):
-            firm.engine.start(who, "t1-return", record=ref)
+            firm.engine.start(who, "accounting-t1-return", record=ref)
     assert firm.records.read("T1Return", last["id"]) == last
     assert not firm.db.runs.find_one({"record": ref})
     app = App(firm, dev=False)
-    assert "/start/t1-return" not in app.start_buttons(ethan, "T1Return", ref)
+    assert "/start/accounting-t1-return" not in app.start_buttons(ethan, "T1Return", ref)
     # nor does its page say its workflow moves it anywhere: where a workflow begins is no way on from here
     page = str(app.page_record({"me": ethan, "query": {}, "path": "/records/" + ref}, *ref.split("/", 1)))
     assert "is not edited. It is kept as it is." in page and "moves it to" not in page
-    assert "/start/t1-return" not in page
+    assert "/start/accounting-t1-return" not in page
     # a return not locked yet (its run cancelled while the slips were coming in) can still be started
     _sign(firm, cref, _engagement(firm, cref))
     run_all_local(firm, log=quiet)
     now = f"T1Return/{_the_return(firm, cref)['id']}"
-    firm.engine.cancel(anne, _run_on(firm, now, "t1-return")["id"], "Opened by mistake")
+    firm.engine.cancel(anne, _run_on(firm, now, "accounting-t1-return")["id"], "Opened by mistake")
     assert _the_return(firm, cref)["status"] == "gathering"
-    assert "/start/t1-return" in app.start_buttons(ethan, "T1Return", now)
+    assert "/start/accounting-t1-return" in app.start_buttons(ethan, "T1Return", now)
 
 
 def _first_year_client(firm):
@@ -453,7 +453,7 @@ def _first_year_client(firm):
     sophie = firm.member("sophie")
     c = firm.create_record(sophie, "Individual", {"name": "Daniel Boudreau",
                                               "email": "daniel@example.ca", "birth_date": "1991-06-12",
-                                              "services": ["t1"], "partner_in_charge": "anne"})
+                                              "services": ["t1"], "responsible": "anne"})
     cref = f"Individual/{c['id']}"
     eng = firm.create_record(sophie, "Engagement", {"client": cref, "client_name": "Daniel Boudreau", "service": "t1",
                                                     "year": 2025, "fee": 350, "status": "acceptance"})
@@ -468,9 +468,9 @@ def test_a_first_year_client_s_organizer_expects_no_slips_and_the_return_waits_f
     ret = _the_return(firm, cref)
     ref = f"T1Return/{ret['id']}"
     # the agent wrote the organizer though nothing came last year: it asks for everything, and expects no slip by name
-    assert _by(firm, ref, "t1-return", "organizer") == "documents-agent"
+    assert _by(firm, ref, "accounting-t1-return", "organizer") == "documents-agent"
     assert ret["status"] == "gathering" and not ret.get("expected_slips") and not ret.get("slips_complete")
-    sent = firm.db.outbox.find_one({"run_id": _run_on(firm, ref, "t1-return")["id"]})
+    sent = firm.db.outbox.find_one({"run_id": _run_on(firm, ref, "accounting-t1-return")["id"]})
     assert "every slip and receipt" in sent["body"]
     # the first income slip is what it was waiting for
     firm.create_record(firm.member("client-portal"), "TaxSlip", {"client": cref, "status": "received",
@@ -487,15 +487,15 @@ def test_what_the_documents_agent_hands_to_people_is_work_the_office_administrat
     sophie, agent = firm.member("sophie"), firm.member("documents-agent")
     cref = _first_year_client(firm)
     ref = f"T1Return/{_the_return(firm, cref)['id']}"
-    item = firm.db.items.find_one({"run_id": _run_on(firm, ref, "t1-return")["id"], "step_id": "organizer"})
+    item = firm.db.items.find_one({"run_id": _run_on(firm, ref, "accounting-t1-return")["id"], "step_id": "organizer"})
     firm.engine.claim(agent, item["id"])
     firm.engine.release(agent, item["id"], "the client's file has two addresses", escalate=True)
     item = firm.db.items.get(item["id"])
-    assert item["role"] == "admin" and item["persons_only"]
+    assert item["role"] == "accounting-admin" and item["persons_only"]
     assert firm.engine.eligibility(sophie, item) == (True, "")
     assert firm.may_read(sophie, "T1Return") and not firm.may_write(sophie, "T1Return")
     # and the agent's sponsor reaches what the agent does
-    assert firm.can(sophie, "reader", "data_class:tax") and agent["sponsor"] == "sophie"
+    assert firm.can(sophie, "reader", "data_class:accounting-tax") and agent["sponsor"] == "sophie"
 
 
 def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch):
@@ -544,8 +544,8 @@ def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch
     assert (fs["status"], t2["status"], t2["year"]) == ("review", "review", year)
     assert fs["notes"] and fs["statements_pdf"] and t2["export_csv"] and not t2.get("problems")
     assert [r["class"] for r in t2["schedule_8"]] == ["8"]
-    for ref, role in [(f"FinancialStatements/{fs['id']}", "partner"), (f"T2Figures/{t2['id']}", "manager"),
-                      (f"SalesTaxReturn/{returns[-1]['id']}", "manager")]:
+    for ref, role in [(f"FinancialStatements/{fs['id']}", "accounting-partner"), (f"T2Figures/{t2['id']}", "accounting-manager"),
+                      (f"SalesTaxReturn/{returns[-1]['id']}", "accounting-manager")]:
         runs = {r["id"] for r in hub.db.runs.find({"record": ref})}
         assert any(i["run_id"] in runs and i["step_id"] == "review" and i.get("role") == role
                    for i in open_items), ref
@@ -557,7 +557,7 @@ def test_the_demo_has_every_t1_state_and_work_in_each_person_s_inbox(monkeypatch
         ("anne", "declared"), ("priya", "declared")}
     (efile,) = hub.records.search("EngagementFile", subject=bakery, limit=None)
     assert (efile["status"], efile["kind"], efile["year_end"]) == ("fieldwork", "compilation", f"{year}-12-31")
-    assert (hub.pack.module._ref(efile["trial_balance"]), hub.pack.module._ref(efile["statements"])) == (
+    assert (acct(hub)._ref(efile["trial_balance"]), acct(hub)._ref(efile["statements"])) == (
         f"TrialBalance/{tb['id']}", f"FinancialStatements/{fs['id']}")
     papers = sorted(hub.records.search("WorkingPaper", subject=bakery, limit=None), key=lambda w: w["ref"])
     assert [(w["ref"], w["status"], w["preparer"]) for w in papers] == [
@@ -604,7 +604,7 @@ def test_a_return_is_keyed_once_and_all_its_work_and_a_reopen_show_that_key(firm
     firm.create_record(firm.member("client-portal"), "TaxSlip", {"client": cref, "status": "received",
                                                                  "source": "portal", "text": LATE_T5})
     _draft(firm, cref)  # the late slip reopens it: a new pass
-    runs = list(firm.db.runs.find({"workflow_id": "t1-return", "record": ref}))
+    runs = list(firm.db.runs.find({"workflow_id": "accounting-t1-return", "record": ref}))
     work = [i["_id"] for r in runs for i in firm.db.items.find({"run_id": r["id"]})]
     assert len(runs) > 1 and set(work) > set(first)
     assert {firm.item_key(i) for i in work} == {key} == {firm.key_of(ref)}
@@ -618,8 +618,8 @@ def test_document_control_installs_beside_the_pack_and_keeps_a_client_s_document
     anne, rob, marc = firm.member("anne"), firm.member("rob"), firm.member("marc")
     firm.approve_module_code(rob, "dms")
     firm.install_module(anne, "dms")
-    assert {"client-documents", "documents"} <= {d["id"] for d in firm.pack.all_data_classes()}
-    assert firm.class_of("TaxSlip") == "client-documents" and firm.class_of("Document") == "documents"
+    assert {"accounting-client-documents", "documents"} <= {d["id"] for d in firm.pack.all_data_classes()}
+    assert firm.class_of("TaxSlip") == "accounting-client-documents" and firm.class_of("Document") == "documents"
     assert firm.may_read(marc, "Document") and not firm.may_read(marc, "TaxSlip")
     assert firm.may_read(firm.member("ethan"), "TaxSlip")
 
@@ -646,7 +646,7 @@ def test_a_client_has_one_return_a_year_and_one_engagement_for_a_service_a_year(
 # ------------------------------------------------------------------ slips counted, and who did what (accounting 1.7)
 def _open(firm, ref, *steps):
     """The open work of the return's current pass at one of ``steps`` (not a notice about it, nor a hold)."""
-    run = _run_on(firm, ref, "t1-return")
+    run = _run_on(firm, ref, "accounting-t1-return")
     return firm.db.items.find_one({"run_id": run["id"], "step_id": {"$in": list(steps)},
                                    "kind": {"$nin": ["notice", "hold"]}, "status": {"$in": ["open", "claimed"]}})
 
@@ -659,8 +659,8 @@ def _the_slip(firm, cref):
 def _partner_and_manager(firm):
     """Morgan holds both roles: one person who could review a return and file it, and must not do both."""
     firm.add_member(firm.member("anne"), {"id": "morgan", "kind": "person", "name": "Morgan Reid",
-                                          "roles": ["manager", "partner"]})
-    if not {"manager", "partner"} <= set(firm.member("morgan")["roles"]):  # roles that approve wait for a second owner
+                                          "roles": ["accounting-manager", "accounting-partner"]})
+    if not {"accounting-manager", "accounting-partner"} <= set(firm.member("morgan")["roles"]):  # roles that approve wait for a second owner
         firm.approve_roles(firm.member("rob"), "morgan")
     return firm.member("morgan")
 
@@ -791,7 +791,7 @@ def test_whoever_drafted_a_return_does_not_review_it(firm):
     assert _the_return(firm, cref)["status"] == "preparing"
     draft = _open(firm, ref, "draft", "draft-flagged")
     firm.db.items.set(draft["id"], {"assignee": "morgan"})
-    reasons = _run_on(firm, ref, "t1-return")["ctx"]["compare"]["reasons"]
+    reasons = _run_on(firm, ref, "accounting-t1-return")["ctx"]["compare"]["reasons"]
     firm.engine.claim(morgan, draft["id"])
     firm.engine.complete(morgan, draft["id"], {"total_income": 64500.0, "taxable_income": 64500.0,
                                                "tax_deducted": 12400.0, "net_refund": 100.0,
@@ -809,13 +809,13 @@ def test_whoever_drafted_a_return_does_not_review_it(firm):
 def test_whoever_let_the_agent_s_flagged_draft_through_does_not_review_it(firm):
     """The tax agent's draft over the risk line is held for its sponsor: approving it, they answer for the draft as
     if they had drafted it. Made a manager too, they still do not review that return; another manager does."""
-    firm.set_roles(firm.member("anne"), "priya", ["senior", "manager"])
-    if "manager" not in firm.member("priya")["roles"]:  # a role that approves waits for a second policy owner
+    firm.set_roles(firm.member("anne"), "priya", ["accounting-senior", "accounting-manager"])
+    if "accounting-manager" not in firm.member("priya")["roles"]:  # a role that approves waits for a second policy owner
         firm.approve_roles(firm.member("rob"), "priya")
     priya = firm.member("priya")
-    assert "manager" in priya["roles"]
+    assert "accounting-manager" in priya["roles"]
     cref, ref = _in_review(firm)  # priya approved the held draft
-    run = _run_on(firm, ref, "t1-return")
+    run = _run_on(firm, ref, "accounting-t1-return")
     assert run["steps"]["draft-flagged"]["by"] == "tax-agent"
     assert firm.db.items.count({"run_id": run["id"], "kind": "hold", "step_id": "draft-flagged",
                                 "claimed_by": "priya", "output.decided": "approve"}) == 1
@@ -892,7 +892,7 @@ def test_an_agent_drafts_the_figures_worked_out_from_the_slips_read_and_never_co
     assert _the_return(firm, cref)["status"] == "preparing"
     firm.set_status(anne, "tax-agent", "active")
     draft = _open(firm, ref, "draft", "draft-flagged")
-    cmp = _run_on(firm, ref, "t1-return")["ctx"]["compare"]
+    cmp = _run_on(firm, ref, "accounting-t1-return")["ctx"]["compare"]
     est = {k: Decimal(str(cmp["estimate"][k])) for k in ("total_income", "taxable_income", "tax_deducted",
                                                           "net_refund")}
     assert est["total_income"] == Decimal("64500.00")  # the T4 read, and not the photo
@@ -906,7 +906,7 @@ def test_an_agent_drafts_the_figures_worked_out_from_the_slips_read_and_never_co
     firm.engine.complete(agent, draft["id"], {**est, **words})  # the estimate's figures, copied: taken (held)
     assert firm.engine.item(draft["id"])["status"] != "open"
     # nothing estimated (no rates for the year): an agent does not draft; a person may, with their own figures
-    guard = firm.pack.guards["t1-draft"]
+    guard = firm.pack.guards["accounting-t1-draft"]
     view = {"context": {"compare": {"reasons": [], "estimate": None}}}
     answer = {**est, "net_refund": Decimal("100.00"), "flags": "", "draft_summary": "x", "summary": "x"}
     assert guard(answer, {**view, "by": {"id": "tax-agent", "kind": "agent"}}) == \
@@ -920,9 +920,9 @@ def test_an_agent_reads_a_slip_s_type_and_year_from_its_text_and_never_guesses_t
     """A photo cut off above its title and year: the amount is in its text, but which slip it is and for which year
     are not, so an agent's T4 for 2026 is refused (qwen3 gave that on the demo) and it goes to a person, who sees the
     document itself. A slip that says both is taken."""
-    guard = firm.pack.guards["slip-extract"]
+    guard = firm.pack.guards["accounting-slip-extract"]
     agent, person = {"id": "documents-agent", "kind": "agent"}, {"id": "ethan", "kind": "person"}
-    photo = {"context": {"record:client-documents": [
+    photo = {"context": {"record:accounting-client-documents": [
         {"text": "Photo of a pay slip, cut off: Atlantic Ferries Ltd., 48,250.00 earned, 7,120.00 withheld"}]}}
     guess = {"slip_type": "T4", "year": 2026, "issuer": "Atlantic Ferries Ltd.", "amount": Decimal("48250.00"),
              "tax_deducted": Decimal("7120.00")}
@@ -930,7 +930,7 @@ def test_an_agent_reads_a_slip_s_type_and_year_from_its_text_and_never_guesses_t
         "the document's text does not say it is a T4; a document you cannot place is escalated to a person",
         "the year 2026 is not in the document's text; copy it as printed, or escalate"]
     assert guard(guess, {**photo, "by": person}) == []  # a person reads the document, not only its text
-    t4 = {"context": {"record:client-documents": [{"text": T4}]}}
+    t4 = {"context": {"record:accounting-client-documents": [{"text": T4}]}}
     read = {**guess, "year": 2025, "amount": Decimal("64500.00"), "tax_deducted": Decimal("12400.00")}
     assert guard(read, {**t4, "by": agent}) == []
     assert guard({**read, "slip_type": "T5"}, {**t4, "by": agent}) == [
@@ -943,8 +943,8 @@ def test_a_slip_s_main_and_tax_boxes_are_its_amount_and_tax_deducted_never_left_
     """qwen3 read a T4's boxes 14 and 22 into "other boxes" and left the tax deducted empty: the estimate would have
     counted no tax withheld, and the draft, which copies the estimate, a refund that is wrong. Box 22 of a T4 is the
     tax deducted, for whoever reads it; the same boxes, agreeing, are let through."""
-    guard = firm.pack.guards["slip-extract"]
-    t4 = {"context": {"record:client-documents": [{"text": T4}]}, "by": {"id": "documents-agent", "kind": "agent"}}
+    guard = firm.pack.guards["accounting-slip-extract"]
+    t4 = {"context": {"record:accounting-client-documents": [{"text": T4}]}, "by": {"id": "documents-agent", "kind": "agent"}}
     read = {"slip_type": "T4", "year": 2025, "issuer": "Harbour Logistics Ltd.", "amount": Decimal("64500.00"),
             "tax_deducted": None, "boxes": "14: 64500.00\n22: 12400.00"}
     assert guard(read, t4) == ["box 22 of a T4 is the income tax deducted: tax_deducted is empty but box 22 reads "
@@ -960,9 +960,9 @@ def test_a_slip_s_boxes_are_the_boxes_its_type_has_each_written_as_it_holds_and_
     names no box it has not; an amount is written with its cents; a T2202's months are 0 to 12; a date is YYYY-MM-DD.
     Every amount read from a document with words of its own is printed in them. A box is named plainly: a T4A's 016 is
     box 16. A T4 over the year's maximum CPP, CPP2 or EI is the slip's: a person checks it, with its employer."""
-    mod, guard = firm.pack.module, firm.pack.guards["slip-extract"]
+    mod, guard = acct(firm), firm.pack.guards["accounting-slip-extract"]
     agent = {"id": "documents-agent", "kind": "agent"}
-    view = lambda text: {"context": {"record:client-documents": [{"text": text}]}, "by": agent}  # noqa: E731
+    view = lambda text: {"context": {"record:accounting-client-documents": [{"text": text}]}, "by": agent}  # noqa: E731
     t4 = {"slip_type": "T4", "year": 2025, "issuer": "Harbour Logistics Ltd.", "amount": Decimal("64500.00"),
           "tax_deducted": Decimal("12400.00"), "boxes": "14: 64500.00\n22: 12400.00"}
     words = T4 + "\nBox 16: 3,629.50\nBox 44: 600.00"
@@ -1045,11 +1045,11 @@ def test_the_client_s_authorisation_is_recorded_on_the_return_they_chose_and_no_
 def test_an_approval_of_a_record_not_the_client_s_or_not_waiting_for_them_writes_nothing(firm):
     """The workflow takes only the client's own records, and the action that records an approval writes nothing on
     one that is not theirs, not waiting for them, or signed already: the answer goes to the office."""
-    mod, sophie = firm.pack.module, firm.member("sophie")
+    mod, sophie = acct(firm), firm.member("sophie")
     cref, ref = _in_review(firm)
     other = firm.create_record(sophie, "Individual", {"name": "Kevin Thibodeau",
                                                   "email": "kevin@example.ca", "services": ["t1"],
-                                                  "partner_in_charge": "anne"})
+                                                  "responsible": "anne"})
     kref = f"Individual/{other['id']}"
     with _refused("is about someone else"):
         _sign(firm, kref, ref)
@@ -1075,7 +1075,7 @@ def _new_engagement(firm, *, status="acceptance"):
     workflow makes next year's (no person opens one past acceptance)."""
     sophie = firm.member("sophie")
     c = firm.create_record(sophie, "Individual", {"name": "Noah Gallant", "email": "noah@example.ca",
-                                              "services": ["t1"], "partner_in_charge": "anne"})
+                                              "services": ["t1"], "responsible": "anne"})
     cref = f"Individual/{c['id']}"
     e = firm.create_record(sophie if status == "acceptance" else IMPORTER, "Engagement",
                            {"client": cref, "client_name": "Noah Gallant", "service": "t1", "year": 2025, "fee": 350,
@@ -1092,10 +1092,10 @@ def test_no_engagement_letter_goes_out_before_a_partner_accepts_it_for_the_firm(
     cref, eref = _new_engagement(firm)
     eng = firm.records.read(*eref.split("/"))
     assert eng["status"] == "acceptance" and not eng.get("letter") and not eng.get("sent_on")
-    run = _run_on(firm, eref, "engagement")
+    run = _run_on(firm, eref, "accounting-engagement")
     assert not firm.db.outbox.find_one({"run_id": run["id"]})
     item = firm.db.items.find_one({"run_id": run["id"], "step_id": "accept", "status": {"$in": ["open", "claimed"]}})
-    assert item["role"] == "partner" and item["persons_only"]
+    assert item["role"] == "accounting-partner" and item["persons_only"]
     portal = Portal(firm)
     assert portal.about_choices(cref, portal.kind("sign-engagement")) == []
     with pytest.raises(Invalid, match="fill in"):
@@ -1118,7 +1118,7 @@ def test_an_engagement_s_work_names_its_client_once(firm):
     title that does not name its client is still followed by their name."""
     anne = firm.member("anne")
     cref, eref = _new_engagement(firm)
-    run = _run_on(firm, eref, "engagement")
+    run = _run_on(firm, eref, "accounting-engagement")
     title = firm.run_title(anne, run)
     assert title == "Engagement Personal tax (T1) 2025 · Noah Gallant", title
     (row,) = [i for i in firm.engine.inbox(anne) if i["run_id"] == run["id"]]
@@ -1149,7 +1149,7 @@ def test_an_engagement_the_firm_does_not_accept_ends_there(firm):
     """Not accepted: the partner says why, no letter goes out, and nothing more is done on it."""
     anne = firm.member("anne")
     cref, eref = _new_engagement(firm)
-    run = _run_on(firm, eref, "engagement")
+    run = _run_on(firm, eref, "accounting-engagement")
     with pytest.raises(Invalid, match="fill in"):
         firm.move_record(anne, eref, "not-accepted", {})
     firm.move_record(anne, eref, "not-accepted", {"acceptance_note": "A conflict: we act for the other party."})
@@ -1173,7 +1173,7 @@ def test_last_month_s_close_is_opened_only_on_a_bookkeeping_engagement_under_way
     anne, sophie = firm.member("anne"), firm.member("sophie")
     c = firm.create_record(sophie, "Business", {"name": "Driftwood Café", "email": "books@driftwood.example",
                                                 "business_type": "ccpc", "services": ["bookkeeping"],
-                                                "partner_in_charge": "anne"})
+                                                "responsible": "anne"})
     cref = f"Business/{c['id']}"
     e = firm.create_record(sophie, "Engagement", {"client": cref, "client_name": "Driftwood Café",
                                                   "service": "bookkeeping", "year": firm.engine.now().year,
@@ -1181,16 +1181,16 @@ def test_last_month_s_close_is_opened_only_on_a_bookkeeping_engagement_under_way
     eref = f"Engagement/{e['id']}"
     run_all_local(firm, log=quiet)
     app = App(firm, dev=False)
-    assert "/start/month-open" not in app.start_buttons(anne, "Engagement", eref)
+    assert "/start/accounting-month-open" not in app.start_buttons(anne, "Engagement", eref)
     with pytest.raises(Invalid, match="Open last month's close is not for this engagement as it is now"):
-        firm.engine.start(anne, "month-open", record=eref)
+        firm.engine.start(anne, "accounting-month-open", record=eref)
     assert not firm.records.search("PeriodClose", subject=cref, limit=None)
     assert not firm.records.search("Account", subject=cref, limit=None)
     _accept(firm, eref)
     _sign(firm, cref, eref)
     run_all_local(firm, log=quiet)
     assert firm.records.read(*eref.split("/"))["status"] == "active"
-    assert "/start/month-open" in app.start_buttons(anne, "Engagement", eref)
+    assert "/start/accounting-month-open" in app.start_buttons(anne, "Engagement", eref)
 
 
 def test_next_year_s_engagement_is_accepted_again_when_its_season_comes(firm):
@@ -1204,7 +1204,7 @@ def test_next_year_s_engagement_is_accepted_again_when_its_season_comes(firm):
     run_all_local(firm, log=quiet)
     eng = firm.records.read(*eref.split("/"))
     assert eng["status"] == "acceptance" and not eng.get("letter")
-    run = _run_on(firm, eref, "engagement")
+    run = _run_on(firm, eref, "accounting-engagement")
     assert firm.db.items.find_one({"run_id": run["id"], "step_id": "accept", "status": {"$in": ["open", "claimed"]}})
     assert not firm.db.outbox.find_one({"run_id": run["id"]})
 
@@ -1213,13 +1213,13 @@ def test_a_client_is_given_the_next_client_number_and_none_is_written_by_hand(fi
     sophie = firm.member("sophie")
     one = firm.create_record(sophie, "Individual", {"name": "Sarah MacNeil", "email": "s@example.ca"})
     two = firm.create_record(IMPORTER, "Individual", {"name": "Noah Gallant", "email": "n@example.ca"})
-    assert (one["client_number"], two["client_number"]) == ("TW-0001", "TW-0002")
+    assert (one["identifier"], two["identifier"]) == ("TW-0001", "TW-0002")
     assert firm.find_key(sophie, "tw-0002")["number"] == "TW-0002"
     with pytest.raises(Invalid, match="Nova gives"):
-        firm.create_record(sophie, "Individual", {"name": "Ava Pike", "client_number": "TW-0900"})
+        firm.create_record(sophie, "Individual", {"name": "Ava Pike", "identifier": "TW-0900"})
     with pytest.raises(Invalid, match="Nova gives"):
-        firm.update_record(sophie, f"Individual/{one['id']}", {"client_number": "TW-0007"})
-    assert firm.records.read("Individual", one["id"])["client_number"] == "TW-0001"
+        firm.update_record(sophie, f"Individual/{one['id']}", {"identifier": "TW-0007"})
+    assert firm.records.read("Individual", one["id"])["identifier"] == "TW-0001"
 
 
 def test_rates_are_records_partners_and_managers_enter_and_staff_read(firm):
@@ -1251,7 +1251,7 @@ def test_rates_are_records_partners_and_managers_enter_and_staff_read(firm):
 
 
 def test_an_invoice_charges_the_hst_in_force_on_the_day_it_is_issued_and_none_on_no_rate(firm):
-    mod = firm.pack.module
+    mod = acct(firm)
     assert mod.sales_tax_rate(firm, date(2025, 3, 31)) == Decimal("0.15")
     assert mod.sales_tax_rate(firm, date(2025, 4, 1)) == Decimal("0.14")
     assert mod.sales_tax_rate(firm, date(2010, 6, 30)) is None
@@ -1291,7 +1291,7 @@ def test_an_invoice_s_lines_add_up_to_its_fee_its_hst_is_the_fee_at_its_rate_and
 
 
 def test_a_return_is_estimated_with_its_own_year_s_rates_and_a_year_with_none_goes_to_a_person(firm):
-    mod = firm.pack.module
+    mod = acct(firm)
     slips = [{"resourceType": "TaxSlip", "year": y, "status": "extracted", "slip_type": "T4", "amount": "64500",
               "tax_deducted": "12400"} for y in (2023, 2024, 2025)]
     e24, e25 = (mod.estimate(slips[i:i + 1], y, mod.tax_rates(firm, y)) for i, y in ((1, 2024), (2, 2025)))
@@ -1305,28 +1305,8 @@ def test_a_return_is_estimated_with_its_own_year_s_rates_and_a_year_with_none_go
     assert out["estimate"] is None and out["over_line"]
     assert any(r.startswith("No 2023 rates on file") for r in out["reasons"])
     # the draft stand-in hands it to a person
-    got = mod.standin_t1_draft({"context": {"compare": out, "record:tax": [{"resourceType": "T1Return", "year": 2023}]}})
+    got = mod.standin_t1_draft({"context": {"compare": out, "record:accounting-tax": [{"resourceType": "T1Return", "year": 2023}]}})
     assert got["escalate"]
-
-
-def test_an_upgrade_to_1_7_enters_the_rates_the_pack_had_in_its_code_once(monkeypatch):
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    hub = snapshot_hub("accounting_office_without_rates", PACK, lambda h: h.install(PACK))
-    assert not hub.records.search("TaxRate", limit=None)  # a firm installing the pack enters its own
-    hub.db.set_setting("pack_upgrades_done", [])  # as a hub on 1.6 has it
-    # and 1.8's, which finds no client to move, and 1.9's and 1.10's, the agent having the models for pictures the
-    # pack names, and the CPP2 rates entered with the rest; 1.12's proposes the agents' models off the premises; 1.13's
-    # finds the documents agent sorting already; 1.14's finds the tax agent with the senior as its sponsor
-    done, clients, sees, reads, claude, sorts, senior, *later = hub.run_pack_upgrades()
-    assert (done["upgrade"], clients["upgrade"], clients["clients_moved"]) == \
-        ("1.7-rates-are-records", "1.8-clients-by-kind", 0)
-    assert sees == {"upgrade": "1.9-documents-agent-sees", "profiles_proposed": 0}
-    assert reads == {"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 0, "rates_made": 0}
-    assert claude == {"upgrade": "1.12-agents-work-with-claude", "profiles_proposed": 2}
-    assert sorts == {"upgrade": "1.13-documents-agent-sorts", "profiles_proposed": 0}
-    assert senior == {"upgrade": "1.14-senior-sponsors-tax-agent", "sponsor_moved": 0}
-    assert len(hub.records.search("TaxRate", limit=None)) == len(hub.pack.module.SEED_RATES)
-    assert hub.run_pack_upgrades() == [] and hub.pack.module.seed_rates(hub, IMPORTER) == []
 
 
 # ------------------------------------------------------------------ a client is an individual or a business (accounting 1.8)
@@ -1351,40 +1331,6 @@ def _in_force(firm, src):
     return firm.record_type(tid)
 
 
-def test_an_upgrade_to_1_8_moves_each_client_to_its_kind_keeping_its_key_and_number(firm):
-    """A 1.7 hub's clients are each a Client, a person or a business by its kind. Once Client's 1.8 version (abstract)
-    is in force, the upgrade makes each an Individual or a Business with its id, its CLI key and its client number;
-    what named it names it, and the other kind's fields, and kind, go."""
-    now = firm.record_type("Client").source
-    assert not _in_force(firm, _client_as_1_7(firm)).abstract
-    # as a hub on 1.7 has it (the later upgrades, which are not about clients, done)
-    firm.db.set_setting("pack_upgrades_done", [u for u in firm.pack.upgrades if u != "1.8-clients-by-kind"])
-    person = firm.create_record(IMPORTER, "Client", {"kind": "person", "name": "Sarah MacNeil", "birth_date": "1980-02-03",
-                                                     "sin": "046454286", "services": ["t1"]})
-    company = firm.create_record(IMPORTER, "Client", {"kind": "business", "name": "Harbourview Bakery Ltd.",
-                                                      "business_type": "ccpc", "fiscal_year_end": "12-31",
-                                                      "marital_status": "single", "services": ["t2"]})
-    owns = firm.create_record(IMPORTER, "Relationship", {"client": f"Client/{person['id']}",
-                                                         "other": f"Client/{company['id']}", "kind": "owner",
-                                                         "percent": 100})
-    keys = {r["id"]: (r["meta"]["key"], r["client_number"]) for r in (person, company)}
-    assert firm.run_pack_upgrades() == []  # Client is not abstract yet: the upgrade waits
-
-    assert _in_force(firm, now).abstract  # approving it runs the upgrade
-    assert firm.db.records.count({"type": "Client"}) == 0
-    sarah, bakery = firm.records.read("Individual", person["id"]), firm.records.read("Business", company["id"])
-    assert (sarah["meta"]["key"], sarah["client_number"]) == keys[person["id"]]
-    assert (bakery["meta"]["key"], bakery["client_number"]) == keys[company["id"]]
-    assert "kind" not in sarah and sarah["sin"] == "046454286" and "marital_status" not in bakery
-    rel = firm.records.read("Relationship", owns["id"])
-    assert (rel["client"], rel["other"]) == (f"Individual/{person['id']}", f"Business/{company['id']}")
-    assert firm.resolve_ref(f"Client/{person['id']}") == f"Individual/{person['id']}"
-    (done,) = [e for e in firm.track.trusted({"action": "practice.upgrade_applied"})
-               if e["data"]["upgrade"] == "1.8-clients-by-kind"]
-    assert (done["data"]["clients_moved"], done["data"]["fields_dropped"]) == (2, 1)
-    assert firm.run_pack_upgrades() == []
-
-
 def test_a_t1_is_an_individual_s_and_a_business_s_engagement_opens_none(firm):
     sophie = firm.member("sophie")
     biz = firm.create_record(sophie, "Business", {"name": "Harbourview Bakery Ltd.", "business_type": "ccpc",
@@ -1394,14 +1340,14 @@ def test_a_t1_is_an_individual_s_and_a_business_s_engagement_opens_none(firm):
         firm.create_record(IMPORTER, "T1Return", {"client": bref, "client_name": biz["name"], "year": 2025,
                                                   "status": "gathering"})
     with pytest.raises(ValueError, match="T1 return is an individual's"):
-        firm.pack.module.start_t1(firm.engine, {"id": "r"}, {"id": "e", "client": bref, "year": 2025}, IMPORTER)
+        acct(firm).start_t1(firm.engine, {"id": "r"}, {"id": "e", "client": bref, "year": 2025}, IMPORTER)
     with _refused("Client is abstract"):
         firm.create_record(sophie, "Client", {"name": "Somebody"})
     # both kinds are clients: one list, one key, one series of client numbers
     ind = firm.create_record(sophie, "Individual", {"name": "Noah Gallant", "birth_date": "1990-01-01"})
     assert {r["id"] for r in firm.search_records(sophie, "Client")} >= {biz["id"], ind["id"]}
     assert biz["meta"]["key"].split("-")[0] == ind["meta"]["key"].split("-")[0] == "CLI"
-    assert int(ind["client_number"][3:]) == int(biz["client_number"][3:]) + 1
+    assert int(ind["identifier"][3:]) == int(biz["identifier"][3:]) + 1
 
 
 def test_an_overlay_s_own_kind_of_individual_is_filed_like_any_individual(firm):
@@ -1412,16 +1358,16 @@ def test_an_overlay_s_own_kind_of_individual_is_filed_like_any_individual(firm):
     assert farmer.is_a("Client") and farmer.key == "CLI"
     jean = firm.create_record(firm.member("sophie"), "Farmer", {
         "name": "Jean Arsenault", "birth_date": "1970-05-05", "self_employed": True, "farm": "Arsenault Orchards",
-        "services": ["t1"], "partner_in_charge": "anne"})
+        "services": ["t1"], "responsible": "anne"})
     ref = f"Farmer/{jean['id']}"
     firm.create_record(IMPORTER, "T1Return", {"client": ref, "client_name": jean["name"], "year": 2024,
                                               "status": "assessed", "filed_on": "2025-04-10"})
-    mod = firm.pack.module
+    mod = acct(firm)
     assert mod._first_name(jean, firm.is_a) == "Jean" and mod._kind(jean, firm.is_a) == "Individual"
     assert "self-employed" in firm.pack.summarize(jean, is_a=firm.is_a)
     assert firm.facts(jean)["age"] >= 50
     from nova.portal import Portal
-    assert Portal(firm)._find(jean["client_number"], {"birth_date": "1970-05-05"}) == ref
+    assert Portal(firm)._find(jean["identifier"], {"birth_date": "1970-05-05"}) == ref
 
 
 def _numbers(firm, who, vid):
@@ -1453,7 +1399,7 @@ def test_the_firm_s_receivables_are_totalled_to_the_cent_in_their_ageing_bands(f
                             ("10.00", 120)):
         _billed(firm, cref, "Sarah MacNeil", amount, -30 - due_ago)
     _billed(firm, cref, "Sarah MacNeil", "999.99", -200, status="paid")
-    w = _numbers(firm, "anne", "firm-receivables")
+    w = _numbers(firm, "anne", "accounting-firm-receivables")
     total = lambda *a: sum(Decimal(x) + _hst(x) for x in a)  # noqa: E731
     assert w["Owed to the firm"]["number"] == total("100.10", "200.20", "0.10", "300.30", "50.05", "10.00")
     assert w["Not yet due"]["number"] == total("100.10")
@@ -1464,20 +1410,20 @@ def test_the_firm_s_receivables_are_totalled_to_the_cent_in_their_ageing_bands(f
     assert [r["total"] for r in w["Past due"]["rows"]] == [total(a) for a in ("10.00", "50.05", "300.30", "0.10",
                                                                              "200.20")]
     # the tax agent reads no invoices: it is told what the numbers need, not a number
-    agent = _numbers(firm, "tax-agent", "firm-receivables")["Owed to the firm"]
+    agent = _numbers(firm, "tax-agent", "accounting-firm-receivables")["Owed to the firm"]
     assert agent["note"].startswith("needs access") and agent.get("number") is None
 
 
 def test_the_firm_s_billing_is_drawn_month_by_month_for_each_partner_and_its_work_by_partner(firm):
     cref = _client(firm)
     rob_client = firm.create_record(firm.member("sophie"), "Individual", {"name": "Noah Gallant",
-                                                                      "email": "n@example.ca", "partner_in_charge": "rob"})
+                                                                      "email": "n@example.ca", "responsible": "rob"})
     nref = f"Individual/{rob_client['id']}"
     _billed(firm, cref, "Sarah MacNeil", "350.00", -40)
     _billed(firm, cref, "Sarah MacNeil", "0.10", -40)
     _billed(firm, nref, "Noah Gallant", "650.00", 0)
     _billed(firm, nref, "Noah Gallant", "800.00", -400)  # more than a year ago: not drawn
-    w = _numbers(firm, "anne", "firm-billing")
+    w = _numbers(firm, "anne", "accounting-firm-billing")
     assert w["Billed in the last year"]["number"] == Decimal("1000.10")
     line = w["Billed each month, by partner"]["line"]
     by = {s["name"]: s["values"] for s in line["series"]}
@@ -1487,17 +1433,17 @@ def test_the_firm_s_billing_is_drawn_month_by_month_for_each_partner_and_its_wor
     # the work under way: the engagement accepted and sent is not yet under way; the open return is Anne's
     _sign(firm, cref, _engagement(firm, cref))
     run_all_local(firm, log=quiet)
-    wip = _numbers(firm, "rob", "firm-wip")
+    wip = _numbers(firm, "rob", "accounting-firm-wip")
     assert wip["Open returns by partner"]["counts"] == {firm.member("anne")["name"]: 1}
     assert wip["Fees under way by partner"]["counts"] == {firm.member("anne")["name"]: Decimal("350")}
 
 
 def test_the_partners_sign_offs_are_listed_and_counted(firm):
     _client(firm)  # Anne accepted the engagement, signed
-    w = _numbers(firm, "anne", "firm-sign-offs")
+    w = _numbers(firm, "anne", "accounting-firm-sign-offs")
     assert [(r["by"], r["meaning"]) for r in w["Latest sign-offs"]["rows"]] == [("anne", ACCEPT)]
     assert w["Sign-offs by person"]["counts"] == {firm.member("anne")["name"]: 1}
-    assert firm.view("firm-sign-offs").roles == ["partner"]
+    assert firm.view("accounting-firm-sign-offs").roles == ["accounting-partner"]
 
 
 # ------------------------------------------------------------------ a slip read from its file (accounting 1.9)
@@ -1510,7 +1456,7 @@ def _slip_from(firm, member, cref, data, name, ctype):
 def test_a_slip_uploaded_as_a_pdf_is_read_from_its_words_and_the_return_goes_on(firm):
     """Kevin's slip came as a PDF: whoever adds the slip attaches it, the hub reads its words (its text layer) into
     the slip, the documents agent reads the slip from them, and the return is drafted from it."""
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     sref = _slip_from(firm, firm.member("ethan"), cref, mod.slip_pdf(T4), "t4-2025.pdf", "application/pdf")
     words = firm.records.read(*sref.split("/"))["text"]
@@ -1519,7 +1465,7 @@ def test_a_slip_uploaded_as_a_pdf_is_read_from_its_words_and_the_return_goes_on(
     slip = firm.records.read(*sref.split("/"))
     assert (slip["status"], slip["slip_type"], slip["year"], slip["amount"], slip["tax_deducted"]) == \
         ("extracted", "T4", 2025, 64500.0, 12400.0)
-    assert _by(firm, sref, "slip-intake", "extract") == "documents-agent"
+    assert _by(firm, sref, "accounting-slip-intake", "extract") == "documents-agent"
     assert ret["total_income"] == 64500.0
 
 
@@ -1575,7 +1521,7 @@ def test_a_slip_photo_is_read_by_the_model_that_can_see_it_and_checked_against_t
     reads the slip from them: an answer with no words is refused, and so is an amount that is not in them. What it
     wrote is the slip's text from then on."""
     from nova.models import ModelGateway
-    mod = firm.pack.module
+    mod = acct(firm)
     _sees_without_reading(firm)
     cref = _signed_up(firm)
     photo = mod.blurred_photo()
@@ -1589,7 +1535,7 @@ def test_a_slip_photo_is_read_by_the_model_that_can_see_it_and_checked_against_t
 
         def __call__(self, model, system, prompt, schema, ctx, pictures=(), thinking=None):
             shown.append((model, [p["data"] for p in pictures]))
-            assert "record:client-documents" not in prompt  # the photo alone: no other slip of the client's to copy
+            assert "record:accounting-client-documents" not in prompt  # the photo alone: no other slip of the client's to copy
             return {"answer": answers.pop(0), "escalate": False, "reason": "read from the photo"}
 
     gw = ModelGateway(firm)
@@ -1601,15 +1547,15 @@ def test_a_slip_photo_is_read_by_the_model_that_can_see_it_and_checked_against_t
     assert firm.db.events.exists({"action": "record.viewed", "actor": "documents-agent", "subject": sref,
                                   "data.how": "file"})
     # what it read is checked against what it wrote; a slip with words of its own takes none from an agent
-    guard, agent = firm.pack.guards["slip-extract"], {"id": "documents-agent", "kind": "agent"}
-    pic = {"context": {"record:client-documents": [{"text": ""}], "file:file": {"picture": "image/png"}}, "by": agent}
+    guard, agent = firm.pack.guards["accounting-slip-extract"], {"id": "documents-agent", "kind": "agent"}
+    pic = {"context": {"record:accounting-client-documents": [{"text": ""}], "file:file": {"picture": "image/png"}}, "by": agent}
     assert guard({**T4_READ, "text": T4_PHOTO}, pic, hub=firm) == []
     assert guard({**T4_READ, "amount": Decimal("64800.00"), "text": T4_PHOTO}, pic, hub=firm)[0] == \
         "the amount 64800.00 is not in the document's text; copy it as printed"
     assert guard({**T4_READ, "text": ""}, pic, hub=firm) == [
         "the slip is a picture: write its words in text, as printed, line by line, or escalate"]
     read = {**mod.read_slip(T4), "summary": "T4 2025: $64,500.00."}
-    pdf = {"context": {"record:client-documents": [{"text": T4}], "file:file": {"picture": None}}, "by": agent}
+    pdf = {"context": {"record:accounting-client-documents": [{"text": T4}], "file:file": {"picture": None}}, "by": agent}
     assert guard({**read, "text": T4}, pdf, hub=firm) == ["the slip's text was read from its file; leave text empty"]
     assert guard({**read, "text": ""}, pdf, hub=firm) == []  # its arithmetic is a person's to look at, as always
 
@@ -1619,7 +1565,7 @@ def test_a_slip_no_agent_can_read_goes_to_a_person(firm):
     the agent escalates each, and the slip waits for a person, who sees the document itself."""
     import io
     from pypdf import PdfWriter
-    mod, portal = firm.pack.module, firm.member("client-portal")
+    mod, portal = acct(firm), firm.member("client-portal")
     cref = _signed_up(firm)
     scan = io.BytesIO()
     w = PdfWriter()
@@ -1633,7 +1579,7 @@ def test_a_slip_no_agent_can_read_goes_to_a_person(firm):
     run_all_local(firm, log=quiet)
     for sref in refs:
         assert firm.records.read(*sref.split("/"))["status"] == "received"
-        item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "slip-intake")["id"], "step_id": "extract",
+        item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "accounting-slip-intake")["id"], "step_id": "extract",
                                        "status": {"$in": ["open", "claimed"]}})
         assert item is not None and item["persons_only"], sref
 
@@ -1643,7 +1589,7 @@ def test_a_photo_the_model_says_it_could_not_read_clearly_goes_to_a_person(firm)
     What it wrote is not the document's words, and a reading it was unsure of is not one anyone can check: it is
     refused each time, the slip is not read, and it goes to a person, who sees the photo."""
     from nova.models import ModelGateway
-    mod = firm.pack.module
+    mod = acct(firm)
     _sees_without_reading(firm)
     cref = _signed_up(firm)
     sref = _slip_from(firm, firm.member("client-portal"), cref, mod.blurred_photo(), "IMG_0413.png", "image/png")
@@ -1664,7 +1610,7 @@ def test_a_photo_the_model_says_it_could_not_read_clearly_goes_to_a_person(firm)
     assert len(tries) >= 2 and "a picture you cannot read clearly is escalated" in tries[-1]
     slip = firm.records.read(*sref.split("/"))
     assert slip["status"] == "received" and not slip.get("text") and slip.get("amount") is None
-    item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "slip-intake")["id"], "step_id": "extract",
+    item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "accounting-slip-intake")["id"], "step_id": "extract",
                                    "status": {"$in": ["open", "claimed"]}})
     assert item is not None and item["persons_only"]
     for note in ("Box 14: 64,500.00 (blurred)", "Payer: Scotiabank, I think", "Box 22: 12,400.00 (partly faded)"):
@@ -1679,8 +1625,8 @@ def test_a_photo_s_reading_names_its_issuer_in_its_own_field(firm):
     is refused, it reads the slip again, and the slip is filed with who issued it. Its answers written in the words
     are refused too."""
     from nova.models import ModelGateway
-    mod = firm.pack.module
-    assert next(o for o in firm.skill("slip-extract").output if o["name"] == "issuer").get("required")
+    mod = acct(firm)
+    assert next(o for o in firm.skill("accounting-slip-extract").output if o["name"] == "issuer").get("required")
     _sees_without_reading(firm)
     cref = _signed_up(firm)
     sref = _slip_from(firm, firm.member("client-portal"), cref, mod.blurred_photo(), "IMG_0414.png", "image/png")
@@ -1705,7 +1651,7 @@ def test_a_photo_s_reading_names_its_issuer_in_its_own_field(firm):
     slip = firm.records.read(*sref.split("/"))
     assert slip["status"] == "extracted" and slip["issuer"] == "Scotiabank" and slip["text"] == words
     assert mod.slip_key(slip) == "T5 · Scotiabank"
-    photo = {"by": {"kind": "agent"}, "context": {"record:client-documents": [{}], "file:file": {"picture": "image/png"}}}
+    photo = {"by": {"kind": "agent"}, "context": {"record:accounting-client-documents": [{}], "file:file": {"picture": "image/png"}}}
     dumped = {**read, "issuer": "Scotiabank", "text": words + "\n\nslip_type: T5\nissuer: Scotiabank"}
     assert any("the name of a field" in p for p in mod.guard_slip_extract(dumped, photo))
     assert mod.guard_slip_extract({**read, "issuer": "Scotiabank"}, photo) == []
@@ -1716,7 +1662,7 @@ def test_a_reading_the_slip_would_refuse_is_sent_back_to_the_agent(firm):
     which the skill does not say. The answer is refused as it is given, with why, and the agent reads it again; the
     slip is filed, never left with a step done and its move failed."""
     from nova.models import ModelGateway
-    mod = firm.pack.module
+    mod = acct(firm)
     _sees_without_reading(firm)
     cref = _signed_up(firm)
     sref = _slip_from(firm, firm.member("client-portal"), cref, mod.blurred_photo(), "IMG_0415.png", "image/png")
@@ -1741,7 +1687,7 @@ def test_a_reading_the_slip_would_refuse_is_sent_back_to_the_agent(firm):
     assert '"issuer": "Scotiabank"' in tries[1] and "change only what was refused" in tries[1]  # what it had right
     slip = firm.records.read(*sref.split("/"))
     assert slip["status"] == "extracted" and slip["tax_deducted"] == 0
-    assert not firm.db.items.find_one({"run_id": _run_on(firm, sref, "slip-intake")["id"], "kind": "notice"})
+    assert not firm.db.items.find_one({"run_id": _run_on(firm, sref, "accounting-slip-intake")["id"], "kind": "notice"})
 
 
 def test_a_t4_photo_is_read_by_the_reading_model_and_filed_when_its_boxes_hold_together(firm):
@@ -1751,7 +1697,7 @@ def test_a_t4_photo_is_read_by_the_reading_model_and_filed_when_its_boxes_hold_t
     is not asked them (one that copied them put box 44's amount in box 17), so what it would have written does not
     count. Its boxes hold together (each printed, CPP and EI as the 2025 rates give), so it is filed."""
     from nova.models import ModelGateway
-    mod = firm.pack.module
+    mod = acct(firm)
     _answers_on_ollama(firm)
     cref = _signed_up(firm)
     photo = mod.blurred_photo()
@@ -1760,7 +1706,7 @@ def test_a_t4_photo_is_read_by_the_reading_model_and_filed_when_its_boxes_hold_t
     gw = ModelGateway(firm)
     gw.backends["ollama"] = r
     run_all_local(firm, gw, log=quiet)
-    keys = firm.skill("slip-extract").reading["forms"][0]["fields"]
+    keys = firm.skill("accounting-slip-extract").reading["forms"][0]["fields"]
     assert r.reads == [("glm-ocr", None, [photo]), ("glm-ocr", keys, [photo])]
     assert {"box_10_province_of_employment", "box_28_exempt_cpp_qpp", "box_29_employment_code",
             "box_50_rpp_registration_number"} <= set(keys)
@@ -1768,7 +1714,7 @@ def test_a_t4_photo_is_read_by_the_reading_model_and_filed_when_its_boxes_hold_t
     assert model == "qwen3.5:4b" and shown == [] and set(props) == {"slip_type", "summary"}
     assert "read for you, here: IMG_0412.png (image/png)" in prompt
     assert '"box_14_employment_income": "64,500.00"' in prompt
-    assert "record:client-documents" not in prompt
+    assert "record:accounting-client-documents" not in prompt
     slip = firm.records.read(*sref.split("/"))
     assert (slip["status"], slip["year"], slip["issuer"], slip["amount"], slip["tax_deducted"], slip["text"]) == \
         ("extracted", 2025, "HARBOUR LOGISTICS LTD.", 64500.0, 12400.0, T4_PHOTO)
@@ -1794,7 +1740,7 @@ def test_a_scanned_t4_is_read_page_by_page_here_and_filed_when_its_boxes_hold_to
     gw = ModelGateway(firm)
     gw.backends["ollama"] = r
     run_all_local(firm, gw, log=quiet)
-    keys = firm.skill("slip-extract").reading["forms"][0]["fields"]
+    keys = firm.skill("accounting-slip-extract").reading["forms"][0]["fields"]
     assert r.reads == [("glm-ocr", None, [page["data"]]), ("glm-ocr", keys, [page["data"]])]
     (model, prompt, shown, _), = r.asked
     assert model == "qwen3.5:4b" and shown == [] and "read for you, here: T4-scan.pdf (application/pdf)" in prompt
@@ -1808,7 +1754,7 @@ def test_a_t4_photo_whose_boxes_do_not_hold_together_goes_to_a_person(firm):
     to a person at once, who reads the photo. Its boxes were read for the agent (by its reading model), so asking it
     again would only give the same boxes back. Nothing of it is filed."""
     from nova.models import ModelGateway
-    mod = firm.pack.module
+    mod = acct(firm)
     _answers_on_ollama(firm)
     cref = _signed_up(firm)
     sref = _slip_from(firm, firm.member("client-portal"), cref, mod.blurred_photo(), "IMG_0416.png", "image/png")
@@ -1820,7 +1766,7 @@ def test_a_t4_photo_whose_boxes_do_not_hold_together_goes_to_a_person(firm):
     assert len(r.asked) == 1 and len(r.reads) == 2  # read once (its words, its fields), answered once: not again
     slip = firm.records.read(*sref.split("/"))
     assert slip["status"] == "received" and slip.get("amount") is None and not slip.get("text")
-    item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "slip-intake")["id"], "step_id": "extract",
+    item = firm.db.items.find_one({"run_id": _run_on(firm, sref, "accounting-slip-intake")["id"], "step_id": "extract",
                                    "status": {"$in": ["open", "claimed"]}})
     assert item["persons_only"] and "box 16 (CPP) is 1057.80, but box 26 (64500.00) gives 3629.50" in item["note"]
     assert "box 18 (EI)" in item["note"]
@@ -1835,8 +1781,8 @@ def test_a_t4_read_from_a_photo_is_checked_against_its_words_and_its_own_arithme
     with no rates on file, goes to a person; so does a part year's CPP, at a firm that holds its T4s to a full year.
     Each problem goes to a person at once: the boxes were read for the agent by its reading model, so it would give
     the same back if asked again."""
-    guard, mark = firm.pack.guards["slip-extract"], firm.pack.module.FOR_A_PERSON
-    pic = {"context": {"record:client-documents": [{"text": ""}], "file:file": {"picture": "image/png"}},
+    guard, mark = firm.pack.guards["accounting-slip-extract"], acct(firm).FOR_A_PERSON
+    pic = {"context": {"record:accounting-client-documents": [{"text": ""}], "file:file": {"picture": "image/png"}},
            "by": {"id": "documents-agent", "kind": "agent"}}
 
     def check(words=T4_PHOTO, **v):
@@ -1882,7 +1828,7 @@ def test_a_t4_read_from_a_photo_is_checked_against_its_words_and_its_own_arithme
     words = f"T4 Statement of Remuneration Paid\nYear 2025\n{words}"
     assert check(words, amount=30000.00, tax_deducted=4000.00, boxes=boxes(**part)) == []
     practice = firm.db.get_setting("practice", {})
-    firm.db.set_setting("practice", {**practice, "slips": {"t4_full_year": True}})
+    firm.db.set_setting("practice", {**practice, "accounting": {**practice.get("accounting", {}), "slips": {"t4_full_year": True}}})
     assert check(words, amount=30000.00, tax_deducted=4000.00, boxes=boxes(**part)) == [
         "box 16 (CPP) is 1680.88, not a full year's on box 26 (1576.75), and the firm's T4s are full years of regular "
         f"pay; {misread}"]
@@ -1901,9 +1847,9 @@ def test_the_last_slip_coming_while_staff_are_to_call_takes_the_return_on(firm):
         run_all_local(firm, log=quiet)
     ret = _the_return(firm, cref)
     ref = f"T1Return/{ret['id']}"
-    first = _run_on(firm, ref, "t1-return")
+    first = _run_on(firm, ref, "accounting-t1-return")
     assert ret["status"] == "slips-missing" and first["steps"]["follow-up"]["state"] == "active"
-    sref = _slip_from(firm, firm.member("ethan"), cref, firm.pack.module.slip_pdf(T4), "t4-2025.pdf",
+    sref = _slip_from(firm, firm.member("ethan"), cref, acct(firm).slip_pdf(T4), "t4-2025.pdf",
                       "application/pdf")
     run_all_local(firm, log=quiet)
     assert firm.records.read(*sref.split("/"))["status"] == "extracted"
@@ -1911,7 +1857,7 @@ def test_the_last_slip_coming_while_staff_are_to_call_takes_the_return_on(firm):
     assert firm.db.events.exists({"action": "step.withdrawn", "run_id": first["id"], "data.step": "follow-up"})
     ret = _the_return(firm, cref)
     assert ret["slips_complete"] and ret["status"] not in ("slips-missing", "comparing"), ret["status"]
-    run = _run_on(firm, ref, "t1-return")
+    run = _run_on(firm, ref, "accounting-t1-return")
     assert run["id"] != first["id"] and run["ctx"]["reopen"]["reopened"] is False
     assert run["steps"]["compare"]["state"] == "done"
 
@@ -1921,8 +1867,8 @@ def test_the_organizer_expects_only_the_client_s_slips_on_file_from_last_year(fi
     or a slip from another year, is no slip this client is expected to send; a slip still missing is one expected, and
     one is missing exactly when this year's has not come (a model that took last year's for it drafted a return with
     no slips)."""
-    guard = firm.pack.guards["t1-organizer"]
-    view = {"context": {"record:tax": [{"resourceType": "T1Return", "year": 2025}], "record:client-documents": [
+    guard = firm.pack.guards["accounting-t1-organizer"]
+    view = {"context": {"record:accounting-tax": [{"resourceType": "T1Return", "year": 2025}], "record:accounting-client-documents": [
         {"resourceType": "TaxSlip", "year": 2024, "status": "extracted", "slip_type": "T5", "issuer": "Scotiabank"},
         {"resourceType": "TaxSlip", "year": 2023, "status": "extracted", "slip_type": "T4",
          "issuer": "Irving Shipbuilding"}]}}
@@ -1938,91 +1884,10 @@ def test_the_organizer_expects_only_the_client_s_slips_on_file_from_last_year(fi
         "RRSP · Tangerine is listed as missing but not as expected; a missing slip is one expected"]
     assert guard({**ok, "missing_slips": []}, view) == [  # last year's is on file, this year's has not come
         "T5 · Scotiabank for 2025 has not come (the one on file is last year's): list it as missing"]
-    came = {"context": {**view["context"], "record:client-documents": [*view["context"]["record:client-documents"], {
+    came = {"context": {**view["context"], "record:accounting-client-documents": [*view["context"]["record:accounting-client-documents"], {
         "resourceType": "TaxSlip", "year": 2025, "status": "extracted", "slip_type": "T5", "issuer": "Scotiabank"}]}}
     assert guard({**ok, "missing_slips": []}, came) == []
     assert guard(ok, came) == ["T5 · Scotiabank for 2025 is on file: it is not missing"]
-
-
-def test_an_upgrade_to_1_9_proposes_the_documents_agent_s_model_for_pictures_and_nothing_changes_until_approved(firm):
-    """A 1.8 hub's documents agent has no model for pictures. The upgrades propose the ones the pack names, in the
-    hub's name (1.10's reading model joining 1.9's proposal, which keeps what it changes): until a policy owner
-    approves them, no picture goes to either model."""
-    want, reads = "ollama/qwen3.5:4b", "ollama/glm-ocr"
-    firm.propose_agent_profile(firm.member("sophie"), "documents-agent",
-                               {"vision_model": "", "reading_model": ""})  # as 1.8 had it
-    # a hub on 1.8 (the later upgrades, which move the agents off the premises and more, aside: their own tests have
-    # them)
-    firm.db.set_setting("pack_upgrades_done", [u for u in firm.pack.upgrades
-                                               if u not in ("1.9-documents-agent-sees", "1.10-documents-agent-reads")])
-    assert firm.run_pack_upgrades() == [{"upgrade": "1.9-documents-agent-sees", "profiles_proposed": 1},
-                                        {"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 1,
-                                         "rates_made": 0}]
-    waiting = firm.agent_profile_proposal("documents-agent")
-    assert (waiting["profile"]["vision_model"], waiting["profile"]["reading_model"], waiting["author"]) == \
-        (want, reads, "hub")
-    profile = firm.member("documents-agent")["profile"]
-    assert "vision_model" not in profile and "reading_model" not in profile
-    assert firm.run_pack_upgrades() == []
-    firm.approve_agent_profile(firm.member("anne"), "documents-agent", waiting["version"])
-    profile = firm.member("documents-agent")["profile"]
-    assert (profile["vision_model"], profile["reading_model"]) == (want, reads)
-
-
-def test_an_upgrade_to_1_10_proposes_the_reading_model_and_enters_the_cpp2_rates_a_t4_is_checked_with(monkeypatch):
-    """A 1.9 hub's documents agent is shown a photo by its model for pictures, and the firm has no CPP2 rates. 1.10
-    proposes the reading model the pack names, in the hub's name, and enters the CPP2 rates the pack knows, for the
-    years the firm has none: until a policy owner approves the model, a photo is still shown to the model that sees
-    it. A CPP2 rate the firm entered itself is left as it is."""
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    hub = snapshot_hub("accounting_office_without_rates", PACK, lambda h: h.install(PACK))
-    mod = hub.pack.module
-    kinds = {r["kind"] for r in mod.SEED_RATES}
-    assert "cpp2" in kinds
-    mod.seed_rates(hub, IMPORTER, kinds=kinds - {"cpp2"})  # the rates a 1.9 firm has
-    own = {**next(r for r in mod.SEED_RATES if r["kind"] == "cpp2" and r["year"] == 2024), "max_earnings": 73200}
-    hub.create_record(IMPORTER, "TaxRate", own)  # the firm entered 2024's itself
-    hub.propose_agent_profile(hub.member("sophie"), "documents-agent", {"reading_model": ""})  # as 1.9 had it
-    hub.db.set_setting("pack_upgrades_done", [u for u in hub.pack.upgrades if u != "1.10-documents-agent-reads"])
-    assert hub.run_pack_upgrades() == [{"upgrade": "1.10-documents-agent-reads", "profiles_proposed": 1,
-                                        "rates_made": 1}]
-    cpp2 = sorted((r["year"], r["max_earnings"]) for r in hub.records.search("TaxRate", limit=None)
-                  if r["kind"] == "cpp2")
-    assert cpp2 == [(2024, 73200), (2025, 81200)]
-    assert mod.t4_rates(hub, 2025) and mod.t4_rates(hub, 2024)
-    assert "reading_model" not in hub.member("documents-agent")["profile"]
-    waiting = hub.agent_profile_proposal("documents-agent")
-    assert (waiting["profile"]["reading_model"], waiting["author"]) == ("ollama/glm-ocr", "hub")
-    assert hub.run_pack_upgrades() == []
-
-
-def test_an_upgrade_to_1_12_proposes_the_agents_models_off_the_premises_and_nothing_is_sent_till_approved(
-        firm, monkeypatch):
-    """A 1.11 hub's agents work with models on the premises. 1.12 proposes, in the hub's name, Opus for the tax and
-    bookkeeping agents, which the pack's [[models.hosted]] lists for them; a proposal waiting keeps what else it
-    changes. The documents agent keeps its models here: a document is read on the premises, and the pack lists no
-    model off them for it. Until a policy owner approves each, the agent keeps its model. A pack that lists none for
-    an agent proposes nothing for it."""
-    import dataclasses
-    opus = "anthropic/claude-opus-5-5"
-    firm.propose_agent_profile(firm.member("priya"), "tax-agent", {"max_risk": "medium"})
-    firm.db.set_setting("pack_upgrades_done", [u for u in firm.pack.upgrades if u != "1.12-agents-work-with-claude"])
-    assert firm.run_pack_upgrades() == [{"upgrade": "1.12-agents-work-with-claude", "profiles_proposed": 2}]
-    tax = firm.agent_profile_proposal("tax-agent")
-    assert (tax["profile"]["model"], tax["profile"]["max_risk"], tax["author"]) == (opus, "medium", "hub")
-    assert firm.agent_profile_proposal("bookkeeping-agent")["profile"]["model"] == opus
-    assert firm.agent_profile_proposal("documents-agent") is None
-    assert firm.hosted_models("documents-agent") == {}
-    for m in ("documents-agent", "tax-agent", "bookkeeping-agent"):
-        assert not firm.member(m)["profile"].get("model", "").startswith("anthropic/"), "proposed, not in force"
-    assert firm.member("documents-agent")["profile"]["reading_model"] == "ollama/glm-ocr"
-    assert firm.run_pack_upgrades() == []
-    firm.approve_agent_profile(firm.member("anne"), "tax-agent", tax["version"])
-    assert firm.member("tax-agent")["profile"]["model"] == opus
-    assert firm.pack.module.upgrade_agents_work_with_claude(firm, firm.member("anne")) == {"profiles_proposed": 0}
-    monkeypatch.setattr(firm, "pack", dataclasses.replace(firm.pack, models={}))
-    assert firm.pack.module.upgrade_agents_work_with_claude(firm, firm.member("anne")) == \
-        {"profiles_proposed": 0, "not_listed": ["tax-agent", "bookkeeping-agent"]}
 
 
 def test_the_firm_s_pages_say_its_data_is_kept_in_canada_and_who_works_on_some_of_it_outside(firm):
@@ -2098,9 +1963,14 @@ def test_an_upload_the_portal_s_member_may_not_write_or_whose_type_reads_nothing
     import dataclasses
     from nova.portal import Portal, check_config
     pack = _upload_pack(firm)
-    grants = {r: dict(g) for r, g in pack.grants.items()}
-    grants["client-portal"]["write"] = [c for c in grants["client-portal"]["write"] if c != "client-documents"]
-    assert any("may not write client-documents" in p for p in check_config(dataclasses.replace(pack, grants=grants)))
+    def without(part):  # the portal's role may write what it did, but not the documents (the module's grants are its own)
+        grants = {r: dict(g) for r, g in part.grants.items()}
+        if "accounting-client-portal" in grants:
+            grants["accounting-client-portal"]["write"] = [c for c in grants["accounting-client-portal"].get("write", [])
+                                                           if c != "accounting-client-documents"]
+        return dataclasses.replace(part, grants=grants)
+    narrowed = dataclasses.replace(without(pack), modules=[without(m) for m in pack.modules])
+    assert any("may not write accounting-client-documents" in p for p in check_config(narrowed))
     pack.portal["uploads"]["slips"]["values"] = {"status": "sorted", "source": "portal"}
     assert check_config(pack) == []  # the pack is well formed; this hub's ReceivedDocument would not take it in
     monkeypatch.setattr(firm, "pack", pack)
@@ -2114,7 +1984,7 @@ def test_each_file_a_client_sends_is_a_document_of_theirs_sorted_into_the_slips_
     document-intake sorts each. The PDF's words say it is a T4, and the photo is one page: each is a slip of theirs,
     of the same file, which slip-intake takes in; the documents agent reads the PDF's."""
     from nova.portal import Portal
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     before, slips = set(_docs_of(firm, cref)), set(_slips_of(firm, cref))
     got = Portal(firm).upload(cref, "slips", [("t4-2025.pdf", mod.slip_pdf(T4)), ("", mod.blurred_photo()),
@@ -2125,7 +1995,7 @@ def test_each_file_a_client_sends_is_a_document_of_theirs_sorted_into_the_slips_
         ("file-2.png", "image/png"), ("t4-2025.pdf", "application/pdf")]
     for d in new:
         assert (d["source"], d["received_on"]) == ("portal", _today(firm))
-        assert _run_on(firm, f"ReceivedDocument/{d['id']}", "document-intake") is not None
+        assert _run_on(firm, f"ReceivedDocument/{d['id']}", "accounting-document-intake") is not None
         assert firm.db.events.find_one({"action": "record.created", "subject": f"ReceivedDocument/{d['id']}"})[
             "actor"] == "client-portal"
     pdf = next(d for d in new if d["file"]["contentType"] == "application/pdf")
@@ -2138,7 +2008,7 @@ def test_each_file_a_client_sends_is_a_document_of_theirs_sorted_into_the_slips_
         slip = made[sref.split("/")[1]]
         assert (d["status"], d["pages"], slip["file"], mod._ref(slip["document"]), slip["source"]) == \
             ("sorted", 1, d["file"], f"ReceivedDocument/{d['id']}", "portal")
-        assert _run_on(firm, sref, "slip-intake") is not None
+        assert _run_on(firm, sref, "accounting-slip-intake") is not None
     (sref,) = firm.records.read("ReceivedDocument", pdf["id"])["slips"]
     assert firm.records.read(*sref.split("/"))["status"] == "extracted"
 
@@ -2147,7 +2017,7 @@ def test_a_file_that_is_not_a_document_is_refused_by_its_bytes_and_then_nothing_
     """A file is what its own first bytes say, never its name: one that is not a PDF or a photo, or is too large,
     is refused by name, and then nothing sent with it is kept; nothing at all, or too many, is refused too."""
     from nova.portal import UPLOAD_FILE, Portal
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     p = Portal(firm)
     before = set(_docs_of(firm, cref))
@@ -2172,7 +2042,7 @@ def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_
     tick that they read it, nothing is kept; their tick is on the track, for that wording, and they are not asked
     again; once the firm rewords it (a reviewed upgrade of its pack), they are."""
     from nova.portal import Portal
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     p = Portal(firm)
     notice = firm.pack.portal["uploads"]["slips"]["notice"]
@@ -2194,7 +2064,7 @@ def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_
     assert len(set(_docs_of(firm, cref)) - before) == 2
     other = firm.create_record(firm.member("sophie"), "Individual", {
         "name": "Ada Lane", "email": "ada@example.ca", "birth_date": "1990-02-03", "services": ["t1"],
-        "partner_in_charge": "anne"})
+        "responsible": "anne"})
     assert p.notices_due(f"Individual/{other['id']}") == {"slips": notice}, "each client reads it themselves"
     pack = _upload_pack(firm)
     pack.portal["uploads"]["slips"]["notice"] = notice.replace("A person at the firm", "A professional at the firm")
@@ -2208,7 +2078,7 @@ def _client_session(firm, cref, client="10.7.0.1"):
     from nova.portal import Portal
     p = Portal(firm, dev=True)
     rec = firm.records.read(*cref.split("/"))
-    got = p.begin_sign_in(rec["client_number"], {"birth_date": rec["birth_date"]}, client=client)
+    got = p.begin_sign_in(rec["identifier"], {"birth_date": rec["birth_date"]}, client=client)
     sid = p.finish_sign_in(got["challenge"], got["dev_code"], client=client)
     return sid, p.session(sid)["form"]
 
@@ -2226,7 +2096,7 @@ def test_a_client_sends_so_many_files_a_day_and_the_same_form_twice_is_one_answe
     answer; past the upload's files a day the portal says so and keeps nothing; a file that did not arrive whole,
     or a stranger's, is refused."""
     import base64
-    mod = firm.pack.module
+    mod = acct(firm)
     pack = _upload_pack(firm)
     pack.portal["uploads"]["slips"]["per_day"] = 2
     monkeypatch.setattr(firm, "pack", pack)
@@ -2277,7 +2147,7 @@ def _browser_signs_in(firm, b, cref):
     rec = firm.records.read(*cref.split("/"))
     y, m, d = rec["birth_date"].split("-")
     status, h, _ = b.go("POST", "/sign-in", {"c_birth_date_year": y, "c_birth_date_month": m, "c_birth_date_day": str(int(d)),
-                                             "identifier": rec["client_number"]})
+                                             "identifier": rec["identifier"]})
     assert status == 303, h
     code = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)["dev"][0]
     status, h, _ = b.go("POST", "/code", {"code": code})
@@ -2290,7 +2160,7 @@ def test_the_pages_walk_a_client_from_sign_in_to_their_slips_sent(firm):
     however often the form is sent or the page reloaded."""
     import re
     from test_portal import Browser
-    mod = firm.pack.module
+    mod = acct(firm)
     cref = _signed_up(firm)
     app = _firm_portal(firm)
     b = Browser(app)

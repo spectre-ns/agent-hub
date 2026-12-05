@@ -1,0 +1,75 @@
+id = "accounting-t2-figures"
+title = "Work out a corporation's tax figures"
+record = "T2Figures"
+summary = """
+A corporation's tax figures for a year, from its final trial balance, for keying into the firm's certified tax
+software. Made when the trial balance is made final, for a corporation the firm does the T2 for.
+
+Code works out the GIFI's Schedules 100 and 125 from the accounts' codes, Schedule 8 from the fixed-asset register
+(the undepreciated capital cost at the start from last year's figures, or entered on these), and Schedule 1, with a
+CSV and a PDF of them. A manager or partner reviews them and marks them ready, signed; what they cannot be ready with
+(a class with no opening UCC) is entered and they are worked out again. Nova files nothing with the CRA.
+"""
+
+[trigger]
+starters = ["accounting-partner", "accounting-manager", "accounting-bookkeeper"]
+
+[deadline]
+within = "6w"
+escalate_to = "accounting-partner"
+
+[start]
+to = "figuring"
+label = "Opened"
+
+[[state]]
+id = "figuring"
+label = "Working out"
+tone = "active"
+
+[[state.work]]
+id = "figure"
+title = "Work out the GIFI and Schedules 1 and 8"
+kind = "automation"
+action = "accounting.reports-t2-figures"
+
+[[edge]]
+id = "worked-out"
+label = "Worked out"
+from = "figuring"
+to = "review"
+
+[[state]]
+id = "review"
+label = "In review"
+tone = "attention"
+
+[[state.work]]
+id = "review"
+title = "Review the tax figures"
+kind = "task"
+role = "accounting-manager"
+persons_only = true
+when = "record.status == 'review'"   # worked out again on its page
+moves = ["figuring"]
+due = "1w"
+escalate_to = "accounting-partner"
+context = ["figure"]
+instructions = """Check the GIFI against the statements, Schedule 8 against the register and last year's T2, and
+Schedule 1's additions and deductions (what is flagged is for the tax software). Enter a class's opening UCC if it is
+missing, and have them worked out again. Mark them ready on their page, signed."""
+[[state.work.fields]]
+name = "review_note"
+label = "What you reviewed"
+type = "text"
+
+[[edge]]
+id = "ready"
+label = "Ready to key in"
+from = "review"
+to = "ready"
+
+[[state]]
+id = "ready"
+label = "Ready"
+tone = "done"

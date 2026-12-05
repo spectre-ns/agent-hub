@@ -57,7 +57,7 @@ A **pack** makes a Nova install a kind of practice. Three ship in `packs/`:
 | Pack | What it is |
 |---|---|
 | `general-practice` | a family medicine clinic: visits, lab results, renewals, referrals, claims |
-| `accounting-office` | an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation (CSRS 4200), review (CSRE 2400) and audit (CAS) engagements |
+| `accounting-office` | a thin root: one fictional firm (its people, agents, portal and demo) over the accounting module (personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and audit engagements; `docs/accounting.md`), the crm module (its clients) and the correspondence module |
 | `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the projects module's, and the pack names no module |
 
 An **overlay** is a pack that names another as its base. It is how one clinic or one office gets its own name,
@@ -68,7 +68,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
 | `openteams` | an overlay on `project-management`: a company that builds and supports open-source software, with the projects, wiki, document control and relationships modules, the wiki-to-epic, wiki research and GitHub modules, its people and its agents (the projects module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
-| `tidewater-crm` | an overlay on `accounting-office`: an accounting firm with the relationships (crm) module |
+| `tidewater-crm` | an overlay on `accounting-office`: the same firm with its agents on its own model in Canada and its own portal wording |
 
 This is a complete overlay:
 

@@ -1,6 +1,7 @@
-# Tidewater Chartered Professional Accountants, with the relationships module (CRM): the accounting-office pack with
-# the module it recommends for leads and proposals before a client signs an engagement. A custom overlay: it changes
-# only what it says here, and its version is its base's. Fictional: the firm, its people and its contacts are made up.
+# Tidewater Chartered Professional Accountants, with its agents on the firm's own model in Canada: the accounting-office
+# root (which requires the accounting, crm and correspondence modules, so leads and proposals before a client signs an
+# engagement come with it). A custom overlay: it changes only what it says here, and its version is its base's.
+# Fictional: the firm, its people and its contacts are made up.
 # What crm reads from the base: the firm's services an enquiry may be about, and what a won enquiry opens (a client and
 # its engagement), under [practice.crm] in packs/accounting-office/pack.toml.
 #
@@ -11,9 +12,6 @@
 # on 1.23: the portal copies the base's new kind for signing management's representations (a review or an audit).
 # on 1.24: the portal's sign-in date of birth is written as a check ([portal.identity] check), as the base's.
 base = "accounting-office"
-
-# organisations, contacts, interactions, enquiries and consent to commercial messages: installed with the practice
-modules = ["crm"]
 
 # No models off the premises: the base lists one for its tax and bookkeeping agents ([[models.hosted]]); here every
 # agent works on the firm's own model, in Canada, and a profile naming a model off the premises is refused. The hub's
@@ -62,7 +60,7 @@ label = "Approve my tax return"
 description = "Your return is ready: read the summary we sent you, then authorise us to file it (form T183)."
 mode = "request"
 slot = "none"
-workflow = "client-sign"
+workflow = "accounting-client-sign"
 about = { type = "T1Return", when = "record.status in ['with-client', 't183-overdue'] and record.t183_signed_on == null", input = "about" }
 questions = [{ input = "answer", label = "Your answer", choices = { approve = "I have read the summary and authorise Tidewater CPA to file my return electronically (T183)", question = "I have a question first" } }]
 max_upcoming = 3
@@ -72,7 +70,7 @@ label = "Sign this year's engagement"
 description = "What we will do for you this year, and our fee. Signing lets us start."
 mode = "request"
 slot = "none"
-workflow = "client-sign"
+workflow = "accounting-client-sign"
 about = { type = "Engagement", when = "record.status in ['proposed', 'overdue'] and record.client_signed_on == null", input = "about" }
 questions = [{ input = "answer", label = "Your answer", choices = { approve = "I have read the engagement letter and accept it", question = "I have a question first" } }]
 max_upcoming = 3
@@ -84,7 +82,7 @@ Your financial statements for the year, as we prepared them from your books (att
 them says they are yours to give to your bank or shareholders."""
 mode = "request"
 slot = "none"
-workflow = "client-sign"
+workflow = "accounting-client-sign"
 max_upcoming = 3
 
 [portal.kinds.approve-statements.about]
@@ -103,7 +101,7 @@ description = """
 The letter in which management confirms in writing what it told us during our review or audit of your financial statements (attached to our message). Signing it is the last step before our report."""
 mode = "request"
 slot = "none"
-workflow = "client-sign"
+workflow = "accounting-client-sign"
 max_upcoming = 3
 
 [portal.kinds.sign-representations.about]
@@ -124,7 +122,7 @@ label = "Answer the questions about your year"
 description = "A few questions your return needs beyond your slips: your family, where you lived, a business or a rental, a home office. Leave blank what does not apply or you do not know."
 mode = "request"
 slot = "none"
-workflow = "t1-questions"
+workflow = "accounting-t1-questions"
 about = { type = "T1Return", when = "record.status in ['organizer', 'gathering', 'chasing', 'reminded', 'slips-missing'] and record.questions_answered_on == null", input = "about" }
 max_upcoming = 3
 questions = [

@@ -764,9 +764,10 @@ class Standin:
     external = False
     takes = PICTURE_TYPES  # what it is told it was shown: their names, never their bytes
 
-    def __init__(self, standins: dict, is_a=None):
+    def __init__(self, standins: dict, is_a=None, hub=None):
         self.standins = standins
         self.is_a = is_a  # the hub's, for a stand-in that takes it (``pack.taken``)
+        self.hub = hub    # likewise: a stand-in that needs the practice's settings (its firm's name) takes the hub
 
     def __call__(self, model: str, system: str, prompt: str, schema: dict, ctx: dict, pictures=(),
                  thinking=None, level=None) -> dict:
@@ -780,7 +781,7 @@ class Standin:
         if fn is None:
             return {"answer": {}, "escalate": True, "reason": "No agent can do this step; a person must"}
         from .pack import taken
-        out = fn(ctx, **taken(fn, is_a=self.is_a))
+        out = fn(ctx, **taken(fn, is_a=self.is_a, hub=self.hub))
         if "answer" not in out:
             out = {"answer": out, "escalate": False, "reason": "stand-in answer"}
         return {"answer": out["answer"], "escalate": bool(out.get("escalate")), "reason": out.get("reason", "")}
@@ -794,7 +795,7 @@ class Standin:
             raise ModelError("there is no stand-in that reads pictures")
         from .pack import taken
         out = fn({**ctx, "prompt": prompt, "pictures": [{k: p.get(k) for k in ("name", "contentType", "size")}
-                                                         for p in pictures]}, **taken(fn, is_a=self.is_a))
+                                                         for p in pictures]}, **taken(fn, is_a=self.is_a, hub=self.hub))
         return json.dumps(out, ensure_ascii=False) if isinstance(out, dict) else str(out or "")
 
     def chat(self, model, system, rs, tools, ctx, thinking=None, level=None) -> dict:
@@ -808,7 +809,7 @@ class Standin:
             raise ModelError("there is no stand-in for a chat")
         from .pack import taken
         out = fn({**ctx, "system": system, "rounds": rs, "tools": [t["name"] for t in tools],
-                  **({"thinking_level": level} if level else {})}, **taken(fn, is_a=self.is_a)) or {}
+                  **({"thinking_level": level} if level else {})}, **taken(fn, is_a=self.is_a, hub=self.hub)) or {}
         return {"text": str(out.get("text") or ""),
                 "calls": _calls(out.get("calls"), lambda c: c.get("name"), lambda c: c.get("args"),
                                 lambda c: c.get("id")),
@@ -1393,7 +1394,7 @@ class ModelGateway:
         and the practice's pack lists it for the agent (:meth:`hosted`); refused otherwise, saying which."""
         name, _, model = (spec or "standin").partition("/")
         if name == "standin":
-            return Standin(self.standins(), getattr(self.hub, "is_a", None)), ""
+            return Standin(self.standins(), getattr(self.hub, "is_a", None), self.hub), ""
         if name not in self.backends:
             raise ModelError(f"unknown model backend {name!r} (standin, ollama, litellm, anthropic)")
         b = self.backends[name]

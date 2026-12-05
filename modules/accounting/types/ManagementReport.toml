@@ -1,0 +1,195 @@
+# A month's management report for a client the firm keeps books for, made when the month closes (when the
+# bookkeeping engagement says the client has them): each revenue and expense account this month, last month, the
+# same month last year, the year to date and its budget, worked out in code; the commentary drafted by the
+# bookkeeping agent in words with no figure; reviewed by a manager and sent on the portal.
+id = "ManagementReport"
+key = "MRPT"
+label = "Management report"
+plural = "Management reports"
+data_class = "accounting-books"
+strict = true
+title = "Management report to {through}"
+date = "through"
+part_of = "client"
+order = 29
+unique = [["client", "through"]]
+summary = "A month's management report: the month against last month, last year and the budget, with commentary."
+workflow = { id = "accounting-management-report", when = "record.status in ['figures']" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "period_from"
+label = "From"
+type = "date"
+required = true
+
+[[field]]
+name = "through"
+label = "Through"
+type = "date"
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["figures", "commentary", "review", "sent"]
+required = true
+
+[[field]]
+name = "lines"
+label = "Revenue and expenses"
+type = "table"
+by = "workflow"
+max_rows = 300
+
+[[field.column]]
+name = "account"
+label = "Account"
+type = "reference"
+target = ["Account"]
+
+[[field.column]]
+name = "name"
+label = "Name"
+type = "string"
+
+[[field.column]]
+name = "kind"
+label = "Kind"
+type = "string"
+
+[[field.column]]
+name = "this_month"
+label = "This month"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "last_month"
+label = "Last month"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "last_year"
+label = "Same month last year"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "ytd"
+label = "Year to date"
+type = "decimal"
+scale = 2
+
+[[field.column]]
+name = "budget_ytd"
+label = "Budget to date"
+type = "decimal"
+scale = 2
+
+[[field]]
+name = "revenue"
+label = "Revenue"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "expenses"
+label = "Expenses"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "net_income"
+label = "Net income"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "ytd_net_income"
+label = "Net income, year to date"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "cash"
+label = "Cash at the month end"
+type = "decimal"
+scale = 2
+by = "workflow"
+
+[[field]]
+name = "flags"
+label = "To comment on"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "commentary"
+label = "Commentary"
+type = "text"
+by = "workflow"
+
+[[field]]
+name = "commentary_by"
+label = "Commentary drafted by"
+type = "member"
+by = "workflow"
+
+[[field]]
+name = "report_pdf"
+label = "The report (PDF)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "sent_by"
+label = "Sent by"
+type = "member"
+
+[[field]]
+name = "sent_on"
+label = "Sent on"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "record.period_from <= record.through"
+message = "the month starts on or before its last day"
+
+[lifecycle]
+field = "status"
+initial = "figures"
+final = ["sent"]
+locked = ["review"]
+abandoned = { figures = "figures", commentary = "figures" }
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "sent"
+label = "Send to the client"
+stamp = ["sent_by", "sent_on"]
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "figures"
+label = "Work it out again"
+asks = ["note"]
+requires = ["note"]

@@ -14,10 +14,10 @@ from decimal import Decimal
 
 import pytest
 
-from conftest import snapshot_hub
+from conftest import acct, snapshot_hub
 from nova import pack as packmod
 
-mod = packmod.load("accounting-office").module
+mod = packmod.load_module("accounting").module
 D = Decimal
 ANSWERED = {"year": 2025, "questions_answered_on": "2026-02-02", "province_dec31": "NS", "moved_province": False,
             "resident_all_year": True}
@@ -470,59 +470,7 @@ def test_an_estimate_is_never_made_with_another_year_s_rates_or_without_an_amoun
         mod.estimate(slip, 2025, rates)
 
 
-def test_the_1_15_upgrade_adds_the_years_amounts_and_corrects_the_2025_federal_rate(monkeypatch):
-    """A firm on 1.14 has its rates without the year's other amounts, and 2025's federal lowest rate at 15%: the
-    upgrade adds each amount a rate lacks (keeping one the firm entered), corrects that rate and its first bracket,
-    and changes nothing the second time."""
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-
-    def as_1_14(hub):
-        hub.install(PACK)
-        for row in hub.pack.module.SEED_RATES:
-            row = {k: v for k, v in row.items() if k != "amounts"}
-            if (row["kind"], row["jurisdiction"], row.get("year")) == ("income-tax", "federal", 2025):
-                row["rate"] = D("0.15")
-                row["brackets"] = [{**b, "rate": D("0.15")} if b["over"] == 0 else b for b in row["brackets"]]
-                row["amounts"] = [{"name": "age_amount", "value": D("9100")}]  # the firm's own figure
-            hub.create_record(IMPORTER, "TaxRate", row)
-    hub = snapshot_hub("accounting_office_rates_1_14", PACK, as_1_14)
-    hub.db.set_setting("pack_upgrades_done", [u for u in hub.pack.upgrades if u != "1.15-rates-amounts"])
-    (got,) = hub.run_pack_upgrades()
-    seeded = sum(len(r.get("amounts") or []) for r in mod.SEED_RATES)
-    assert got == {"upgrade": "1.15-rates-amounts", "amounts_added": seeded - 1, "rates_corrected": 1,
-                   "rates_made": 0}
-    fed = next(r for r in hub.records.search("TaxRate", limit=None)
-               if (r["kind"], r["jurisdiction"], r.get("year")) == ("income-tax", "federal", 2025))
-    assert D(fed["rate"]) == D("0.145") and D(fed["brackets"][0]["rate"]) == D("0.145")
-    assert D(fed["brackets"][1]["rate"]) == D("0.205")
-    assert mod._amt(fed, "age_amount") == D("9100")  # kept as the firm had it
-    assert mod.missing_rates(mod.tax_rates(hub, 2025)) == [] and mod.missing_rates(mod.tax_rates(hub, 2024)) == []
-    assert hub.run_pack_upgrades() == []
-
-
 def _new_in_116(name):
     minimum_tax = name.startswith("amt_") and name != "amt_exemption"  # 1.15 had the exemption
     return name == "ei_repayment_rate" or name.startswith("cwb_") or minimum_tax
 
-
-def test_the_1_16_upgrade_adds_the_amounts_of_the_benefit_the_minimum_tax_and_the_ei_repayment(monkeypatch):
-    """A firm on 1.15 has its rates without what 1.16 works with: the upgrade adds each such amount, and no other
-    rate is changed; the second time nothing is."""
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-
-    def as_1_15(hub):
-        hub.install(PACK)
-        for row in hub.pack.module.SEED_RATES:
-            row = dict(row)
-            if row.get("amounts"):
-                row["amounts"] = [a for a in row["amounts"] if not _new_in_116(a["name"])]
-            hub.create_record(IMPORTER, "TaxRate", row)
-    hub = snapshot_hub("accounting_office_rates_1_15", PACK, as_1_15)
-    hub.db.set_setting("pack_upgrades_done", [u for u in hub.pack.upgrades if u != "1.16-rates-amounts"])
-    assert mod.missing_rates(mod.tax_rates(hub, 2025))
-    (got,) = hub.run_pack_upgrades()
-    new = sum(_new_in_116(a["name"]) for r in mod.SEED_RATES for a in r.get("amounts") or [])
-    assert new and got == {"upgrade": "1.16-rates-amounts", "amounts_added": new, "rates_corrected": 0,
-                           "rates_made": 0}
-    assert mod.missing_rates(mod.tax_rates(hub, 2025)) == [] and mod.missing_rates(mod.tax_rates(hub, 2024)) == []
-    assert hub.run_pack_upgrades() == []

@@ -1,0 +1,84 @@
+# The entries the firm made in a client's books over a period (by hand, proposed by an agent, or worked out here:
+# the adjusting entries at the year's end, say), written as a file the client's own software imports: QuickBooks
+# Online's journal-entry import, or Xero's manual-journal import (books-export). Each account is named as their
+# software knows it (``known_as``, ``their_number``); one made here, that their software may not have, is listed
+# to check first. Entries that came from their software, or from a statement, are not written back.
+id = "BooksExport"
+key = "BKX"
+label = "Books export"
+plural = "Books exports"
+data_class = "accounting-books"
+strict = true
+title = "Entries to {through}[ · {software}]"
+date = "through"
+part_of = "client"
+order = 27
+summary = "The firm's entries in a client's books, as a file their own software imports."
+workflow = { id = "accounting-books-export", when = "record.status == 'asked'" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "software"
+label = "For"
+type = "choice"
+choices = ["quickbooks-online", "xero"]
+labels = { quickbooks-online = "QuickBooks Online", xero = "Xero" }
+required = true
+
+[[field]]
+name = "period_from"
+label = "From"
+type = "date"
+
+[[field]]
+name = "through"
+label = "Through"
+type = "date"
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["asked", "made"]
+required = true
+
+[[field]]
+name = "file"
+label = "File"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "entries"
+label = "Entries"
+type = "number"
+by = "workflow"
+
+[[field]]
+name = "unknown"
+label = "Check first"
+type = "text"
+by = "workflow"
+help = "Accounts made here, that their software may not have under the name it is given"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "record.period_from == null or record.period_from <= record.through"
+message = "the period starts on or before its last day"
+
+[lifecycle]
+field = "status"
+initial = "asked"
+abandoned = { asked = "asked" }
