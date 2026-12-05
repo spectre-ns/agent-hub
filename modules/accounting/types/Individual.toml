@@ -5,6 +5,9 @@ id = "Individual"
 extends = "Client"
 label = "Individual"
 plural = "Individuals"
+title = "{name}[ · {identifier}]"
+short_title = "{name}"
+order = 0
 summary = "A person the firm works for: their personal tax, and their part in a business."
 
 [[field]]
