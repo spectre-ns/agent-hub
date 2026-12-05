@@ -29,6 +29,7 @@ from .natural import natural_key
 from . import visibility
 from . import reach as reachmod
 from . import pack as packmod
+from . import overlay_scripts
 from . import workflows as wfmod
 from .authz import Authorizer, LocalAuthorizer
 from .db import Database, open_database, utcnow
@@ -456,6 +457,22 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
     def pack_reviewers(self, digest: str) -> list[str]:
         rows = self.track.trusted({"action": "practice.code_approved", "data.digest": digest})
         return sorted({r["actor"] for r in rows})
+
+    def overlay_scripts_status(self) -> dict | None:
+        """For ``nova overlay status``: the overlay's scripts/ on disk against the code in force (the files with their
+        hashes, whether the scripts changed since they were put into force, whether they run). None when the practice
+        is no overlay with scripts, now or when it was put into force."""
+        p = self.pack
+        if not isinstance(p, packmod.Pack) or not p.base:
+            return None
+        path = Path(self._pack_path())
+        base_dir = packmod.find(p.base)
+        base_sha = packmod.code_sha256(packmod._code(base_dir))
+        force = (self._pack_in_force() or {}).get("pack_py_sha256")
+        st = overlay_scripts.status(path, force, base_sha)
+        if not st["files"] and force == base_sha:
+            return None
+        return {**st, "running": p.scripts is not None, "reviewed_by": self.pack_reviewers(p.digest)}
 
     def review_pack(self, actor: dict) -> dict:
         """A policy owner signs that they reviewed the practice pack as it is on disk (its pack.py and settings)."""
@@ -1474,10 +1491,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             p.module.demo(self)
         # a practice whose demo makes the records of modules it runs says so (``DEMO_REPLACES`` in its pack.py): their
         # own demos, written for any practice, are not run beside it
-        replaced = set(getattr(p.module, "DEMO_REPLACES", ()) or ())
+        # (an overlay's scripts/demo.py says so too, and runs last: ``nova/overlay_scripts.py``)
+        replaced = set(getattr(p.module, "DEMO_REPLACES", ()) or ()) | overlay_scripts.demo_replaces(p)
         for m in p.modules:
             if demo and m.id not in replaced and m.module is not None and hasattr(m.module, "demo"):
                 m.module.demo(self)
+        if demo:
+            overlay_scripts.run_demo(p, self)
 
     def as_of(self, days_ago: int, at: str = "09:00"):
         """For a demo's setup: within ``with hub.as_of(12, "14:30"):`` the clock reads that time on the day ``days_ago``

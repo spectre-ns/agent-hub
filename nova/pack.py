@@ -51,6 +51,7 @@ import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import overlay_scripts
 from .fields import check_spec, normalize
 
 PACKS_DIR = Path(os.environ.get("NOVA_PACKS") or Path(__file__).resolve().parent.parent / "packs")
@@ -101,6 +102,7 @@ class Pack:
     workflow_sources: dict[str, str]
     record_labels: dict[str, str]
     module: object | None = None
+    scripts: object | None = None    # a custom overlay's scripts/, run (``nova/overlay_scripts.py``): a namespace by script name
     subjects: list = field(default_factory=list)   # [[subjects]]: who and what its work is about; the first is the main one
     actions: dict = field(default_factory=dict)
     providers: dict = field(default_factory=dict)
@@ -646,7 +648,7 @@ def _layers(pack_dir: Path, kind: str) -> list[Path]:
                          f"pack it is built on")
     if (pack_dir / "pack.py").exists() or (pack_dir / "lib").exists():
         raise ValueError(f"the practice {pack_dir.name}: a custom overlay brings no pack.py or lib/; the code that "
-                         f"runs is its base's ({base})")
+                         f"runs is its base's ({base}), and its own is scripts/")
     return [base_dir, pack_dir]
 
 
@@ -701,9 +703,10 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     layers = _layers(pack_dir, kind)
     code_dir = layers[0]  # a custom overlay runs its base's code
     code = _code(code_dir)
-    mod_sha = code_sha256(code)
+    scripts = overlay_scripts.files(pack_dir) if len(layers) > 1 else None  # a custom overlay's own code (scripts/)
+    mod_sha = overlay_scripts.sha256(code_sha256(code), scripts)
     if expect_sha256 is not None and mod_sha != expect_sha256:
-        raise ModuleChanged(f"{pack_dir.name}/pack.py{' and lib/' if len(code or {}) > 1 else ''} is not the code that "
+        raise ModuleChanged(f"{pack_dir.name}/pack.py{' and lib/' if len(code or {}) > 1 else ''}{' and scripts/' if scripts else ''} is not the code that "
                             f"was installed (it was "
                             f"{expect_sha256[:12] or 'absent'}, it is {mod_sha[:12] or 'absent'} now): it is not run "
                             f"until a policy owner upgrades the module")
@@ -736,6 +739,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         zone(doc["practice"]["timezone"])
     needs = [parse_require(f"the {kind} {pack_dir.name}", r) for r in doc["practice"].get("requires", []) or []]
     mod = _load_module(code_dir, pack_id, code) if run_code else None
+    script_ns = overlay_scripts.run(pack_dir, pack_dir.name, scripts, mod) if run_code and scripts else None
     pack = Pack(id=pack_id, dir=pack_dir, practice=doc["practice"], roles=doc.get("roles", []),
                 data_classes=doc.get("data_classes", []), grants=doc.get("grants", {}), members=doc.get("members", []),
                 calendar=doc.get("calendar", {}), skills=skills, workflow_sources=workflows,
@@ -801,6 +805,9 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.unread = dict(getattr(mod, "UNREAD", {}))
         agree({"OUTSIDE": pack.outside, "UNREAD": pack.unread}, declared, unreadable, f"the {kind} {pack_dir.name}")
         pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
+    if script_ns is not None:  # a custom overlay's scripts/: their hooks join the practice's, ids under the overlay's name
+        pack.scripts = script_ns
+        overlay_scripts.merge(pack, script_ns, pack_dir.name, f"the overlay {pack_dir.name}")
     for m in pack.modules:
         add_module(pack, m)
     if kind == "practice":  # [[subjects]] name types: each is defined by the practice or a module it requires or names
