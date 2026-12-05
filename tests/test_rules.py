@@ -6980,32 +6980,41 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
 
     from nova import pack as packmod, schema, web_access
     from nova.catalog import lifecycle_fit
+    from nova.connectors import CONNECTORS_DIRS
     from nova.workflows import parse
     types, flows, packs = [], {}, {}  # each type with the workflows read beside it; every workflow shipped, by id; what each declares as OUTSIDE
-    for part in sorted(d for top in (*packmod.OVERLAYS_DIRS, packmod.MODULES_DIR)
+    unit_tops = (packmod.MODULES_DIR, *CONNECTORS_DIRS)  # a module or a connector: its types load under what it requires (a connector: needs)
+
+    def unit(uid):  # a module's or connector's directory and what it requires of the others
+        d = next(t / uid for t in unit_tops if (t / uid).is_dir())
+        doc = tomllib.loads(next(f for f in (d / "module.toml", d / "connector.toml") if f.exists()).read_text())
+        sect = doc.get("module") or doc.get("connector") or {}
+        return d, [packmod.parse_require(uid, r)[0] for r in (sect.get("requires") or sect.get("needs") or [])]
+
+    for part in sorted(d for top in (*packmod.OVERLAYS_DIRS, *unit_tops)
                        for d in top.iterdir() if d.is_dir()):
-        if part.parent != packmod.MODULES_DIR:
+        is_unit = part.parent in unit_tops
+        if not is_unit:
             p = packmod.load(str(part), run_code=False)
             type_src, flow_src = p.type_sources, list(p.workflow_sources.values())
         else:
             type_src = {f.name: f.read_text() for f in sorted(part.glob("types/*.toml"))}
             under = {}  # the types of the modules it requires, transitively: a module's kinds load under them
-            todo = [packmod.parse_require(part.name, r)[0] for r in tomllib.loads(
-                (part / "module.toml").read_text()).get("module", {}).get("requires", []) or []]
+            todo = unit(part.name)[1]
             while todo:
                 need = todo.pop()
                 if need in under:
                     continue
-                under[need] = {f"{need}/{f.name}": f.read_text() for f in sorted((packmod.MODULES_DIR / need).glob("types/*.toml"))}
-                todo += [packmod.parse_require(need, r)[0] for r in tomllib.loads(
-                    (packmod.MODULES_DIR / need / "module.toml").read_text()).get("module", {}).get("requires", []) or []]
+                nd, more = unit(need)
+                under[need] = {f"{need}/{f.name}": f.read_text() for f in sorted(nd.glob("types/*.toml"))}
+                todo += more
             flow_src = [f.read_text() for f in sorted(part.glob("workflows/*.toml"))]
         beside = {wf.id: wf for wf in map(parse, flow_src)}
         declared = web_access.read_tables(packmod._code(part))[0]["OUTSIDE"] if (part / "pack.py").exists() else {}
         packs.update({wid: SimpleNamespace(outside_read=declared, outside={}) for wid in beside})
         loaded = schema.parse_all({**{k: v for need in under.values() for k, v in need.items()}, **type_src}) \
-            if part.parent == packmod.MODULES_DIR else schema.parse_all(type_src)
-        types += [(tid, rt, beside) for tid, rt in loaded.items() if part.parent != packmod.MODULES_DIR
+            if is_unit else schema.parse_all(type_src)
+        types += [(tid, rt, beside) for tid, rt in loaded.items() if not is_unit
                   or tid in {str(tomllib.loads(v)["id"]) for v in type_src.values()}]
         flows.update(beside)
     walked = 0

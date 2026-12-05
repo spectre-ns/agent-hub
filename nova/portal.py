@@ -191,7 +191,7 @@ def _type_doc(pack, tid: str) -> dict:
                 return {}
             for q in pack.all_parts():
                 try:
-                    also = tomllib.loads(q.extensions.get(("type", tid)) or "").get("also") or {}
+                    also = tomllib.loads(getattr(q, "extensions", {}).get(("type", tid)) or "").get("also") or {}
                 except tomllib.TOMLDecodeError:
                     continue
                 doc = {**{k: v for k, v in also.items() if isinstance(k, str)}, **doc}
