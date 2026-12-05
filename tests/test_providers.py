@@ -70,6 +70,9 @@ def shelf(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     mods = tmp_path / "modules"
     (mods / "shelf" / "workflows").mkdir(parents=True)
+    for real in packmod.MODULES_DIR.iterdir():  # the shipped modules the practice requires stay findable
+        if real.is_dir() and not (mods / real.name).exists():
+            (mods / real.name).symlink_to(real)
     (mods / "shelf" / "module.toml").write_text(MODULE_TOML)
     (mods / "shelf" / "pack.py").write_text(PACK_PY)
     (mods / "shelf" / "workflows" / "shelf-check.toml").write_text(FLOW)
