@@ -90,7 +90,7 @@ def root(tmp_path, words: str = ""):
     d = tmp_path / "root"
     d.mkdir(exist_ok=True)
     (d / "pack.toml").write_text(
-        'modules = ["alpha"]\n[practice]\nrequires_core = "1"\nid = "order"\nkind = "order"\nname = "Order"\n'
+        'base = "base"\nmodules = ["alpha"]\n[practice]\nrequires_core = "1"\nid = "order"\nkind = "order"\nname = "Order"\n'
         'timezone = "America/Halifax"\nrequires = ["alpha"]\n\n[[members]]\nid = "lee"\nname = "Lee Fraser"\n'
         'roles = ["alpha-lead"]\nowner = true\n[[members]]\nid = "kai"\nname = "Kai Murray"\n'
         'roles = ["alpha-lead"]\nowner = true\n\n[[subjects]]\ntype = "Holder"\nlabel = "Thing"\nplural = "Things"\n'
