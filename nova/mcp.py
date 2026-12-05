@@ -40,7 +40,7 @@ from . import fields as fieldmod
 from . import keep, schema, visibility, web_access
 from . import views as viewmod
 from .db import utcnow
-from .hub import Denied, HubError, Invalid, NotFound
+from .hub import Conflict, Denied, HubError, Invalid, NotFound
 from .store import Transient
 from . import decimals
 
@@ -559,6 +559,21 @@ def _tools(hub, sid: str, member: dict) -> list[dict]:
                  "description": f"Change fields of {schema.a_an(lab.lower())}; fields left out stay as they are, null clears one.",
                  "inputSchema": _obj(uprops, ["id", "version"]),
                  "annotations": {**CHANGE, "title": f"Change {schema.a_an(lab.lower())}"}, "_call": ("update", rt.id)})
+        sibs = sorted(o.id for o in _types(hub, sid) if o.id != rt.id and not o.abstract
+                      and hub.root_of(o) == hub.root_of(rt) and hub.may_create(member, o.id))
+        if sibs:
+            add({"name": f"change_kind_{n}", "title": f"Change the kind of {schema.a_an(lab.lower())}",
+                 "description": f"Change {schema.a_an(lab.lower())} to another kind of its family ({', '.join(sibs)}). "
+                                f"It keeps its key, number and links; fields the new kind lacks are kept on the track, "
+                                f"and required fields the new kind adds must be given in fields.",
+                 "inputSchema": _obj({"id": ID_PROP, "version": VERSION_PROP,
+                                      "to": {"type": "string", "enum": sibs, "description": "the kind it becomes"},
+                                      "fields": {"type": "object", "description": "values for the new kind's required "
+                                                                                  "fields, by field name"},
+                                      "comment": {"type": "string", "description": "why (kept on the track)"}},
+                                     ["id", "version", "to"]),
+                 "annotations": {**CHANGE, "title": f"Change the kind of {schema.a_an(lab.lower())}"},
+                 "_call": ("change_kind", rt.id)})
         moves = moves_for(rt, member)
         if moves:
             need = []
@@ -883,6 +898,25 @@ def _run(hub, sid, member, what, target, a, seq, how) -> dict:
         rt = hub.record_type(target)
         rec = hub.create_record(member, target, _values(rt, a), cause=seq)
         return {**_summary(hub, rt, rec), "_text": f"made {target}/{rec['id']}"}
+    if what == "change_kind":
+        rt = hub.record_type(target)
+        ref = f"{target}/{a['id']}"
+        hub.require(member, "reader", f"data_class:{rt.data_class}", f"read {target} records")
+        hub.require_reach(member, ref)
+        before = hub.records.read(target, a["id"])
+        if not before:
+            raise NotFound(f"there is no {ref}")
+        if a["to"] not in {o.id for o in _types(hub, sid)}:
+            raise Refused(f"{a['to']} is not a kind on the {sid} server")
+        why = left_its_start(hub.type_for(rt, before), member, before)
+        if why:
+            raise Refused(why)
+        if str((before.get("meta") or {}).get("versionId", "")) != str(a["version"]):
+            raise Conflict(f"{ref} changed since version {a['version']}: read it again, then make your change")
+        new = hub.record_type(a["to"])
+        data = _values(new, a.get("fields") or {}, {})
+        rec = hub.change_kind(member, ref, a["to"], data, comment=a.get("comment"))
+        return {**_summary(hub, new, rec), "_text": f"{ref} is now {a['to']}/{rec['id']}"}
     if what in ("update", "move"):
         rt = hub.record_type(target)
         ref = f"{target}/{a['id']}"

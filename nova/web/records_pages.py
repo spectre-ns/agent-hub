@@ -188,6 +188,8 @@ class RecordPages:
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>link|unlink)", self.post_link)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/(?P<verb>follow|unfollow)", self.post_follow)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/override", self.post_override)
+        R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/kind", self.page_kind)
+        R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/kind", self.post_kind)
         R("POST", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/repin", self.post_repin)
         R("GET", r"/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/files/(?P<blob>[0-9a-f]{64})", self.get_file)
         R("GET", r"/api/records/(?P<rtype>[A-Za-z][\w]*)/(?P<rid>[\w.-]+)/files/(?P<blob>[0-9a-f]{64})", self.get_file)
@@ -2680,6 +2682,64 @@ class RecordPages:
         self.hub.repin(req["me"], ref, str(form.get("field") or ""), str(form.get("target") or "") or None)
         raise self._redirect(self.record_href(ref))
 
+    def page_kind(self, req, rtype, rid, error: Exception | None = None, chosen: str = "", typed: dict | None = None):
+        """The Change kind dialog: the other kinds of the record's family, and the required fields each adds that the
+        record has no value for (``Hub.kinds_for_change``)."""
+        me, hub = req["me"], self.hub
+        ref = f"{rtype}/{rid}"
+        rec = hub.read_record(me, ref)
+        kinds = hub.kinds_for_change(me, ref)
+        url = f"/records/{e(rtype)}/{e(rid)}"
+        err = f'<div class="flash error" role="alert">{self.refusal_html(error, doing="change the kind")}</div>' if error else ""
+        if not kinds:
+            body = f'<div data-modal-body><p>{e(hub.short_title(rec))} has no other kind to change to.</p></div>'
+            return self.layout(req, "Change kind", body, crumbs=[("/records", "Records"), (url, hub.short_title(rec)),
+                                                                  (None, "Change kind")])
+        opts = "".join(f'<option value="{e(k["id"])}"{" selected" if k["id"] == chosen else ""}>{e(k["label"])}'
+                       + (f' (needs {e(", ".join(k["needs"]))})' if k["needs"] else "") + "</option>" for k in kinds)
+        seen, inputs = set(), ""
+        for k in kinds:
+            kt = hub.record_type(k["id"])
+            for path in k["needs"]:
+                f = kt.field(path)
+                if f and path not in seen:
+                    seen.add(path)
+                    inputs += (f'<label>{e(f["label"])}<input name="{e(path)}" value="{e((typed or {}).get(path, ""))}">'
+                               f'</label>')
+        ver = e(str((rec.get("meta") or {}).get("versionId", "")))
+        body = (f'<div data-modal-body>{err}<p>{e(hub.short_title(rec))} keeps its key, number and links. Fields the new '
+                f'kind has no place for are kept on the record\'s history.</p>'
+                f'<form method="post" action="{url}/kind" class="card stack"><input type="hidden" name="_version" '
+                f'value="{ver}"><label>Change to<select name="to">{opts}</select></label>{inputs}'
+                f'<label>Why (optional)<input name="comment"></label><div class="filters">'
+                f'<button class="primary">Change kind</button>'
+                f'<a class="btn secondary" href="{url}" data-modal-close>Cancel</a></div></form></div>')
+        return self.layout(req, "Change kind", body, crumbs=[("/records", "Records"), (f"/records/{rtype}", hub.record_type(rtype).plural),
+                                                             (url, hub.short_title(rec)), (None, "Change kind")])
+
+    def post_kind(self, req, rtype, rid):
+        from .server import Rendered
+        me, hub = req["me"], self.hub
+        f = self.form(req)
+        to = f.get("to") or ""
+        try:
+            new = hub.record_type(to)
+            if not new:
+                raise Invalid(f"there is no record type {to}")
+            rec = hub.read_record(me, f"{rtype}/{rid}")
+            if f.get("_version") and f["_version"] != str((rec.get("meta") or {}).get("versionId", "")):
+                raise Conflict("this record changed while you were looking at it: open it again, then change its kind")
+            data = {}
+            for fld in new.fields:
+                if fld["path"] in f and "." not in fld["path"]:
+                    got = self._coerce(fld, f[fld["path"]])
+                    if got is not None:
+                        data[fld["path"]] = got
+            made = hub.change_kind(me, f"{rtype}/{rid}", to, data, comment=f.get("comment") or None)
+        except (Invalid, Denied, Conflict) as exc:
+            raise Rendered(422, self.page_kind(req, rtype, rid, error=exc, chosen=to, typed=f)) from None
+        raise self._redirect(f"/records/{made['resourceType']}/{made['id']}")
+
     def post_follow(self, req, rtype, rid, verb):
         """Follow a record, or stop: a person who may read it is told when someone else moves, comments on or changes it
         (``nova/following.py``). Back to the record."""
@@ -2827,6 +2887,8 @@ class RecordPages:
                     if not editing else "") + (
             f'<a class="btn primary" href="{url}?edit=1#edit" accesskey="e" aria-keyshortcuts="Alt+E">Edit</a>'
             if editable and not editing else "")
+        if editable and not editing and not rt.abstract and hub.kinds_for_change(me, ref):
+            edit_btn = f'<a class="btn secondary" href="{url}/kind" data-modal>Change kind</a>' + edit_btn
         if editable and not editing and rt.is_a("Booking") and schema.is_active(rt, rec):  # another time, member
             edit_btn = (f'<a class="btn secondary" href="{url}/reschedule" data-modal>Move</a>' + edit_btn)
         rail: list = []
