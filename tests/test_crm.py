@@ -502,7 +502,7 @@ def test_won_opens_the_client_and_the_engagement_the_practice_sets_up(office):
     assert (schema.ref_of(eng["client"]), eng["service"], eng["year"], eng["status"]) == (
         client, "bookkeeping", year, "acceptance")
     (erun,) = [r for r in office.engine.runs() if r["record"] == engagement]
-    assert erun["workflow_id"] == "engagement" and erun["status"] == "running"
+    assert erun["workflow_id"] == "accounting-engagement" and erun["status"] == "running"
     # the enquiry's page says what Won opened: the client and the engagement, each a link, not only "done"
     from nova.web.server import App
     app = App(office, dev=False)

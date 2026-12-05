@@ -1,0 +1,177 @@
+id = "accounting-working-paper"
+title = "Prepare and review a working paper"
+record = "WorkingPaper"
+summary = """
+One working paper on an engagement file, from preparing it to its review. A memo is drafted by the assurance agent
+(its words, with no figure in them) and a person on the team completes it; a lead sheet is worked out in code; a
+checklist or a procedure is a person's. A review's analytical procedures (code's figures and ratios) ask management
+about each flag: the agent words the questions (no figure in them), code adds the figures and sends them to the client
+on the portal, and the preparer records each answer and whether it explains the flag; one it does not gets a paper of
+further procedures when this one is sent for review. An audit's paper with items tested (a sample, or the journal
+entries code picked out) records a misstatement for each that differs, and the sample's projection, when it is sent
+for review. The paper names who prepares it and who reviews it (someone else); the preparer sends it for review on
+its page. The reviewer signs it reviewed, or raises review notes (on its page) and sends it back, and it is prepared
+again. Reopened, it is prepared and reviewed again.
+"""
+
+[trigger]
+starters = ["accounting-partner", "accounting-manager", "accounting-senior"]
+
+[start]
+to = "preparing"
+label = "Opened"
+
+[[start.do]]
+id = "open"
+title = "Say what the paper is for, and how it is prepared"
+action = "accounting.assurance-paper-open"
+
+# a memo with nothing on it yet: the agent drafts it first
+[[start.do]]
+id = "to-draft"
+title = "The assurance agent drafts it"
+action = "accounting.assurance-again"
+when = "open.draft == true"
+to = "drafting"
+
+# a review's analytics with flags and no questions asked yet: the agent words them first
+[[start.do]]
+id = "to-ask"
+title = "The assurance agent words the questions for management"
+action = "accounting.assurance-again"
+when = "open.ask == true"
+to = "asking"
+
+[[state]]
+id = "drafting"
+label = "Drafting"
+tone = "active"
+
+[[state.work]]
+id = "draft"
+title = "Draft the paper's words"
+kind = "task"
+role = "accounting-assurance-assistant"
+skill = "accounting-assurance-memo"
+risk = "low"
+due = "2d"
+people_role = "accounting-senior"
+context = ["record:accounting-engagement-file", "record:crm-clients", "open"]
+
+[[edge]]
+id = "drafted"
+label = "Drafted"
+from = "drafting"
+to = "preparing"
+
+[[edge.do]]
+id = "write"
+title = "Put the draft on the paper"
+action = "accounting.assurance-paper-write"
+[edge.do.params]
+body = "{{draft.body}}"
+summary = "{{draft.summary}}"
+by = "{{draft.by}}"
+
+[[state]]
+id = "asking"
+label = "Asking management"
+tone = "active"
+
+[[state.work]]
+id = "ask"
+title = "Word a question for management about each flag"
+kind = "task"
+role = "accounting-assurance-assistant"
+skill = "accounting-assurance-inquiries"
+risk = "low"
+due = "2d"
+people_role = "accounting-senior"
+context = ["record:accounting-engagement-file", "record:crm-clients", "open"]
+
+[[edge]]
+id = "asked"
+label = "Asked"
+from = "asking"
+to = "preparing"
+
+[[edge.do]]
+id = "send"
+title = "Send the questions, with their figures, to the client on the portal"
+action = "accounting.assurance-inquiries-send"
+[edge.do.params]
+questions = "{{ask.questions}}"
+summary = "{{ask.summary}}"
+by = "{{ask.by}}"
+
+[[state]]
+id = "preparing"
+label = "Preparing"
+tone = "active"
+
+[[state.work]]
+id = "prepare"
+title = "Prepare the paper and send it for review"
+kind = "task"
+assign_to = "{{record.preparer}}"
+when = "record.status == 'preparing'"
+due = "1w"
+context = ["open"]
+instructions = """Prepare the paper on its page, as it says it is for: read and complete what the agent drafted,
+complete the checklist, or look at each figure flagged on the lead sheet. For a question asked of management, record
+their answer and whether it explains the flag (one that does not gets a paper of further procedures). For items
+tested, check each against its support and say whether it agrees (one that differs says by how much, and why: it
+becomes a misstatement). Write your conclusion and send it for review on its page. Someone else on the team reviews
+it."""
+[[state.work.fields]]
+name = "prepare_note"
+label = "What you did"
+type = "text"
+
+[[edge]]
+id = "prepared"
+label = "Sent for review"
+from = "preparing"
+to = "review"
+
+[[edge.do]]
+id = "further"
+title = "A paper of further procedures for each flag management's answer did not explain"
+action = "accounting.assurance-further"
+
+[[edge.do]]
+id = "misstatements"
+title = "A misstatement for each item tested that differs, and the sample's projection (an audit)"
+action = "accounting.assurance-misstatements"
+
+[[state]]
+id = "review"
+label = "In review"
+tone = "attention"
+
+[[state.work]]
+id = "review"
+title = "Review the paper"
+kind = "task"
+assign_to = "{{record.reviewer}}"
+when = "record.status == 'review'"
+moves = ["preparing"]
+due = "1w"
+instructions = """Read the paper and its conclusion. If it is right, sign it reviewed on its page. If not, raise a
+review note on its page for each question (naming who answers it) and send it back to be prepared again; you clear
+each note once it is answered."""
+[[state.work.fields]]
+name = "review_note"
+label = "What you reviewed"
+type = "text"
+
+[[edge]]
+id = "reviewed"
+label = "Reviewed"
+from = "review"
+to = "reviewed"
+
+[[state]]
+id = "reviewed"
+label = "Reviewed"
+tone = "done"

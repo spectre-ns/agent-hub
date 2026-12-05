@@ -1,0 +1,53 @@
+# A client's budget for a fiscal year: an amount a year for each revenue and expense account it covers. The monthly
+# management report sets the year to date against it (the year's amount by the months gone).
+id = "Budget"
+key = "BUD"
+label = "Budget"
+plural = "Budgets"
+data_class = "accounting-books"
+strict = true
+title = "Budget to {year_end}"
+date = "year_end"
+part_of = "client"
+order = 30
+unique = [["client", "year_end"]]
+summary = "A client's budget for a year, by account."
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "year_end"
+label = "Year end"
+type = "date"
+required = true
+
+[[field]]
+name = "lines"
+label = "By account"
+type = "table"
+max_rows = 300
+
+[[field.column]]
+name = "account"
+label = "Account"
+type = "reference"
+target = ["Account"]
+required = true
+
+[[field.column]]
+name = "annual"
+label = "For the year"
+type = "decimal"
+scale = 2
+required = true
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"

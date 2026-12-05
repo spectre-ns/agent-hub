@@ -862,14 +862,14 @@ owner switch servers on and off, which is tracked. For clients that start a comm
 nova/          the core: hub, engine, workflows, blocks, sandbox, backends, track, authz, records, models, web, cli
   agents/runner.py    an agent's loop: inbox → context → model → answer (or escalate)
   integrations/       Keycloak; Collabora (discovery, proof keys, blank documents) and its WOPI host
-packs/                practice packs (general-practice, accounting-office, project-management): roles,
+packs/                practice packs (general-practice, accounting-office, project-management): thin roots over modules: roles,
                       data classes, grants, members, workflows, skills, blocks, stand-in answers
 overlays/             examples and demos of custom overlays on them (harbourview, openteams, tidewater-crm);
                       a client's own overlay normally lives in its own repository
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      inventory, crm, project-management, contracts
+                      inventory, crm, correspondence, accounting, project-management, contracts
 connectors/           what comes from outside Nova and an overlay attaches: github
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
-docs/                 getting started, customizing, workflows, packs, project-management, github, contracts, the booking portal, inventory compliance
+docs/                 getting started, customizing, workflows, packs, accounting, project-management, github, contracts, the booking portal, inventory compliance
 ```

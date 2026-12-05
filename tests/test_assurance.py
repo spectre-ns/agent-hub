@@ -20,7 +20,7 @@ from decimal import Decimal
 
 import pytest
 
-from conftest import quiet
+from conftest import acct, quiet
 from test_accounting_office import ACCEPT, _sign
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read
@@ -44,7 +44,7 @@ def _reviewed(firm, ref, conclusion="Agreed to the trial balance; nothing unexpl
 
 
 def _assurance(firm):
-    return firm.pack.module.lib.assurance
+    return acct(firm).lib.assurance
 
 
 def _assured(firm, cref, service, *, team=("anne", "priya"), **more):
@@ -60,7 +60,7 @@ def _assured(firm, cref, service, *, team=("anne", "priya"), **more):
 def _declarations(firm, cref, eref):
     return {d["member"]: (f"Independence/{d['id']}", d) for d in firm.records.search("Independence", subject=cref,
                                                                                       limit=None)
-            if firm.pack.module._ref(d["engagement"]) == eref}
+            if acct(firm)._ref(d["engagement"]) == eref}
 
 
 def _declare(firm, cref, eref, who):
@@ -71,7 +71,7 @@ def _declare(firm, cref, eref, who):
 
 def _paper(firm, fref, ref):
     got = [w for w in firm.records.search("WorkingPaper", limit=None)
-           if firm.pack.module._ref(w["file"]) == fref and w["ref"] == ref]
+           if acct(firm)._ref(w["file"]) == fref and w["ref"] == ref]
     assert len(got) == 1, got
     return f"WorkingPaper/{got[0]['id']}", got[0]
 
@@ -169,7 +169,7 @@ def test_a_compilation_runs_from_its_engagement_to_the_archived_file(firm):
     run_all_local(firm, log=quiet)
     eng = _read(firm, eref)
     fref, f = _one(firm, "EngagementFile", cref)
-    assert (eng["status"], firm.pack.module._ref(eng["work"])) == ("active", fref)
+    assert (eng["status"], acct(firm)._ref(eng["work"])) == ("active", fref)
     assert (f["status"], f["kind"], f["year_from"], f["year_end"], f["basis"], f["engagement_partner"],
             f["team"]) == ("planning", "compilation", "2025-01-01", "2025-12-31", "income-tax", "anne",
                            ["anne", "priya"])
@@ -205,7 +205,7 @@ def test_a_compilation_runs_from_its_engagement_to_the_archived_file(firm):
     fs_ref, fs = _one(firm, "FinancialStatements", cref)
     assert fs["basis"] == "income-tax"
     f = _read(firm, fref)
-    assert (firm.pack.module._ref(f["trial_balance"]), firm.pack.module._ref(f["statements"])) == (tb_ref, fs_ref)
+    assert (acct(firm)._ref(f["trial_balance"]), acct(firm)._ref(f["statements"])) == (tb_ref, fs_ref)
     assert asr.footer_for(asr.file_for(firm, cref, "2025-12-31")["kind"]) == \
         "Unaudited – see Compilation Engagement Report"
     b1, lead = _paper(firm, fref, "B-1")
@@ -242,7 +242,7 @@ def test_a_compilation_runs_from_its_engagement_to_the_archived_file(firm):
         "paper": b1, "note": "Why did sales go up by half?", "answer_by": "priya", "status": "open"})["id"]
     run_all_local(firm, log=quiet)
     note = _read(firm, nref)
-    assert (note["raised_by"], firm.pack.module._ref(note["file"])) == ("anne", fref)
+    assert (note["raised_by"], acct(firm)._ref(note["file"])) == ("anne", fref)
     with _no("every review note on the paper is cleared first"):
         firm.move_record(anne, b1, "reviewed", signature=REVIEWED)
     firm.move_record(priya, nref, "answered", {"answer": "A new contract with the school board."})
@@ -340,24 +340,6 @@ def test_lead_sheet_flags_and_the_memo_guard(firm):
     assert asr.standin_assurance_memo({"context": {}})["escalate"]
     text = asr.compilation_report("Bob's Diner", False, "2025-06-30", False)
     assert "statements of income, owner's equity and cash flows" in text and "not independent" not in text
-
-
-def test_accounting_1_20_adds_the_assurance_agent_and_proposes_its_memo_skill(firm):
-    mod = firm.pack.module
-    anne = firm.member("anne")
-    assert "1.20-assurance-agent" in mod.UPGRADES
-    assert mod.upgrade_assurance_agent(firm, anne) == {"agents_added": 0}  # here already
-    # a 1.19 hub has no assurance agent: the upgrade adds it, sponsored by the senior, with no skill in force until a
-    # policy owner approves the one proposed
-    firm.authz.delete(firm.authz.read(subject="member:assurance-agent") + firm.authz.read(obj="member:assurance-agent"))
-    firm.db.members.delete({"_id": "assurance-agent"})
-    firm.db.agent_profile_versions.delete({"agent_id": "assurance-agent"})
-    assert mod.upgrade_assurance_agent(firm, anne) == {"agents_added": 1, "profiles_proposed": 1}
-    agent = firm.member("assurance-agent")
-    assert (agent["kind"], agent["sponsor"], agent["roles"], agent["profile"]["skills"]) == (
-        "agent", "priya", ["assurance-assistant"], [])
-    assert firm.agent_profile_proposal("assurance-agent")["profile"]["skills"] == ["assurance-memo"]
-    assert mod.upgrade_assurance_agent(firm, anne) == {"agents_added": 0}
 
 
 # -------------------------------------------------------------------------------------------------- a review
@@ -467,10 +449,10 @@ def test_a_review_plans_materiality_asks_management_about_each_flag_and_reports_
 
     # the work done: code writes management's representation letter and sends it to the client to sign
     lref, letter = _one(firm, "RepresentationLetter", cref)
-    assert (letter["status"], letter["kind"], letter["year_end"], firm.pack.module._ref(letter["file"])) == (
+    assert (letter["status"], letter["kind"], letter["year_end"], acct(firm)._ref(letter["file"])) == (
         "with-client", "review", "2025-12-31", fref)
     assert letter["sent_on"] and letter["letter_pdf"]
-    for words in (f"To {firm.pack.module.FIRM}, Chartered Professional Accountants",
+    for words in (f"To {acct(firm).firm(firm)}, Chartered Professional Accountants",
                   "your review of the financial statements of Lighthouse Print Shop Ltd. for the year ended "
                   "December 31, 2025",
                   "expressing a conclusion on whether anything has come to your attention",
@@ -626,21 +608,6 @@ def test_a_review_report_is_worded_for_its_conclusion_and_its_basis(firm):
     assert "To the owner of Bob's Diner" in owned and "statements of income, owner's equity and cash flows" in owned
 
 
-def test_accounting_1_21_proposes_the_assurance_agent_s_questions_skill(firm):
-    mod = firm.pack.module
-    anne = firm.member("anne")
-    assert "1.23-assurance-agent-asks" in mod.UPGRADES
-    assert mod.upgrade_assurance_agent_asks(firm, anne) == {"profiles_proposed": 0}  # it has it already
-    # a 1.20 hub: the agent words memos only; the upgrade proposes the new skill beside it, for a policy owner
-    row = firm.db.members.get("assurance-agent")
-    firm.db.members.set("assurance-agent", {"profile": {**row["profile"], "skills": ["assurance-memo"]}})
-    assert mod.upgrade_assurance_agent_asks(firm, anne) == {"profiles_proposed": 1}
-    assert firm.member("assurance-agent")["profile"]["skills"] == ["assurance-memo"]
-    assert firm.agent_profile_proposal("assurance-agent")["profile"]["skills"] == ["assurance-memo",
-                                                                                   "assurance-inquiries"]
-    assert mod.upgrade_assurance_agent_asks(firm, anne) == {"profiles_proposed": 0}
-
-
 # ================================================================================================ an audit (1.25)
 RELEASE = "I approve sending this confirmation"
 APPROVE_PROC = "I reviewed this audit procedure and approve it for the library"
@@ -668,7 +635,7 @@ def _audit_file(firm, **more):
 
 def _risks(firm, fref):
     return {r.get("presumed") or r["description"][:12]: (f"AuditRisk/{r['id']}", r)
-            for r in firm.records.search("AuditRisk", limit=None) if firm.pack.module._ref(r["file"]) == fref}
+            for r in firm.records.search("AuditRisk", limit=None) if acct(firm)._ref(r["file"]) == fref}
 
 
 def _procedure(firm, code):
@@ -681,7 +648,7 @@ def test_an_audit_is_accepted_with_a_quality_reviewer_off_its_team_who_declares_
     anne, priya, sophie = firm.member("anne"), firm.member("priya"), firm.member("sophie")
     cref = _print_shop(firm)
     # the firm's policy gives every audit a quality review: its engagement names a reviewer, and not from the team
-    assert firm.pack.module.lib.audit.quality_review_kinds(firm) == ("audit",)
+    assert acct(firm).lib.audit.quality_review_kinds(firm) == ("audit",)
     eref = _assured(firm, cref, "audit")
     firm.move_record(anne, eref, "independence")
     run_all_local(firm, log=quiet)
@@ -748,7 +715,7 @@ def _planned(firm, cref, fref):
 
 
 def test_an_audit_plans_materiality_risks_and_procedures_from_the_library_before_the_work(firm):
-    asr, aud = _assurance(firm), firm.pack.module.lib.audit
+    asr, aud = _assurance(firm), acct(firm).lib.audit
     anne, priya, rob, nicole = (firm.member(m) for m in ("anne", "priya", "rob", "nicole"))
     cref, eref, fref = _audit_file(firm)
     f = _read(firm, fref)
@@ -845,7 +812,7 @@ def _finish_papers(firm, fref, skip=()):
     agreeing, a procedure and a memo with its words."""
     papers = sorted(firm.records.search("WorkingPaper", limit=None), key=lambda w: w["ref"])
     for w in papers:
-        if firm.pack.module._ref(w["file"]) != fref or w["ref"] in skip or w["status"] == "reviewed":
+        if acct(firm)._ref(w["file"]) != fref or w["ref"] in skip or w["status"] == "reviewed":
             continue
         ref = f"WorkingPaper/{w['id']}"
         values = {}
@@ -864,7 +831,7 @@ def _finish_papers(firm, fref, skip=()):
 
 
 def test_an_audit_selects_its_samples_tests_its_journal_entries_and_confirms_its_balances_in_code(firm):
-    aud = firm.pack.module.lib.audit
+    aud = acct(firm).lib.audit
     anne, priya, rob, nicole = (firm.member(m) for m in ("anne", "priya", "rob", "nicole"))
     cref, eref, fref = _audit_file(firm)
     _planned(firm, cref, fref)
@@ -889,7 +856,7 @@ def test_an_audit_selects_its_samples_tests_its_journal_entries_and_confirms_its
     assert [(r["item"], r["amount"], r["why"]) for r in rev["sample"]] == [
         ("JE-2025-0001 2025-03-31 By hand", D("30000.00"), "Larger than the interval: tested in full")]
     entries = aud.year_entries(firm, cref, date(2025, 1, 1), date(2025, 12, 31))
-    accounts = firm.pack.module.lib.ledger.accounts_of(firm, cref)
+    accounts = acct(firm).lib.ledger.accounts_of(firm, cref)
     again = aud.select(aud.gl_items(entries, accounts, "revenue"), "mus", rev["sample_interval"], rev["sample_seed"])
     assert [(r["item"], r["amount"]) for r in again["rows"]] == [(r["item"], r["amount"]) for r in rev["sample"]]
     # the cash procedure and the estimates are a person's: a paper each, with what to do
@@ -987,7 +954,7 @@ def _audit_fieldwork(firm):
 
 
 def test_misstatements_are_made_from_what_differs_and_projected_and_totalled_against_materiality(firm):
-    aud = firm.pack.module.lib.audit
+    aud = acct(firm).lib.audit
     anne, priya, rob = firm.member("anne"), firm.member("priya"), firm.member("rob")
     cref, eref, fref = _audit_fieldwork(firm)
     f = _read(firm, fref)
@@ -1011,14 +978,14 @@ def test_misstatements_are_made_from_what_differs_and_projected_and_totalled_aga
     mref, m = _one(firm, "Misstatement", cref)
     assert (m["kind"], m["amount"], m["effect"], m["area"], m["status"], m["item"]) == (
         "factual", D("1200.00"), "overstated", "revenue", "open", "E-REV-1#1")
-    assert firm.pack.module._ref(m["paper"]) == rev and m["found_on"]
+    assert acct(firm)._ref(m["paper"]) == rev and m["found_on"]
     # sent for review again, it makes no second misstatement
     assert len(aud.misstatements_of(firm, fref)) == 1
     firm.move_record(anne, rev, "reviewed", signature=REVIEWED)
 
     # a sample of small items by monetary unit (interval $1,000 of a $60,000 population): an item that differs is a
     # misstatement (not one below what is clearly trivial, $46.50), and each is projected to the population
-    small = firm.pack.module.lib.assurance._paper(firm, rob, {"id": "test"}, _read(firm, fref), "E-SMALL", {
+    small = acct(firm).lib.assurance._paper(firm, rob, {"id": "test"}, _read(firm, fref), "E-SMALL", {
         "name": "Expenses: vouch to invoices", "area": "expenses", "kind": "sample", "prepare": "person",
         "sample_method": "mus", "population": D("60000.00"), "population_count": 150, "sample_interval": D("1000.00"),
         "sample_factor": D("2.30"), "sample_seed": 7,
@@ -1057,7 +1024,7 @@ def test_misstatements_are_made_from_what_differs_and_projected_and_totalled_aga
 
 
 def test_an_audit_is_completed_weighed_against_materiality_reviewed_by_someone_off_the_team_and_reported(firm):
-    asr, aud = _assurance(firm), firm.pack.module.lib.audit
+    asr, aud = _assurance(firm), acct(firm).lib.audit
     anne, priya, rob, nicole = (firm.member(m) for m in ("anne", "priya", "rob", "nicole"))
     cref, eref, fref = _audit_fieldwork(firm)
     # one item differs by $1,200 (a misstatement), and a manager's tested journal entries all agree; the rest is clean
@@ -1237,15 +1204,15 @@ def test_an_audit_is_completed_weighed_against_materiality_reviewed_by_someone_o
 
 
 def test_accounting_1_25_makes_the_audit_library_as_drafts_for_a_partner_or_manager_to_approve(firm):
-    mod = firm.pack.module
+    mod = acct(firm)
     anne, rob = firm.member("anne"), firm.member("rob")
-    assert "1.25-audit-library" in mod.UPGRADES and mod.lib.audit.PROCEDURES
-    # a 1.24 hub has no library: the upgrade makes the pack's, each a draft; made again, it makes none twice
+    assert mod.lib.audit.PROCEDURES
+    # a new firm has no library: seeding makes the module's, each a draft; made again, it makes none twice
     assert firm.records.search("AuditProcedure", limit=None) == []
-    got = mod.upgrade_audit_library(firm, anne)
+    got = {"procedures_made": mod.lib.audit.seed_procedures(firm, anne)}
     assert len(got["procedures_made"]) == len(mod.lib.audit.PROCEDURES) == 13
     assert {p["status"] for p in firm.records.search("AuditProcedure", limit=None)} == {"draft"}
-    assert mod.upgrade_audit_library(firm, anne) == {"procedures_made": []}
+    assert mod.lib.audit.seed_procedures(firm, anne) == []
     # a procedure is approved by whoever did not write it (the upgrade's author wrote them all), signed, and only by
     # a partner or manager; approved, it is locked, and revised as a draft again
     proc, p = _procedure(firm, "REV-1")
@@ -1258,4 +1225,4 @@ def test_accounting_1_25_makes_the_audit_library_as_drafts_for_a_partner_or_mana
     firm.move_record(rob, proc, "draft", {"note": "Wording to change."})
     assert _read(firm, proc)["status"] == "draft"
     # a pack upgraded from 1.24 keeps the firm's policy default: every audit has a quality review
-    assert firm.pack.module.lib.audit.quality_review_kinds(firm) == ("audit",)
+    assert acct(firm).lib.audit.quality_review_kinds(firm) == ("audit",)

@@ -42,6 +42,7 @@ from .moves import MovesMixin
 from .activity import ActivityMixin
 from .journey import JourneyMixin
 from .owners import OwnersMixin
+from .retype import RetypeMixin
 from .models import default_model
 from .records import LocalRecordStore, RecordStore, new_id
 from .track import Track, hub_secret
@@ -264,7 +265,8 @@ class _OutsideCalls:
                     self.actor, "outside.called", f"outside:{self.service_id}", data=data))
 
 
-class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin, JourneyMixin, OwnersMixin):
+class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin, JourneyMixin, OwnersMixin,
+          RetypeMixin):
     def __init__(self, state_dir: Path | str | None, *, pack: str | packmod.Pack | None = None,
                  authorizer: Authorizer | None = None, records: RecordStore | None = None, models=None):
         self.state_dir = Path(state_dir) if state_dir else None
@@ -277,6 +279,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self.track.barred = self.web_barred  # the bottom of the isolation of agents with internet access
         self.authz: Authorizer = authorizer or LocalAuthorizer(self.db)
         self.records: RecordStore = records or LocalRecordStore(self.db)
+        if hasattr(self.records, "renames"):
+            self.records.renames = self.type_renames  # a record asked for by the ref it had before its type was renamed
         pack_name = pack if pack is not None else self._pack_path()
         self.pack: packmod.Pack | None = None
         if isinstance(pack_name, packmod.Pack):
@@ -339,7 +343,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     # ------------------------------------------------------------------ the practice pack, under change control
     PACK_CONFIG = ("practice", "subjects", "calendar", "events", "record_labels", "roles", "data_classes", "grants",
-                   "portal", "models", "internet", "connector_settings")
+                   "portal", "models", "internet", "connector_settings", "role_words")
 
     # A setting an older hub pinned under another name or shape, carried over when the new one is first pinned: the
     # setting, the one it was, and how the old value is read as the new. Only what a policy owner already put into
@@ -588,6 +592,12 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                     "grants_added": [list(t) for t in added], "grants_revoked": [list(t) for t in drop]},
                               signed={"pack": p.id, "version": p.version, "digest": p.digest,
                                       "meaning": f"I put the practice pack {p.id}, version {p.version}, into force"})
+            for rid, words in sorted((p.role_words or {}).items()):  # the practice's words for a module's role
+                row = self.db.roles.get(rid)
+                if row and any(row.get(k) != v for k, v in words.items()):
+                    self.db.roles.set(rid, dict(words))
+                    self.track.append(actor, "role.words_set", f"role:{rid}", cause=root,
+                                      data={"words": dict(words), "was": {k: row.get(k) for k in words}})
             # the pack's types, workflows, views, skills and blocks: a new one arrives active, as on install; a
             # changed one is proposed, for a policy owner other than the one upgrading to approve
             added_defs, proposed = [], []
@@ -1097,6 +1107,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         running = None
         for label in plan["removed"]:
             kind, did = label.split(" ", 1)
+            if kind == "type" and did in m.replaces_types.values():
+                continue  # renamed: its records become the new type's (``replaces_types``)
             if kind == "type" and self.records.search(did, limit=1):
                 problems.append(f"it no longer has the record type {did}, and there are {did} records")
             elif kind == "workflow" and did not in (m.practice.get("replaces") or []):
@@ -1105,6 +1117,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 n = sum(1 for r in running if r["workflow_id"] == did)
                 if n:
                     problems.append(f"it no longer has the workflow {did}, and {n} of its runs are under way")
+        for new, old in m.replaces_types.items():  # a rename takes the records of its own old type, nobody else's
+            owner = self._owner_of("type", old)
+            if owner not in (None, m.id):
+                problems.append(f"it renames {old} to {new}, and {old} belongs to {owner or 'the practice'}")
+            elif self.records.search(new, limit=1):
+                problems.append(f"it renames {old} to {new}, and there are {new} records already: a type's records "
+                                f"are kept under one id")
         users = [f"{x} (needs {m.id} {want} or later)" for x in self.installed_modules() if x != m.id
                  for want in [self._requires_version(x).get(m.id)]
                  if want and packmod.version_key(m.version) < packmod.version_key(want)]
@@ -2114,7 +2133,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         plan = {"module": m.id, "version": m.version, "new": [], "changed": [], "kept": [], "same": [],
                 "pending": [], "removed": [], "clashes": [], "overridden": [], "overridden_newer": [],
                 "code_changed": m.module_sha256 != (self._module_code_sha(m.id) or ""), "roles": [],
-                "data_classes": [], "grants_added": [], "grants_removed": []}
+                "data_classes": [], "grants_added": [], "grants_removed": [],
+                "retyped": [f"{old} becomes {new}" for new, old in m.replaces_types.items()
+                            if self.records.search(old, limit=1)]}
         plan["unread"] = web_access.unread_declared(m)  # what its code (read, not run) lets send an agent's words unread
         plan["reviewed_by"] = self.module_code_reviewers(m.id, m.digest)
         plan["changes"] = str(m.practice.get("changes") or "").strip()  # its own note of what this version changed
@@ -2283,6 +2304,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self._defs_reset()
                 for label in plan["removed"]:
                     kind, did = label.split(" ", 1)
+                    if kind == "type" and did in new.replaces_types.values():
+                        continue  # retired below, once its records are the new type's
                     if kind == "workflow" and did in (new.practice.get("replaces") or []):
                         for r in self.db.runs.find({"workflow_id": did, "status": "running"}, fields=["id"]):
                             self.engine.stop(actor, r["id"], f"the {new.id} module {new.version} does this work "
@@ -2314,6 +2337,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         proposed.append({"kind": kind, "id": did,
                                          **self._propose(kind, actor, did, src, note,
                                                          module=None if (kind, did) in new.extensions else new.id)})
+                retyped = self._retype_upgrade(actor, new, root) if new.replaces_types else {}
                 self.module_problems.pop(new.id, None)
                 self._defs_reset()
                 self._scopes_ready()
@@ -2328,7 +2352,21 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         self._modules_noted(new.id)
         self._upgrades_after(actor)  # what the new version does to the records the old one left, when it can
         return {"module": new.id, "version": new.version, "proposed": proposed, "plan": plan,
-                "unread": web_access.unread_list(new), **reach}
+                **({"retyped": retyped} if retyped else {}), "unread": web_access.unread_list(new), **reach}
+
+    def _retype_upgrade(self, actor: dict, part: packmod.Pack, root: int) -> dict:
+        """What an upgrade does for the types a module (or connector) renamed (``replaces_types``): the old type is
+        retired, whatever workflows still name it (the new version's are proposed as any change is, and what still
+        says the old id means the new type, ``renamed_type``), and its records become the new type's, in place."""
+        got = self.retype_records(actor, part.replaces_types, root)
+        for new, old in part.replaces_types.items():
+            if self._active_row("type", old) is not None:
+                self._retire_replaced(actor, old, new, f"The {part.id} module {part.version} has it as {new}")
+        overrides = dict(self.db.get_setting(self.OVERRIDES, {}) or {})
+        if any(f"type:{old}" in overrides for old in part.replaces_types.values()):
+            self.db.set_setting(self.OVERRIDES, {k: v for k, v in overrides.items()
+                                                 if k not in {f"type:{o}" for o in part.replaces_types.values()}})
+        return got
 
     def roll_back_module(self, actor: dict, name: str, reason: str = "") -> dict:
         """Undo a module upgrade's definitions: what its last upgrade proposed and is still proposed is withdrawn, and
@@ -2468,6 +2506,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 continue  # it came with this module before, which is being installed again
             if had:
                 raise Invalid(f"the role {r['id']} already exists")
+            r = {**r, **((getattr(self.pack, "role_words", None) or {}).get(r["id"]) or {})}  # the practice's words
             self.db.roles.insert({"_id": r["id"], "id": r["id"], "name": r["name"],
                                   "description": r.get("description", ""), "module": module})
         for dc in p.data_classes:
@@ -5030,7 +5069,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """Who saw a record, newest first. A policy owner (the privacy officer) reads it."""
         self.require(member, "policy_owner", "practice:main", "see who viewed a record")
         return [{k: r[k] for k in ("actor", "actor_kind", "at", "data")}
-                for r in self.db.events.find({"subject": ref, "action": "record.viewed"}, sort=[("seq", DESC)],
+                for r in self.db.events.find({"subject": {"$in": self.refs_of(ref)}, "action": "record.viewed"}, sort=[("seq", DESC)],
                                              limit=limit)]
 
     ACCESS_ACTIONS = ("record.viewed", "records.exported", "record.created", "record.updated", "record.transitioned",
@@ -5048,7 +5087,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         # and every record that was ever about the subject, even if it is about someone else now
         refs |= {f"{r['type']}/{r['id']}" for r in self.db.record_versions.find({"refs": subject},
                                                                                 fields=["type", "id"])}
-        ordered = sorted(refs)
+        ordered = sorted({x for r in refs for x in self.refs_of(r)})
         rows = self.db.events.find({"$or": [{"subject": {"$in": ordered}, "action": {"$in": list(self.ACCESS_ACTIONS)}},
                                             {"action": self.LISTED, "data.refs": {"$in": ordered}}]},
                                    sort=[("seq", ASC)], fields=["seq", "at", "actor", "actor_kind", "action", "subject",
@@ -5322,7 +5361,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return tied[0]
 
         def placed(ref):
-            ev = self.db.events.find_one({"subject": ref, "action": "record.created"}, sort=[("seq", 1)])
+            ev = self.db.events.find_one({"subject": {"$in": self.refs_of(ref)}, "action": "record.created"},
+                                         sort=[("seq", 1)])
             return ((ev or {}).get("seq") or 1 << 62, ref)
         return min(tied, key=placed)
 
@@ -7481,7 +7521,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             rec = schema.put(rec, rt.lifecycle["path"], None)
         if rt and not (state or notes):
             rec = schema.unnoted(rt, rec)
-        return hashlib.sha256(canonical({k: v for k, v in rec.items() if k != "meta"}).encode()).hexdigest()
+        return hashlib.sha256(canonical(self._first_named({k: v for k, v in rec.items() if k != "meta"})).encode()).hexdigest()
 
     def _record_digest(self, rec: dict, *, notes: bool = False) -> str:
         """What a signature covers: the record's own contents (its notes aside, unless ``notes``: how a signature
@@ -7507,7 +7547,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     parts[f"{p['resourceType']}/{p['id']}"] = self._own_digest(p, notes=notes)
         if not pins and not parts:
             return own
-        return hashlib.sha256(canonical({"own": own, "pins": pins, "parts": parts}).encode()).hexdigest()
+        return hashlib.sha256(canonical(self._first_named({"own": own, "pins": pins, "parts": parts})).encode()).hexdigest()
 
     # ------------------------------------------------------------------ what a record pins, reverses and closes
     @staticmethod
@@ -7834,14 +7874,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         # nothing at all has changed
         was = self._record_digest(rec, notes=True) if rt and schema.notes(rt) else now
         out = []
-        rows = self.db.events.find({"$or": [{"action": "record.signed", "subject": ref},
+        named = self.refs_of(ref)  # the refs it had before a module renamed its type
+        rows = self.db.events.find({"$or": [{"action": "record.signed", "subject": {"$in": named}},
                                             {"action": {"$in": ["gate.decided", "hold.decided"]},
-                                             "data.signed.record": ref}]},
+                                             "data.signed.record": {"$in": named}}]},
                                    sort=[("seq", DESC)])
         for e in rows:
             d = e["data"]
             sg = d.get("signed", {})
-            if sg.get("record") != ref or not e.get("signature"):  # an agent's attested decision is not a signature
+            if sg.get("record") not in named or not e.get("signature"):  # an agent's attested decision is not a signature
                 continue
             who = self.db.members.get(e["actor"])
             if not who or who.get("kind") != "person":
@@ -7858,7 +7899,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                         "run": sg.get("run") if gate else None, "step": d.get("step") if gate else None,
                         "current": current,
                         "valid": self.track.verify_signature({**e, "data": d})})
-        for a in self.db.events.find({"action": "record.attested", "subject": ref}, sort=[("seq", DESC)]):
+        for a in self.db.events.find({"action": "record.attested", "subject": {"$in": named}}, sort=[("seq", DESC)]):
             d = a["data"]
             g = self.db.events.get(d.get("gate_event"))
             if not g or g["run_id"] != a["run_id"]:

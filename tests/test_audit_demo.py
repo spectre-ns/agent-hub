@@ -4,7 +4,7 @@ open, and the journal entries code picked out for testing."""
 
 from decimal import Decimal
 
-from conftest import snapshot_hub
+from conftest import acct, snapshot_hub
 
 PACK = "accounting-office"
 D = Decimal
@@ -17,11 +17,11 @@ def _demo(monkeypatch):
 
 def test_the_demo_audits_bluenose_marine_supply_and_leaves_the_audit_in_fieldwork(monkeypatch):
     hub = _demo(monkeypatch)
-    ref = hub.pack.module._ref
+    ref = acct(hub)._ref
     year = hub.engine.now().year - 1
     cref = next(f"Business/{b['id']}" for b in hub.records.search("Business", limit=None)
                 if b["name"] == "Bluenose Marine Supply Ltd.")
-    client = hub.pack.module._read(hub, cref)
+    client = acct(hub)._read(hub, cref)
     assert (client["business_type"], client["fiscal_year_end"]) == ("ccpc", "12-31")
     assert {"bookkeeping", "t2", "audit"} <= set(client["services"])
 
@@ -35,7 +35,7 @@ def test_the_demo_audits_bluenose_marine_supply_and_leaves_the_audit_in_fieldwor
     assert 60 <= len([e for e in entries if e["source"] == "import" and e["date"] >= f"{year}-01-01"]) <= 90
     (adjusting,) = [e for e in entries if e["kind"] == "adjusting"]
     assert (adjusting["source"], adjusting["approved_by"], adjusting["date"][:10]) == ("hand", "rob", f"{year}-12-31")
-    assert hub.pack.module.lib.audit.posters_of(hub, [adjusting]) == {adjusting["id"]: "anne"}
+    assert acct(hub).lib.audit.posters_of(hub, [adjusting]) == {adjusting["id"]: "anne"}
 
     # the engagement: Anne's, Priya on the team, Nicole off it to review its quality; all declared, the letter signed
     (eng,) = [e for e in hub.records.search("Engagement", subject=cref, limit=None) if e["service"] == "audit"]
@@ -49,7 +49,7 @@ def test_the_demo_audits_bluenose_marine_supply_and_leaves_the_audit_in_fieldwor
     assert (efile["status"], efile["year_end"], efile["materiality_benchmark"], efile["materiality_percent"]) == (
         "fieldwork", f"{year}-12-31", "pre-tax-income", D("5"))
     assert efile["materiality"] > 0 and efile["performance_materiality"] < efile["materiality"]
-    tb = hub.pack.module._read(hub, ref(efile["trial_balance"]))
+    tb = acct(hub)._read(hub, ref(efile["trial_balance"]))
     assert (tb["status"], tb["approved_by"], tb["as_of"]) == ("final", "rob", f"{year}-12-31")
 
     # the plan: the procedures approved in the library, each risk answered, its three papers reviewed

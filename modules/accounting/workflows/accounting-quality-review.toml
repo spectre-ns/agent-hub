@@ -1,0 +1,49 @@
+id = "accounting-quality-review"
+title = "Engagement quality review"
+record = "QualityReview"
+summary = """
+The engagement quality review (CSQM 2), made when the work on a file that names a quality reviewer is complete: the
+reviewer, a partner off the team, evaluates the team's significant judgements and conclusions (the risks and their
+responses, materiality, the misstatements, going concern, the report proposed), answers the checklist and signs the
+review completed on its page. The report is not signed until they have. Sent back to the work, it is reviewed again.
+"""
+
+[trigger]
+starters = ["accounting-partner", "accounting-manager"]
+
+[start]
+to = "reviewing"
+label = "Started"
+
+[[state]]
+id = "reviewing"
+label = "Reviewing"
+tone = "active"
+
+[[state.work]]
+id = "review"
+title = "Complete the engagement quality review"
+kind = "task"
+assign_to = "{{record.reviewer}}"
+persons_only = true
+when = "record.status == 'reviewing'"
+due = "1w"
+instructions = """Read the file's significant judgements: the risks and the responses to them, materiality, the
+misstatements found (and those left uncorrected), going concern and subsequent events, and the report proposed.
+Discuss them with the engagement partner. Answer each checklist item on the review's page, write your conclusion and
+sign it completed. You are not on the team; the report is not signed until you have."""
+[[state.work.fields]]
+name = "review_note"
+label = "What you discussed with the engagement partner"
+type = "text"
+
+[[edge]]
+id = "completed"
+label = "Completed"
+from = "reviewing"
+to = "completed"
+
+[[state]]
+id = "completed"
+label = "Completed"
+tone = "done"

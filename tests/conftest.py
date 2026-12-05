@@ -41,6 +41,11 @@ def quiet(*_):
     pass
 
 
+def acct(hub):
+    """The accounting module's own code (its pack.py), as the hub loaded it."""
+    return next(m.module for m in hub.pack.modules if m.id == "accounting")
+
+
 # Tests run against a MongoDB replica set: NOVA_TEST_DATABASE, else a one-node set on 127.0.0.1:27118
 # (scripts/test-mongo.sh starts one in docker).
 TEST_URI = os.environ.get("NOVA_TEST_DATABASE",

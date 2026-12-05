@@ -161,7 +161,7 @@ its year's trial balance is final, the oven's amortization approved; its stateme
 figures and last quarter's return for Rob.
 
 A compilation (CSRS 4200), a review (CSRE 2400) or an audit (CAS) of a client's year has an engagement file. The
-engagement names its partner, its team and, for an audit the firm's policy gives a quality review (`[practice.assurance]
+engagement names its partner, its team and, for an audit the firm's policy gives a quality review (`[practice.accounting.assurance]
 quality_review`, every audit by default), a quality reviewer who is not on the team; each declares their independence
 before a partner accepts it (a review or an audit is not accepted while anyone is not independent). Code plans
 materiality from the benchmark and share the manager chooses; for an audit, performance materiality and what is

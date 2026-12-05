@@ -1,0 +1,194 @@
+# Accounting: what a chartered accounting office does for its clients, as one module. Personal tax (T1), monthly
+# bookkeeping with the client's books kept here, corporate year-ends (T2), GST/HST returns, payroll, and the assurance
+# engagements (compilation, review, audit). The core knows nothing about tax; everything about accounting is here.
+#
+# How work is split: agents categorise, reconcile, chase missing slips and documents, and draft returns and client
+# messages. People review returns and anything over a risk line, and sign what is filed. An agent never signs and never
+# files. Nor does Nova: it has no EFILE connector and sends nothing to the CRA. A partner files a return from the
+# firm's certified tax software, then records it on the return's own page, a signed move that asks for the CRA's
+# confirmation number and the date filed.
+#
+# What a firm says for itself is the practice's, not the module's: its name (``[practice.accounting] firm``), where it
+# is (``place``), how a slip read from a photo is checked (``slips``), which assurance engagements get a quality review
+# (``assurance``), its fees (``fees``), its people, agents and portal. A client is the crm module's Client: an Individual
+# or a Business is a kind of it, with the number series TW-0001 and the accounting fields (services, partner in charge
+# is the Client's ``responsible``).
+#
+# It requires crm (Client) and correspondence (Communication, and its data class). Ids carry the module's name:
+# workflows, views, skills, roles, data classes and actions (``accounting.<verb>``).
+#
+# The tax tables it carries (seed_rates) are federal and Nova Scotia's, for 2024 and 2025; a firm in another province
+# enters its own as TaxRate records.
+
+[module]
+requires_core = "1.1"
+id = "accounting"
+name = "Accounting"
+version = "1"
+changes = """First version as a module: the accounting-office pack's domain content (its types, workflows, views, skills,
+roles, data classes, code and lib) with the firm's own settings taken out, to be said by the practice
+([practice.accounting]). Ids carry the prefix accounting-, a client is the crm module's Client (Individual and
+Business extend it), and a message is the correspondence module's Communication."""
+summary = "Tax returns (T1, T2), bookkeeping, GST/HST, payroll and assurance engagements for an accounting office's clients."
+requires = ["crm", "correspondence"]
+shortcuts = ["T1Return", "Engagement"]
+
+# ------------------------------------------------------------------------------------------------------------ roles
+# The people of the firm.
+
+# FOUNDATION roles: the people of the firm.
+
+[[roles]]
+id = "accounting-partner"
+name = "Partner (CPA)"
+description = "Owns client relationships, signs engagements and returns, and files. The firm's policy owner."
+
+[[roles]]
+id = "accounting-manager"
+name = "Manager (reviewer)"
+description = "Reviews returns and year-ends before a partner files them; approves agent work over the risk line."
+
+[[roles]]
+id = "accounting-senior"
+name = "Senior accountant"
+description = "Prepares complex returns and year-ends, and checks the staff's and agents' work."
+
+[[roles]]
+id = "accounting-staff"
+name = "Staff accountant"
+description = "Prepares returns from the client's slips; takes what an agent could not do."
+
+[[roles]]
+id = "accounting-bookkeeper"
+name = "Bookkeeper"
+description = "Keeps clients' books: categorises transactions, reconciles accounts, closes the month."
+
+[[roles]]
+id = "accounting-payroll-admin"
+name = "Payroll administrator"
+description = "Runs clients' payrolls, remittances and year-end slips."
+
+[[roles]]
+id = "accounting-admin"
+name = "Office administrator"
+description = "Front desk: client files, engagement letters, invoices, messages and the phone."
+
+# Agent roles: narrower than any person's, each for one kind of work.
+
+[[roles]]
+id = "accounting-document-clerk"
+name = "Document clerk"
+description = "Sends organizers, reads incoming slips, chases what is missing, records notices of assessment."
+
+[[roles]]
+id = "accounting-tax-preparer"
+name = "Tax preparer (drafts)"
+description = "Drafts returns and client letters from the slips, for a person to review. Never files."
+
+[[roles]]
+id = "accounting-bookkeeping-assistant"
+name = "Bookkeeping assistant"
+description = "Categorises transactions and proposes reconciliations for a bookkeeper to approve."
+
+[[roles]]
+id = "accounting-assurance-assistant"
+name = "Assurance assistant (drafts)"
+description = "Drafts the words of working papers on an engagement file, with no figure in them. Never concludes or signs."
+
+# Services.
+
+[[roles]]
+id = "accounting-client-portal"
+name = "Client portal"
+description = "The online portal: clients upload slips, approve returns (T183) and sign engagements. A service."
+
+# ----------------------------------------------------------------------------------------------------- data classes
+# Permissions are granted per data class. A record type's own data_class (types/*.toml) is what governs it; the
+# record_types here say the same, for anyone reading this file. A client's profile (Individual, Business, and their
+# Relationship) is the crm module's class, crm-clients.
+
+[[data_classes]]
+id = "accounting-client-documents"
+name = "Client documents: slips, receipts, notices of assessment"
+record_types = ["TaxSlip", "Receipt"]
+
+[[data_classes]]
+id = "accounting-tax"
+name = "Tax returns and working papers"
+record_types = ["T1Return", "T2Figures"]
+
+[[data_classes]]
+id = "accounting-books"
+name = "Clients' books: transactions, reconciliations, month-ends"
+record_types = ["Statement", "Account", "JournalEntry", "PeriodClose", "BankReconciliation", "BooksImport",
+                "BooksExport", "TrialBalance", "FixedAsset", "FinancialStatements", "ManagementReport", "Budget",
+                "SalesTaxReturn"]
+
+[[data_classes]]
+id = "accounting-payroll"
+name = "Payroll and identity numbers: pay, SINs, business numbers"
+record_types = []      # fields of their own class: Individual.sin, Business.bn
+
+[[data_classes]]
+id = "accounting-engagement"
+name = "Engagements and billing"
+record_types = ["Engagement", "Invoice"]
+
+[[data_classes]]
+id = "accounting-engagement-file"
+name = "Engagement files: working papers, review notes, independence, risks, misstatements, confirmations, the report"
+record_types = ["EngagementFile", "WorkingPaper", "ReviewNote", "Independence", "RepresentationLetter", "AuditRisk",
+                "Misstatement", "BalanceConfirmation", "QualityReview", "AuditProcedure"]
+
+[[data_classes]]
+id = "accounting-rates"
+name = "Tax rates: brackets, CPP, EI and HST, by year or from a day"
+record_types = ["TaxRate", "StandardChart"]
+
+# ----------------------------------------------------------------------------------------------------------- grants
+# Writing a class implies reading it. Least privilege: an agent reads what its work needs and writes nothing (its
+# answers go in through its workflow steps); the portal writes what a client gives and reads nothing it did not.
+
+[grants.accounting-partner]
+write = ["crm-clients", "accounting-client-documents", "accounting-tax", "accounting-books", "accounting-payroll", "accounting-engagement", "accounting-engagement-file", "correspondence", "accounting-rates"]
+
+[grants.accounting-manager]
+write = ["crm-clients", "accounting-client-documents", "accounting-tax", "accounting-books", "accounting-engagement", "accounting-engagement-file", "correspondence", "accounting-rates"]
+
+[grants.accounting-senior]
+write = ["accounting-client-documents", "accounting-tax", "accounting-engagement-file", "correspondence"]
+read = ["crm-clients", "accounting-books", "accounting-engagement", "accounting-rates"]
+
+[grants.accounting-staff]
+write = ["accounting-client-documents", "accounting-tax", "accounting-engagement-file", "correspondence"]
+read = ["crm-clients", "accounting-engagement", "accounting-rates"]
+
+[grants.accounting-bookkeeper]
+write = ["accounting-books", "accounting-client-documents", "correspondence"]
+read = ["crm-clients", "accounting-engagement", "accounting-rates"]
+
+[grants.accounting-payroll-admin]
+write = ["accounting-payroll", "correspondence"]
+read = ["crm-clients", "accounting-engagement", "accounting-rates"]
+
+# The office administrator reads tax records: they take the document clerk's work when the agent cannot do it (the
+# organizer, chasing slips), chase the client's T183 from the return's own page, and sponsor that agent, so they
+# reach what it reaches. They change nothing on a return: preparing and reviewing stay with the accountants.
+[grants.accounting-admin]
+write = ["crm-clients", "accounting-client-documents", "accounting-engagement", "correspondence"]
+read = ["accounting-tax", "accounting-rates"]
+
+[grants.accounting-document-clerk]
+read = ["crm-clients", "accounting-client-documents", "accounting-tax", "accounting-engagement"]
+
+[grants.accounting-tax-preparer]
+read = ["crm-clients", "accounting-client-documents", "accounting-tax", "accounting-rates"]
+
+[grants.accounting-bookkeeping-assistant]
+read = ["crm-clients", "accounting-books"]
+
+[grants.accounting-assurance-assistant]
+read = ["crm-clients", "accounting-books", "accounting-engagement", "accounting-engagement-file"]
+
+[grants.accounting-client-portal]
+write = ["accounting-client-documents", "correspondence"]

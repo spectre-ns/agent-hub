@@ -138,6 +138,9 @@ class LocalRecordStore:
         # and this: what a record's row keeps for scopes (nova/reach.py ``columns``): its scope ref and, for a scope
         # record, its members and whether it is limited; nothing for a record of a type that has no scope
         self.scope_fn = lambda rec, strict=False: {}
+        # and this: the record type ids a module renamed, each with the id it has now (``Hub.type_renames``): a record
+        # asked for by the ref it had is the one it became
+        self.renames = lambda: {}
 
     def _indexed(self, rec: dict) -> dict:
         parts, stamp = self.parts_fn(rec)
@@ -264,6 +267,8 @@ class LocalRecordStore:
 
     def read(self, rtype, rid):
         row = self.db.records.get(f"{rtype}/{rid}")
+        if row is None and rtype in self.renames():
+            row = self.db.records.get(f"{self.renames()[rtype]}/{rid}")
         return row["data"] if row else None
 
     def read_many(self, refs):
@@ -273,6 +278,14 @@ class LocalRecordStore:
         for i in range(0, len(refs), 1000):
             for row in self.db.records.find({"_id": {"$in": refs[i:i + 1000]}}, fields=["_id", "data"]):
                 out[row["_id"]] = row["data"]
+        renames = self.renames()
+        if renames:  # a ref from before a module renamed the type
+            asked = {r: f"{renames[r.split('/', 1)[0]]}/{r.split('/', 1)[1]}" for r in refs
+                     if r not in out and r.split("/", 1)[0] in renames}
+            for i in range(0, len(asked), 1000):
+                names = list(asked.values())[i:i + 1000]
+                for row in self.db.records.find({"_id": {"$in": names}}, fields=["_id", "data"]):
+                    out.update({r: row["data"] for r, n in asked.items() if n == row["_id"]})
         return out
 
     def update(self, rtype, rid, data, *, key=None, workflow=None, kept=None):

@@ -1,0 +1,243 @@
+id = "accounting-month-end"
+title = "Close a month of a client's books"
+record = "PeriodClose"
+summary = """
+One month of a client's books, from its statements coming in to its close, signed. Made on the first of the next
+month for each client the firm keeps books for (month-open).
+
+Each bank account and card the client has needs its statement through the month's last day. One still to come is
+asked for on the portal; still to come a week on, a bookkeeper calls the client, and the month is gathered again
+(the client asked once more if it has been more than a week). With every
+statement in, the month's entries from statements are posted (each statement's lines, once placed, are an entry for
+each month it covers), and each account is reconciled to its statement in code: what is in the books and not on the
+statement yet, and what is on the statement and not in the books. The bookkeeper looks at what does not agree, signs
+each reconciliation at a difference of nothing, and sends the month for review. A manager or partner who did not
+prepare it reviews the month against the one before (what the code flagged: an account well up or down, a new payee,
+suspense not cleared) and closes it, signed; or sends it back to be reconciled.
+
+Closed, nothing dated in the month or before it is written. Only a signed reopen, with why, opens it again: it is
+corrected, posted and reconciled again, and reviewed and closed again.
+"""
+
+[trigger]
+starters = ["accounting-partner", "accounting-manager", "accounting-bookkeeper"]
+
+[deadline]
+within = "4w"
+escalate_to = "accounting-manager"
+
+# Written as the month's states and the edges between them (see nova/states.py). Ready for review, the close
+# and a reopen are signed moves on the month's page. Back at reconciling (sent back by the reviewer) or reopened, the
+# month walks again from there, a pass of its own.
+[start]
+to = "gathering"
+label = "Opened"
+
+[[start.do]]
+id = "reopened"
+title = "Reopened: to be corrected"
+action = "accounting.books-month-again"
+when = "record.status == 'reopened'"
+to = "reopened"
+
+[[start.do]]
+id = "sent-back"
+title = "Back to be reconciled"
+action = "accounting.books-month-again"
+when = "record.status == 'reconciling'"
+to = "reconciling"
+
+# ------------------------------------------------------------------------------------------- gathering the statements
+[[state]]
+id = "gathering"
+label = "Gathering statements"
+tone = "active"
+
+[[state.work]]
+id = "gather"
+title = "See which statements the month still needs, and ask the client"
+kind = "automation"
+action = "accounting.books-month-gather"
+
+[[edge]]
+id = "all-in"
+label = "Every statement is in"
+from = "gathering"
+to = "posting"
+when = "gather.complete == true"
+
+[[edge]]
+id = "to-wait"
+label = "Asked the client"
+from = "gathering"
+to = "waiting"
+
+[[state]]
+id = "waiting"
+label = "Waiting for statements"
+tone = "waiting"
+
+[[state.work]]
+id = "wait-statements"
+title = "Wait for the statements"
+kind = "wait"
+until = "record.statements_in == true"
+timeout = "7d"
+
+[[edge]]
+id = "came"
+label = "Every statement is in"
+from = "waiting"
+to = "posting"
+when = "record.statements_in == true"
+
+[[edge]]
+id = "not-yet"
+label = "Still to come"
+from = "waiting"
+to = "chasing"
+
+[[state]]
+id = "chasing"
+label = "Statements missing"
+tone = "attention"
+
+[[state.work]]
+id = "call"
+title = "Call the client about the statements still to come"
+kind = "task"
+role = "accounting-bookkeeper"
+persons_only = true
+due = "3d"
+escalate_to = "accounting-manager"
+context = ["record:accounting-books", "gather"]
+instructions = """The client was asked on the portal for the statements the month still needs, and asked again. Call
+them, then note what they said on the month's page: the month is gathered again (asked once more if a statement is
+still to come)."""
+[[state.work.fields]]
+name = "call_note"
+label = "What the client said"
+type = "text"
+
+[[edge]]
+id = "called"
+label = "Called the client"
+from = "chasing"
+to = "gathering"
+
+# ------------------------------------------------------------------------------------------------------ reopened
+[[state]]
+id = "reopened"
+label = "Reopened"
+tone = "attention"
+
+[[state.work]]
+id = "correct"
+title = "Correct the month"
+kind = "task"
+role = "accounting-bookkeeper"
+persons_only = true
+due = "3d"
+escalate_to = "accounting-manager"
+context = ["record:accounting-books"]
+instructions = """The month was reopened (its page says why). Make the correction: reverse a posted entry that is
+wrong and enter the right one, or have a statement placed again. Then send the month to be posted and reconciled
+again on its page."""
+[[state.work.fields]]
+name = "correction_note"
+label = "What you corrected"
+type = "text"
+
+[[edge]]
+id = "corrected"
+label = "Corrected: post the month again"
+from = "reopened"
+to = "posting"
+
+# ------------------------------------------------------------------------------------------ posting and reconciling
+[[state]]
+id = "posting"
+label = "Posting"
+tone = "active"
+
+[[state.work]]
+id = "post"
+title = "Post the month's entries and reconcile each account"
+kind = "automation"
+action = "accounting.books-month-post"
+
+[[edge]]
+id = "posted"
+label = "Posted"
+from = "posting"
+to = "reconciling"
+
+[[state]]
+id = "reconciling"
+label = "Reconciling"
+tone = "active"
+
+[[state.work]]
+id = "reconcile"
+title = "Reconcile each account and send the month for review"
+kind = "task"
+role = "accounting-bookkeeper"
+persons_only = true
+due = "5d"
+escalate_to = "accounting-manager"
+context = ["record:accounting-books", "post"]
+instructions = """Each bank account and card has its reconciliation, worked out in code. Look at each one: an item in
+the books not on the statement yet (a cheque not cashed), one on the statement not in the books yet (a line not
+placed). At a difference of nothing, sign it as reconciled. Clear what is in suspense, and post or withdraw the
+entries made by hand in the month. Then send the month for review on its page."""
+[[state.work.fields]]
+name = "reconcile_note"
+label = "What you looked at"
+type = "text"
+
+[[edge]]
+id = "ready"
+label = "Ready for review"
+from = "reconciling"
+to = "review"
+
+# ------------------------------------------------------------------------------------------------------ the review
+[[state]]
+id = "review"
+label = "In review"
+tone = "attention"
+
+[[state.work]]
+id = "review"
+title = "Review the month and close it"
+kind = "task"
+role = "accounting-manager"
+persons_only = true
+when = "record.status == 'review'"   # sent back on its page: nothing to close
+moves = ["reconciling"]
+due = "5d"
+escalate_to = "accounting-partner"
+context = ["record:accounting-books", "post"]
+instructions = """Look at the month against the one before (what the code flagged, on the month's page), its
+reconciliations and what is in suspense. Close it on its page, signed: whoever prepared it does not close it. If
+something is not right, send it back to be reconciled, saying what."""
+[[state.work.fields]]
+name = "review_note"
+label = "What you reviewed"
+type = "text"
+
+[[edge]]
+id = "close"
+label = "Close the month"
+from = "review"
+to = "closed"
+
+[[edge.do]]
+id = "reports"
+title = "Make the month's reports: the management report and a GST/HST return that is due"
+action = "accounting.reports-month-closed"
+
+[[state]]
+id = "closed"
+label = "Closed"
+tone = "done"

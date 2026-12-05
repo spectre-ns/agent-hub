@@ -1,0 +1,225 @@
+# A request to someone outside the client to confirm a balance (CAS 505): its bank, a lender, a customer, a supplier,
+# its lawyer. Part of its engagement file. Code drafts one for each bank and loan account with a balance when the
+# file takes the year; the team adds others. A senior names the party and their address and sends it for approval;
+# a partner or manager who did not prepare it signs its release, and only then does code write the request on the
+# firm's letterhead and send it, by email through the outbox, to the party's own address (never the client's, and
+# never through the client). A request sent on paper is the same: the signed release makes the letter, and the team
+# posts it. Their reply is recorded on its page (by email or from paper): a balance that differs says why. With no
+# reply, the alternative procedures done are recorded instead (CAS 505.12).
+id = "BalanceConfirmation"
+key = "CONF"
+label = "BalanceConfirmation"
+plural = "Confirmations"
+data_class = "accounting-engagement-file"
+strict = true
+title = "{party}[ · {account}]"
+date = "sent_on"
+part_of = "file"
+order = 5
+contact = "email"
+summary = "A request to someone outside the client to confirm a balance, sent by the firm and replied to it."
+workflow = { id = "accounting-balance-confirmation", when = "record.status == 'draft'" }
+
+[[field]]
+name = "file"
+label = "Engagement file"
+type = "reference"
+target = ["EngagementFile"]
+required = true
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+by = "workflow"
+
+[[field]]
+name = "client_name"
+label = "Client name"
+type = "string"
+
+[[field]]
+name = "party"
+label = "Asked of"
+type = "string"
+required = true
+max_length = 200
+help = "Who is asked to confirm it: the bank, lender, customer, supplier or lawyer"
+
+[[field]]
+name = "send_how"
+label = "How it is sent"
+type = "choice"
+choices = ["email", "paper"]
+labels = { email = "By email, from Nova's outbox", paper = "On paper, posted by the firm" }
+help = "Either way the firm sends it, after a signed release, and the reply comes back to the firm"
+
+[[field]]
+name = "email"
+label = "Their email address"
+type = "string"
+max_length = 200
+help = "The party's own address, found by the firm (not one the client gave without checking)"
+
+[[field]]
+name = "kind"
+label = "Kind"
+type = "choice"
+choices = ["bank", "loan", "receivable", "payable", "legal", "other"]
+labels = { bank = "Bank balance", loan = "Loan", receivable = "Amount a customer owes", payable = "Amount owed to a supplier", legal = "Lawyer's letter", other = "Other" }
+required = true
+
+[[field]]
+name = "account"
+label = "Account"
+type = "string"
+max_length = 200
+
+[[field]]
+name = "as_of"
+label = "Balance as of"
+type = "date"
+required = true
+
+[[field]]
+name = "balance"
+label = "Balance in the books"
+type = "decimal"
+scale = 2
+help = "As the client's books have it: for a bank balance, what the bank holds for the client"
+
+[[field]]
+name = "confirmed_balance"
+label = "Balance they confirmed"
+type = "decimal"
+scale = 2
+
+[[field]]
+name = "explanation"
+label = "Why it differs"
+type = "text"
+max_length = 2000
+
+[[field]]
+name = "replied_on"
+label = "Replied on"
+type = "date"
+
+[[field]]
+name = "reply_how"
+label = "How the reply came"
+type = "choice"
+choices = ["email", "paper"]
+labels = { email = "By email", paper = "On paper (recorded from the paper reply)" }
+
+[[field]]
+name = "alternative"
+label = "Alternative procedures"
+type = "text"
+max_length = 2000
+help = "With no reply: what was done instead (for a bank, its statements; for a customer, payments after the year end)"
+
+[[field]]
+name = "letter_pdf"
+label = "The request (PDF)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "sent_on"
+label = "Sent on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["draft", "approval", "sent", "replied", "no-reply", "withdrawn"]
+required = true
+
+[[field]]
+name = "prepared_by"
+label = "Prepared by"
+type = "member"
+
+[[field]]
+name = "approved_by"
+label = "Release approved by"
+type = "member"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+when = "record.status in ['approval', 'sent', 'replied'] and record.send_how == 'email'"
+must = "record.email != null"
+message = "a request sent by email has the party's own email address"
+
+[[signature]]
+meaning = "I approve sending this confirmation"
+roles = ["accounting-partner", "accounting-manager"]
+states = ["approval"]
+not_by = ["record.prepared_by"]
+
+[lifecycle]
+field = "status"
+initial = "draft"
+final = ["replied", "no-reply", "withdrawn"]
+# what is approved is the request as it stands: back to draft to change it
+locked = ["approval", "sent"]
+
+[[lifecycle.transition]]
+from = ["draft"]
+to = "approval"
+label = "Ready: ask for approval to send"
+asks = ["send_how", "email"]
+requires = ["send_how", "balance"]
+stamp = ["prepared_by"]
+[[lifecycle.transition.check]]
+when = "record.send_how == 'email'"
+must = "record.email != null"
+message = "the party's own email address is named first (found by the firm, not given by the client)"
+
+[[lifecycle.transition]]
+from = ["approval"]
+to = "draft"
+label = "Back to draft"
+asks = ["note"]
+requires = ["note"]
+
+[[lifecycle.transition]]
+from = ["approval"]
+to = "sent"
+label = "Approve and send"
+sign = "I approve sending this confirmation"
+stamp = ["approved_by"]
+
+[[lifecycle.transition]]
+from = ["sent"]
+to = "replied"
+label = "Record the reply"
+asks = ["confirmed_balance", "replied_on", "reply_how", "explanation"]
+requires = ["confirmed_balance", "replied_on", "reply_how"]
+[[lifecycle.transition.check]]
+when = "record.confirmed_balance != null and record.balance != null and record.confirmed_balance != record.balance"
+must = "record.explanation != null"
+message = "the balance they confirmed differs from the books: say why"
+
+[[lifecycle.transition]]
+from = ["sent"]
+to = "no-reply"
+label = "No reply: alternative procedures"
+asks = ["alternative"]
+requires = ["alternative"]
+
+[[lifecycle.transition]]
+from = ["draft", "approval"]
+to = "withdrawn"
+label = "Withdraw"
+asks = ["note"]
+requires = ["note"]

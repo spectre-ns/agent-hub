@@ -1,0 +1,64 @@
+id = "accounting-client-reports"
+title = "Reports"
+summary = """
+The client's reports over a period: what moved by group, the month's results, and the statements, tax figures and
+returns made."""
+roles = ["accounting-partner", "accounting-manager", "accounting-senior", "accounting-bookkeeper"]
+of = "Client"
+period = true
+
+[[widget]]
+kind = "chart"
+title = "What moved in the period, by group (credits less debits: revenue up, expenses down)"
+type = "JournalEntry"
+where = """record.status == 'posted' and record.kind != 'opening' \
+         and record.date >= period.from and record.date <= period.through"""
+rows = "lines"
+measure = "sum(lines.*.credit - lines.*.debit)"
+group_by = "lines.*.account.group"
+
+[[widget]]
+kind = "line"
+title = "Net income by month (management reports)"
+type = "ManagementReport"
+where = "record.through >= period.from and record.through <= period.through"
+measure = "sum(net_income)"
+x = "through:month"
+
+[[widget]]
+kind = "line"
+title = "Cash at each month's end (management reports)"
+type = "ManagementReport"
+where = "record.through >= period.from and record.through <= period.through"
+measure = "sum(cash)"
+x = "through:month"
+
+[[widget]]
+kind = "table"
+title = "Management reports"
+type = "ManagementReport"
+where = "record.through >= period.from and record.through <= period.through"
+
+[[widget]]
+kind = "table"
+title = "GST/HST returns"
+type = "SalesTaxReturn"
+where = "record.through >= period.from and record.through <= period.through"
+
+[[widget]]
+kind = "table"
+title = "Year-end trial balances"
+type = "TrialBalance"
+where = "record.as_of >= period.from and record.as_of <= period.through"
+
+[[widget]]
+kind = "table"
+title = "Financial statements"
+type = "FinancialStatements"
+where = "record.year_end >= period.from and record.year_end <= period.through"
+
+[[widget]]
+kind = "table"
+title = "T2 figures"
+type = "T2Figures"
+where = "record.year_end >= period.from and record.year_end <= period.through"

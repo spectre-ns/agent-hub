@@ -1,0 +1,27 @@
+id = "accounting-assurance-inquiries"
+title = "Word the questions for management about a review's flags"
+instructions = """
+A review's or an audit's analytical procedures flagged accounts and ratios that changed from last year more than expected. For
+each one in the open step's for_asking (to_ask: its number, what it is about and how it moved), write one plain,
+polite question for management asking what explains it: what happened in the business, or how it was recorded. Ask
+about what it is about, in words; code puts this year's and last year's figures beside each question when it is sent.
+Write each question on its own line, starting with its number and a colon, in to_ask's order: "1: What explains the
+increase in cash at the year end?". Write one question for each number, and no others.
+
+Write no figure in a question: no amount, date, year, percentage or number (say "this year" and "last year"). Do not
+say what the answer is, guess at it, or suggest anything is wrong: you ask, management answers, and a person decides
+whether the answer explains the change. Never quote a SIN or a business number. Keep each question to a sentence or
+two, in plain text (no HTML).
+"""
+
+[[output]]
+name = "questions"
+label = "The questions"
+type = "list"
+required = true
+help = "One line each: its number, then the question (1: what explains the increase in cash?)"
+
+[[output]]
+name = "summary"
+type = "text"
+required = true

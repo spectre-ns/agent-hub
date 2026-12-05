@@ -1564,7 +1564,7 @@ class Engine:
         """The sub-records made for a record (``record.child``), oldest first, as ``{ref, run}``: each with the run
         of its own workflow walking it (None for a type with no workflow), read from the parent's history."""
         out = []
-        for ev in self.hub.db.events.find({"action": "record.child", "subject": ref}, sort="seq"):
+        for ev in self.hub.db.events.find({"action": "record.child", "subject": {"$in": self.hub.refs_of(ref)}}, sort="seq"):
             child = str((ev.get("data") or {}).get("child") or "")
             if "/" not in child:
                 continue

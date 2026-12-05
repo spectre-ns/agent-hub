@@ -1,0 +1,457 @@
+# One working paper on an engagement file: a memo, a lead sheet, a checklist, an analysis, a letter. Part of its file
+# (EngagementFile). Code makes the lead sheets from the file's trial balance (each area's accounts, this year and
+# last, the change flagged over a threshold); the assurance agent drafts a memo's words, with no figure in them; a
+# person completes a checklist or a procedure. Whoever prepared it does not review it (CAS 220, CSQM 1): the reviewer
+# signs it reviewed, or raises review notes (ReviewNote) and sends it back. Reviewed, it is locked; reopened, it is
+# prepared and reviewed again. Once its file is archived it is not reopened: a paper added after that is an addendum,
+# dated. A review's analytical procedures (1.23) are code's figures and ratios; the agent words a question for each
+# flag (no figure in it), asked of the client, and a flag the answer does not explain gets a paper of its own. An
+# audit's papers (1.25) add the audit plan (each risk against the procedures that answer it, listed in code), the
+# procedure papers with a sample code selected (CAS 530: by monetary unit or at random, from a seed it records, so it
+# is selected again the same) and the paper of journal entries code picked out by its criteria (CAS 240); each item
+# tested says whether it agrees, and an item that differs becomes a misstatement (Misstatement) when the paper is sent
+# for review, with the sample's projection.
+id = "WorkingPaper"
+key = "WP"
+label = "Working paper"
+plural = "Working papers"
+data_class = "accounting-engagement-file"
+strict = true
+title = "{ref} {name}"
+date = "prepared_on"
+part_of = "file"
+order = 1
+unique = [["file", "ref"]]
+summary = "One working paper on an engagement file, prepared by one person and reviewed by another."
+workflow = { id = "accounting-working-paper", when = "record.status == 'preparing'" }
+
+[[field]]
+name = "file"
+label = "Engagement file"
+type = "reference"
+target = ["EngagementFile"]
+required = true
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "ref"
+label = "Reference"
+type = "string"
+required = true
+max_length = 12
+help = "Where it sits in the file: A for planning, B for the lead sheets, C for the work, D for completion"
+
+[[field]]
+name = "name"
+label = "Paper"
+type = "string"
+required = true
+max_length = 120
+
+[[field]]
+name = "area"
+label = "Area"
+type = "choice"
+choices = ["planning", "lead-sheets", "cash", "receivables", "inventory", "capital-assets", "payables", "debt",
+           "equity", "revenue", "expenses", "journal-entries", "statements", "completion"]
+labels = { planning = "Planning", lead-sheets = "Lead sheets", cash = "Cash", receivables = "Receivables", inventory = "Inventory", capital-assets = "Capital assets", payables = "Payables and accruals", debt = "Debt", equity = "Equity", revenue = "Revenue", expenses = "Expenses", journal-entries = "Journal entries", statements = "The statements", completion = "Completion" }
+required = true
+
+[[field]]
+name = "kind"
+label = "Kind"
+type = "choice"
+choices = ["memo", "lead-sheet", "checklist", "procedure", "analytic", "letter", "plan", "sample", "journal-entries"]
+labels = { memo = "Memo", lead-sheet = "Lead sheet", checklist = "Checklist", procedure = "Procedure", analytic = "Analytical review", letter = "Letter", plan = "Audit plan", sample = "Sample", journal-entries = "Journal entries tested" }
+required = true
+
+[[field]]
+name = "prepare"
+label = "How it is prepared"
+type = "choice"
+choices = ["agent", "code", "person"]
+labels = { agent = "The assurance agent drafts it", code = "Worked out in code", person = "A person" }
+by = "workflow"
+
+[[field]]
+name = "preparer"
+label = "Prepared by (who does it)"
+type = "member"
+required = true
+help = "Who on the team prepares the paper: code names one of the team who is not the engagement partner"
+
+[[field]]
+name = "reviewer"
+label = "Reviewed by (who does it)"
+type = "member"
+help = "Who reviews it, someone who does not prepare it: code names the engagement partner"
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["preparing", "drafting", "asking", "review", "reviewed"]
+required = true
+
+[[field]]
+name = "instructions"
+label = "What it is for"
+type = "text"
+max_length = 2000
+by = "workflow"
+
+[[field]]
+name = "body"
+label = "The paper"
+type = "markdown"
+max_length = 20000
+
+[[field]]
+name = "trial_balance"
+label = "Trial balance"
+type = "reference"
+target = ["TrialBalance"]
+pin = true
+by = "workflow"
+
+[[field]]
+name = "figures"
+label = "Figures"
+type = "table"
+by = "workflow"
+help = "Worked out in code from the file's trial balance: each account, this year and last, and the change"
+[[field.column]]
+name = "account"
+label = "Account"
+type = "string"
+[[field.column]]
+name = "current"
+label = "This year"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "prior"
+label = "Last year"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "change"
+label = "Change"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "flag"
+label = "Look at"
+type = "string"
+
+[[field]]
+name = "ratios"
+label = "Ratios"
+type = "table"
+by = "workflow"
+help = """Worked out in code from the file's trial balance: each ratio this year and last, flagged when it moved by a \
+fifth"""
+[[field.column]]
+name = "ratio"
+label = "Ratio"
+type = "string"
+[[field.column]]
+name = "current"
+label = "This year"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "prior"
+label = "Last year"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "flag"
+label = "Look at"
+type = "string"
+
+[[field]]
+name = "inquiries"
+label = "Inquiries of management"
+type = "table"
+help = """A question for each flag, asked of the client on the portal; the preparer records each answer and whether it \
+explains the flag"""
+[[field.column]]
+name = "about"
+label = "About"
+type = "string"
+[[field.column]]
+name = "question"
+label = "Question"
+type = "text"
+[[field.column]]
+name = "answer"
+label = "Management's answer"
+type = "text"
+[[field.column]]
+name = "explained"
+label = "Explains it"
+type = "choice"
+choices = ["yes", "no"]
+
+[[field]]
+name = "plan"
+label = "The audit plan"
+type = "table"
+help = """Listed in code from the file's risks: each against the procedures from the library that answer it (it is \
+listed again when the paper is sent for review, and the file's planning is not done while it differs)"""
+[[field.column]]
+name = "risk"
+label = "AuditRisk"
+type = "text"
+[[field.column]]
+name = "area"
+label = "Area"
+type = "string"
+[[field.column]]
+name = "rating"
+label = "Rating"
+type = "string"
+[[field.column]]
+name = "procedure"
+label = "Procedure"
+type = "text"
+[[field.column]]
+name = "response"
+label = "Response planned"
+type = "text"
+
+[[field]]
+name = "sample_method"
+label = "Selected by"
+type = "choice"
+choices = ["mus", "random", "criteria"]
+labels = { mus = "Monetary unit sampling", random = "Random selection", criteria = "Journal entry criteria" }
+by = "workflow"
+
+[[field]]
+name = "population"
+label = "Population"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Worked out in code: the total of the items the sample was selected from"
+
+[[field]]
+name = "population_count"
+label = "Items in the population"
+type = "number"
+by = "workflow"
+
+[[field]]
+name = "sample_factor"
+label = "Assurance factor"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "From the risk the procedure answers: 3.0 for high, 2.3 for moderate and 1.6 for low (zero misstatements expected)"
+
+[[field]]
+name = "sample_interval"
+label = "Sampling interval"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = """Worked out in code: performance materiality over the assurance factor; an item as large is always \
+selected"""
+
+[[field]]
+name = "sample_seed"
+label = "Sample seed"
+type = "number"
+by = "workflow"
+help = "Recorded so the same sample is selected again from the same population"
+
+[[field]]
+name = "sample"
+label = "Items tested"
+type = "table"
+help = """Selected in code (a sample, or the journal entries picked out): each tested against its support, and \
+whether it agrees; one that differs says by how much, and becomes a misstatement"""
+[[field.column]]
+name = "item"
+label = "Item"
+type = "string"
+[[field.column]]
+name = "account"
+label = "Account"
+type = "string"
+[[field.column]]
+name = "amount"
+label = "Amount"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "why"
+label = "Why selected"
+type = "string"
+[[field.column]]
+name = "result"
+label = "Result"
+type = "choice"
+choices = ["agrees", "differs"]
+[[field.column]]
+name = "difference"
+label = "Overstated by"
+type = "decimal"
+scale = 2
+[[field.column]]
+name = "comment"
+label = "Comment"
+type = "text"
+
+[[field]]
+name = "checklist"
+label = "Checklist"
+type = "table"
+help = "Each item answered: yes, no, or not applicable, with a comment for a no"
+[[field.column]]
+name = "item"
+label = "Item"
+type = "text"
+[[field.column]]
+name = "answer"
+label = "Answer"
+type = "choice"
+choices = ["yes", "no", "n-a"]
+[[field.column]]
+name = "comment"
+label = "Comment"
+type = "text"
+
+[[field]]
+name = "conclusion"
+label = "Conclusion"
+type = "text"
+max_length = 2000
+help = "What the paper shows: the preparer's conclusion, which the reviewer reads"
+
+[[field]]
+name = "drafted_by"
+label = "Drafted by"
+type = "member"
+by = "workflow"
+
+[[field]]
+name = "prepared_by"
+label = "Prepared by"
+type = "member"
+
+[[field]]
+name = "prepared_on"
+label = "Prepared on"
+type = "date"
+
+[[field]]
+name = "reviewed_by"
+label = "Reviewed by"
+type = "member"
+
+[[field]]
+name = "reviewed_on"
+label = "Reviewed on"
+type = "date"
+
+[[field]]
+name = "addendum_on"
+label = "Addendum, dated"
+type = "date"
+by = "workflow"
+help = "Added after its file was archived: an addendum to the file, dated the day it was added"
+
+[[field]]
+name = "archived_on"
+label = "File archived on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+when = "record.reviewer != null"
+must = "record.reviewer != record.preparer"
+message = "whoever prepares a paper does not review it: name someone else to review it"
+
+[[signature]]
+meaning = "I reviewed this working paper"
+roles = ["accounting-partner", "accounting-manager", "accounting-senior"]
+states = ["review"]
+not_by = ["record.prepared_by", "record.drafted_by"]
+
+[lifecycle]
+field = "status"
+initial = "preparing"
+# what the reviewer signs is what is on file: reopened to change it
+locked = ["review", "reviewed"]
+abandoned = { drafting = "preparing", asking = "preparing" }
+
+[[lifecycle.transition]]
+from = ["preparing"]
+to = "review"
+label = "Prepared: send for review"
+asks = ["conclusion", "reviewer"]
+requires = ["conclusion", "reviewer"]
+stamp = ["prepared_by", "prepared_on"]
+writes = "accounting.assurance-plan-rows"   # the audit plan lists the risks as they are when it is sent for review
+[[lifecycle.transition.check]]
+must = "record.body != null or record.figures != null or record.checklist != null or record.plan != null or record.sample != null"
+message = "the paper says something first: its words, its figures, its checklist, its plan or the items it tested"
+[[lifecycle.transition.check]]
+when = "record.sample != null"
+must = "count(record.sample.*, it.result == null) == 0"
+message = "each item tested says whether it agrees with its support first"
+[[lifecycle.transition.check]]
+when = "record.sample != null"
+must = "count(record.sample.*, it.result == 'differs' and (it.difference == null or it.comment == null)) == 0"
+message = "an item that differs says by how much it is overstated (less than zero if understated), and why"
+[[lifecycle.transition.check]]
+when = "record.sample != null"
+must = "count(record.sample.*, it.result == 'agrees' and it.difference != null and it.difference != 0) == 0"
+message = "an item that agrees has no difference"
+[[lifecycle.transition.check]]
+when = "record.checklist != null"
+must = "count(record.checklist.*, it.answer == null) == 0"
+message = "each checklist item is answered first (yes, no, or not applicable)"
+[[lifecycle.transition.check]]
+when = "record.checklist != null"
+must = "count(record.checklist.*, it.answer == 'no' and it.comment == null) == 0"
+message = "a checklist item answered no says why, in its comment"
+[[lifecycle.transition.check]]
+when = "record.inquiries != null"
+must = "count(record.inquiries.*, it.answer == null or it.explained == null) == 0"
+message = "each inquiry has management's answer first, and says whether it explains the flag"
+
+[[lifecycle.transition]]
+from = ["review"]
+to = "reviewed"
+label = "Reviewed"
+sign = "I reviewed this working paper"
+stamp = ["reviewed_by", "reviewed_on"]
+[[lifecycle.transition.check]]
+must = "count(linked.ReviewNote.paper.*, it.record.status != 'cleared') == 0"
+message = "every review note on the paper is cleared first"
+
+[[lifecycle.transition]]
+from = ["reviewed"]
+to = "preparing"
+label = "Reopen"
+asks = ["note"]
+requires = ["note"]
+[[lifecycle.transition.check]]
+must = "record.archived_on == null"
+message = "its file is archived: it is not reopened (add a paper to the file, an addendum, instead)"

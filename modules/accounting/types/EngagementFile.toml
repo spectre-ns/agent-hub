@@ -1,0 +1,497 @@
+# The file of one assurance engagement (a compilation, a review or an audit of a client's financial statements for a
+# year): its working papers (WorkingPaper, part of it), the trial balance and the statements it reports on, and the
+# report the engagement partner signs. Part of its client; opened when its engagement is signed, and its team, basis
+# and intended use are copied from it. It is planned, its work is done and reviewed paper by paper, it is completed
+# (no review note left open, management's acknowledgement of the statements on file) and the engagement partner signs
+# its report, which goes to the client with the statements. Within 60 days of the report (CAS 230, CSQM 1) a manager
+# assembles and archives it: it is final, and a working paper added after that is a dated addendum. A review (1.23)
+# plans its materiality (code works it out from the benchmark and share the manager chooses), has management's
+# written representations signed (RepresentationLetter), and its report says the conclusion chosen at completion.
+# An audit (1.25) also plans performance materiality and what is clearly trivial (CAS 320, 450), answers each risk on
+# the file (AuditRisk, CAS 315 and 240) from the firm's approved library of procedures before the work, has its balances
+# confirmed (BalanceConfirmation, CAS 505), its samples selected (CAS 530) and its journal entries tested (CAS 240) in code,
+# weighs the misstatements not corrected (Misstatement, CAS 450) against materiality before the opinion, writes to
+# those charged with governance (CAS 260, 265) and, where the firm's policy says (every audit), has its engagement
+# quality review completed (QualityReview, CSQM 2) by a reviewer off the team before the report is dated. Its
+# report is the opinion chosen at completion, in CAS 700, 705 or 706's words.
+id = "EngagementFile"
+key = "FILE"
+label = "Engagement file"
+plural = "Engagement files"
+data_class = "accounting-engagement-file"
+strict = true
+title = "{kind} file to {year_end}[ · {client_name}]"
+short_title = "{kind} file to {year_end}"
+date = "year_end"
+part_of = "client"
+order = 32
+unique = [["engagement"]]
+summary = "One compilation, review or audit: its working papers, the statements it reports on, and its report."
+workflow = { id = "accounting-engagement-file", when = "record.status in ['planning', 'fieldwork']" }
+
+[[field]]
+name = "client"
+label = "Client"
+type = "reference"
+target = ["Client"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "engagement"
+label = "Engagement"
+type = "reference"
+target = ["Engagement"]
+required = true
+
+[[field]]
+name = "client_name"
+label = "Client name"
+type = "string"
+
+[[field]]
+name = "kind"
+label = "Kind of engagement"
+type = "choice"
+choices = ["compilation", "review", "audit"]
+labels = { compilation = "Compilation", review = "Review", audit = "Audit" }
+required = true
+
+[[field]]
+name = "status"
+label = "Status"
+type = "choice"
+choices = ["planning", "fieldwork", "completion", "report", "issued", "archived"]
+required = true
+
+[[field]]
+name = "year_end"
+label = "Year end"
+type = "date"
+required = true
+
+[[field]]
+name = "year_from"
+label = "Year from"
+type = "date"
+required = true
+
+[[field]]
+name = "basis"
+label = "Basis of accounting"
+type = "choice"
+choices = ["aspe", "income-tax", "cash", "other"]
+labels = { aspe = "ASPE", income-tax = "Income tax basis", cash = "Cash basis", other = "Other special purpose" }
+required = true
+
+[[field]]
+name = "intended_use"
+label = "What the statements are for"
+type = "text"
+max_length = 600
+
+[[field]]
+name = "engagement_partner"
+label = "Engagement partner"
+type = "member"
+required = true
+
+[[field]]
+name = "team"
+label = "Engagement team"
+type = "member"
+list = true
+
+[[field]]
+name = "quality_reviewer"
+label = "Engagement quality reviewer"
+type = "member"
+
+[[field]]
+name = "materiality_benchmark"
+label = "Materiality benchmark"
+type = "choice"
+choices = ["revenue", "expenses", "total-assets", "pre-tax-income", "equity"]
+labels = { revenue = "Revenue", expenses = "Total expenses", total-assets = "Total assets", pre-tax-income = "Income before income taxes", equity = "Equity" }
+help = "What materiality is a share of, chosen in planning (a review or an audit)"
+
+[[field]]
+name = "materiality_percent"
+label = "Materiality, its share of the benchmark (%)"
+type = "decimal"
+scale = 2
+help = "For example 5 of income before income taxes, or 0.5 to 2 of revenue or total assets"
+
+[[field]]
+name = "materiality_base"
+label = "The benchmark for the year"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Worked out in code from the year's trial balance (the final one, once the file takes it)"
+
+[[field]]
+name = "materiality"
+label = "Materiality"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Worked out in code: the benchmark for the year times its share"
+
+[[field]]
+name = "performance_percent"
+label = "Performance materiality, its share of materiality (%)"
+type = "decimal"
+scale = 2
+help = "An audit: 50 to 90, lower where misstatements were found before (code takes 75 when none is chosen)"
+
+[[field]]
+name = "performance_materiality"
+label = "Performance materiality"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Worked out in code: materiality times its share (CAS 320.11); the samples are sized from it"
+
+[[field]]
+name = "trivial_percent"
+label = "Clearly trivial, its share of materiality (%)"
+type = "decimal"
+scale = 2
+help = "An audit: 1 to 10 (code takes 5 when none is chosen)"
+
+[[field]]
+name = "trivial"
+label = "Clearly trivial"
+type = "decimal"
+scale = 2
+by = "workflow"
+help = "Worked out in code: materiality times its share; a misstatement below it is not gathered (CAS 450.5)"
+
+[[field]]
+name = "trial_balance"
+label = "The year's trial balance"
+type = "reference"
+target = ["TrialBalance"]
+pin = true
+by = "workflow"
+help = "Its final trial balance, as it was when the file took it: what the papers and the statements are made from"
+
+[[field]]
+name = "statements"
+label = "The financial statements"
+type = "reference"
+target = ["FinancialStatements"]
+by = "workflow"
+
+[[field]]
+name = "acknowledged_on"
+label = "Management acknowledged the statements on"
+type = "date"
+help = """The day the client approved the final statements, taking responsibility for them (on the portal, or \
+recorded from paper on the statements' page)"""
+
+[[field]]
+name = "acknowledged_how"
+label = "How management acknowledged them"
+type = "choice"
+choices = ["portal", "paper", "email"]
+labels = { portal = "On the portal", paper = "On paper", email = "Signed copy by email" }
+
+[[field]]
+name = "represented_on"
+label = "Management's representations signed on"
+type = "date"
+help = "The day management signed the representation letter (a review or an audit)"
+
+[[field]]
+name = "represented_how"
+label = "How management signed them"
+type = "choice"
+choices = ["portal", "paper", "email"]
+labels = { portal = "On the portal", paper = "On paper", email = "Signed copy by email" }
+
+[[field]]
+name = "conclusion"
+label = "The conclusion"
+type = "choice"
+choices = ["unmodified", "qualified", "qualified-scope", "adverse", "disclaimer"]
+labels = { unmodified = "Unmodified", qualified = "Qualified: a material misstatement", qualified-scope = "Qualified: evidence not obtained", adverse = "Adverse", disclaimer = "Disclaimer of conclusion" }
+help = """What the work supports (a review's conclusion, an audit's opinion), chosen at completion: the report is \
+drafted in its words"""
+
+[[field]]
+name = "modification_basis"
+label = "Basis for the modified conclusion"
+type = "text"
+max_length = 2000
+help = "What the matter is and its effect, in the words of the report's basis paragraph"
+
+[[field]]
+name = "going_concern"
+label = "Going concern"
+type = "choice"
+choices = ["no-uncertainty", "uncertainty", "uncertainty-not-disclosed", "not-appropriate"]
+labels = { no-uncertainty = "Appropriate: no material uncertainty", uncertainty = "A material uncertainty, adequately disclosed", uncertainty-not-disclosed = "A material uncertainty, not adequately disclosed", not-appropriate = "The going concern basis is not appropriate" }
+help = "An audit (CAS 570): what the work on going concern supports, chosen at completion"
+
+[[field]]
+name = "going_concern_note"
+label = "The note that discloses the uncertainty"
+type = "text"
+max_length = 2000
+help = "Where a material uncertainty exists: the note to the statements that discloses it, and what it says (the report refers to it, CAS 570.22)"
+
+[[field]]
+name = "emphasis_of_matter"
+label = "Emphasis of matter"
+type = "text"
+max_length = 2000
+help = "An audit: a matter the statements present or disclose that is fundamental to users' understanding of them (CAS 706)"
+
+[[field]]
+name = "other_matter"
+label = "Other matter"
+type = "text"
+max_length = 2000
+help = "An audit: a matter not presented in the statements that is relevant to users' understanding of the audit (CAS 706)"
+
+[[field]]
+name = "deficiencies"
+label = "Significant deficiencies in internal control"
+type = "text"
+max_length = 4000
+help = "An audit: those found, for the letter to those charged with governance (CAS 265)"
+
+[[field]]
+name = "report_standard"
+label = "The report's standard"
+type = "string"
+by = "workflow"
+help = "Which of the auditing standards' report forms the opinion, and the matters in it, call for (CAS 700, 705 or 706)"
+
+[[field]]
+name = "governance_planning_on"
+label = "Planning letter to those charged with governance, sent on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "governance_planning_pdf"
+label = "Planning letter to those charged with governance (PDF)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "governance_on"
+label = "Letter on the audit to those charged with governance, sent on"
+type = "date"
+by = "workflow"
+
+[[field]]
+name = "governance_pdf"
+label = "Letter on the audit to those charged with governance (PDF)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "report"
+label = "The report"
+type = "markdown"
+by = "workflow"
+
+[[field]]
+name = "report_pdf"
+label = "The report and statements (PDF)"
+type = "attachment"
+by = "workflow"
+
+[[field]]
+name = "issued_by"
+label = "Report signed by"
+type = "member"
+
+[[field]]
+name = "issued_on"
+label = "Report dated"
+type = "date"
+
+[[field]]
+name = "archive_by"
+label = "Archive by"
+type = "date"
+by = "workflow"
+help = "60 days after the report's date: the file is assembled and archived by then"
+
+[[field]]
+name = "archived_by"
+label = "Archived by"
+type = "member"
+
+[[field]]
+name = "archived_on"
+label = "Archived on"
+type = "date"
+
+[[field]]
+name = "note"
+label = "Note"
+type = "text"
+
+[[check]]
+must = "record.year_from <= record.year_end"
+message = "the year starts on or before its last day"
+
+[[check]]
+must = "record.team != null and record.engagement_partner in record.team"
+message = "the engagement partner is one of the team"
+
+[[check]]
+when = "record.materiality_percent != null"
+must = "record.materiality_percent > 0 and record.materiality_percent <= 10"
+message = "materiality is a share of its benchmark above 0% and at most 10%"
+
+[[check]]
+when = "record.performance_percent != null"
+must = "record.performance_percent >= 50 and record.performance_percent <= 90"
+message = "performance materiality is 50% to 90% of materiality"
+
+[[check]]
+when = "record.trivial_percent != null"
+must = "record.trivial_percent >= 1 and record.trivial_percent <= 10"
+message = "clearly trivial is 1% to 10% of materiality"
+
+[[check]]
+when = "record.quality_reviewer != null and record.team != null"
+must = "not (record.quality_reviewer in record.team)"
+message = "the engagement quality reviewer is not one of the team (CSQM 2): a reviewer off the team, never on it"
+
+[[check]]
+when = "record.going_concern == 'uncertainty'"
+must = "record.going_concern_note != null"
+message = "a material uncertainty about going concern names the note that discloses it"
+
+[[check]]
+when = "record.conclusion != null and record.conclusion != 'unmodified'"
+must = "record.modification_basis != null"
+message = "a modified conclusion says what the matter is: write the basis for it"
+
+[[signature]]
+meaning = "I sign this report for the firm"
+roles = ["accounting-partner"]
+states = ["report"]
+
+[lifecycle]
+field = "status"
+initial = "planning"
+final = ["archived"]
+# what the partner signs is the report and what it is on: back to the work to change it
+locked = ["report", "issued"]
+
+[[lifecycle.transition]]
+from = ["planning"]
+to = "fieldwork"
+label = "Planning done"
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.area == 'planning') > 0"
+message = "the planning papers are on the file first"
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.area == 'planning' and it.record.status != 'reviewed') == 0"
+message = "each planning paper is reviewed first"
+[[lifecycle.transition.check]]
+when = "record.kind != 'compilation'"
+must = "record.materiality_benchmark != null and record.materiality_percent != null"
+message = "materiality is planned first: its benchmark and its share (a review or an audit)"
+[[lifecycle.transition.check]]
+when = "record.kind == 'audit'"
+must = "count(parts.AuditRisk.*) > 0 and count(parts.AuditRisk.*, it.record.status == 'identified') == 0"
+message = "each risk on the file is answered first: its response planned, or the presumption of revenue fraud rebutted (CAS 315, 330)"
+[[lifecycle.transition.check]]
+when = "record.kind == 'audit'"
+code = "accounting.assurance-audit-planned"
+
+[[lifecycle.transition]]
+from = ["fieldwork"]
+to = "completion"
+label = "The work is done"
+[[lifecycle.transition.check]]
+must = "record.trial_balance != null and record.statements != null"
+message = "the year's final trial balance and its statements are on the file first"
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.status != 'reviewed') == 0"
+message = "each working paper is reviewed first"
+[[lifecycle.transition.check]]
+when = "record.kind == 'audit'"
+must = "count(parts.BalanceConfirmation.*, it.record.status in ['draft', 'approval', 'sent']) == 0"
+message = "each confirmation is replied to first, or its alternative procedures recorded (or it is withdrawn): CAS 505"
+
+[[lifecycle.transition]]
+from = ["completion"]
+to = "report"
+label = "Ready for the report"
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.status != 'reviewed') == 0"
+message = "each working paper is reviewed first"
+[[lifecycle.transition.check]]
+must = "count(linked.ReviewNote.file.*, it.record.status != 'cleared') == 0"
+message = "every review note is cleared first"
+[[lifecycle.transition.check]]
+must = "record.acknowledged_on != null"
+message = "management acknowledges the final statements first (the client approves them)"
+[[lifecycle.transition.check]]
+when = "record.kind != 'compilation'"
+must = "record.represented_on != null"
+message = "management's written representations are on file first (the representation letter, signed)"
+[[lifecycle.transition.check]]
+when = "record.kind != 'compilation'"
+must = "record.conclusion != null"
+message = "the conclusion the work supports is chosen on the file first"
+[[lifecycle.transition.check]]
+when = "record.kind == 'audit'"
+must = "record.going_concern != null"
+message = "what the work on going concern supports is chosen on the file first (CAS 570)"
+[[lifecycle.transition.check]]
+when = "record.kind == 'audit'"
+must = "count(parts.Misstatement.*, it.record.status == 'open') == 0"
+message = "management has answered each misstatement first: corrected, left uncorrected or withdrawn (CAS 450.8)"
+[[lifecycle.transition.check]]
+when = "record.kind == 'audit'"
+code = "accounting.assurance-audit-complete"
+
+[[lifecycle.transition]]
+from = ["report"]
+to = "issued"
+label = "Sign and issue the report"
+sign = "I sign this report for the firm"
+requires = ["report"]
+stamp = ["issued_by", "issued_on"]
+[[lifecycle.transition.check]]
+must = "record.issued_by == record.engagement_partner"
+message = "the engagement partner signs the report"
+[[lifecycle.transition.check]]
+when = "record.quality_reviewer != null"
+must = """count(parts.QualityReview.*, it.record.status == 'completed' \
+and it.record.reviewer == record.quality_reviewer \
+and 'I completed the engagement quality review' in it.signed) > 0"""
+message = "the engagement quality review is completed and signed first, by the reviewer the file names (CSQM 2): the report is not dated before"
+[[lifecycle.transition.check]]
+code = "accounting.assurance-quality-review"
+[[lifecycle.transition.check]]
+must = "count(linked.ReviewNote.file.*, it.record.status != 'cleared') == 0"
+message = "every review note is cleared first"
+
+[[lifecycle.transition]]
+from = ["report", "completion"]
+to = "fieldwork"
+label = "Back to the work"
+asks = ["note"]
+requires = ["note"]
+
+[[lifecycle.transition]]
+from = ["issued"]
+to = "archived"
+label = "Assemble and archive the file"
+stamp = ["archived_by", "archived_on"]
+[[lifecycle.transition.check]]
+must = "count(parts.WorkingPaper.*, it.record.status != 'reviewed') == 0"
+message = "each working paper is reviewed first"

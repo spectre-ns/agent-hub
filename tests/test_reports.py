@@ -14,7 +14,7 @@ from decimal import Decimal
 
 import pytest
 
-from conftest import quiet
+from conftest import acct, quiet
 from test_accounting_office import IMPORTER, _accept, _engagement, _sign
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from test_document_intake import _read, _send
@@ -37,7 +37,7 @@ def _pinned_clock(firm):
 
 
 def _reports(firm):
-    return firm.pack.module.lib.reports
+    return acct(firm).lib.reports
 
 
 def _client(firm, name, *, services, kept="here", fye="12-31", **eng):
@@ -46,7 +46,7 @@ def _client(firm, name, *, services, kept="here", fye="12-31", **eng):
     year = firm.engine.now().year
     c = firm.create_record(firm.member("sophie"), "Business", {
         "name": name, "email": "office@client.example", "business_type": "ccpc", "fiscal_year_end": fye,
-        "services": services, "partner_in_charge": "anne"})
+        "services": services, "responsible": "anne"})
     cref = f"Business/{c['id']}"
     e = firm.create_record(firm.member("sophie"), "Engagement", {
         "client": cref, "client_name": name, "service": "bookkeeping", "year": year, "fee": 3600,
@@ -91,7 +91,7 @@ def _print_shop(firm):
       shareholder (owed to them); $4,000 of paper on account with $600 of HST, paid; a $400 client dinner and
       $6,000 of rent, paid. Before amortization: net income $19,600, $27,100 in the bank."""
     cref = _client(firm, "Lighthouse Print Shop Ltd.", services=["bookkeeping", "t2"], kept="quickbooks-online")
-    led = firm.pack.module.lib.ledger
+    led = acct(firm).lib.ledger
     assert led.copy_chart(firm, IMPORTER, cref, RUN)  # their chart, mapped to the hub's
     firm.create_record(firm.member("colleen"), "Account", {
         "client": cref, "number": "1010", "name": "Bank", "kind": "asset", "group": "cash", "gifi": 1001,
@@ -128,7 +128,7 @@ def test_a_year_is_adjusted_made_final_and_its_statements_and_tax_figures_are_wo
     aref, amort = _one(firm, "JournalEntry", cref, kind="adjusting")
     assert (amort["status"], amort["date"], amort["source"]) == ("approval", "2025-12-31", "code")
     accts = {f"Account/{a['id']}": a["number"] for a in firm.records.search("Account", subject=cref, limit=None)}
-    assert [(accts[firm.pack.module._ref(ln["account"])], ln.get("debit"), ln.get("credit"))
+    assert [(accts[acct(firm)._ref(ln["account"])], ln.get("debit"), ln.get("credit"))
             for ln in amort["lines"]] == [("5900", D("1000.00"), None), ("1741", None, D("1000.00"))]
     assert "Offset press: $1,000.00 of amortization drafted" in tb["adjustments"]
     assert tb["entries_waiting"] == 1 and "not posted yet" in tb["problems"]
@@ -167,7 +167,7 @@ def test_a_year_is_adjusted_made_final_and_its_statements_and_tax_figures_are_wo
     # the financial statements, from the final trial balance they pin
     fs_ref, fs = _one(firm, "FinancialStatements", cref)
     assert (fs["status"], fs["basis"], fs["books_by"], fs.get("problems")) == ("review", "aspe", "colleen", None)
-    assert firm.pack.module._ref(fs["trial_balance"]) == tb_ref
+    assert acct(firm)._ref(fs["trial_balance"]) == tb_ref
     assert (fs["net_income"], fs["total_assets"], fs["total_liabilities"], fs["total_equity"]) == (
         D("18600.00"), D("42600.00"), D("15900.00"), D("26700.00"))
     assert _line(fs, "income", "Total revenue") == (D("30000.00"), D("20000.00"))
@@ -355,7 +355,7 @@ def test_a_closed_month_brings_its_management_report_and_the_quarter_s_gst_hst_r
     assert (tb["status"], tb.get("problems"), tb["net_income"]) == ("review", None, D("1432.65"))
     assert tb["debits"] == tb["credits"]
     # the client's reports, over the quarter: what moved, by group (credits less debits; the opening balance not)
-    v = firm.view("client-reports")
+    v = firm.view("accounting-client-reports")
     ctx = viewmod.context(firm, rob, v, cref, "2026-09-01", "2026-11-30")
     moved, by_month, cash, mrs, gsts, tbs, fss, t2s = viewmod.compute(firm, rob, v, ctx)
     assert moved["counts"] == {
@@ -397,14 +397,3 @@ def test_the_agent_s_words_carry_no_figure_and_its_standins_draft_only_words(fir
     assert words == "The month was in line with last month and the budget." and not rep.guard_management_commentary(
         {"commentary": words}, None)
 
-
-def test_accounting_1_19_proposes_the_report_words_to_a_bookkeeping_agent_without_them(firm):
-    mod = firm.pack.module
-    assert "1.19-bookkeeping-agent-reports" in mod.UPGRADES
-    row = firm.db.members.get("bookkeeping-agent")
-    assert {"statement-notes", "management-commentary"} <= set(row["profile"]["skills"])
-    firm.db.members.set("bookkeeping-agent", {"profile": {**row["profile"], "skills": ["statement-categorise"]}})
-    assert mod.upgrade_bookkeeping_agent_reports(firm, firm.member("anne")) == {"profiles_proposed": 1}
-    waiting = firm.agent_profile_proposal("bookkeeping-agent")["profile"]
-    assert waiting["skills"] == ["statement-categorise", "statement-notes", "management-commentary"]
-    assert mod.upgrade_bookkeeping_agent_reports(firm, firm.member("anne")) == {"profiles_proposed": 0}
