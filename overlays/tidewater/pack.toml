@@ -1,33 +1,32 @@
-# Tidewater Chartered Professional Accountants: a fictional accounting office, one practice on Nova. The trade is the
-# accounting module's (T1, bookkeeping, T2, GST/HST, payroll, assurance); who it is for is crm's Client; its messages
-# are the correspondence module's. What is here is the firm's own: its name and settings, its people and agents, its
-# portal, its office hours and filing dates, and the demo (Harbourview Bakery, Chen Design, Bluenose Marine Supply...).
-# The firm, its people and its clients are fictional.
+# Tidewater Chartered Professional Accountants: a fictional accounting office, one practice on Nova, as a custom overlay on
+# the base organization with the modules it runs. The trade is the accounting module's (T1, bookkeeping, T2, GST/HST,
+# payroll, assurance); who it is for is crm's Client (leads and proposals before a client signs an engagement come with
+# it); its messages are the correspondence module's. What is here is the firm's own: its name and settings, its people and
+# agents, its portal, its office hours and filing dates, its client numbers (TW-), and the demo (scripts/demo.py:
+# Harbourview Bakery, Chen Design, Bluenose Marine Supply...). The firm, its people and its clients are fictional.
+#
+# Its agents work only on the firm's own model, in Canada: no [[models.hosted]], so a profile naming a model off the
+# premises is refused, the hub's sidebar says the data stays in Canada, and the portal says so (privacy, and the notice
+# before a client sends a document). That is the more conservative posture; the returns and books agents need no hosted
+# model for the demo. A firm that wants Opus for them adds the table, and says so in its portal.
 #
 # Modules that suit this practice (recommended, not required): dms (engagement letter templates, the firm's policies and
 # procedures under document control).
-#
-# 2: the pack is thin. Its types, workflows, views, skills, roles, data classes and code are the accounting module's
-#  (every id carries accounting-: roles accounting-partner, accounting-manager...; the practice's own members keep their
-#  ids); a client is the crm module's Client, whose Individual and Business kinds the module adds, with its profile data
-#  class crm-clients; the firm's own name, place, fees, slip and assurance settings are [practice.accounting].
-version = "2"
+base = "base"
+requires = ["accounting>=1", "crm>=14", "correspondence>=1"]
 
-# The models off the premises the firm has decided its data may be sent to, and the agents that may use them: a
-# profile naming one for any other agent is refused, and nothing is sent unless the hub's server allows it too.
-# Returns and books are worked by Opus, from the figures the documents agent reads here (its models are on the
-# premises: a document, its pictures and its words never leave). People review and a partner signs every return.
-[[models.hosted]]
-provider = "Anthropic"
-region = "outside Canada"
-models = ["anthropic/claude-opus-5-5"]
-agents = ["bookkeeping-agent", "tax-agent"]
+# The firm's client numbers: TW-0001 on (the module's own series for a Client is CL-0001), and its invoices'
+# TW-2026-0001 (the module's is INV-2026-0001). Say the pattern before the first client is made: records keep the number
+# they were given.
+[types.Client]
+number = "TW-{seq:04}"
+
+[types.Invoice]
+number = "TW-{year}-{seq:04}"
 
 [practice]
-requires_core = "1.1"
-requires = ["accounting", "crm", "correspondence"]   # the trade (accounting), who it is for (crm Client) and the shared messages
+requires_core = "1.19"   # [types.<Id>] number: the practice says the pattern of a module's number series (core contract 1.19)
 id = "tidewater"
-kind = "accounting-office"
 name = "Tidewater Chartered Professional Accountants"
 jurisdiction = "Nova Scotia, Canada"
 privacy_law = "PIPEDA (Personal Information Protection and Electronic Documents Act)"
@@ -156,7 +155,7 @@ member_admin = true
 policy_owner = true
 
 # --------------------------------------------------------------------------------------------------------- calendar
-# Office hours, and the filing deadlines pack.py dates work by. Each deadline: a month and day of the year after the
+# Office hours, and the filing deadlines the accounting module dates work by. Each deadline: a month and day of the year after the
 # tax year (T1) or counted from a fiscal year end (later sections). `who` says whom it applies to.
 [calendar]
 slot_minutes = 30
@@ -201,7 +200,7 @@ who = "everyone"
 member = "client-portal"
 title = "Tidewater CPA: client portal"
 welcome = "Send us everything for your return (slips, receipts, statements), approve your return, or sign this year's engagement."
-privacy = "What you give here is used only to prepare and file your returns with Tidewater CPA, under PIPEDA. It is kept in Canada, and the documents you send are read here; the figures read from them (amounts, dates, who issued them) are also worked on for us by Anthropic's Claude, outside Canada."
+privacy = "What you give here is used only for your work with Tidewater CPA, under PIPEDA: what you send and answer, to do the work you engage us for (your returns, your financial statements); an enquiry, to reply to it (and to send you our news, if you ask for it). It is all kept in Canada and worked on here: our agents run on the firm's own model, in Canada, and a person at the firm checks their work."
 contact_line = "For anything else, call the office at 902-555-0140."
 
 [portal.wording]
@@ -349,11 +348,9 @@ values = { status = "received", source = "portal" }
 today = ["received_on"]
 max_files = 20
 per_day = 100
-notice = """Tidewater CPA keeps what you send in Canada, and reads it here. To prepare your return, the figures read \
-from your slips, receipts and statements (amounts, dates, who issued them) are worked on for us by Anthropic's Claude, \
-an AI service outside Canada; the documents themselves are not sent. A person at the firm checks every return, and a \
-partner signs it. If you would rather nothing about your return were worked on outside Canada, call the office \
-instead of sending them here."""
+notice = """Tidewater CPA keeps what you send in Canada, and reads it here: our agents run on the firm's own model, \
+in Canada, and nothing you send is worked on anywhere else. A person at the firm checks every return, and a \
+partner signs it."""
 
 [record_labels]
 Client = "Client"

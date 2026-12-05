@@ -105,7 +105,7 @@ NOVA_DATABASE_NAME=harbourview nova --state state-harbourview init --pack harbou
 
 # an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and
 # audit engagements
-NOVA_DATABASE_NAME=accounting nova --state state-accounting init --pack accounting-office --demo
+NOVA_DATABASE_NAME=accounting nova --state state-accounting init --overlay tidewater --demo
 
 # an organisation whose work is projects: openteams is an overlay on the base organization with the project-management, wiki, contracts, document
 # control and relationships modules and the GitHub connector, three projects (one private) with
@@ -113,7 +113,7 @@ NOVA_DATABASE_NAME=accounting nova --state state-accounting init --pack accounti
 NOVA_DATABASE_NAME=projects nova --state state-projects init --overlay openteams --demo
 ```
 
-In the accounting office, a client's T1 is worked out line by line in code (the pack's `t1_calculate`, with the year's
+In the accounting office, a client's T1 is worked out line by line in code (the accounting module's `t1_calculate`, with the year's
 rates as records): from the slips read, their bank statements' lines as the bookkeeping agent placed them, and the
 answers to the questions about their year on the portal. A statement is read line by line in code, from the bank's
 export (CSV or OFX) or its PDF, words printed or scanned, and kept only when its lines add up to its balances to the

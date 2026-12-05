@@ -4,7 +4,7 @@ The accounting module (`modules/accounting`) holds what Nova does for a chartere
 monthly bookkeeping with the client's books kept in Nova, corporate year-ends (T2), GST/HST returns, payroll, and
 assurance engagements (a compilation under CSRS 4200, a review under CSRE 2400, an audit under CAS). The core knows
 nothing of tax. The module names no firm: a firm's name, its people, agents, portal and demo are its practice's own
-(the `packs/accounting-office` root is Tidewater Chartered Professional Accountants, a fictional office).
+(the `overlays/tidewater` overlay is Tidewater Chartered Professional Accountants, a fictional office).
 
 It builds on two modules (`requires = ["crm", "correspondence"]`): a client is the crm module's `Client`, and a message
 to or from a client is the correspondence module's `Communication`, which belongs to the client's file.
@@ -54,12 +54,12 @@ owing), the client number series (below), the portal (`[portal]`, workflows `acc
 ## A client number
 
 A client number names one client: it is on their letters and is how they sign in to the portal. The hub gives it, the
-next in a series (TW-0001), when an Individual or a Business is made, one series for both. The module's own addition to the crm module's `Client` (`extends/types/Client.toml`, its `[also]`) says the series,
+next in a series (`CL-0001`), when an Individual or a Business is made, one series for both. The module's own addition to the crm module's `Client` (`extends/types/Client.toml`, its `[also]`) says the series,
 `unique` and that a Client is abstract (each is an Individual or a Business); the kinds share Client's key (`CLI`) and
-series. A firm that wants another prefix replaces the type through its overlay.
+series. A firm that wants another prefix says it in its overlay, without replacing the type: `[types.Client] number = "TW-{seq:04}"` (Tidewater's), and `[types.Invoice] number = "TW-{year}-{seq:04}"` for its invoices (the module's are `INV-2026-0001`); see [packs.md](packs.md#a-practices-words-for-a-modules-type-typestypeid).
 
 ## Tests
 
-`tests/test_accounting_office.py` (a T1 walked from the engagement to the notice of assessment), `test_t1_calc.py`,
+`tests/test_accounting_office.py` (on the Tidewater overlay: a T1 walked from the engagement to the notice of assessment), `test_t1_calc.py`,
 `test_t1_books.py`, `test_receipts.py`, `test_pdf_statements.py`, `test_document_intake.py`, `test_ledger.py`,
 `test_books_import.py`, `test_reports.py`, `test_assurance.py`, `test_audit_parts.py`, `test_audit_demo.py`.

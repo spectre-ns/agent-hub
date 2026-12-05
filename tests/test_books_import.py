@@ -487,7 +487,7 @@ def test_an_account_s_type_gives_its_kind_and_its_detail_only_a_finer_group_of_t
     assert imp.kind_of_type("CURRLIAB") == ("liability", "other-liabilities")
     assert imp.kind_of_type("G", "5320") == ("expense", None)
     got = {a["name"]: imp.propose(a["name"], a["type"], a["number"], True)
-           for a in imp.read_books(firm.pack.module.DEMO_CHEN_CHART.encode(), {})["accounts"].values()}
+           for a in imp.read_books(firm.pack.scripts.demo.DEMO_CHEN_CHART.encode(), {})["accounts"].values()}
     assert {k: (v["kind"], v["group"], v["gifi"]) for k, v in got.items() if k in (
         "Bank Charges", "Due to Shareholder", "Legal & Professional Fees")} == {
         "Bank Charges": ("expense", "operating", 8715), "Due to Shareholder": ("liability", "shareholder-loan", 2781),

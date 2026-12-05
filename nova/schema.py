@@ -1122,17 +1122,19 @@ def _check_graphs(rt) -> list[str]:
     return problems
 
 
-def parse(source: str, catalog=None, *, base_ok: bool = False, parent: RecordType | None = None) -> RecordType:
+def parse(source: str, catalog=None, *, base_ok: bool = False, parent: RecordType | None = None,
+          numbers: dict | None = None) -> RecordType:
     """Parse and check a record type. ``catalog`` (the hub) checks the data class and reference targets exist, and
     gives the type it extends when that is one of the hub's. ``parent``: that type, given (read as in force, or
     another version of it being checked). ``base_ok``: the core's own base types, which keep no records and need no
-    data class. Every problem is a DefinitionError, whatever shape the document has."""
+    data class. ``numbers``: the practice's patterns for number series by type id (default: the catalog's pack's).
+    Every problem is a DefinitionError, whatever shape the document has."""
     try:
         doc = tomllib.loads(source)
     except tomllib.TOMLDecodeError as exc:
         raise DefinitionError([f"The record type is not valid TOML: {exc}"]) from None
     try:
-        return _parse(doc, source, catalog, base_ok, parent)
+        return _parse(doc, source, catalog, base_ok, parent, numbers)
     except DefinitionError:
         raise
     except (TypeError, ValueError, AttributeError, KeyError, IndexError) as exc:  # a shape no check below foresaw
@@ -1218,9 +1220,23 @@ def _with_also(doc: dict, problems: list) -> dict:
     return doc
 
 
-def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | None) -> RecordType:
+def _number_words(doc: dict, catalog, numbers: dict | None) -> dict:
+    """The pattern of the type's number series the practice chose (``[types.<TypeId>] number`` in its overlay, pinned
+    with the practice: ``Pack.type_numbers``, handed over by the hub as ``numbers``, or read from the catalog's pack),
+    in place of the one the type (or a module's ``[also.number]``) says."""
+    if numbers is None:
+        numbers = getattr(getattr(catalog, "pack", None), "type_numbers", None)
+    pattern = (numbers or {}).get(doc.get("id"))
+    if pattern and isinstance(doc.get("number"), dict):
+        doc = {**doc, "number": {**doc["number"], "pattern": pattern}}
+    return doc
+
+
+def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | None,
+           numbers: dict | None = None) -> RecordType:
     problems: list[str] = _unknown("top level", doc, "")
     doc = _with_also(doc, problems)
+    doc = _number_words(doc, catalog, numbers)
     doc = fold_links_table(doc, problems)
     tid = str(doc.get("id", ""))
     if not TYPE_ID.fullmatch(tid) or tid.lower() == "new":

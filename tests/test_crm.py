@@ -28,7 +28,7 @@ def firm(monkeypatch):
     return snapshot_hub("crm:firm", PACK, build)
 
 
-OFFICE = str(ROOT / "overlays" / "tidewater-crm")   # the accounting office with crm installed with it
+OFFICE = str(ROOT / "overlays" / "tidewater")   # the accounting office, which runs crm
 
 
 @pytest.fixture
@@ -473,7 +473,7 @@ def crm_code(h):
 
 
 def test_won_opens_the_client_and_the_engagement_the_practice_sets_up(office):
-    """accounting-office's [practice.crm] won: an enquiry for a business opens a Business with its name, how to reach
+    """tidewater's [practice.crm] won: an enquiry for a business opens a Business with its name, how to reach
     them and their consent, and the engagement for the service they asked about, whose own workflow starts (a partner
     accepts it); Became points at the client. One from a person opens an Individual; one about no service the
     practice offers opens the client only. crm names none of these types: the practice's setting does."""
@@ -997,42 +997,31 @@ def test_the_demo_s_refused_follow_up_is_to_someone_with_no_consent_anywhere(off
         "steps"]["email"]["error"]
 
 
-def test_tidewater_crm_says_what_is_true_of_it_on_its_portal_and_beside_its_hub():
+def test_tidewater_says_what_is_true_of_it_on_its_portal():
     """The overlay's own portal says what an enquiry is used for (a reply and, with consent, the firm's news) and that
     its agents run on the firm's own model in Canada; it names no company it does not use (it sends nothing off the
-    premises: no [[models.hosted]]). [portal] is a whole table, so the overlay copies the base's: it is the base's but
-    for those two lines."""
-    import tomllib
+    premises: no [[models.hosted]])."""
     from nova.pack import load
-    base, mine = load(str(ROOT / "packs" / "accounting-office")), load(str(ROOT / "overlays" / "tidewater-crm"))
-    assert mine.version == base.version and (mine.models or {}).get("hosted", []) == []
-    text = (ROOT / "overlays" / "tidewater-crm" / "pack.toml").read_text()
+    mine = load(str(ROOT / "overlays" / "tidewater"))
+    assert (mine.models or {}).get("hosted", []) == []
+    text = (ROOT / "overlays" / "tidewater" / "pack.toml").read_text()
     for name in ("Anthropic", "Claude", "OpenAI", "Google", "Microsoft", "Amazon", "AWS"):
         assert name not in text, name
     privacy = mine.portal["privacy"]
     assert "to reply to it" in privacy and "our news, if you ask for it" in privacy
     assert "the firm's own model, in Canada" in privacy and "PIPEDA" in privacy
     assert "the firm's own model, in Canada" in mine.portal["uploads"]["slips"]["notice"]
-    raw = tomllib.loads(text)
-    assert set(raw["portal"]) == set(tomllib.loads((ROOT / "packs" / "accounting-office" / "pack.toml").read_text())[
-        "portal"]), "the overlay's [portal] has every key the base's has"
-
-    def but_its_own(portal):
-        out = {**portal, "privacy": None, "uploads": {**portal["uploads"],
-                                                      "slips": {**portal["uploads"]["slips"], "notice": None}}}
-        return out
-    assert but_its_own(mine.portal) == but_its_own(base.portal), "the rest of [portal] is the base's"
 
 
-def test_tidewater_crm_s_hub_says_its_data_stays_in_canada():
+def test_tidewater_s_hub_says_its_data_stays_in_canada():
     """Beside the hub (the sidebar's legal line, from the pack's [[models.hosted]]): with no model off the premises,
-    its data stays in Canada; the base, whose tax agents run on a hosted model, says by whom its values are worked on."""
+    its data stays in Canada; a practice whose agents run on a hosted model says by whom its values are worked on."""
     from types import SimpleNamespace
     from nova.pack import load
     from nova.web.server import App
-    for name, says, not_said in (("tidewater-crm", "data stays in Canada", "worked on by"),
-                                 ("accounting-office", "some values are worked on by", "data stays in")):
-        pack = load(str(ROOT / ("overlays" if name == "tidewater-crm" else "packs") / name))
+    for name, says, not_said in (("tidewater", "data stays in Canada", "worked on by"),
+                                 ("openteams", "some values are worked on by", "data stays in")):
+        pack = load(str(ROOT / "overlays" / name))
         app = App.__new__(App)  # the line is the policy's, which the hub (the one place that knows the pack's list and
         # what a second policy owner approved) hands over: the stub's is the pack's alone, and the line does not guess
         app.hub = SimpleNamespace(pack=pack, hosted_policy=lambda: list((pack.models or {}).get("hosted") or []))

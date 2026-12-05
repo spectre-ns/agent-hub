@@ -343,7 +343,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     # ------------------------------------------------------------------ the practice pack, under change control
     PACK_CONFIG = ("practice", "subjects", "calendar", "events", "record_labels", "roles", "data_classes", "grants",
-                   "portal", "models", "internet", "connector_settings", "role_words")
+                   "portal", "models", "internet", "connector_settings", "role_words", "type_numbers")
 
     # A setting an older hub pinned under another name or shape, carried over when the new one is first pinned: the
     # setting, the one it was, and how the old value is read as the new. Only what a policy owner already put into

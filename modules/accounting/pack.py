@@ -4985,6 +4985,28 @@ WRITES = dict(lib.audit.WRITES)
 
 
 
+def slip_text(kind: str, year: int, issuer: str, amount: float, tax: float = 0.0, name: str = "") -> str:
+    """The text of a slip as a scanner reads it (what the documents agent reads); ``name``: whom it was issued to."""
+    head = {"T4": ("T4 Statement of Remuneration Paid", "Employer", "14", "Employee"),
+            "T5": ("T5 Statement of Investment Income", "Payer", "13", "Recipient"),
+            "T4A-P": ("T4A(P) Statement of Canada Pension Plan Benefits", "Issued by", "20", "Recipient"),
+            "T4A-OAS": ("T4A(OAS) Statement of Old Age Security", "Issued by", "18", "Recipient"),
+            "T4E": ("T4E Statement of Employment Insurance Benefits", "Issued by", "14", "Recipient"),
+            "T5008": ("T5008 Statement of Securities Transactions", "Payer", "21", "Recipient")}
+    if kind in head:
+        title, who, box, to = head[kind]
+        lines = [title, f"Year: {year}", f"{who}: {issuer}", *([f"{to}: {name}"] if name else []),
+                 f"Box {box}: {amount:,.2f}"]
+        if tax:
+            lines.append(f"Box 22: {tax:,.2f}")
+        return "\n".join(lines)
+    title = {"RRSP": "RRSP contribution receipt", "donation": "Official receipt for income tax purposes (donation)",
+             "medical": "Pharmacy receipt for medical expenses", "childcare": "Child care receipt",
+             "business-income": "Statement of business activities (T2125)"}[kind]
+    return "\n".join([title, f"Year: {year}", f"Issued by: {issuer}", *([f"Issued to: {name}"] if name else []),
+                      f"Amount: {amount:,.2f}"])
+
+
 def slip_pdf(text: str) -> bytes:
     """A slip as the bank or employer sends it: a PDF of its words, its first line the title, one line a paragraph.
     The hub reads its text when the slip is attached (the slip's ``text`` is ``from_file``)."""

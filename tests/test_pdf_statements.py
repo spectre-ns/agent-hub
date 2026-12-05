@@ -1,4 +1,4 @@
-"""A bank's PDF of a statement, read in code (the accounting-office pack's parse_pdf_statement): from the words printed
+"""A bank's PDF of a statement, read in code (the accounting module's parse_pdf_statement): from the words printed
 on its pages, set out in their columns, or from those its scanned pages were read as on the premises (a table of
 markdown or HTML, or lines of words). Its lines are kept only when they take its opening balance to its closing one,
 to the cent, through every balance it prints. A line's money in or out is its column, its mark (CR, a minus, brackets)

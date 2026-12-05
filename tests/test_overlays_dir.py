@@ -28,7 +28,7 @@ def _overlay(where: Path, name: str = "northside", base: str | None = "general-p
 
 def test_a_name_is_found_among_the_packs_and_among_the_overlays():
     assert packmod.find("general-practice") == ROOT / "packs" / "general-practice"
-    for name in ("harbourview", "tidewater-crm", "openteams"):
+    for name in ("harbourview", "tidewater", "openteams"):
         assert packmod.find(name) == ROOT / "overlays" / name
         assert not (ROOT / "packs" / name).exists()
         p = packmod.load(name, run_code=False, run_modules=False)

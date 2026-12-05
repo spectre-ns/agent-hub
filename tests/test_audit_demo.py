@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from conftest import acct, snapshot_hub
 
-PACK = "accounting-office"
+PACK = "tidewater"
 D = Decimal
 
 
