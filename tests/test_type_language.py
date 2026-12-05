@@ -237,6 +237,8 @@ def test_every_shipped_type_has_a_key_no_other_shipped_type_has():
         for d in [part] + ([ROOT / "packs" / base] if base else []):
             if (d / "types" / f"{doc.get('extends')}.toml").exists():
                 return d / "types" / f"{doc.get('extends')}.toml"
+        for d in sorted((ROOT / "modules").glob(f"*/types/{doc.get('extends')}.toml")):  # a module's kind under another's type
+            return d
         return Path(p).parent / f"{doc.get('extends')}.toml"
     owners, scoped = {}, []
     for p in sorted(glob.glob(str(ROOT / "packs/*/types/*.toml")) + glob.glob(str(ROOT / "modules/*/types/*.toml"))):
@@ -258,6 +260,9 @@ def test_every_shipped_type_has_a_key_no_other_shipped_type_has():
     # names a reference field of the type whose target type has a key_code field of the code's name.
     for p, doc in scoped:
         ref, _, code = str(doc["key"].get("from", "")).partition(".")
+        if ref == "owner":  # the code of the nearest owner with one: the core checks the owners it names (nova/owners.py)
+            assert doc.get("owner"), f"{p}: key.from owner, but the type names no owner"
+            continue
         fields = {f["name"]: f for f in doc.get("field", [])}
         assert ref in fields and fields[ref].get("type") == "reference", f"{p}: key.from {ref!r} is no reference field"
         for target in fields[ref].get("target", []):

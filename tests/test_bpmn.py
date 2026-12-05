@@ -64,7 +64,7 @@ def test_the_export_maps_each_kind_of_step():
     assert msg.get("name") == "renewal.requested"
     capa = ET.fromstring(bpmn.export_bpmn(wfmod.parse((ROOT / "modules/qms/workflows/qms-capa.toml").read_text())))
     wait = capa.find(f"{B}process/{B}intermediateCatchEvent[@id='documents-approved']")
-    assert "each_record.status == 'approved'" in wait.find(f"{B}conditionalEventDefinition/{B}condition").text
+    assert "each_record.status == 'released'" in wait.find(f"{B}conditionalEventDefinition/{B}condition").text
 
 
 def test_schedules_and_durations_convert_both_ways():

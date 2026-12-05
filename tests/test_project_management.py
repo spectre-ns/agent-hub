@@ -197,8 +197,8 @@ def test_the_subject_is_listed_once_in_the_sidebar(team, shop):
         app = App(hub, dev=False)
         me = hub.member("sophie" if hub is team else "ava")
         side = app._sidebar({"path": "/", "query": {}}, me)
-        # the subject's own entry, once (the base organization also lists a generated view of every type, /views/base-client-list)
-        assert side.count('href="/clients"') == 1, hub.pack.name
+        assert side.count("Clients</a>") == 1, hub.pack.name
+        assert 'href="/clients"' in side and "/views/base-client-list" not in side
         assert 'href="/records/Client"' not in side
 
 

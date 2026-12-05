@@ -44,6 +44,10 @@ MODULES = {
 
 # (module, function) -> why that raw read is right.
 FUNCTIONS = {
+    ("nova/retype.py", "retype_records"): "an approved module upgrade renames a type: it rewrites every record of "
+                                          "the old type in place; nothing is returned to a member",
+    ("nova/retype.py", "_retype_type"): "moves one type's records to the new type id in batches, for the upgrade; "
+                                        "nothing of a record is returned to anyone",
     ("nova/live.py", "_framed"): "reads only the record's own kept mark to frame its words for an agent the "
                                  "caller already checked for reach; nothing of the record is returned",
     ("nova/owners.py", "owner_chain"): "follows owner references to compute a key, a workflow choice or a loop "

@@ -201,3 +201,17 @@ def test_an_overlay_on_the_base_installs_its_modules_and_runs(tmp_path):
     again = Hub(state)
     assert again.pack_problem is None and not again.module_problems and again.pack.base == "base"
     assert [m.id for m in again.pack.modules] == ["gadgets", "tags"] and again.track.verify()["ok"]
+
+
+def test_a_generated_list_adds_no_second_sidebar_entry_for_a_type_that_has_one(tmp_path):
+    """The base organization's list of every type stays out of the sidebar where a subject or a shortcut already
+    gives that type its entry; the types with none keep theirs."""
+    from nova.web.server import App
+    d = _overlay(tmp_path, head='requires = ["gadgets>=2", "tags>=1"]\n', practice='shortcuts = ["Tag"]\n')
+    hub = Hub(tmp_path / "state", pack=str(d))
+    hub.install(str(d))
+    ola = hub.member("ola")
+    assert {"base-gadget-list", "base-tag-list"} <= {v.id for v in hub.views_for(ola)}  # generated, in the hub's views
+    side = App(hub, dev=False)._sidebar({"path": "/", "query": {}}, ola)
+    assert 'href="/gadgets"' in side and 'href="/records/Tag"' in side  # the subject's entry, the shortcut's entry
+    assert "/views/base-gadget-list" not in side and "/views/base-tag-list" not in side

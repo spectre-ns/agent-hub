@@ -5,6 +5,9 @@ id = "Business"
 extends = "Client"
 label = "Business"
 plural = "Businesses"
+title = "{name}[ · {identifier}]"
+short_title = "{name}"
+order = 0
 summary = "A business the firm works for: its books, its year-end, GST/HST and payroll."
 
 [[field]]

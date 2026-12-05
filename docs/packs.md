@@ -105,8 +105,8 @@ with `nova module install`.
 Two shared modules: `correspondence` brings `Communication` (a message to or from the subject it is about, owned by
 it: `owner = "Subject"`) and the data class `correspondence`, so a practice names the class once whatever its trade; a
 trade adds fields to it in `extends/types/Communication.toml`, and what a type says about itself as a whole when the
-type leaves it unset: under `[also]` a module may add `standard`, `active`, `date`, `workflow`, `lifecycle`, `flag` or
-`flag_tones` (never one the type already has; two modules never open the same table: the hub files each module's
+type leaves it unset: under `[also]` a module may add `standard`, `active`, `date`, `workflow`, `lifecycle`, `flag`, `flag_tones`, `number`, `unique` or
+`abstract` (never one the type already has; two modules never open the same table: the hub files each module's
 `[also]` as `[also.<module id>]`). The clinic does this: it gives `Communication` a status, a handling lifecycle and
 the `clinic-patient-question` workflow, and nothing replaces the module's type (a clinic message is not a FHIR
 resource: it takes the shared shape, `direction`, `channel`, `subject` line, `body`, owned by the patient). `crm` brings `Client` (a core `Subject`) and `crm-client-setup`.
@@ -1487,6 +1487,8 @@ Everything is optional. These module-level names are picked up:
 | `demo(hub)` | demo records and runs, for `init --demo`. `with hub.as_of(12, "14:30"):` sets the clock back to that time on the day 12 days ago (the practice's own), so what is written there (versions, track events, work items) is dated then and goes on from there; a demo that walks its records through the past in order makes charts that read history (history charts, ages) look real, and the track still verifies. Never nested; not forward |
 | `DEMO_REPLACES = ["inventory", ...]` | modules whose own demos (written for any practice) are not run beside the practice's: its `demo` makes their records itself, as that practice keeps them |
 | `UPGRADES = {"id": fn(hub, actor) -> dict \| None}` | what a new version does to what an older one left, each once, in batches (`Hub.run_pack_upgrades`). It runs as Nova (the `hub` actor), and may also propose a change to an agent's profile (`hub.propose_agent_profile`): a policy owner approves it as any other, so a pack never puts more in an agent's hands by itself |
+
+**An overlay's stored-data upgrades** live in `scripts/upgrades.py` (an overlay has no pack.py): `UPGRADES = {"<overlay>-<id>": fn(hub, actor)}`, the same functions and rules as the row above, with ids that start with the overlay's name (`openteams-config-assistant`). The file is code like the rest of `scripts/`: it is in the overlay's code hash and digest, so a changed one is not run until a policy owner reviews it (`nova overlay review`) and another upgrades to it (`nova overlay upgrade`). Each upgrade then runs once, when Nova next starts after `nova overlay upgrade` (the ids done are kept, on the track as `practice.upgrade_applied`), as Nova, in batches if it returns `{"more": True}`; it returns None while what it needs is not in force yet, and runs again at the next approval or start. An overlay installed afresh has nothing an older version left, so none of its upgrades run there. Write each to be safe to run again on records it already made.
 
 **`hub.outside(service_id, base=..., read_env=..., write_env=..., actor=...)`** is how module code (an action, a tick, a
 provider) calls an outside service's JSON API with a credential, and nothing else in Nova does. It gives a client with `get(path,

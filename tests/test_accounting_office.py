@@ -1310,19 +1310,6 @@ def test_a_return_is_estimated_with_its_own_year_s_rates_and_a_year_with_none_go
 
 
 # ------------------------------------------------------------------ a client is an individual or a business (accounting 1.8)
-def _client_as_1_7(hub) -> str:
-    """Client as 1.7 had it: one type records were made as, a person or a business by its kind, with both kinds'
-    fields."""
-    types = hub.pack.dir / "types"
-
-    def fields(t):
-        return "[[field]]" + (types / f"{t}.toml").read_text().split("[[field]]", 1)[1]
-    kind = ('[[field]]\nname = "kind"\nlabel = "Person or business"\ntype = "choice"\nchoices = ["person", "business"]\n'
-            'required = true\n\n')
-    return (types / "Client.toml").read_text().replace("abstract = true\n", "") + kind + fields("Individual") + \
-        "\n" + fields("Business")
-
-
 def _in_force(firm, src):
     import tomllib
     tid = tomllib.loads(src)["id"]

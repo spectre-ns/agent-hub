@@ -6981,6 +6981,7 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
     value a state field lists is one a record can come to be in: where it starts, where a move, an edge, a signature
     or ``abandoned`` puts it, or what a workflow writes; a standard's own codes aside (``STANDARD_CODES``). A pack is
     read as the hub reads it, so a custom overlay's types and workflows are read with its base's."""
+    import tomllib
     from types import SimpleNamespace
 
     from nova import pack as packmod, schema, web_access
@@ -6994,11 +6995,24 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
             type_src, flow_src = p.type_sources, list(p.workflow_sources.values())
         else:
             type_src = {f.name: f.read_text() for f in sorted(part.glob("types/*.toml"))}
+            under = {}  # the types of the modules it requires, transitively: a module's kinds load under them
+            todo = [packmod.parse_require(part.name, r)[0] for r in tomllib.loads(
+                (part / "module.toml").read_text()).get("module", {}).get("requires", []) or []]
+            while todo:
+                need = todo.pop()
+                if need in under:
+                    continue
+                under[need] = {f"{need}/{f.name}": f.read_text() for f in sorted((packmod.MODULES_DIR / need).glob("types/*.toml"))}
+                todo += [packmod.parse_require(need, r)[0] for r in tomllib.loads(
+                    (packmod.MODULES_DIR / need / "module.toml").read_text()).get("module", {}).get("requires", []) or []]
             flow_src = [f.read_text() for f in sorted(part.glob("workflows/*.toml"))]
         beside = {wf.id: wf for wf in map(parse, flow_src)}
         declared = web_access.read_tables(packmod._code(part))[0]["OUTSIDE"] if (part / "pack.py").exists() else {}
         packs.update({wid: SimpleNamespace(outside_read=declared, outside={}) for wid in beside})
-        types += [(tid, rt, beside) for tid, rt in schema.parse_all(type_src).items()]
+        loaded = schema.parse_all({**{k: v for need in under.values() for k, v in need.items()}, **type_src}) \
+            if part.parent == packmod.MODULES_DIR else schema.parse_all(type_src)
+        types += [(tid, rt, beside) for tid, rt in loaded.items() if part.parent != packmod.MODULES_DIR
+                  or tid in {str(tomllib.loads(v)["id"]) for v in type_src.values()}]
         flows.update(beside)
     walked = 0
     for tid, rt, beside in types:
