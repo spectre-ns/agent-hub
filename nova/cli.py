@@ -1,5 +1,7 @@
 """nova: set up a practice, serve it, run its agents, check its track.
 
+    nova init --overlay harbourview --demo      an overlay by example name or path (--pack still works)
+    nova overlay status|review|upgrade           the installed overlay, under change control
     nova init --pack general-practice --demo     a new hub in ./state with the pack (and demo patients)
     nova serve --dev                             web + API on http://127.0.0.1:8200/
     nova portal serve --dev --token-file portal.token   the booking portal on http://127.0.0.1:8210/,
@@ -113,8 +115,24 @@ def _say_unread(lines) -> None:
         print(f"  {line}")
 
 
+def _resolve_overlay(what: str) -> str:
+    """An overlay by path (any directory holding one) or by example name (a directory of the repo's overlays/)."""
+    p = Path(what)
+    if p.is_dir():
+        return str(p.resolve())
+    for top in packmod.OVERLAYS_DIRS:
+        if (top / what).is_dir():
+            return str((top / what).resolve())
+    raise SystemExit(f"no overlay at {what}, and none named {what} in {', '.join(map(str, packmod.OVERLAYS_DIRS))}")
+
+
 def cmd_init(args):
     sd = state_dir(args)
+    overlay = getattr(args, "overlay", None)
+    if overlay:
+        args.pack = _resolve_overlay(overlay)
+    elif not args.pack:
+        raise SystemExit("name what to set up: --overlay <path or example name> (or --pack, until it is removed)")
     try:
         packmod.find(args.pack)  # refused (not found, in two places, kept in the wrong one) before anything is dropped
     except (FileNotFoundError, ValueError) as exc:
@@ -132,8 +150,11 @@ def cmd_init(args):
         name = store.name
     hub = build_hub(args, pack=args.pack)
     hub.install(args.pack, demo=args.demo)
+    if overlay:
+        hub.db.set_setting("overlay", str(hub.pack.dir))  # alongside `pack`: later commands know the overlay
     p = hub.practice
-    print(f"{p.get('name')} is set up in the database {name} (state in {sd}/) with the {args.pack} pack: "
+    print(f"{p.get('name')} is set up in the database {name} (state in {sd}/) with the {args.pack} "
+          f"{'overlay' if overlay else 'pack'}: "
           f"{len(hub.members())} members, "
           f"{len(hub.workflows())} workflows" + (", demo records and work" if args.demo else "") + ".")
     anchors = _anchors_path(sd)
@@ -801,6 +822,29 @@ def cmd_module_review(args):
           f"upgrade it now")
 
 
+def _need_overlay(args) -> None:
+    with database() as store:
+        if not store.get_setting("overlay"):
+            raise SystemExit("no overlay is installed here; set one up with `nova init --overlay <overlay>`")
+
+
+# phase 1: the overlay is the installed pack (its required modules are the pack's modules), so these are the same
+# change-controlled steps; they ask that an overlay was installed.
+def cmd_overlay_status(args):
+    _need_overlay(args)
+    cmd_pack_status(args)
+
+
+def cmd_overlay_review(args):
+    _need_overlay(args)
+    cmd_pack_review(args)
+
+
+def cmd_overlay_upgrade(args):
+    _need_overlay(args)
+    cmd_pack_upgrade(args)
+
+
 def cmd_pack_status(args):
     hub = build_hub(args)
     p = packmod.load(hub._pack_path(), run_code=False, in_force=True)
@@ -993,8 +1037,10 @@ def main(argv=None):
     ap.add_argument("--state", help="state directory (default $NOVA_STATE or ./state)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("init", help="set up a practice from a pack")
-    p.add_argument("--pack", required=True, help="the practice pack or overlay to set up: a name under packs/ "
+    p = sub.add_parser("init", help="set up a practice from an overlay")
+    p.add_argument("--overlay", help="the overlay to set up: a directory holding one, or the name of an example "
+                                     "under overlays/")
+    p.add_argument("--pack", default=None, help="the practice pack or overlay to set up: a name under packs/ "
                                                  "or the overlays, or a directory")
     p.add_argument("--demo", action="store_true", help="add the pack's demo records and start some work")
     p.add_argument("--force", action="store_true",
@@ -1187,6 +1233,17 @@ def main(argv=None):
     p = pk.add_parser("upgrade", help="put the reviewed practice pack on disk into force")
     p.add_argument("--as", dest="as_member", required=True)
     p.set_defaults(fn=cmd_pack_upgrade)
+    ov = sub.add_parser("overlay", help="the installed overlay and its modules: code and settings, under change "
+                                        "control").add_subparsers(dest="sub", required=True)
+    p = ov.add_parser("status", help="whether the overlay on disk is the one in force")
+    p.set_defaults(fn=cmd_overlay_status)
+    p = ov.add_parser("review", help="sign that you reviewed the overlay on disk: a second policy owner then "
+                                     "upgrades to it")
+    p.add_argument("--as", dest="as_member", required=True)
+    p.set_defaults(fn=cmd_overlay_review)
+    p = ov.add_parser("upgrade", help="put the reviewed overlay on disk into force")
+    p.add_argument("--as", dest="as_member", required=True)
+    p.set_defaults(fn=cmd_overlay_upgrade)
     mo = sub.add_parser("module", help="modules that add to a practice: list, install, upgrade, remove").add_subparsers(dest="sub",
                                                                                                    required=True)
     p = mo.add_parser("list", help="the modules Nova can install")
