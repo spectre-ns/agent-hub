@@ -873,13 +873,13 @@ def test_the_move_screen_offers_the_work_it_sets_going_only_to_whom_it_would_let
 
 def test_a_board_offers_a_card_only_the_moves_its_record_page_offers_this_member(company_web):
     hub, web = company_web
-    ref = _first(hub, "Document", status="approved")
+    ref = _first(hub, "Document", status="released")
     for who in ("kayla", "ken"):
         tok = token(hub, who)
         board = _moves(call(web, "GET", "/views/dms-documents", tok)[1], ref)
         options = hub.move_options(hub.member(who), hub.record_type("Document"), ref, hub.records.read(*ref.split("/")))
         assert set(board) == {o["t"]["to"] for o in options if not o["why"] and o["t"]["by"] != "workflow"}, who
-        assert "in-review" not in board  # its workflow's: no one's to make from a board
+        assert "review" not in board  # its workflow's: no one's to make from a board
     assert set(_moves(call(web, "GET", "/views/dms-documents", token(hub, "kayla"))[1], ref)) == {"draft", "retiring"}
     assert _moves(call(web, "GET", "/views/dms-documents", token(hub, "ken"))[1], ref) == {}  # no document role
     # what it offers is made: kayla revises it from the board
@@ -1040,7 +1040,7 @@ def test_the_track_says_an_event_in_words_its_states_its_fields_and_the_step_it_
     ev, waiting = row("step.waiting", **{"data.until": {"$regex": "each_record"}, "data.for_each": "{{record.documents}}"})
     waiting = said(waiting)
     doc, over = hub.record_type("Document"), hub.record_type(hub.engine.run(ev["run_id"])["record"].split("/")[0])
-    assert (f"Until: each {doc.label.lower()} is {doc.state_label('approved')} or {doc.state_label('obsolete')}"
+    assert (f"Until: each {doc.label.lower()} is {doc.state_label('released')} or {doc.state_label('superseded')}"
             in waiting and "each_record" not in waiting and "{{" not in waiting)
     assert f"For each: {over.field('documents')['label']}" in waiting
     ev, skipped = row("step.skipped", **{"data.when": {"$regex": r"\.outcome == "}})

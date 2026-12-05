@@ -966,7 +966,7 @@ def render_builder(doc: dict, *, did, types, classes, module_fields, problems, n
         form.append("".join(part))
     form.append('<div class="actions">' + btn("add-screen", "Add screen", cls="secondary") + '</div>')
     if keep:
-        form.append(f'<input type="hidden" name="t.keep" value="{e(json.dumps(keep, ensure_ascii=False, default=str))}">'
+        form.append(f'<input type="hidden" name="t.keep" value="{e(json.dumps(keep, ensure_ascii=False, default=str, sort_keys=True))}">'
                     '<details class="fb-keep"><summary>Other settings (edit as TOML to change them)</summary>'
                     f'<pre class="code">{e(toml_dumps(keep))}</pre></details>')
     if loose:

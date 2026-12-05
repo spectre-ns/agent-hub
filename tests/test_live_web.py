@@ -151,7 +151,7 @@ def test_a_controlled_document_is_read_and_signed_and_readers_keep_its_approved_
     hub.update_record(rana, ref, {"status": "draft"}, comment="new escalation path")  # Revise
     hub.update_record(rana, ref, {"body": doc["body"] + " A NEW LINE."})
     used = hub.in_use_version(M(hub, "sam"), ref)
-    assert "A NEW LINE" not in used["data"]["body"] and used["data"]["status"] == "approved"
+    assert "A NEW LINE" not in used["data"]["body"] and used["data"]["status"] == "released"
 
 
 def test_an_agent_mentioned_in_a_comment_answers_in_the_thread_over_the_api(wiki):

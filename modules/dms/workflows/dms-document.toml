@@ -1,9 +1,10 @@
-id = "dms-review"
+id = "dms-document"
 title = "Control a document"
-summary = """One revision of a controlled document, from draft to in force: its owner writes it and sends it for review,
-a document controller who did not write it approves it (and signs) or returns it with the reason, and it is in force
-until it is revised again or made obsolete. Making it obsolete is a document controller's signed decision. The
-document's status is where this work is."""
+summary = """One revision of a controlled document, from draft to in force: its keeper writes it and sends it for review,
+a document controller who did not write it approves it (and signs) or returns it with the reason, and it is released and in force
+until it is revised again or superseded. Superseding it is a document controller's signed decision. The
+document's status is where this work is: draft, review, released, superseded (and, while a retirement is proposed,
+retiring)."""
 record = "Document"
 
 # The Document type names this workflow: making a document starts it, and the document's status is its position.
@@ -17,22 +18,22 @@ record = "Document"
 to = "draft"
 label = "Taken under control"
 
-# a revision may start in review (a CAPA sent it back), in force, or proposed obsolete: it is walked from there
+# a revision may start in review (a CAPA sent it back), in force, or proposed for retirement: it is walked from there
 [[start.do]]
-id = "from-in-review"
+id = "from-review"
 title = "Walk it from review"
-when = "record.status == 'in-review'"
-to = "in-review"
+when = "record.status == 'review'"
+to = "review"
 
 [[start.do]]
-id = "from-approved"
-title = "Walk it from in force"
-when = "record.status == 'approved'"
-to = "approved"
+id = "from-released"
+title = "Walk it from released"
+when = "record.status == 'released'"
+to = "released"
 
 [[start.do]]
 id = "from-retiring"
-title = "Walk it from proposed obsolete"
+title = "Walk it from proposed for retirement"
 when = "record.status == 'retiring'"
 to = "retiring"
 
@@ -46,9 +47,9 @@ id = "revise"
 title = "Write the revision and send it for review"
 kind = "task"
 role = "document-author"
-assign_to = "{{record.owner}}"   # the document's owner writes its revisions; anyone with the role when it has none
-when = "record.status == 'draft'"  # proposed obsolete while it is written, the task is withdrawn
-moves = ["in-review", "retiring"]   # sent for review on its page (that does this task), or proposed obsolete
+assign_to = "{{record.keeper}}"   # the document's keeper writes its revisions; anyone with the role when it has none
+when = "record.status == 'draft'"  # proposed for retirement while it is written, the task is withdrawn
+moves = ["review", "retiring"]   # sent for review on its page (that does this task), or proposed for retirement
 due = "14d"
 escalate_to = "document-controller"
 context = ["record:documents"]
@@ -66,10 +67,10 @@ help = "for the reviewer, optional: sending it for review on its page does this 
 id = "send"
 label = "Send for review"
 from = "draft"
-to = "in-review"
+to = "review"
 
 [[state]]
-id = "in-review"
+id = "review"
 label = "In review"
 tone = "attention"
 
@@ -91,8 +92,8 @@ or return it to its author with what to change (your comment is written on the d
 [[edge]]
 id = "approve"
 label = "Approve"
-from = "in-review"
-to = "approved"
+from = "review"
+to = "released"
 
 [[edge.do]]
 id = "publish"
@@ -123,7 +124,7 @@ days = 30
 [[edge]]
 id = "return"
 label = "Return to the author"
-from = "in-review"
+from = "review"
 to = "draft"                  # the next revision is the next run's
 
 [[edge.do]]
@@ -136,24 +137,24 @@ ref = "{{run.record}}"
 returned_because = "{{approve.comment}}"
 
 [[state]]
-id = "approved"
-label = "Approved"
+id = "released"
+label = "Released"
 tone = "done"
 
 [[state.work]]
 id = "in-force"
-title = "In force until revised or made obsolete"
+title = "In force until revised or superseded"
 kind = "wait"
-until = "record.status != 'approved' or record.revise_asked == true"   # revised, sent back (a CAPA), proposed obsolete, or its review asks
+until = "record.status != 'released' or record.revise_asked == true"   # revised, sent back (a CAPA), proposed for retirement, or its review asks
 instructions = """The approved revision is in force: staff read it and sign that they understood it. Revising it
 starts the next revision; the one in force stays in use until that is approved."""
 
 [[edge]]
 id = "revision-asked"
 label = "Open the revision its review asked for"
-from = "approved"
+from = "released"
 to = "draft"                  # the next revision is the next run's
-when = "record.status == 'approved' and record.revise_asked == true"   # still in force: its periodic review asked
+when = "record.status == 'released' and record.revise_asked == true"   # still in force: its periodic review asked
 
 [[edge.do]]
 id = "open-revision"
@@ -168,7 +169,7 @@ revise_asked = false
 [[edge]]
 id = "revised"
 label = "Revise"
-from = "approved"
+from = "released"
 to = "draft"                  # by a person, a CAPA or a change order: the next revision is the next run's
 when = "record.status == 'draft'"
 
@@ -185,41 +186,41 @@ revise_asked = false          # revised by hand while its review asked for it: t
 [[edge]]
 id = "sent-back"
 label = "Send back for review"
-from = "approved"
-to = "in-review"              # a CAPA sends an approved document straight back for review: the next run reviews it
-when = "record.status == 'in-review'"
+from = "released"
+to = "review"              # a CAPA sends an approved document straight back for review: the next run reviews it
+when = "record.status == 'review'"
 
 [[edge]]
-id = "proposed-obsolete"
-label = "Propose making it obsolete"
-from = "approved"
+id = "proposed-retirement"
+label = "Propose superseding it"
+from = "released"
 to = "retiring"
 when = "record.status == 'retiring'"
 
 [[state]]
 id = "retiring"
-label = "Proposed obsolete"
+label = "Proposed for retirement"
 tone = "attention"
 
 [[state.work]]
 id = "retire"
-title = "Decide whether to make the document obsolete"
+title = "Decide whether to supersede the document"
 kind = "gate"
 role = "document-controller"
 signer = "person"
-meaning = "I make this document obsolete"
+meaning = "I supersede this document"
 meanings = { keep = "I keep this document under control" }
 context = ["record:documents"]
 due = "5d"
 escalate_to = "document-controller"
-instructions = """Someone proposed making this document obsolete; their reason is on it. Made obsolete, staff no
+instructions = """Someone proposed superseding this document; their reason is on it. Superseded, staff no
 longer read or follow it and nothing revises it again. Kept, it goes back to where it was."""
 
 [[edge]]
-id = "obsolete"
-label = "Make obsolete"
+id = "supersede"
+label = "Supersede it"
 from = "retiring"
-to = "obsolete"
+to = "superseded"
 
 # nobody is to read it any more: what was still waiting to be read is withdrawn, and what was read is kept
 [[edge.do]]
@@ -227,13 +228,13 @@ id = "withdraw-training"
 title = "Withdraw the training still waiting"
 action = "dms.withdraw-training"
 [edge.do.params]
-reason = "the document was made obsolete"
+reason = "the document was superseded"
 
 [[edge]]
 id = "keep"
 label = "Keep it"
 from = "retiring"
-to = "approved"               # proposed while in force: back in force, and the next run walks it
+to = "released"               # proposed while in force: back in force, and the next run walks it
 
 # Proposed while it was being written, the writing run ended there and this run started here: it goes back to draft.
 [[edge.do]]
@@ -243,6 +244,6 @@ when = "run.start_state == 'retiring'"
 to = "draft"
 
 [[state]]
-id = "obsolete"
-label = "Obsolete"
+id = "superseded"
+label = "Superseded"
 tone = "done"

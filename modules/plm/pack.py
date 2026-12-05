@@ -170,8 +170,8 @@ def demo(hub) -> None:
                      for r in ("product-owner", "change-board", "verification-engineer")])
     me = {"id": "module:plm", "kind": "automation", "name": "Product lifecycle demo", "status": "active"}
     spec = hub.create_record(me, "Document", {
-        "title": "Wound care kit: contents and packing", "number": "SPEC-101", "revision": 1, "status": "approved",
-        "owner": owners[0]["id"], "effective": "2026-10-01",
+        "title": "Wound care kit: contents and packing", "number": "SPEC-101", "revision": 1, "status": "released",
+        "keeper": owners[0]["id"], "effective": "2026-10-01",
         "body": "## Contents\n\n| Part | Quantity |\n| --- | --- |\n| WC-201 Sterile gauze 10x10 | 2 |\n"
                 "| WC-202 Saline 30 mL | 1 |"})
     parts = [hub.create_record(me, "Part", {"code": c, "name": t, "category": "component", "unit": "each",

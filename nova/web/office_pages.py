@@ -115,7 +115,7 @@ class OfficePages:
         self.wopi.settle(ref)
         base = f"/records/{urllib.parse.quote(rec['resourceType'])}/{urllib.parse.quote(rec['id'])}/office/{f['name']}/{a['blob']}"
         out = [f'<a class="btn secondary" href="{e(base)}?view=1">Open</a>']
-        if edit and self.wopi.may_edit(me, rec):
+        if edit and self.wopi.may_edit(me, rec, f["name"]):
             out.append(f'<a class="btn primary" href="{e(base)}">Edit together</a>')
         note = self._unsigned_note(me, ref, f, a["blob"])
         return (' <span class="office-actions" style="display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle">'
@@ -145,7 +145,7 @@ class OfficePages:
         Offered for a list field, or a single field that holds no file yet."""
         if not self.wopi or not self.office_ready():
             return ""
-        free = [f for f in files if f["path"].endswith(".*") or not rec.get(f["path"])]
+        free = [f for f in files if f.get("office") and (f["path"].endswith(".*") or not rec.get(f["path"]))]
         kinds = [(k, lbl) for k, lbl in cool.BLANK_KINDS.items() if self.collabora.action(k, "edit")]
         if not free or not kinds:
             return ""
@@ -171,7 +171,7 @@ class OfficePages:
         ref = f"{rtype}/{rid}"
         rt = hub.record_type(rtype)
         f = rt.field(field) if rt else None
-        if not f or f["type"] != "attachment":
+        if not f or f["type"] != "attachment" or not f.get("office"):
             raise Invalid("pick the field to put the document in")
         rec = hub.read_record(me, ref)
         path = f["path"].removesuffix(".*")
@@ -261,7 +261,7 @@ class OfficePages:
         rec = hub.read_record(me, ref)
         ext = cool.extension(sess["name"], sess.get("contentType") or "")
         want_view = bool(req["query"].get("view"))
-        write = not want_view and self.wopi.may_edit(me, rec)
+        write = not want_view and self.wopi.may_edit(me, rec, field)
         action = self.collabora.action(ext, "edit" if write else "view") if ext else None
         if not action:
             raise Invalid("Collabora does not open this kind of file")

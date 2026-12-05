@@ -257,7 +257,7 @@ def test_every_installed_module_has_a_server_with_tools_from_its_definitions(hub
     assert "revision" not in create["properties"]  # its workflow numbers each revision: no tool writes it
     assert "status" not in create["properties"]  # the lifecycle moves with move_, not by writing it
     move = jo["move_document"]["inputSchema"]["properties"]["to"]["enum"]
-    assert "in-review" in move and "approved" not in move  # only the review workflow approves
+    assert "review" in move and "released" not in move  # only the review workflow approves
     assert jo["search_document"]["annotations"]["readOnlyHint"] is True
     assert jo["move_document"]["annotations"]["destructiveHint"] is True
     # what the practice's own types say, on the practice server, and nothing of the module's
@@ -316,8 +316,8 @@ def test_create_search_and_move_go_through_the_hub_and_are_logged(hub, server):
     assert [r["ref"] for r in found] == [ref]
     rid = ref.split("/")[1]
     read = call(hub, "dms", "jo", "read_document", {"id": rid})["structuredContent"]
-    moved = call(hub, "dms", "jo", "move_document", {"id": rid, "version": read["version"], "to": "in-review"})
-    assert not moved["isError"] and moved["structuredContent"]["state"] == "in-review"
+    moved = call(hub, "dms", "jo", "move_document", {"id": rid, "version": read["version"], "to": "review"})
+    assert not moved["isError"] and moved["structuredContent"]["state"] == "review"
     # a stale version is refused, as on the API
     stale = call(hub, "dms", "jo", "move_document", {"id": rid, "version": read["version"], "to": "draft"})
     assert stale["isError"]
@@ -379,7 +379,7 @@ def test_an_agent_cannot_sign_or_approve(hub):
     assert all(not mcp.puts_in_force(rt, t) for t in mcp.moves_for(rt, {"kind": "agent"}))
     out = call(hub, "core", "jo", "propose_decision", {"item": "x", "outcome": "y", "seen": "z"})
     assert out["isError"]  # people decide on the item's page
-    out = call(hub, "dms", "intake-agent", "move_document", {"id": "x", "version": "1", "to": "approved"})
+    out = call(hub, "dms", "intake-agent", "move_document", {"id": "x", "version": "1", "to": "released"})
     assert out["isError"]
 
 

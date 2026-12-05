@@ -451,11 +451,11 @@ def test_a_person_cannot_skip_a_move_reserved_to_workflows_from_the_page(hub, se
     d = next(r for r in hub.records.search("Document") if r["title"] == "Draft")
     page = call(server, "GET", f"/records/Document/{d['id']}", rana)[1]
     assert "Send for review" in page and ">Approve<" not in page
-    assert call(server, "POST", f"/records/Document/{d['id']}/move", rana, form={"to": "in-review"})[0] == 422
-    picks = {f"assign:{n['key']}": n["people"][0]["id"] for n in hub.move_assignments(f"Document/{d['id']}", "in-review")}
-    assert call(server, "POST", f"/records/Document/{d['id']}/move", rana, form={"to": "in-review", **picks})[0] == 303
-    assert call(server, "POST", f"/records/Document/{d['id']}/move", rana, form={"to": "approved"})[0] == 403
-    assert run_of(hub, "dms-review")
+    assert call(server, "POST", f"/records/Document/{d['id']}/move", rana, form={"to": "review"})[0] == 422
+    picks = {f"assign:{n['key']}": n["people"][0]["id"] for n in hub.move_assignments(f"Document/{d['id']}", "review")}
+    assert call(server, "POST", f"/records/Document/{d['id']}/move", rana, form={"to": "review", **picks})[0] == 303
+    assert call(server, "POST", f"/records/Document/{d['id']}/move", rana, form={"to": "released"})[0] == 403
+    assert run_of(hub, "dms-document")
 
 
 def test_an_agent_cannot_sign_a_record_over_the_api(hub, server):
@@ -538,7 +538,7 @@ def test_the_type_builder_round_trips_through_toml(hub, server):
     code, page = call(server, "GET", "/define/types/Document/edit", rana)
     assert code == 200 and 'id="type-builder"' in page and "Edit as TOML" in page
     # its workflow's edges are its moves too: said, with where they are changed, above the moves people make by hand
-    assert page.index('href="/workflows/dms-review"') < page.index('id="b-lc-trans"')
+    assert page.index('href="/workflows/dms-document"') < page.index('id="b-lc-trans"')
     assert "Not by hand (a workflow or a signature)" in page
     form = _BuilderForm(page).pairs
     assert ("t.id", "Document") in form and any(k.endswith(".name") for k, _ in form)
@@ -1277,7 +1277,7 @@ def test_the_wiki_names_each_check_offers_records_to_link_and_files_a_page_from_
     assert got[0]["target"] == "SOP-014" and got[0]["words"] == hub.short_title(sop)
     words = sop["title"].split()[0]
     got = json.loads(call(server, "GET", f"/api/links/suggest?type=WikiPage&q={urllib.parse.quote(words)}", sam)[1])
-    assert {"target": sop["meta"]["key"], "words": hub.short_title(sop)} in [
+    assert {"target": hub.short_title(sop), "words": hub.short_title(sop)} in [  # a page is linked by its title
         {k: r[k] for k in ("target", "words")} for r in got["records"]]
     assert all(not r["target"].startswith("WIKI") for r in got["records"])  # its own pages: by title, from the page
     assert json.loads(call(server, "GET", "/api/links/suggest?type=WikiPage&q=sop-014",
@@ -1384,7 +1384,7 @@ def test_a_wiki_has_a_second_column_of_spaces_and_the_open_spaces_page_tree(hub,
     # the list of pages and the wiki's home show the spaces too; a type without a navigator has none
     assert '<nav class="subnav"' in call(server, "GET", "/records/WikiPage", sam)[1]
     assert '<nav class="subnav"' in call(server, "GET", "/views/wiki-home", sam)[1]
-    assert '<nav class="subnav"' not in call(server, "GET", "/records/Document", amara)[1]
+    assert '<nav class="subnav"' in call(server, "GET", "/records/Document", amara)[1]  # a document is a page: the tree's
 
 
 def test_an_assembly_shows_its_bill_and_where_it_is_used_and_its_changes(hub, server):
@@ -2226,13 +2226,13 @@ def test_a_board_marks_where_each_card_may_be_dropped_by_the_same_rules_as_its_m
     doc = hub.create_record(M(hub, "rana"), "Document", {"title": "Hand hygiene"})
     capa = hub.create_record(M(hub, "rana"), "CAPA", {"title": "T", "kind": "corrective", "problem": "P"})
     page = call(server, "GET", "/views/dms-documents", rana)[1]
-    assert all(f'data-col="{s}"' in page for s in ("draft", "in-review", "approved", "obsolete"))
+    assert all(f'data-col="{s}"' in page for s in ("draft", "review", "released", "superseded"))
     moves = _moves(page, f"Document/{doc['id']}")
-    assert set(moves) == {"in-review", "retiring"} and moves["in-review"]["how"] == "post" \
-        and moves["retiring"]["how"] == "screen"  # approved: a workflow's; retiring asks for its reason
+    assert set(moves) == {"review", "retiring"} and moves["review"]["how"] == "post" \
+        and moves["retiring"]["how"] == "screen"  # released: a workflow's; retiring asks for its reason
     card = page.split(f'data-card="Document/{doc["id"]}"')[1].split("</form>")[0]
     assert f'action="/records/Document/{doc["id"]}/move"' in card and '<select name="to"' in card \
-        and '<option value="in-review">' in card and 'value="approved"' not in card and 'type="radio"' not in card
+        and '<option value="review">' in card and 'value="released"' not in card and 'type="radio"' not in card
     moves = _moves(call(server, "GET", "/views/qms-capas", rana)[1], f"CAPA/{capa['id']}")
     assert moves["investigating"] == {"how": "screen", "label": "Start investigating…",
                                       "href": f"/records/CAPA/{capa['id']}/move?to=investigating"}
@@ -2253,24 +2253,24 @@ def test_a_move_from_a_board_applies_the_same_rules_and_a_refused_one_says_why(h
     url, back = f"/records/Document/{doc['id']}/move", "/views/dms-documents"
     ver = str(doc["meta"]["versionId"])
     # refused: not a move a person may make from here; the reason, in the dialog, and nothing moved
-    code, page = call(server, "POST", url, rana, form={"to": "approved", "_version": ver, "_back": back, "_ask": "1"})
+    code, page = call(server, "POST", url, rana, form={"to": "released", "_version": ver, "_back": back, "_ask": "1"})
     assert code == 422 and "does not move from" in page and "data-modal-body" in page and 'role="alert"' in page
     assert hub.records.read("Document", doc["id"])["status"] == "draft"
     # a move that sets people's work going opens its screen first, to choose who does it
-    code, _ = call(server, "POST", url, rana, form={"to": "in-review", "_version": ver, "_back": back, "_ask": "1"})
+    code, _ = call(server, "POST", url, rana, form={"to": "review", "_version": ver, "_back": back, "_ask": "1"})
     assert code == 303 and hub.records.read("Document", doc["id"])["status"] == "draft"
-    picks = {f"assign:{n['key']}": n["people"][0]["id"] for n in hub.move_assignments(f"Document/{doc['id']}", "in-review")}
+    picks = {f"assign:{n['key']}": n["people"][0]["id"] for n in hub.move_assignments(f"Document/{doc['id']}", "review")}
     assert picks
     # accepted: back to the board
-    code, _ = call(server, "POST", url, rana, form={"to": "in-review", "_version": ver, "_back": back, **picks})
-    assert code == 303 and hub.records.read("Document", doc["id"])["status"] == "in-review"
+    code, _ = call(server, "POST", url, rana, form={"to": "review", "_version": ver, "_back": back, **picks})
+    assert code == 303 and hub.records.read("Document", doc["id"])["status"] == "review"
     # changed since the board was drawn: refused as a conflict
     other = hub.create_record(M(hub, "rana"), "Document", {"title": "Sharps"})
     hub.update_record(M(hub, "rana"), f"Document/{other['id']}", {"title": "Sharps disposal"})
     code, page = call(server, "POST", f"/records/Document/{other['id']}/move", rana,
-                      form={"to": "in-review", "_version": str(other["meta"]["versionId"]), "_back": back, **{
+                      form={"to": "review", "_version": str(other["meta"]["versionId"]), "_back": back, **{
                           f"assign:{n['key']}": n["people"][0]["id"]
-                          for n in hub.move_assignments(f"Document/{other['id']}", "in-review")}})
+                          for n in hub.move_assignments(f"Document/{other['id']}", "review")}})
     assert code == 409 and "changed this record" in page and hub.records.read("Document", other["id"])["status"] == "draft"
     # a move that asks for fields: its screen first, which returns to the board once it is accepted
     capa = hub.create_record(M(hub, "rana"), "CAPA", {"title": "T", "kind": "corrective", "problem": "P"})
@@ -2496,7 +2496,7 @@ def test_the_visit_list_names_the_patient_and_says_codes_in_words(hub, server):
 def test_a_board_says_its_columns_in_the_lifecycles_words(hub, server):
     page = call(server, "GET", "/views/dms-documents", _modules(hub, server))[1]
     names = re.findall(r'<span class="col-name">(.*?)</span>', page)
-    assert "In review" in names and "IN-REVIEW" not in page and "in-review</span>" not in page
+    assert "In review" in names and "IN-REVIEW" not in page and "review" not in names
 
 
 def test_a_type_declares_a_short_title_and_words_for_its_choices(hub):
@@ -3511,7 +3511,7 @@ def test_records_are_imported_from_their_list_and_over_the_api(hub, server):
     form = call(server, "GET", "/records/Document/import", rana)[1]
     assert 'name="mapping"' in form and "type = &quot;Document&quot;" in form and "title = &quot;Title&quot;" in form
     assert "file =" not in form and "status =" not in form  # a file does not come in a cell; the state is moved
-    mapping = '[columns]\ntitle = "Title"\nowner = "Owner"\n'
+    mapping = '[columns]\ntitle = "Title"\nkeeper = "Owner"\n'
     data = f"Title,Owner\nIntake,rana\nTriage,{hub.member('rana')['name'].upper()}\n".encode()  # an id or a name
 
     def send(path, fields, file_bytes):

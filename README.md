@@ -407,12 +407,15 @@ policy owner reviews a module's code and another installs it (`nova module revie
 `nova module install --as <another policy owner> wiki`, or from the Modules page). These ship in `modules/`:
 
 - **dms**, document control: every controlled document (policies, SOPs, forms).
-  - **Its text is its file:** an OpenDocument file (.odt, .ods, .odp) is written together in Collabora Online while the
-    document is a draft, and opens read-only once it is sent for review (see Office documents). A PDF is kept as filed.
-  - **Its status is its workflow's:** each revision is walked from draft to in review to approved by `dms-review`. A
-    document controller who did not write it signs the approval, or returns it with the reason. Revising an approved
-    document numbers the next revision; making it obsolete is a controller's signed decision.
-  - **Periodic review:** a year after approval, `dms-periodic-review` asks its owner to sign that it is still right
+  - **A page in the page tree:** a `Document` extends the core's `Page` (title, body, parent, keeper), so it sits in the
+    one tree with wiki pages and is linked by `[[Title]]`. dms needs only the core.
+  - **Its text is its file:** an OpenDocument file (.odt, .ods, .odp) in its `file` field (`office = true`) is written
+    together in Collabora Online while the document is a draft, each save a new version, and opens read-only once it is
+    sent for review (see Office documents). A PDF is kept as filed.
+  - **Its status is its workflow's:** each revision is walked from draft to review to released by `dms-document`. A
+    document controller who did not write it signs the release, or returns it with the reason. Revising a released
+    document numbers the next revision; superseding it is a controller's signed decision.
+  - **Periodic review:** a year after release, `dms-periodic-review` asks its keeper to sign that it is still right
     or to ask for a revision, which the document's own workflow opens. Staff sign that they have read it.
   - **Training:** a document may name who must read it (`trainees`: roles, or people). When a revision comes into
     force, each active person it names who has not signed that revision gets a training record (TRN) of their own,
@@ -483,7 +486,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
     through wiki-sop.
 - **wiki-sop**: makes a wiki page a controlled document. A document author starts **Make a controlled document** on
   the page and gives it a number. A PDF of the page as it is then (standard library, base-14 fonts: Latin-1 text) is
-  filed in document control as a new draft that links back to the page, and `dms-review` walks it from there. The
+  filed in document control as a new draft that links back to the page, and `dms-document` walks it from there. The
   page is not changed. It needs dms and wiki.
 - **wiki-epic**: plan an epic from a wiki page. A project lead starts **Plan an epic from this page**, names the project and
   the epic's title, and the epic is made with the page as its source (Planned from) and is in Drafting stories; its stories are drafted from the page

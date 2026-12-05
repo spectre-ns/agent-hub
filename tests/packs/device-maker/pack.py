@@ -344,7 +344,7 @@ def demo(hub):
     ):
         # in force since the day the old system approved it, and due for its periodic review a year after
         rec = hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev,
-                                                 "status": "approved", "owner": OWNERS[key],
+                                                 "status": "released", "keeper": OWNERS[key],
                                                  "effective": f"{year}-01-15",
                                                  "review_by": _years_on(f"{year}-01-15", 1), "body": body,
                                                  **({"trainees": READERS[key]} if key in READERS else {})})
@@ -402,7 +402,7 @@ def demo(hub):
     # specification (a design output, her draft) and its part (a draft until quality approves it, under the policy)
     june = hub.member("june")
     mini_spec = _ref("Document", hub.create_record(june, "Document", {
-        "title": "SpiroLite Mini SL-200: device specification", "number": "SPEC-301", "owner": "june",
+        "title": "SpiroLite Mini SL-200: device specification", "number": "SPEC-301", "keeper": "june",
         "body": "## Physical\n\nUnder 120 g with its battery and a mouthpiece fitted: housing 62 g, flow sensor 18 g, "
                 "board 14 g, battery 16 g, mouthpiece 8 g (118 g).\n\n## Performance\n\nVolume accuracy as SL-100 "
                 "(SPEC-201).\n\n## Link\n\nA wireless link to the clinic's tablet."}))
@@ -687,7 +687,7 @@ def _audit_and_review(hub, docs):
                 "investigated, and closed by quality. What the complainant was told, and when, is written on the "
                 "complaint before it is investigated; one with no reply yet says so.",
         "change_summary": "The reply to the complainant is recorded on every complaint (internal audit, finding 1)."})
-    hub.update_record(kayla, sop, {"status": "in-review"})
+    hub.update_record(kayla, sop, {"status": "review"})
     _decide(hub, "omar", sop, "approve", "approve")
     hub.sign_record(hub.member("omar"), sop, READ)
     today = _today(hub)
@@ -760,13 +760,13 @@ def _dated(hub):
     me, ken = IMPORTER, hub.member("ken")
     review_by = _days(hub, -1)
     hub.create_record(me, "Document", {
-        "title": "Receiving inspection", "number": "SOP-120", "revision": 2, "status": "approved", "owner": "kayla",
+        "title": "Receiving inspection", "number": "SOP-120", "revision": 2, "status": "released", "keeper": "kayla",
         "effective": _years_on(review_by, -1), "review_by": review_by,
         "body": "Every delivery is checked against its order before it is put away: the part, the lot, the quantity "
                 "and the supplier's certificate. Nothing is used until quality has released it."})
     effective = _days(hub, -31)
     notice = {"title": "Quality notice: heat, smoke or a burn", "number": "QN-031", "revision": 1,
-              "status": "approved", "owner": "kayla", "effective": effective, "review_by": _years_on(effective, 1),
+              "status": "released", "keeper": "kayla", "effective": effective, "review_by": _years_on(effective, 1),
               "trainees": ["production"],
               "body": "If anyone tells you a SpiroLite got hot, smoked or burned someone, tell quality the same day. "
                       "In force until SOP-110 says so."}

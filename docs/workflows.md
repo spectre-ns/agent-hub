@@ -396,15 +396,15 @@ change or remove what that workflow says:
 - automations on an existing edge: `[[edge]]` with `edge = "<id>"` and its `[[edge.do]]`.
 
 ```toml
-# modules/dms-notify/extends/workflows/dms-review.toml
+# modules/dms-notify/extends/workflows/dms-document.toml
 [[edge]]
-edge = "approve"            # the approve edge dms-review has
+edge = "approve"            # the approve edge dms-document has
 [[edge.do]]
 id = "tell-owner"
 action = "message.send"
 after = ["publish"]         # once the edge's own publish has run
 [edge.do.params]
-to = "{{record.owner}}"
+to = "{{record.keeper}}"
 subject = "Reviewed"
 body = "Your document was reviewed."
 
@@ -435,8 +435,8 @@ physicians", "Ask a nurse to call the patient"):
   message's status: waiting to be sent, sent, not delivered), and each record it started or made with its state and
   who holds its work now. A move Nova made by itself when a wait ended later (another record moved, the record
   itself changed, the wait's time came or ran out) heads a block of its own, credited to automation, "Moved on by
-  itself", with what set it off in one sentence ("“Wait until every affected document is approved” was over when
-  SOP-110 Complaint handling moved to Approved by “Control a document”."; "... when it was changed, by Anne
+  itself", with what set it off in one sentence ("“Wait until every affected document is released” was over when
+  SOP-110 Complaint handling moved to Released by “Control a document”."; "... when it was changed, by Anne
   Saulnier"; "... when it was changed by the work on <the goods receipt>"; "“Wait for the follow-up date” was over
   when it was changed by “Follow-up dates that have come”."), shown though it ran nothing; it is never folded into
   the person's move before it. A change another run's automation made names that run's workflow by its title, or the

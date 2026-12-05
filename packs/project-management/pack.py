@@ -709,8 +709,8 @@ def _documents(hub, owners) -> None:
             ("POL-001", "Handling client data", 1,
              "Client data stays in the client's own environment. Work on copies only with the client's written "
              "agreement, and remove them when the work ends.")):
-        hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev, "status": "approved",
-                                           "owner": owners[0]["id"], "effective": "2026-09-01", "body": body})
+        hub.create_record(me, "Document", {"title": title, "number": number, "revision": rev, "status": "released",
+                                           "keeper": owners[0]["id"], "effective": "2026-09-01", "body": body})
 
 
 def _contacts(hub, make, owners, keeper) -> None:

@@ -29,7 +29,7 @@ def dms(hub):
 def _in_force(hub, title, trainees, **more):
     """A document owned by rana, written by her and approved by dr-amara: its first revision is in force."""
     rana = M(hub, "rana")
-    d = hub.create_record(rana, "Document", {"title": title, "body": "Read it all.", "owner": "rana",
+    d = hub.create_record(rana, "Document", {"title": title, "body": "Read it all.", "keeper": "rana",
                                              **({"trainees": trainees} if trainees is not None else {}), **more})
     ref = f"Document/{d['id']}"
     _approve(hub, ref)
@@ -38,12 +38,12 @@ def _in_force(hub, title, trainees, **more):
 
 def _approve(hub, ref):
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
-    run = open_run(hub, "dms-review", ref)
-    hub.update_record(rana, ref, {"status": "in-review"})
+    run = open_run(hub, "dms-document", ref)
+    hub.update_record(rana, ref, {"status": "review"})
     i = item_for(hub, run, "approve")
     hub.engine.claim(amara, i)
     hub.engine.decide(amara, i, "approve")
-    assert hub.records.read(*ref.split("/", 1))["status"] == "approved"
+    assert hub.records.read(*ref.split("/", 1))["status"] == "released"
     return run
 
 
@@ -179,7 +179,7 @@ def test_a_first_issue_is_revision_0_on_the_document_as_on_its_training_records(
     assert "Revision" not in "".join(re.findall(r"<th>Not filled in</th><td[^>]*>([^<]*)</td>", page))
     # brought under control at its own revision: only a workflow writes one (no person types it), here an import
     importer = {"id": "import:dms", "kind": "automation", "name": "Import", "status": "active"}
-    d = hub.create_record(importer, "Document", {"title": "Spill kit", "body": "Read it all.", "owner": "rana",
+    d = hub.create_record(importer, "Document", {"title": "Spill kit", "body": "Read it all.", "keeper": "rana",
                                                  "trainees": ["noor"], "revision": 3})
     given = f"Document/{d['id']}"
     _approve(hub, given)
@@ -311,11 +311,11 @@ def test_making_a_document_obsolete_withdraws_the_training_still_waiting_and_kee
     ref = _in_force(hub, "Old fax", ["noor", "jo"])
     hub.sign_record(M(hub, "noor"), ref, READ)
     hub.update_record(rana, ref, {"status": "retiring", "obsolete_reason": "We no longer fax"})
-    g = item_for(hub, open_run(hub, "dms-review", ref), "retire")
+    g = item_for(hub, open_run(hub, "dms-document", ref), "retire")
     hub.engine.claim(amara, g)
-    hub.engine.decide(amara, g, "obsolete")
+    hub.engine.decide(amara, g, "supersede")
     jo, noor = _one(hub, ref, "jo"), _one(hub, ref, "noor")
-    assert jo["status"] == "withdrawn" and jo["withdrawn_because"] == "the document was made obsolete"
+    assert jo["status"] == "withdrawn" and jo["withdrawn_because"] == "the document was superseded"
     assert noor["status"] == "completed"
     assert not runs(hub, "dms-training", jo["ref"], "running")
 
@@ -372,9 +372,9 @@ def test_an_overdue_readings_notices_are_done_once_it_is_read_or_withdrawn(dms):
              if r["step_id"] == "read"]
     assert len(still) == 1   # jo's reading is still late: its escalation notice stays open
     hub.update_record(rana, ref, {"status": "retiring", "obsolete_reason": "We no longer use it"})
-    g = item_for(hub, open_run(hub, "dms-review", ref), "retire")
+    g = item_for(hub, open_run(hub, "dms-document", ref), "retire")
     hub.engine.claim(amara, g)
-    hub.engine.decide(amara, g, "obsolete")
+    hub.engine.decide(amara, g, "supersede")
     assert hub.records.read(*jo["ref"].split("/", 1))["status"] == "withdrawn"
     assert open_about(jo) == []
 
@@ -409,7 +409,7 @@ def test_the_asking_says_whom_it_asked_to_read_what_never_counting_a_document_th
     jo = M(hub, "jo")["name"]
 
     def approvals(ref):   # what asking said on each approval of the document, the first first
-        return [r["ctx"]["ask-trainees"]["summary"] for r in sorted(runs(hub, "dms-review", ref),
+        return [r["ctx"]["ask-trainees"]["summary"] for r in sorted(runs(hub, "dms-document", ref),
                                                                    key=lambda r: r["root_event"])
                 if "ask-trainees" in (r.get("ctx") or {})]
 
