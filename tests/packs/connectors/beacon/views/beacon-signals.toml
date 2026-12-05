@@ -1,0 +1,10 @@
+id = "beacon-signals"
+title = "Beacon signals"
+summary = "The signals the beacon sent."
+
+[[widget]]
+kind = "table"
+title = "Signals"
+type = "BeaconSignal"
+columns = [{ path = "name", label = "Name" }, { path = "strength", label = "Strength" }]
+grid = { x = 0, y = 0, w = 12, h = 1 }

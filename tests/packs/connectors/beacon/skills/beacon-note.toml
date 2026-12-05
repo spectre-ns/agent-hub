@@ -1,0 +1,4 @@
+id = "beacon-note"
+title = "Note a beacon"
+practice_rules = false
+instructions = "Say in one sentence what the beacon's signal means. The person reads it first."

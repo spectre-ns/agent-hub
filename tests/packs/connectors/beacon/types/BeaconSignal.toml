@@ -1,0 +1,11 @@
+id = "BeaconSignal"
+label = "Beacon signal"
+plural = "Beacon signals"
+extends = "Widget"
+strict = true
+title = "{name}"
+
+[[field]]
+name = "strength"
+label = "Strength"
+type = "number"
