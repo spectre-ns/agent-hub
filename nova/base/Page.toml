@@ -28,7 +28,7 @@ target = ["Page"]
 help = "the page this one sits under"
 
 [[field]]
-name = "owner"
-label = "Owner"
+name = "keeper"
+label = "Keeper"
 type = "member"
 help = "who keeps the page"

@@ -24,7 +24,7 @@ def demo(hub) -> None:
     owner = owners[0]["id"]
 
     def page(title, body, parent=None, status="published", labels=()):
-        data = {"title": title, "body": body.strip(), "status": status, "owner": owner, "labels": list(labels)}
+        data = {"title": title, "body": body.strip(), "status": status, "keeper": owner, "labels": list(labels)}
         if parent:
             data["parent"] = {"reference": f"WikiPage/{parent['id']}"}
         return hub.create_record(me, "WikiPage", data)

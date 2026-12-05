@@ -65,7 +65,7 @@ def test_the_person_archives_their_conversation_and_nothing_of_it_is_deleted(tea
                      {"text": "# Zebrafinch handbook\n\nPlan first, then build."})
     mid = [m for m in msgs if m["role"] == "agent"][-1]["id"]
     st, _, out = _post(app, "/records/WikiPage", ETHAN, h, {"title": "Zebrafinch handbook", "body": "Plan first.",
-                                                            "owner": ETHAN, "_answer": mid})
+                                                            "keeper": ETHAN, "_answer": mid})
     assert st in (302, 303), out[:300]
     (made,) = [p for p in h.records.search("WikiPage", limit=None) if p["title"] == "Zebrafinch handbook"]
     mark = h.records.read("WikiPage", made["id"])["meta"]["kept"]

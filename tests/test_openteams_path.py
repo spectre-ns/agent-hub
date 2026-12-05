@@ -220,12 +220,12 @@ def test_the_researcher_plans_reading_the_web_and_its_last_answer_is_the_page_a_
     assert not team.db.events.exists({"actor": RESEARCHER, "action": {"$in": ["record.created", "record.updated"]}})
     # the person keeps it: the form the keep bar opens, then the person's own create
     seeded = keep.seed(team, chat, team.member(ETHAN), mid, team.record_type("WikiPage"))
-    assert seeded["title"] == "Plan: a status page" and seeded["owner"] == ETHAN
+    assert seeded["title"] == "Plan: a status page" and seeded["keeper"] == ETHAN
     st, _, out = _post(App(team), "/records/WikiPage", ETHAN, team,
-                       {"title": seeded["title"], "body": seeded["body"], "owner": ETHAN, "_answer": mid})
+                       {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "_answer": mid})
     assert st in (302, 303), out[:300]
     page = one(team, "WikiPage", title="Plan: a status page")
-    assert page["status"] == "draft" and page["owner"] == ETHAN
+    assert page["status"] == "draft" and page["keeper"] == ETHAN
     assert page["body"].startswith("> Kept from a conversation with Project researcher on ")
     assert keep.CHECK_WORDS in page["body"] and page["body"].count("## Sources") == 1
     for heading in ("Goal", "Design", "Stages", "Out of scope", "Risks", "Open questions", "Verification", "Sources"):
@@ -298,7 +298,7 @@ def test_the_researcher_cannot_make_or_move_an_issue_nor_make_or_publish_a_page(
         team, ETHAN, RESEARCHER, "Make a story and a page, and publish the page.",
         {"calls": [{"name": "create", "args": {"type": "Story", "fields": {
             "title": "Sneaked in", "project": ref_of(proj)}}},
-                   {"name": "create", "args": {"type": "WikiPage", "fields": {"title": "Sneaked", "owner": ETHAN}}},
+                   {"name": "create", "args": {"type": "WikiPage", "fields": {"title": "Sneaked", "keeper": ETHAN}}},
                    {"name": "move", "args": {"ref": draft, "version": "1", "to": "published"}},
                    {"name": "start", "args": {"workflow": "projects-breakdown"}}]},
         {"text": "I cannot."})
@@ -339,7 +339,7 @@ def test_an_agent_that_writes_directly_makes_a_draft_and_changes_it_while_it_is_
     team = writer
     home = ref_of(one(team, "WikiPage", title=RESEARCH))
     made, = _writer_says(team, ETHAN, ("create", {"type": "WikiPage", "fields": {
-        "title": "Plan: search", "body": "## Goal\n\nFind things.", "owner": ETHAN}}))
+        "title": "Plan: search", "body": "## Goal\n\nFind things.", "keeper": ETHAN}}))
     assert not made.get("error"), made["body"]
     ref = made["refs"][0]
     version = json.loads(made["body"])["version"]
@@ -348,7 +348,7 @@ def test_an_agent_that_writes_directly_makes_a_draft_and_changes_it_while_it_is_
     assert not changed.get("error"), changed["body"]
     page = _page(team, ref)
     assert page["status"] == "draft" and page["title"] == "Plan: faster search" and page["labels"] == ["plan"]
-    assert page["body"].endswith("quickly.") and page["owner"] == ETHAN
+    assert page["body"].endswith("quickly.") and page["keeper"] == ETHAN
     assert team.db.events.exists({"subject": ref, "action": "record.updated", "actor": WRITER})
     assert team.track.verify()["ok"] and home
 
@@ -374,7 +374,7 @@ def test_an_agent_that_writes_directly_changes_nothing_of_a_page_that_is_publish
         version = team.records.read(*ref.split("/", 1))["meta"]["versionId"]
         lines = _writer_says(team, ETHAN, *[("update", {"ref": ref, "version": version, "fields": f}) for f in (
             {"title": "Changed"}, {"body": "Rewritten by a stranger's words."}, {"parent": archived},
-            {"owner": ETHAN}, {"labels": ["x"]})])
+            {"keeper": ETHAN}, {"labels": ["x"]})])
         assert all(m.get("error") for m in lines), lines
         assert all(f"a wiki page that is {word} is a person's to change" in m["body"] for m in lines), lines[0]["body"]
         assert "Ask a person to make the change" in lines[0]["body"]
@@ -474,7 +474,7 @@ def test_the_researcher_writes_nothing_in_a_chat_and_holds_the_role_of_the_resea
 # ------------------------------------------------------------------------------------------------ the demo's pages
 def test_the_demo_has_a_researchers_kept_answer_as_a_draft_page(team):
     page = one(team, "WikiPage", title=RESEARCH)
-    assert page["status"] == "draft" and page["owner"] in {m["id"] for m in team.members("person")}
+    assert page["status"] == "draft" and page["keeper"] in {m["id"] for m in team.members("person")}
     body = page["body"]
     assert body.startswith("> Kept from a conversation with Project researcher on ")
     assert "check what it says before you rely on it" in body        # it read the web
@@ -486,7 +486,7 @@ def test_the_demo_has_a_researchers_kept_answer_as_a_draft_page(team):
 def test_the_demo_has_the_researchers_plan_kept_by_the_lead_from_its_answer(team):
     page = one(team, "WikiPage", title=PLAN)
     # kept as a draft in the lead's name; she, its owner, published it before planning the epic from it
-    assert page["status"] == "published" and page["owner"] == OLIVIA
+    assert page["status"] == "published" and page["keeper"] == OLIVIA
     assert [e["actor"] for e in team.db.events.find({"subject": ref_of(page), "action": "record.created"})] == [OLIVIA]
     mark = team.records.read("WikiPage", page["id"])["meta"]["kept"]
     assert mark["by"] == RESEARCHER and mark["outside"] is True              # kept from the researcher, after the web
@@ -723,7 +723,7 @@ def test_a_tool_result_is_cut_at_4000_characters_for_a_model_here_and_24000_for_
     from nova import chat as chatmod
     monkeypatch.delenv("OLLAMA_URL", raising=False)
     assert (chatmod.RESULT_CHARS, chatmod.HOSTED_RESULT_CHARS) == (4000, 24000)
-    long = team.create_record(team.member(ETHAN), "WikiPage", {"title": "A long page", "owner": ETHAN,
+    long = team.create_record(team.member(ETHAN), "WikiPage", {"title": "A long page", "keeper": ETHAN,
                                                                 "body": "word " * 8000})   # 40000 characters
     scripted(team, {"calls": [{"name": "read", "args": {"ref": ref_of(long)}}]}, {"text": "Read it."})
     chat = chat_of(team)

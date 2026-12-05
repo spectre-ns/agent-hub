@@ -39,6 +39,7 @@ from .outbox import OutboxMixin
 from .moves import MovesMixin
 from .activity import ActivityMixin
 from .journey import JourneyMixin
+from .owners import OwnersMixin
 from .models import default_model
 from .records import LocalRecordStore, RecordStore, new_id
 from .track import Track, hub_secret
@@ -261,7 +262,7 @@ class _OutsideCalls:
                     self.actor, "outside.called", f"outside:{self.service_id}", data=data))
 
 
-class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin, JourneyMixin):
+class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin, JourneyMixin, OwnersMixin):
     def __init__(self, state_dir: Path | str | None, *, pack: str | packmod.Pack | None = None,
                  authorizer: Authorizer | None = None, records: RecordStore | None = None, models=None):
         self.state_dir = Path(state_dir) if state_dir else None
@@ -1065,7 +1066,15 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def scope_code(self, rt: schema.RecordType, rec: dict) -> str | None:
         """The code of the record a type keyed from one (``key = { from = "client.code" }``) points at, as ``rec``
-        names it: what starts its key. None: it points at no record, or the record holds no code."""
+        names it: what starts its key. None: it points at no record, or the record holds no code. A type keyed from its
+        owner (``key = { from = "owner" }``) takes the code of the nearest owner up the chain that has one: the root's."""
+        if rt.key_from.get("owner"):
+            found = self.owner_scope(rec, rt.key_from.get("code"), rt)
+            if found is None:
+                return None
+            _, scope, srt = found
+            code = schema.first(scope, (srt.field(rt.key_from["code"]) if rt.key_from.get("code") else srt.code_field)["path"])
+            return code if isinstance(code, str) and code else None
         ref = self.resolve_ref(schema.ref_of(schema.first(rec, rt.key_from["path"])))
         scope = self.records.read(*ref.split("/", 1)) if ref else None
         srt = self.record_type_for_reading(ref.split("/", 1)[0]) if ref else None
@@ -6347,6 +6356,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not scope:
             return None
         default = rt.workflow.get("default") or rt.workflow["id"]
+        if rt.workflow.get("owner"):  # the nearest owner up the chain that lists workflows chooses
+            return self._owner_workflow_choice(rt, rec) or default
         ref = self.resolve_ref(schema.ref_of(schema.first(rec, rt.field(scope[0])["path"])))
         srt = self.record_type(ref.split("/", 1)[0]) if ref else None
         field = srt.field(scope[1]) if srt else None
@@ -6421,7 +6432,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         records follow: each of those records that follows another now is handed over (``_hand_over``), all or none:
         one the new workflow has no state for refuses the change. Nothing is read (no query) unless the field that
         lists them changed, and none is for a record no type names as its scope."""
+        self._owned_follow(member, ref, rec, before, cause)  # the types whose workflow their owner chooses
         for u in self.from_types():
+            if (u.workflow or {}).get("owner"):
+                continue
             ref_name, choice = schema.scope_of(u)
             f, cf = u.field(ref_name), rt.field(choice)
             if cf is None or not any(t != "*" and rt.is_a(t) for t in f["target"]) \
@@ -6588,6 +6602,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             named = self._check_files_named(member, after, before, _files)
             self._check_reversal(rt, before, after)
             self._check_part_lock(rt, before, after, member, run_id)
+            self._check_owner_kept(rt, ref, before, after)
             self._check_period(rt, before, after)
             self._check_unique(rt, after, before, member)
             self._check_key_code(rt, after, before, member)
@@ -6629,6 +6644,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                              **({"comment": comment.strip()} if comment and comment.strip() else {})})
             if clashes:
                 ev = self._note_overbook(member, rt, ref, clashes, over, cause=ev, run_id=run_id)
+            ev = self._note_owner_changed(member, rt, ref, before, rec, ev, run_id)
             handing = bool(handed and handed[0] != handed[1])
             # a move and a change of scope in one write: the move was judged on the workflow the record followed when
             # the write began (above), its run is not walked on by it, but stopped by the hand-over just below, and the

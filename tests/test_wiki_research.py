@@ -113,7 +113,7 @@ def internet(monkeypatch):
 
 
 def a_page(h, who="kim", title="Hand washing", **more):
-    return f"WikiPage/{h.create_record(h.member(who), 'WikiPage', {'title': title, 'owner': who, **more})['id']}"
+    return f"WikiPage/{h.create_record(h.member(who), 'WikiPage', {'title': title, 'keeper': who, **more})['id']}"
 
 
 def ask(h, who, ref, question=QUESTION):

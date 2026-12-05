@@ -18,7 +18,7 @@ def team(monkeypatch):
 
 
 def draft(h, owner=OLIVIA, title="Plugin loading notes"):
-    return f"WikiPage/{h.create_record(h.member(owner), 'WikiPage', {'title': title, 'body': 'Words.', 'owner': owner})['id']}"
+    return f"WikiPage/{h.create_record(h.member(owner), 'WikiPage', {'title': title, 'body': 'Words.', 'keeper': owner})['id']}"
 
 
 def status(h, ref):
@@ -46,7 +46,7 @@ def test_a_wiki_owner_publishes_a_draft_whose_owner_is_someone_else(team):
     h.move_record(h.member(DANIEL), ref, "published")
     assert status(h, ref) == "published"
     gone = draft(h, title="Left page")
-    h.update_record(h.member(OLIVIA), gone, {"owner": None})  # the owner left: nobody is named
+    h.update_record(h.member(OLIVIA), gone, {"keeper": None})  # the owner left: nobody is named
     h.move_record(h.member(SOPHIE), gone, "published")
     assert status(h, gone) == "published"
 
@@ -56,12 +56,12 @@ def test_another_wiki_editor_is_refused_in_words_that_say_who_may_and_is_not_off
     assert "wiki-editor" in h.roles_of(ETHAN) and "wiki-owner" not in h.roles_of(ETHAN)
     ref = draft(h)
     may, may_not = moves(h, ETHAN, ref)
-    assert "Publish" not in may and "owner" in may_not["Publish"]
+    assert "Publish" not in may and "keeper" in may_not["Publish"]
     for how in (lambda: h.move_record(h.member(ETHAN), ref, "published"),                       # the page's own move
                 lambda: h.update_record(h.member(ETHAN), ref, {"status": "published"})):        # a PATCH of the state
         with pytest.raises(Denied) as e:
             how()
-        assert str(e.value) == "only the owner or the wiki owner role may move it to published (Publish)"
+        assert str(e.value) == "only the keeper or the wiki owner role may move it to published (Publish)"
     assert status(h, ref) == "draft"
     h.move_record(h.member(ETHAN), ref, "archived")  # the other moves stay every editor's
 

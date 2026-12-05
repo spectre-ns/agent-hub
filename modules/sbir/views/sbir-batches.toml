@@ -8,7 +8,7 @@ kind = "board"
 title = "Batches by status"
 type = "SbirBatch"
 group_by = "status"
-columns = ["title", "owner", "topic_count", "parent"]
+columns = ["title", "keeper", "topic_count", "parent"]
 grid = { x = 0, y = 0, w = 12, h = 5 }
 
 [[widget]]

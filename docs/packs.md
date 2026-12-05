@@ -360,9 +360,11 @@ required = true
   gets a last tab, named by its label, of the fields it adds, so its own fields are on every form). Its id, label,
   plural, slug and `abstract` are its own.
 - **It never changes what is its parent's.** Its data class, `[base]`, lifecycle, `[number]`, `reverses`,
-  `covers`, `[period]`, `[closing]`, `[members]`, `[access]`, `part_of`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`,
+  `covers`, `[period]`, `[closing]`, `[members]`, `[access]`, `part_of`, `hidden`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`,
   `subject`, `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature or link meaning what
   one of the parent's means is refused.
+- **Its owner is inherited and may be narrowed.** `owner = "..."` (a type or a list) is its parent's unless it names some of
+  the parent's owners (a subset), never others; its `owned_by` reference narrows with it.
 - **Its workflow is its own when it names one** (`workflow = { id = "..." }`), else its parent's: a kind of record that walks
   a workflow of its own (an epic among issues) names it, over the same lifecycle states, and neither its parent's workflow
   nor the scope record's choice of one (`workflow.from`) applies to it. The workflow must be about it (`record`), and its

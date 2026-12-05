@@ -34,7 +34,7 @@ def file_page(engine, run, step, params, actor):
     data = pdf.render(f"{number} {title}", str(page.get("body") or ""), footer)
     att = hub.add_file(actor, "Document", data, f"{number} {title}.pdf", "application/pdf")
     doc = hub.create_record(actor, "Document", {
-        "title": title, "number": number, "owner": params.get("owner") or page.get("owner"),
+        "title": title, "number": number, "owner": params.get("owner") or page.get("keeper"),
         "file": att,
         "change_summary": f"First issue, made from the wiki page {name}.",
         "body": (f"Made from the wiki page [[{ref}|{name}]] (version {version}) on {today}. The controlled text is "

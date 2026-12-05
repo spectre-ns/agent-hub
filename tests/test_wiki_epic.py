@@ -48,7 +48,7 @@ def page(h, title="Checkout plan", body="- Take card payments at checkout\n- Kee
          publish=True):
     """A page of Lee's, published (an epic is planned only from a published page) unless ``publish`` is false."""
     lee = h.member("lee")
-    ref = f"WikiPage/{h.create_record(lee, 'WikiPage', {'title': title, 'body': body, 'owner': 'lee'})['id']}"
+    ref = f"WikiPage/{h.create_record(lee, 'WikiPage', {'title': title, 'body': body, 'keeper': 'lee'})['id']}"
     if publish:
         h.move_record(lee, ref, "published")
     return ref

@@ -80,11 +80,25 @@ answer that becomes a record, an engine calling the API.
     short_title = "{name}"        # how it is named where a name travels on screen (tab title, breadcrumbs, headings,
                                   #   tooltips, notices): leave out an identifier that belongs only on the record itself
     parent = "parent"             # a reference field to the same type: its records form a tree (pages under pages, folders)
-    part_of = "subject"           # a reference field (or base field) naming the one record that owns it: an allergy or
-                                  #   a visit is part of its patient, a visit note part of its visit. It is reached only
-                                  #   through its owner (no list or create of its own). A record that merely refers to
-                                  #   another (a result to the order it answers) links to it instead: ``rel`` on the
-                                  #   reference field.
+    owner = "Project"             # the type (or list of types: ["WikiSpace", "WikiPage"], its own kind among them for a
+                                  #   tree) of the one record that owns each of its records: a task's project, a
+                                  #   page's space or page. Every record of it has exactly one, never none and
+                                  #   never one of another type: the core adds a required reference field to it,
+                                  #   ``owned_by`` (a field of that name in the type only labels it). Owned records are
+                                  #   listed and searched as any are. Changing the owner is one tracked change
+                                  #   (``record.owner_changed``). It is the default source of ``key = { from = "owner" }``
+                                  #   (the code of the root owner, up the chain: NOVA-42) and of
+                                  #   ``workflow = { id = ..., from = "owner" }`` (the workflow the owner, or the nearest
+                                  #   owner up the chain that lists some, chooses). A type under it may name some of its
+                                  #   owners, never others.
+    hidden = true                 # with owner: its records are reached only through their owner, in its page (no list or
+                                  #   create of its own). An allergy or a visit is part of its patient, a visit note part
+                                  #   of its visit. Never the type's own kind. A hidden record stays with the owner it was
+                                  #   made for.
+    part_of = "subject"           # (older) a reference field (or base field) naming the one record that owns it:
+                                  #   ``owner`` and ``hidden = true`` in one, over a field of your own. A record that merely
+                                  #   refers to another (a result to the order it answers) links to it instead: ``rel`` on
+                                  #   the reference field.
     [navigator]                   # with a tree: a second navigation column, its tops (spaces) and the open one's tree
     tops = "Spaces"               #   what the records at the top of the tree are called
     hide = ["archived"]           #   lifecycle states left out of it (a record in one still shows when it is open)
@@ -339,7 +353,7 @@ definition is its parent's as in force, with what it says itself merged in.
     required = true
 
 - Fixed, the parent's: data_class, [base], lifecycle, [number], reverses, covers, [period], [closing],
-  part_of, parent, consent, booking, standard, strict, subject, active, date, flag, [members] and [access]. A type under it that says one
+  part_of, hidden, parent, consent, booking, standard, strict, subject, active, date, flag, [members] and [access]. A type under it that says one
   otherwise is refused. (``object_references`` is its own when it says it, else its parent's.)
 - Added to: its fields, checks, signatures (each a meaning of its own), links (each a rel of its own) and unique keys
   come after its parent's.
@@ -353,6 +367,7 @@ definition is its parent's as in force, with what it says itself merged in.
   screens (one of the same id replaces the parent's; a parent's screen it keeps gets a last tab, its label, of the
   fields it adds) and key. A type that sets no key shares its parent's, and so
   the counter its records' keys are given from.
+- Narrowed: ``owner``: a type under it names some of its parent's owners (a subset), never others.
 - Never inherited: id, label, plural and slug (each from its own id when it says none), and abstract.
 
 A tree of kinds. A base that names a ``parent`` (``Page``) makes one tree of every type under it. Each type keeps its
@@ -505,7 +520,10 @@ class RecordType:
     key_from: dict | None = None  # key = { from = "client.code" }: {field, path, code, target}: _check_key_from
     screens: dict = field(default_factory=dict)  # id -> {"id", "on": [ops], "tabs": [{"label", "fields": [names]}]}
     parent: str | None = None  # the path of a reference to its own type: its records form a tree
-    part_of: dict | None = None  # {"field", "path", "target"}: the reference to the one record that owns it
+    part_of: dict | None = None  # {"field", "path", "target"}: the reference to the one record that owns it, for a type
+    #   whose records are reached only through their owner (``part_of``, or ``owner`` with ``hidden = true``)
+    owner: dict | None = None  # {"field", "path", "target", "hidden"}: ``owner = ...``: the types that may own a record
+    #   of it and the required reference field (``owned_by``) that names which does
     links: list[dict] = field(default_factory=list)  # [{rel, label, to, many, help, back}]: links a person may make
     slug: str = ""  # a part's segment in its address under its owner (/patients/7f3a/lab-results/b147); else its plural
     navigator: dict | None = None  # {"tops": words, "hide": [states]}: a second navigation column for the tree
@@ -649,7 +667,7 @@ KEYS = {
     "": {"id", "label", "plural", "data_class", "subject", "strict", "object_references", "date", "flag", "flag_tones", "version", "alert", "active",
          "order",
          "field", "lifecycle", "summary", "signature", "abstract", "extends", "base", "title", "short_title", "screen", "parent",
-         "part_of", "slug", "link", "key",
+         "part_of", "owner", "hidden", "slug", "link", "key",
          "navigator", "layout", "standard", "consent", "booking", "workflow", "unique", "number", "reverses", "covers",
          "period", "closing", "check", "contact", "followers", "keep", "adds", "adds_when", "members", "access"},
     "field": {"name", "path", "type", "label", "required", "help", "target", "rel", "choices", "choices_from", "labels",
@@ -1155,7 +1173,7 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     tid = str(doc.get("id", ""))
     if not TYPE_ID.fullmatch(tid) or tid.lower() == "new":
         problems.append("id: give the record type an id of letters, digits and dashes, starting with a letter")
-    for k in ("subject", "strict", "alert", "abstract", "object_references"):
+    for k in ("subject", "strict", "alert", "abstract", "object_references", "hidden"):
         if k in doc and not isinstance(doc[k], bool):
             problems.append(f"{k}: true or false, not {doc[k]!r}")
     for k in ("label", "plural", "summary", "data_class", "title", "short_title", "active", "date", "flag", "version",
@@ -1184,8 +1202,11 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
         order = 100
     if not doc.get("data_class") and not base_ok and not unresolved:  # unresolved: its parent's, when it is read
         problems.append("data_class: say which data class the records belong to (permissions are per class)")
+    owners = _owner_decl(doc, problems)  # the types that may own a record of it, or None
     fields, names, paths = [], set(), set()
     for i, raw in enumerate(_tables(doc, "field", problems, "field")):
+        if owners and isinstance(raw, dict) and raw.get("name") == OWNER_FIELD:  # the core's field: only its words are its own
+            raw = _owner_field_raw(raw, owners, problems)
         f, ps = _spec(raw, i)
         problems += ps
         if f:
@@ -1196,6 +1217,13 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             names.add(f["name"])
             paths.add(f["path"])
             fields.append(f)
+    if owners and OWNER_FIELD not in names:  # the reference every owned record holds to its owner
+        f, ps = _spec(_owner_field_raw({}, owners, problems), len(fields))
+        problems += ps
+        if f:
+            fields.append(f)
+            names.add(OWNER_FIELD)
+            paths.add(f["path"])
     by_name = {f["name"]: f for f in fields}
     for f in fields:  # filled with a file's words: from one file, in an attachment field of this type
         src = by_name.get(f["from_file"]) if f["from_file"] else None
@@ -1475,6 +1503,8 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                     title=doc.get("title"), short_title=doc.get("short_title"), screens=screens,
                     ancestors=(parent.id, *parent.ancestors) if parent else (base.id,) if base else (),
                     base=base.id if base else None, doc=doc)
+    kin = {tid, *rt.ancestors}  # its own kind: itself and the types above it
+    problems += _check_owner(rt, doc, owners, base_map, kin)
     if "key" in doc:
         if isinstance(doc["key"], dict):
             problems += _check_key_from(rt, doc["key"])
@@ -1505,7 +1535,6 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
                 near = difflib.get_close_matches(n, sorted(known), n=1)
                 problems.append(f"{key}: {{{n}}} is not one of its fields" + (f" (did you mean {{{near[0]}}}?)"
                                                                            if near else ""))
-    kin = {tid, *rt.ancestors}  # its own kind: itself and the types above it
     parent_name = doc.get("parent")
     if parent_name is None and base is not None and base.parent:  # a base that names its tree field: the field that holds it
         parent_name = ((base_map.get(base.doc["parent"]) or {}).get("fields") or [None])[0]
@@ -1519,18 +1548,6 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
             problems.append(f"parent: {parent_name!r} is not a field that refers to one other {tid}")
         else:
             rt.parent = pf["path"]
-    if doc.get("part_of"):
-        name = str(doc["part_of"])
-        own = ((base_map.get(name) or {}).get("fields") or [name])[0] if name in base_map else name
-        pf = rt.field(own)
-        if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"]:
-            problems.append(f"part_of: {name!r} is not a field that refers to one record (the one that owns it)")
-        elif not pf.get("required"):
-            problems.append(f"part_of: {name!r} must be required: {a_an(mid_sentence(rt.label))} never exists without its owner")
-        elif kin & set(pf["target"]):
-            problems.append("part_of: a record is not part of its own kind; for a tree, say parent")
-        else:
-            rt.part_of = {"field": pf["name"], "path": pf["path"], "target": list(pf["target"])}
     if doc.get("members") is not None:
         problems += _check_members(rt, doc["members"])
     if doc.get("access") is not None:
@@ -1654,6 +1671,87 @@ def _parse(doc: dict, source: str, catalog, base_ok: bool, parent: RecordType | 
     return rt
 
 
+OWNER_FIELD = "owned_by"  # the reference field the core gives a type that says ``owner = ...``
+
+
+def _owner_decl(doc: dict, problems: list) -> list[str] | None:
+    """``owner = "Project"`` or ``owner = ["WikiSpace", "WikiPage"]``: the types whose records may own a record of this
+    type, as a list; None when the type has no owner (or says it wrongly: the problem is added)."""
+    said, old = doc.get("owner"), doc.get("part_of")
+    if "hidden" in doc and doc.get("hidden") is True and said is None and not old:
+        problems.append("hidden: says a type's records are reached only through their owner; give it an owner")
+    if said is None:
+        return None
+    if old:
+        problems.append("part_of: is the older way to say owner (with hidden = true), over a field of your own; say one of them")
+        return None
+    names = [said] if isinstance(said, str) else said
+    if not (isinstance(names, list) and names and all(isinstance(n, str) and TYPE_ID.fullmatch(n) for n in names)):
+        problems.append('owner: a record type, or a list of them, e.g. owner = "Boat" or owner = ["Dock", "Boat"]')
+        return None
+    if len(set(names)) != len(names):
+        problems.append(f"owner: {next(n for n in names if names.count(n) > 1)} is named twice")
+        return None
+    return list(names)
+
+
+def _owner_field_raw(raw: dict, owners: list[str], problems: list) -> dict:
+    """The core's reference to the owner (``owned_by``) as a field: required, to the owner types the type names. A type
+    that writes the field itself gives only its words (label, help, show, ...); what it points at is ``owner``'s."""
+    said = raw.get("target")
+    said = [said] if isinstance(said, str) else said
+    if said and set(said) != set(owners):
+        problems.append(f"field {OWNER_FIELD}: it points at the owner ({', '.join(owners)}), as owner says; say none of its own")
+    if raw.get("type", "reference") != "reference" or raw.get("list") or "path" in raw or raw.get("required") is False:
+        problems.append(f"field {OWNER_FIELD}: the reference to the owner is required and one record; a type gives only its label and help")
+    return {"label": "Owner", "help": "the record this one belongs to", **raw, "name": OWNER_FIELD, "type": "reference",
+            "target": list(owners), "required": True, "rel": raw.get("rel") or OWNER_FIELD}
+
+
+def _check_owner(rt: "RecordType", doc: dict, owners: list[str] | None, base_map: dict, kin: set) -> list[str]:
+    """Sets ``rt.owner`` (and ``rt.part_of``, for a type whose records are reached only through their owner: ``hidden
+    = true``, or the older ``part_of``). ``part_of = "<field>"`` is ``owner`` over a field of the type's own, which
+    holds the one record that owns it; it is hidden, never of its own kind, and must be required."""
+    if owners:
+        pf = rt.field(OWNER_FIELD)
+        if pf is None:  # the field was refused: its problems are said
+            return []
+        rt.owner = {"field": pf["name"], "path": pf["path"], "target": list(owners), "hidden": doc.get("hidden") is True}
+        if rt.owner["hidden"]:
+            if kin & set(owners):
+                return ["hidden: a record is not hidden under its own kind; for a tree, say parent"]
+            rt.part_of = {"field": pf["name"], "path": pf["path"], "target": list(owners)}
+        return []
+    if not doc.get("part_of"):
+        return []
+    name = str(doc["part_of"])
+    own = ((base_map.get(name) or {}).get("fields") or [name])[0] if name in base_map else name
+    pf = rt.field(own)
+    if not pf or pf["type"] != "reference" or pf.get("list") or "*" in pf["path"]:
+        return [f"part_of: {name!r} is not a field that refers to one record (the one that owns it)"]
+    if not pf.get("required"):
+        return [f"part_of: {name!r} must be required: {a_an(mid_sentence(rt.label))} never exists without its owner"]
+    if kin & set(pf["target"]):
+        return ["part_of: a record is not part of its own kind; for a tree, say parent"]
+    rt.part_of = {"field": pf["name"], "path": pf["path"], "target": list(pf["target"])}
+    rt.owner = {**rt.part_of, "hidden": True}
+    return []
+
+
+def owner_chain_types(rt: "RecordType", record_type) -> list[str]:
+    """Every type up the owner chain of ``rt`` (its owners, theirs, ...), nearest first, none twice; ``record_type``
+    reads a type by id (None: unknown, so not followed)."""
+    out, todo = [], list((rt.owner or {}).get("target") or [])
+    while todo:
+        t = todo.pop(0)
+        if t in out or t in ("*", ROOT):
+            continue
+        out.append(t)
+        ort = record_type(t)
+        todo += [x for x in ((ort.owner or {}).get("target") or []) if ort is not None]
+    return out
+
+
 def _check_key_from(rt: RecordType, raw: dict) -> list[str]:
     """``key = { from = "client.code" }``: a record's key starts with the code of the record it points at, as a
     client's code starts its engagements' keys (WEB-1, WEB-2; OPS-1). ``from`` is a required reference field of the
@@ -1664,10 +1762,16 @@ def _check_key_from(rt: RecordType, raw: dict) -> list[str]:
     said = raw.get("from")
     name, _, code = said.partition(".") if isinstance(said, str) else ("", "", "")
     word = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    if name == "owner" and rt.owner and (not code or word.fullmatch(code)):  # the owner's: the root of its chain's code
+        rt.key_from = {"field": rt.owner["field"], "path": rt.owner["path"], "code": code or None,
+                       "target": rt.owner["target"][0], "owner": True}
+        return out
+    if name == "owner" and not rt.owner:
+        return out + ['key.from: "owner" is the owner\'s code, for a type that says owner = "<Type>"']
     if not (word.fullmatch(name) and word.fullmatch(code)):
         return out + ['key.from: name a reference field of this type and, after a dot, the field of the record it '
                       'points at that holds the code, e.g. key = { from = "client.code" }']
-    f, why = _one_field(rt, name, "a reference to one record", ("reference",), "key.from")
+    f, why = _one_field(rt, name, "a reference to one record", ("reference",), "key.from")  # a field of this type
     if why:
         return out + [why]
     if not f.get("required"):
@@ -1707,6 +1811,11 @@ def _check_workflow(rt: RecordType, w) -> list[str]:
         return ["workflow: the id of a workflow, e.g. \"order-handling\", or { id = ..., when = \"<condition over "
                 "record>\", from = \"<reference field>.<choice field>\" }"]
     scope = w.get("from")
+    if scope is not None and isinstance(scope, str) and re.fullmatch(r"owner(\.[a-z][a-z0-9_]*)?", scope):
+        if not rt.owner:
+            return ['workflow.from: "owner" is the workflow the owner chooses, for a type that says owner = "<Type>"']
+        scope = f"{rt.owner['field']}.{scope.partition('.')[2] or 'workflow'}"   # the owner's choice field: workflow
+        w = {**w, "from": scope, "owner": True}
     if scope is not None:
         said = re.fullmatch(r"([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)", scope) if isinstance(scope, str) else None
         if not said:
@@ -1730,7 +1839,7 @@ def _check_workflow(rt: RecordType, w) -> list[str]:
     if not rt.lifecycle:
         return ["workflow: a record moved by a workflow has a lifecycle: its state is where the work is"]
     rt.workflow = {"id": w["id"], "when": conds.get("when"), **({"again": conds["again"]} if "again" in conds else {}),
-                   **({"from": scope} if scope is not None else {})}
+                   **({"from": scope} if scope is not None else {}), **({"owner": True} if w.get("owner") else {})}
     return []
 
 
@@ -2765,7 +2874,7 @@ def _inherit(base: RecordType, fields: list[dict], spec: dict) -> tuple[list[dic
 MAX_CHAIN = 8  # the most types a chain runs through, the core base at its root aside
 # What a type under another says of its own: each of these is its parent's, and it may not say it otherwise.
 FIXED_KEYS = ("data_class", "base", "lifecycle", "number", "reverses", "covers", "period", "closing",
-              "part_of", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag", "flag_tones",
+              "part_of", "hidden", "parent", "consent", "booking", "standard", "strict", "subject", "active", "date", "flag", "flag_tones",
               "version", "members", "access")
 NEVER_INHERITED = ("id", "label", "plural", "slug", "abstract")
 ADDED_KEYS = ("field", "check", "signature", "link", "unique", "screen")  # the parent's, then its own
@@ -2815,6 +2924,12 @@ def _merge(parent: RecordType, own: dict) -> tuple[dict, list[str]]:
                 problems.append(f"{k} is {parent.id}'s: a type under it adds to it, never changes it")
         elif k not in ADDED_KEYS and k != "extends":
             out[k] = v
+    mine = own.get("owner")  # a type under one with owners names some of them, never others
+    mine = [mine] if isinstance(mine, str) else mine
+    if parent.owner and isinstance(mine, list) and all(isinstance(x, str) for x in mine) \
+            and not set(mine) <= set(parent.owner["target"]):
+        problems.append(f"owner: {parent.id}'s owner is {' or '.join(parent.owner['target'])}: a type under it names "
+                        f"some of them, never others ({', '.join(x for x in mine if x not in parent.owner['target'])})")
     for k in ADDED_KEYS:
         mine, theirs = own.get(k), pdoc.get(k)
         if mine is None or theirs is None or not isinstance(mine, list) or not isinstance(theirs, list):
@@ -2867,6 +2982,8 @@ def _narrowed(parent: RecordType, own: dict, fields: list[dict], doc: dict, cata
         pf, f = parent.field(n) if n else None, next((f for f in fields if f["name"] == n), None)
         if pf is None:
             continue
+        if parent.owner and n == parent.owner["field"]:
+            continue  # the core's reference to the owner: a type under it narrows it by narrowing its owner
         if n not in written:
             out.append(f"field {n}: it is {parent.base}'s, as {parent.id} has it: a type under it does not change it")
         elif f is not None:

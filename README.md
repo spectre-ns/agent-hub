@@ -670,7 +670,16 @@ The wiki rests on three core features that any module can use:
   views. A record never sits under itself. With `[navigator]` (`tops`, and lifecycle states to `hide`), a tree type
   gets a second navigation column: the wiki's spaces and inventory's locations both use it.
 - **Parts and links**: a record either is part of another or links to it.
-  - **Part of** (`part_of = "<field>"`): the record exists only inside its owner. An order line is part of its
+  - **Owner** (`owner = "Project"` or `owner = ["WikiSpace", "WikiPage"]`, its own kind allowed for a tree): each record
+    has exactly one owner, of a type the type names. The core adds the required reference field `owned_by`, refuses a
+    record with no owner or with one of another type, and keeps the owner's records in the lists and the search as any
+    others. The owner is the default source of `key = { from = "owner" }` (the code of the root of the chain: NOVA-42
+    for a subtask under a story under an epic of project NOVA) and of `workflow = { id = "...", from = "owner" }` (the
+    workflow the nearest owner that lists some chooses; a type that names its own keeps it). Giving a record to another
+    owner is one change on the track (`record.owner_changed`), with its key and workflow following. A type under it
+    inherits `owner` and may name some of its owners. `hidden = true` makes the records reachable only through their
+    owner, as `part_of` does.
+  - **Part of** (`part_of = "<field>"`, the older way: `owner` and `hidden = true` over a field of your own): the record exists only inside its owner. An order line is part of its
     order; a meeting's notes are part of the meeting. It is reached and added through its owner, has no list or
     create of its own, and never moves to another owner. The field must be a required reference to one record of another type.
   - **Link** (`rel` on a reference field): both records stand on their own. A meeting links to its client the way it

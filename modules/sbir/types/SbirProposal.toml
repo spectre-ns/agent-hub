@@ -18,7 +18,7 @@ summary = "A proposal for one SBIR topic: its application, SME and management re
 
 [base]
 parent = "batch"
-owner = "sme"
+keeper = "sme"
 
 [navigator]
 hide = ["withdrawn"]    # its own states only: the wiki gives the tops

@@ -107,7 +107,7 @@ def test_keep_is_inherited_by_a_type_under_the_one_that_says_it():
 
 
 def test_the_wiki_says_a_page_can_be_kept_and_who_is_offered_it(team):
-    assert team.record_type("WikiPage").keep == {"text": "body", "title": "title", "by": "owner"}
+    assert team.record_type("WikiPage").keep == {"text": "body", "title": "title", "by": "keeper"}
     assert keep.types(team, team.member(ETHAN)) == [{"type": "WikiPage", "label": "Wiki page"}]
     assert keep.types(team, team.member(ASSISTANT)) == []          # an agent is offered nothing
     team.set_roles(team.member(SOPHIE), NOAH, [r for r in team.member(NOAH)["roles"] if r != "wiki-editor"])
@@ -304,13 +304,13 @@ def test_the_answer_starts_the_person_s_own_form_and_create_makes_a_draft_page_b
     assert st == 200 and 'value="Nova handbook"' in body and "How we work." in body
     assert f'name="_answer" value="{mid}"' in body and "Kept from a conversation with" in body
     seeded = keep.seed(h, chat_of(h), h.member(ETHAN), mid, h.record_type("WikiPage"))
-    assert seeded["title"] == "Nova handbook" and seeded["owner"] == ETHAN and seeded["body"].startswith("> Kept from")
+    assert seeded["title"] == "Nova handbook" and seeded["keeper"] == ETHAN and seeded["body"].startswith("> Kept from")
     assert not wiki_pages(h) or all(p["title"] != "Nova handbook" for p in wiki_pages(h))   # nothing made by looking
     st, hd, out = _post(app, "/records/WikiPage", ETHAN, h,
-                        {"title": seeded["title"], "body": seeded["body"], "owner": ETHAN, "_answer": mid})
+                        {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "_answer": mid})
     assert st in (302, 303), out[:300]
     (made,) = [p for p in wiki_pages(h) if p["title"] == "Nova handbook"]
-    assert made["status"] == "draft" and made["owner"] == ETHAN and "How we work." in made["body"]
+    assert made["status"] == "draft" and made["keeper"] == ETHAN and "How we work." in made["body"]
     ref = f"WikiPage/{made['id']}"
     (ev,) = kept_events(h)
     assert ev["actor"] == ETHAN and ev["subject"] == f"chat:{cid}"
@@ -374,7 +374,7 @@ def test_a_web_agent_s_answer_is_kept_by_the_person_with_the_warning_and_the_age
     st, body = _get(app, f"/records/WikiPage/new?answer={mid}", ETHAN, h)
     assert st == 200 and "It read pages on the web, so check what it says" in body and "https://example.org/nova" in body
     seeded = keep.seed(h, chat_of(h), h.member(ETHAN), mid, h.record_type("WikiPage"))
-    assert _post(app, "/records/WikiPage", ETHAN, h, {"title": seeded["title"], "body": seeded["body"], "owner": ETHAN,
+    assert _post(app, "/records/WikiPage", ETHAN, h, {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN,
                                                       "_answer": mid})[0] in (302, 303)
     (made,) = [p for p in wiki_pages(h) if p["title"] == "What Nova is"]
     assert WARNING in made["body"] and "## Sources" in made["body"] and "- [example.org/nova](https://example.org/nova)" in made["body"]
@@ -527,7 +527,7 @@ def test_a_35000_character_answer_is_kept_as_a_page_through_the_form_with_nothin
     seeded = keep.seed(h, chat_of(h), h.member(ETHAN), mid, h.record_type("WikiPage"))
     assert seeded["body"].endswith(" END") and len(seeded["body"]) > 34_900
     st, _, out = _post(app, "/records/WikiPage", ETHAN, h,
-                       {"title": seeded["title"], "body": seeded["body"], "owner": ETHAN, "_answer": mid})
+                       {"title": seeded["title"], "body": seeded["body"], "keeper": ETHAN, "_answer": mid})
     assert st in (302, 303), out[:300]
     (made,) = [p for p in wiki_pages(h) if p["title"] == "Long plan"]
     assert made["body"] == seeded["body"] and made["body"].endswith(" END")

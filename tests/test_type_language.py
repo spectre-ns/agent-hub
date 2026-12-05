@@ -666,11 +666,11 @@ PAGE_STATUS = ('[[field]]\nname = "status"\ntype = "choice"\nchoices = ["live", 
 
 
 def test_a_type_under_the_page_base_has_its_tree_its_text_and_its_layout():
-    """``Page`` is a core base: a type under it holds a title, a page of text, the place it sits under and an owner,
+    """``Page`` is a core base: a type under it holds a title, a page of text, the place it sits under and a keeper,
     is one tree with every other type under the base, and is laid out as a page unless it says otherwise."""
     page = schema.bases()["Page"]
     assert page.abstract and page.parent == "parent" and page.layout == "page"
-    assert [f["name"] for f in page.fields] == ["title", "body", "parent", "owner"]
+    assert [f["name"] for f in page.fields] == ["title", "body", "parent", "keeper"]
     rt = ok(PAGE)
     assert rt.parent == "parent" and rt.layout == "page" and rt.base == "Page" and schema.tree_base(rt).id == "Page"
     assert rt.base_map["body"] == {"fields": ["body"]} and rt.field("parent")["target"] == ["Page"]

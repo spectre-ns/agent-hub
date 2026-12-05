@@ -622,7 +622,7 @@ def list_states(hub, rt, member) -> list[str]:
             if db.records.aggregate([{"$match": {**match, "workflow": None}}, {"$limit": 1}, {"$project": {"_id": 1}}]):
                 cards.append({"meta": {}})  # a record with none follows the type's default
         ref_name, choice = schema.scope_of(rt)
-        for t in rt.field(ref_name)["target"]:
+        for t in hub.workflow_scope_types(rt):
             srt = hub.record_type(t) if t != "*" else None
             f = srt.field(choice) if srt else None
             held = [x for x in hub.family(t) if hub.may_read(member, x)] if f else []
