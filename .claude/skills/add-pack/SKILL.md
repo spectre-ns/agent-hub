@@ -14,7 +14,7 @@ often, so read them each time instead of trusting a summary here:
 - `docs/workflows.md`: workflows as states and edges, work, risk, context, change control
 - the docstring of `nova/schema.py`: the whole type language
 - `tests/packs/accounting`: the smallest pack that works (about 300 lines)
-- `packs/accounting-office`: a thin root over the accounting module (a full pack's practice part: members, portal, demo); `overlays/harbourview`: an overlay (overlays are not kept in `packs/`; `find` refuses a pack that names a `base` there)
+- `overlays/tidewater`: a full practice over the accounting module (members, agents, portal, `scripts/demo.py`); `overlays/harbourview`: an overlay (overlays are not kept in `packs/`; `find` refuses a pack that names a `base` there)
 
 ## 1. Decide what it is
 
@@ -47,7 +47,7 @@ a kind of a base type, and a script that checks one end to end. In short:
 ```toml
 # overlays/<client>/pack.toml (or in the client's own repository)
 # <Client name>: the <base> pack with ... (say what this practice is and what it changes). Fictional.
-base = "accounting-office"
+base = "general-practice"
 modules = ["crm", "dms"]                 # the modules this practice runs, installed with it
 
 [practice]
@@ -138,7 +138,7 @@ $PH init --pack packs/<name> --demo --force && $PH agents run --once && $PH veri
 ```
 
 `--pack` also takes a path, so an overlay can be tried from outside `packs/` before it is added there. Installing an
-overlay on `accounting-office` takes about a minute. When you are done, drop the scratch database and delete the
+overlay on `general-practice` takes about a minute. When you are done, drop the scratch database and delete the
 state directory:
 
 ```sh
@@ -191,7 +191,7 @@ NOVA_TEST_MONGO_TMPFS=1 NOVA_TEST_SLOTS=1 scripts/test-parallel.sh   # the whole
 - `README.md`: the `packs/` line in the layout near the end.
 - `docs/getting-started.md`, "Try another practice": a line to install it, if people should try its demo.
 - The `pack.toml` header: what the pack is and how its work is split between agents and people. After the
-  first release, raise `version` with each change and add a line saying what changed (as `accounting-office` does).
+  first release, raise `version` with each change and add a line saying what changed (as `general-practice` does).
   A running Nova install takes a new version through `pack review` and `pack upgrade` by two policy owners. An
   upgrade replaces the whole `[practice]` table and adds no member and installs no module (docs/customizing.md §8).
 

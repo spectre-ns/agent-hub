@@ -65,7 +65,7 @@ CORE_CONTRACT = "1.19"  # 1.1: a decimal field (exact text) and a table field (a
 # 1.19: a record type's ``owner`` (and ``hidden``; ``part_of`` is the older spelling of both): a required reference ``owned_by``, a key and a workflow taken from the nearest owner
 # (``key = { from = "owner" }``, ``workflow = { id, from = "owner" }``); a type's permitted ``[links]`` (a module links only to core types, its own and the modules it requires); a core root type
 # ``Record``; an attachment field's ``office`` flag; the base organization (``base = "base"``, an overlay's ``requires``), connectors (``connector.toml``), an overlay's ``scripts/``;
-# a practice's words for what a module brings: ``[types.<Id>]`` (key, label, plural, summary) and ``[role_words.<id>]`` (name, description); and a module's or connector's ``replaces_types``
+# a practice's words for what a module brings: ``[types.<Id>]`` (key, label, plural, summary, and the pattern of a number series) and ``[role_words.<id>]`` (name, description); and a module's or connector's ``replaces_types``
 # (an upgrade turns the records of a type it renamed into the new one in place, ``record.retyped``)
 NAMESPACE = "ca.nova.core"
 

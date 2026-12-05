@@ -124,8 +124,8 @@ plural = "SBIR proposals"
 summary = "A proposal for one SBIR topic."
 ```
 
-Only `key`, `label`, `plural` and `summary` may be said; the type is the module's text with those lines set, nothing
-else changes. It is installed as the overlay's replacement of the module's type (the same machinery as a type of the
+Only `key`, `label`, `plural`, `summary` and `number` may be said. The first four are the module's text with those
+lines set, nothing else changes. `number` is different (below): the type's text is not replaced. It is installed as the overlay's replacement of the module's type (the same machinery as a type of the
 same id in the overlay's own `types/`): the type gets a version of the practice's own, the module's later upgrades
 leave it alone and `nova overlay status` flags it as overridden ("the module has a newer version" when the module's
 text moved on; the overlay's own upgrade then brings the module's new text in, with the words kept, because the
@@ -136,6 +136,30 @@ key given to two types. The core refuses the rest when the type goes in, as for 
 has (or ever gave its records), the practice's own code, and a **change of key once records exist** (a type keeps the
 key its records were given; it says which one to write). So a practice sets its key before its first record, and an
 existing practice that adopts a module's renamed type writes the key its records already have.
+
+#### The pattern of a number series (`number`)
+
+A type's number series (`[number]`, e.g. a client number or an invoice number) is the module's; its **pattern** is the
+practice's to say:
+
+```toml
+[types.Client]
+number = "TW-{seq:04}"                # the module's own is CL-0001: this firm's clients are TW-0001, TW-0002...
+
+[types.Invoice]
+number = "TW-{year}-{seq:04}"         # the module's own is INV-2026-0001
+```
+
+The pattern is a `[number]` pattern (`{seq}` once, `{year}` and `{month}` of the record's date if the series has one,
+letters, digits and `- / . _` between, 40 characters at most). It is set whether the module declares the series in the
+type itself (`[number]`) or adds it to another module's type (`[also.number]` in an extension, as accounting does for crm's
+`Client`), and it is **not** a replacement of the type: nothing is flagged as overridden, and it holds through every
+module upgrade, because it is applied each time the type is read (`schema._parse`). It is pinned with the practice's other
+settings (`Hub.PACK_CONFIG`, `type_numbers`), so a change goes through `nova overlay review` and `nova overlay upgrade`
+like the rest of the overlay. Refused in words: a type no module gives a number series (nothing to set the pattern of),
+and a pattern that is not one. The core refuses the rest when the type goes in (a pattern naming `{year}` for a series
+with no date field). Say it before the first record: records keep the number they were given, and a new pattern starts a
+series of its own, from 1.
 
 ### A practice's words for a module's role (`[role_words.<role id>]`)
 

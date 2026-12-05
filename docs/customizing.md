@@ -52,12 +52,11 @@ reference for what a workflow can say.
 
 ## 2. Your own practice on a shipped pack: an overlay
 
-A **pack** makes a Nova install a kind of practice. Three ship in `packs/`:
+A **pack** makes a Nova install a kind of practice. Two ship in `packs/`:
 
 | Pack | What it is |
 |---|---|
 | `general-practice` | one family medicine clinic, the thin root over the `clinic` module ([clinic.md](clinic.md)): visits, lab results, renewals, referrals, claims |
-| `accounting-office` | a thin root: one fictional firm (its people, agents, portal and demo) over the accounting module (personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and audit engagements; `docs/accounting.md`), the crm module (its clients) and the correspondence module |
 | `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the project-management module's, and the pack names no module |
 
 An **overlay** is a pack that names another as its base. It is how one clinic or one office gets its own name,
@@ -68,7 +67,7 @@ people and modules without copying the shared pack. An overlay normally lives in
 |---|---|
 | `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
 | `openteams` | an overlay on the base organization: a company that builds and supports open-source software, with the project-management (planning epics from wiki pages and research), wiki, contracts, document control and relationships modules and the GitHub connector, its people and its agents (the project-management module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
-| `tidewater-crm` | an overlay on `accounting-office`: the same firm with its agents on its own model in Canada and its own portal wording |
+| `tidewater` | an overlay on the base organization: one fictional accounting firm (its people, agents, portal, client numbers `TW-0001` and demo) over the accounting module (personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and audit engagements; `docs/accounting.md`), the crm module (its clients) and the correspondence module; its agents work on the firm's own model in Canada |
 
 This is a complete overlay:
 
@@ -963,7 +962,7 @@ Two packs to read first:
 
 - `tests/packs/accounting` is the smallest one that works: about 300 lines, with one workflow, one agent and one
   skill. Copy it to start.
-- `packs/accounting-office` is a full one.
+- `overlays/tidewater` (an overlay on the base organization over the accounting module) is a full one.
 
 ```sh
 nova init --pack tests/packs/accounting     # a pack by its path

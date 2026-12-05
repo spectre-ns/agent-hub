@@ -160,6 +160,7 @@ class Pack:
     requires_by: dict = field(default_factory=dict)    # module id -> the overlay whose own ``requires`` names it
     on_base: bool = False                              # an overlay standing on the base organization
     type_words: dict = field(default_factory=dict)     # the overlay's [types.<TypeId>]: key, label, plural, summary it sets on a module's type
+    type_numbers: dict = field(default_factory=dict)   # the overlay's [types.<TypeId>] number: the pattern of the type's number series, by type id
     role_words: dict = field(default_factory=dict)     # the overlay's [role_words.<role id>]: name, description it sets on a module's role
     replaces_types: dict = field(default_factory=dict)  # a module's or connector's [module] replaces_types: new type id -> the id it had
 
@@ -999,6 +1000,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     return pack
 
 TYPE_WORDS = ("key", "label", "plural", "summary")   # what a practice may say of a type a module brings: [types.<TypeId>]
+NUMBER_WORD = "number"   # and the pattern of its number series ([number] pattern, or a module's [also.number]): kept apart, applied when the type is read
 _TYPE_KEY = re.compile(r"[A-Z][A-Z0-9]{0,7}")
 
 
@@ -1105,7 +1107,10 @@ def _apply_type_words(pack: Pack, table, where: str) -> None:
     plural and the summary of a type one of the practice's modules brings, set without replacing the type. What the
     practice then defines under the type's id is the module's text with those words, so it is installed as the
     overlay's replacement of the type, flagged (``Hub.overlay_overrides``) and left alone by a module upgrade, as any
-    replacement. A type the practice (or its base) defines itself, or one no module brings, is refused; so is a
+    replacement. ``number`` says the pattern of the type's number series (``TW-{seq:04}``): the series is the module's
+    (a type's own ``[number]``, or one a module adds with ``[also.number]``), only its pattern is the practice's, applied
+    whenever the type is read (``schema._parse``), so it holds through every module upgrade. A type the practice (or its
+    base) defines itself, or one no module brings, is refused; so is a
     replacement of the same type by id (say it there), a key another type given here has, and a bad key. Whether the
     key is another family's, or differs from what the type's records were given, is checked when the type goes in
     (``Catalog._key_problems``)."""
@@ -1124,10 +1129,10 @@ def _apply_type_words(pack: Pack, table, where: str) -> None:
             near = difflib.get_close_matches(tid, sorted(brought), 1)
             raise ValueError(f"{at}: no module the practice builds on brings a type of that id"
                              + (f" (did you mean {near[0]!r}?)" if near else ""))
-        bad = sorted(set(words) - set(TYPE_WORDS))
+        bad = sorted(set(words) - set(TYPE_WORDS) - {NUMBER_WORD})
         if bad or not words:
-            raise ValueError(f"{at}: say {', '.join(TYPE_WORDS)} (not {', '.join(bad) or 'nothing'}); any other change "
-                             f"to a module's type is a replacement of it by id (types/{tid}.toml)")
+            raise ValueError(f"{at}: say {', '.join((*TYPE_WORDS, NUMBER_WORD))} (not {', '.join(bad) or 'nothing'}); any "
+                             f"other change to a module's type is a replacement of it by id (types/{tid}.toml)")
         for k, v in words.items():
             if not isinstance(v, str) or not v.strip() or "\n" in v:
                 raise ValueError(f"{at}: {k} is a line of words")
@@ -1139,8 +1144,25 @@ def _apply_type_words(pack: Pack, table, where: str) -> None:
                 raise ValueError(f"{at}: key {words['key']} is also {keys[words['key']]}'s: two types of different "
                                  f"families would have the same keys")
             keys[words["key"]] = tid
-        pack.type_sources[tid] = type_with_words(brought[tid].type_sources[tid], {k: v.strip() for k, v in words.items()},
-                                                 at)
+        if NUMBER_WORD in words:
+            numbered = any("number" in (tomllib.loads(src).get("also") or {}) or "number" in tomllib.loads(src)
+                           for m in pack.modules
+                           for src in ([m.type_sources[tid]] if tid in m.type_sources else [])
+                           + [t for (kind, did), t in m.extensions.items() if kind == "type" and did == tid])
+            if not numbered:
+                raise ValueError(f"{at}: number: no module the practice builds on gives {tid} a number series "
+                                 f"([number], or [also.number] in an extension) to set the pattern of")
+            from . import schema
+            pattern = words[NUMBER_WORD].strip()
+            if (sum(1 for m in schema.NUMBER_TOKEN.finditer(pattern) if m.group(1).startswith("seq")) != 1
+                    or not schema.NUMBER_TEXT.fullmatch(schema.NUMBER_TOKEN.sub("", pattern))
+                    or schema.NUMBER_TOKEN.sub("", pattern).count("{") or len(pattern) > 40):
+                raise ValueError(f"{at}: number is a pattern naming {{seq}} once, with {{year}} and {{month}} if the "
+                                 f"series is dated, e.g. \"TW-{{seq:04}}\" (at most 40 characters)")
+            pack.type_numbers[tid] = pattern
+        text_words = {k: v.strip() for k, v in words.items() if k != NUMBER_WORD}
+        if text_words:
+            pack.type_sources[tid] = type_with_words(brought[tid].type_sources[tid], text_words, at)
     pack.type_words = {tid: dict(w) for tid, w in table.items()}
 
 

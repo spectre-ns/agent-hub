@@ -1,4 +1,4 @@
-"""The T1 calculation (the accounting-office pack's t1_calculate) against returns worked out by hand, line by line,
+"""The T1 calculation (the accounting module's t1_calculate) against returns worked out by hand, line by line,
 for 2025 Nova Scotia residents: an employee, a senior (a pension, and the OAS clawback), a family (childcare and
 medical expenses), an investor (dividends and a T5008), a self-employed consultant (a T2125 with CCA, the home and the
 car), a landlord (a T776 at their share, its CCA kept from making a loss), EI and OAS to repay, a single parent's
@@ -21,7 +21,7 @@ mod = packmod.load_module("accounting").module
 D = Decimal
 ANSWERED = {"year": 2025, "questions_answered_on": "2026-02-02", "province_dec31": "NS", "moved_province": False,
             "resident_all_year": True}
-PACK = "accounting-office"
+PACK = "tidewater"
 IMPORTER = {"id": "import:test", "kind": "automation", "name": "Import", "status": "active"}
 
 

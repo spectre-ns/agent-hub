@@ -11,8 +11,8 @@
 # What a firm says for itself is the practice's, not the module's: its name (``[practice.accounting] firm``), where it
 # is (``place``), how a slip read from a photo is checked (``slips``), which assurance engagements get a quality review
 # (``assurance``), its fees (``fees``), its people, agents and portal. A client is the crm module's Client: an Individual
-# or a Business is a kind of it, with the number series TW-0001 and the accounting fields (services, partner in charge
-# is the Client's ``responsible``).
+# or a Business is a kind of it, with the number series CL-0001 (a practice says its own pattern, ``[types.Client]
+# number``) and the accounting fields (services, partner in charge is the Client's ``responsible``).
 #
 # It requires crm (Client) and correspondence (Communication, and its data class). Ids carry the module's name:
 # workflows, views, skills, roles, data classes and actions (``accounting.<verb>``).

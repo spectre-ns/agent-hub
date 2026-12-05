@@ -1,4 +1,4 @@
-"""The accounting-office pack: a T1 walked from the engagement to the notice of assessment, the agents doing what
+"""The accounting module on the Tidewater overlay: a T1 walked from the engagement to the notice of assessment, the agents doing what
 can be automated (the organizer, reading slips, drafting, the client's letter), people reviewing and signing, the
 client approving on the portal, and filing refused to an agent.
 
@@ -18,7 +18,7 @@ from conftest import acct, quiet, snapshot_hub
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid
 
-PACK = "accounting-office"
+PACK = "tidewater"
 REVIEW = "I reviewed this return and it is ready for the client"
 FILE = "I authorise filing this return with the CRA"
 ACCEPT = "I accept this engagement for the firm"
@@ -1877,21 +1877,20 @@ def test_the_organizer_expects_only_the_client_s_slips_on_file_from_last_year(fi
     assert guard(ok, came) == ["T5 · Scotiabank for 2025 is on file: it is not missing"]
 
 
-def test_the_firm_s_pages_say_its_data_is_kept_in_canada_and_who_works_on_some_of_it_outside(firm):
-    """The firm keeps its data in Canada (``data_residency``); its pack lists a model off the premises, so its
-    pages say who works on some of its values, and where (never a file), instead of saying it stays in Canada."""
+def test_the_firm_s_pages_say_its_data_stays_in_canada_and_that_no_model_off_the_premises_is_used(firm):
+    """The firm keeps its data in Canada (``data_residency``) and lists no model off the premises (no
+    ``[[models.hosted]]``: its agents work on the firm's own model), so its pages say its data stays in Canada and
+    name no one who works on its values elsewhere."""
     from nova.web.server import App
     anne = firm.member("anne")
     app = App(firm, dev=False)
     req = {"me": anne, "query": {}, "path": "/settings/practice"}
     page = str(app.page_practice(req))
-    assert "Data stays in" not in page and "Data is kept in" in page
-    assert "Worked on off the premises by" in page and "Anthropic, outside Canada: " in page
-    agents = [firm.member(a)["name"] for a in firm.pack.models["hosted"][0]["agents"]]
-    assert agents and all(a in page for a in agents)  # it says whose words go there, by name
-    assert "A record&#x27;s values go there, never a file, which is read here." in page or \
-        "A record's values go there, never a file, which is read here." in page
-    assert "data is kept in Canada; some values are worked on by Anthropic, outside Canada" in app._sidebar(req, anne)
+    assert "Data stays in" in page and "Data is kept in" not in page
+    assert "Worked on off the premises by" not in page and "outside Canada: " not in page
+    assert not (firm.pack.models or {}).get("hosted")
+    sidebar = app._sidebar(req, anne)
+    assert "data stays in Canada" in sidebar and "worked on by" not in sidebar
 
 
 # ---------------------------------------------------------- the client sends slips on the portal (accounting 1.11)
@@ -2024,8 +2023,8 @@ def test_a_file_that_is_not_a_document_is_refused_by_its_bytes_and_then_nothing_
 
 
 def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_is_reworded(firm, monkeypatch):
-    """Accounting 1.12: the figures read here from what a client sends are worked on by Anthropic's Claude,
-    outside Canada (the documents are not sent), and the portal says so before they first send a slip. Until they
+    """Accounting 1.12: what a client sends is worked on here, by the firm's agents on its own model in Canada, and
+    the portal says so before they first send a slip. Until they
     tick that they read it, nothing is kept; their tick is on the track, for that wording, and they are not asked
     again; once the firm rewords it (a reviewed upgrade of its pack), they are."""
     from nova.portal import Portal
@@ -2033,10 +2032,9 @@ def test_a_client_reads_what_is_done_with_what_they_send_once_and_again_once_it_
     cref = _signed_up(firm)
     p = Portal(firm)
     notice = firm.pack.portal["uploads"]["slips"]["notice"]
-    assert "Anthropic's Claude, an AI service outside Canada" in notice and "partner signs it" in notice
-    assert "the documents themselves are not sent" in notice
-    assert "the documents you send are read here" in firm.pack.portal["privacy"]
-    assert "worked on for us by Anthropic's Claude, outside Canada" in firm.pack.portal["privacy"]
+    assert "our agents run on the firm's own model, in Canada" in notice and "partner signs it" in notice
+    assert "nothing you send is worked on anywhere else" in notice
+    assert "worked on here: our agents run on the firm's own model, in Canada" in firm.pack.portal["privacy"]
     assert p.notices_due(cref) == {"slips": notice}
     before = set(_docs_of(firm, cref))
     with pytest.raises(Invalid, match="tick that you have"):
@@ -2163,7 +2161,7 @@ def test_the_pages_walk_a_client_from_sign_in_to_their_slips_sent(firm):
     assert 'accept="application/pdf,image/jpeg,image/png,image/webp,text/csv,.csv,application/x-ofx,.ofx,.qfx"' in page
     assert "Up to 20 files at a time, each at most 10 MB" in page
     # before they first send one, what is done with it: its figures worked on off the premises, by whom; a tick
-    assert 'role="note"' in page and "Anthropic&#x27;s Claude, an AI service outside Canada" in page
+    assert 'role="note"' in page and "our agents run on the firm&#x27;s own model, in Canada" in page
     assert 'type="checkbox" name="noticed" value="yes" required' in page
     form = re.search(r'name="_form" value="([^"]+)"', page).group(1)
     submit = re.search(r'name="_submit" value="([^"]+)"', page).group(1)

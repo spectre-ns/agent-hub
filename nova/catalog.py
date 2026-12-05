@@ -166,10 +166,14 @@ class CatalogMixin:
             return self._row_once(("row", kind, did), lambda: self.db[table].find_one({col: did, "status": "active"}))
         return self._row_once(("row", kind, did, version), lambda: self.db[table].find_one({col: did, "version": version}))
 
+    def _type_numbers(self) -> dict:
+        """The practice's patterns for the number series of the types its modules bring (``[types.<Id>] number``)."""
+        return getattr(self.pack, "type_numbers", None) or {}
+
     def _def_parse(self, kind: str, source: str, catalog=None):
         if kind == "type":  # under one of the hub's types: that type as in force (checked when it was approved)
             parent = None if catalog is not None else self._parent_read(source)
-            return schema.parse(source, catalog, parent=parent)
+            return schema.parse(source, catalog, parent=parent, numbers=self._type_numbers())
         if kind == "view":
             return viewmod.parse(source, catalog)
         return parse_skill(source)
@@ -183,6 +187,8 @@ class CatalogMixin:
         did, sha = row[DEFINITIONS[kind][1]], hashlib.sha256(row["source"].encode()).hexdigest()
         parent = self._parent_read(row["source"], did) if kind == "type" else None
         key = (kind, did, row["version"], sha) + ((parent.chain,) if parent is not None else ())
+        if kind == "type" and did in self._type_numbers():
+            key += (self._type_numbers()[did],)
         defs = self._defs  # a change elsewhere empties it for the next read: this one finishes with what it had
         if key not in defs:
             if row["status"] in ("active", "retired"):

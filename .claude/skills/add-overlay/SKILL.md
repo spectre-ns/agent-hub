@@ -1,6 +1,6 @@
 ---
 name: add-overlay
-description: Add a Nova custom overlay (<name>/pack.toml with base = "<pack>", normally in the client's own repository), one client's practice on a shipped pack, or change an existing one such as overlays/harbourview. Use it whenever someone wants a new clinic, office, firm or client org set up on general-practice or accounting-office; wants to choose which modules one practice runs; wants to give one practice its own name, time zone, people, agents or portal; wants a kind of a pack's type for one client (a Farmer under Individual); or wants one practice's own version of a workflow, skill, view or block. This applies even when they don't say "overlay" ("set up Northside on the clinic pack", "a demo firm with crm and dms"). Not for changing a shared pack for every practice, a new module, or a new kind of business (add-pack).
+description: Add a Nova custom overlay (<name>/pack.toml with base = "<pack>", normally in the client's own repository), one client's practice on a shipped pack, or change an existing one such as overlays/harbourview. Use it whenever someone wants a new clinic, office, firm or client org set up on general-practice or on the base organization with the accounting module; wants to choose which modules one practice runs; wants to give one practice its own name, time zone, people, agents or portal; wants a kind of a pack's type for one client (a Farmer under Individual); or wants one practice's own version of a workflow, skill, view or block. This applies even when they don't say "overlay" ("set up Northside on the clinic pack", "a demo firm with crm and dms"). Not for changing a shared pack for every practice, a new module, or a new kind of business (add-pack).
 ---
 
 # Add a Nova custom overlay
@@ -79,10 +79,11 @@ Other `[practice]` keys an overlay often sets: `jurisdiction`, `data_residency`,
 The base names its own practice in more places than `[practice] name`. Grep its `pack.toml` for the name (the
 accounting office's "Tidewater", the clinic's "Harbourview"). The `[portal]` title, privacy line and contact lines are
 there, so a practice that wants its own name on the portal copies the whole `[portal]` and its sub-tables (§2) and
-changes the strings. Record numbers are a `pattern` on the base's types (the accounting office's Client `TW-0001`
-and Invoice `TW-2026-0001`). An overlay gives its own by copying the whole type file and changing the pattern (§6),
-and then keeps the copy up with the base. Give a Nova install its numbers before it makes any records: a number once given
-is kept. Names in the base's workflows, demo data and `pack.py` (a letter's sign-off) are the shared pack's. Tell the
+changes the strings. Record numbers are a `pattern` on a module's types (the accounting module's Client `CL-0001` and
+Invoice `INV-2026-0001`). An overlay says its own without copying the type: `[types.Client] number = "TW-{seq:04}"` and
+`[types.Invoice] number = "TW-{year}-{seq:04}"` in its pack.toml, next to the `key`, `label`, `plural` and `summary` it
+may say the same way (`docs/packs.md`, "A practice's words for a module's type"; `overlays/tidewater` does it). Give a
+Nova install its numbers before it makes any records: a number once given is kept. Names in the base's workflows, demo data and `pack.py` (a letter's sign-off) are the shared pack's. Tell the
 user about them rather than changing the shared pack or the core as part of the overlay: that change reaches every
 practice on the pack and takes a version of its own, so it is the user's to decide.
 
@@ -111,7 +112,7 @@ Writing `[[members]]` replaces the base's whole list, so the overlay writes ever
 - **Keep the agents and services the base relies on**, or the work they do goes to people and the portal stops.
   Find them with `grep -B3 'kind = "\(agent\|service\)"' packs/<base>/pack.toml`. Give each a sponsor from your
   people: the sponsor must be an active person who reaches whatever the agent's roles reach.
-- **Keep the `[portal] member`** (accounting-office: `client-portal`); the loader refuses an overlay without it.
+- **Keep the `[portal] member`** (the tidewater overlay: `client-portal`); the loader refuses an overlay without it.
 - **Keep two policy owners**: people holding a role whose `[grants.<role>]` has `policy_owner = true` (the accounting
   office's `accounting-partner` and `accounting-manager`, from the accounting module). Every change is proposed by one and approved by another.
 - **Leave no role empty that the base gives work to.** Work an agent hands back, or a person's step, goes to people
@@ -120,13 +121,13 @@ Writing `[[members]]` replaces the base's whole list, so the overlay writes ever
   with `grep -ho 'role = "[^"]*"' packs/<base>/workflows/*.toml modules/<each required module>/workflows/*.toml | sort | uniq -c`
   (a base that is a thin root over modules keeps its workflows, roles and grants in them).
 - **The base's code names the base's people.** `pack.py`'s `demo()` and its stand-ins are the base's code. The
-  accounting office's demo makes clients with `responsible = "anne"`, so an overlay without `anne` fails
+  Tidewater demo (an overlay's `scripts/demo.py`) makes clients with `responsible = "anne"`, so an overlay without `anne` fails
   `init --demo` ("Account manager: there is no member 'anne'"). List the member ids the base's code names:
 
   ```sh
   b=packs/<base>; for id in $(grep -A1 '^\[\[members\]\]' $b/pack.toml | grep -o '^id = "[^"]*"' | cut -d'"' -f2)
   do grep -q "\"$id\"" $b/pack.py && printf '%s ' "$id"; done; echo
-  # accounting-office: anne rob priya sophie documents-agent tax-agent bookkeeping-agent client-portal
+  # overlays/tidewater's own demo: anne rob priya sophie documents-agent tax-agent bookkeeping-agent client-portal
   # general-practice:  rana dr-amara dr-liam jo portal lab-feed
   ```
 
@@ -149,7 +150,7 @@ parent's key and counter unless it sets its own `key`, and counts wherever the p
 search, views, grants and workflow triggers.
 
 ```toml
-# types/Farmer.toml, in an overlay on accounting-office
+# types/Farmer.toml, in an overlay that requires the accounting module (Individual is crm's kind of Client)
 id = "Farmer"
 extends = "Individual"
 label = "Farmer"
@@ -174,7 +175,7 @@ is abandoned. A role on work only limits who may be picked; agents never sign (`
 - Normally in a repository of its own (a client's), set up with `--pack <path>`, or found by name when the directory
   holding it is in `NOVA_OVERLAYS` (a path list; set, it replaces `overlays/` here). Its `base` is still found in
   `packs/`. Avoid pointing `NOVA_PACKS` at the overlay's directory: it replaces `packs/` for the base's lookup too, so
-  the base is not found ("no practice pack at accounting-office") unless it is there as well.
+  the base is not found ("no practice pack at general-practice") unless it is there as well.
 - In this repository, `overlays/<name>/`, only when it is an example or demo that ships. Never in `packs/`: a pack
   that names a `base` is refused there, and one without a `base` is refused in an overlay directory. A name found in
   both places is refused too, so give a client's overlay a name no shipped pack or example has.
@@ -202,7 +203,7 @@ is abandoned. A role on work only limits who may be picked; agents never sign (`
   loads both packs and checks that the copy differs from the base only where it means to. A later change to the
   base's table then fails the test instead of passing unnoticed.
 - If the overlay brings types or replaced workflows, add a test like
-  `test_an_overlay_s_own_kind_of_individual_is_filed_like_any_individual` (`tests/test_accounting_office.py`) that
+  `test_an_overlay_s_own_kind_of_individual_is_filed_like_any_individual` (`tests/test_accounting_office.py`, on the Tidewater overlay) that
   walks its own definitions.
 
 ## 9. Verify before calling it done

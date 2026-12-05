@@ -190,7 +190,7 @@ STEPS = list(_steps())
 
 
 def test_every_step_that_asks_for_fields_was_found():
-    assert len(STEPS) > 200 and {"project-management", "openteams", "accounting-office", "module project-management"} <= {
+    assert len(STEPS) > 200 and {"project-management", "openteams", "tidewater", "module project-management"} <= {
         p.values[0] for p in STEPS}
     assert any(f.get("choices_from") for p in STEPS for f in p.values[3])
 

@@ -2,7 +2,8 @@
 
 The trade (T1, bookkeeping, T2, GST/HST, payroll, assurance) is the accounting module's: this file only makes the demo
 records of one fictional firm with it (a firm's own clients, slips and statements), by reaching the module's code (its
-helpers, ``lib.ledger``) as the hub loaded it.
+helpers, ``lib.ledger``) as the hub loaded it. It is made in place of crm's own demo (``DEMO_REPLACES``): the clients
+here are the firm's.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ DEMO_REPLACES = ["crm"]
 
 # what the demo takes of the accounting module's code, by the names it has there
 FROM_MODULE = ("FILE_MEANING", "REVIEW_MEANING", "_as_day", "_client_records", "_dec", "_due_dates", "_read", "_ref",
-               "estimate", "seed_rates", "tax_rates", "slip_pdf", "blurred_photo")
+               "estimate", "seed_rates", "tax_rates", "slip_pdf", "slip_text", "blurred_photo")
 
 
 def _bind(hub) -> None:
@@ -29,7 +30,7 @@ def _bind(hub) -> None:
 # Demo (init --demo): each section's step, run in order (DEMO_STEPS). The foundation makes the clients and keeps
 # them in DEMO_CLIENTS (name -> reference), for the sections after it to give work to.
 # =====================================================================================================================
-IMPORTER = {"id": "import:accounting-office", "kind": "automation", "name": "Import from the old practice system",
+IMPORTER = {"id": "import:tidewater", "kind": "automation", "name": "Import from the old practice system",
             "status": "active"}
 DEMO_CLIENTS: dict = {}
 
@@ -102,28 +103,6 @@ def demo_foundation(hub):
 
 
 # ---- T1: last year filed and assessed; this year in every state the T1 goes through
-def slip_text(kind: str, year: int, issuer: str, amount: float, tax: float = 0.0, name: str = "") -> str:
-    """The text of a slip as a scanner reads it (what the documents agent reads); ``name``: whom it was issued to."""
-    head = {"T4": ("T4 Statement of Remuneration Paid", "Employer", "14", "Employee"),
-            "T5": ("T5 Statement of Investment Income", "Payer", "13", "Recipient"),
-            "T4A-P": ("T4A(P) Statement of Canada Pension Plan Benefits", "Issued by", "20", "Recipient"),
-            "T4A-OAS": ("T4A(OAS) Statement of Old Age Security", "Issued by", "18", "Recipient"),
-            "T4E": ("T4E Statement of Employment Insurance Benefits", "Issued by", "14", "Recipient"),
-            "T5008": ("T5008 Statement of Securities Transactions", "Payer", "21", "Recipient")}
-    if kind in head:
-        title, who, box, to = head[kind]
-        lines = [title, f"Year: {year}", f"{who}: {issuer}", *([f"{to}: {name}"] if name else []),
-                 f"Box {box}: {amount:,.2f}"]
-        if tax:
-            lines.append(f"Box 22: {tax:,.2f}")
-        return "\n".join(lines)
-    title = {"RRSP": "RRSP contribution receipt", "donation": "Official receipt for income tax purposes (donation)",
-             "medical": "Pharmacy receipt for medical expenses", "childcare": "Child care receipt",
-             "business-income": "Statement of business activities (T2125)"}[kind]
-    return "\n".join([title, f"Year: {year}", f"Issued by: {issuer}", *([f"Issued to: {name}"] if name else []),
-                      f"Amount: {amount:,.2f}"])
-
-
 # client -> [(slip type, issuer, amount last year, tax last year, amount this year (None: did not come), tax)]
 DEMO_SLIPS = {
     "Margaret Doucette": [("T4A-P", "Service Canada", 9480.0, 0.0, 9760.0, 0.0),

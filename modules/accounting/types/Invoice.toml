@@ -1,7 +1,7 @@
 # A bill to a client for an engagement's work. It is part of its client. The work's workflow raises it when the work
 # is done (a T1 once it is filed); the office marks it paid. It is numbered when it is sent, in a series per year with
-# no gaps (TW-2026-0001); a sent invoice keeps its number and its date, and is voided, never deleted. Its lines add up
-# to its fee, and it keeps the HST rate it was charged at (the TaxRate in force on the day it was issued).
+# no gaps (INV-2026-0001, or the practice's own pattern: ``[types.Invoice] number``); a sent invoice keeps its number
+# and its date, and is voided, never deleted. Its lines add up to its fee, and it keeps the HST rate it was charged at (the TaxRate in force on the day it was issued).
 id = "Invoice"
 key = "INV"
 label = "Invoice"
@@ -143,7 +143,7 @@ message = "the total is the fee plus HST"
 
 [number]
 field = "number"
-pattern = "TW-{year}-{seq:04}"
+pattern = "INV-{year}-{seq:04}"
 date = "issued_on"
 when = ["sent"]
 
