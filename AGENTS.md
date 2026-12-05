@@ -194,7 +194,7 @@ If you change one of these, add or update a test in `tests/test_rules.py` that s
 scripts/test-mongo.sh   # a one-node MongoDB replica set on 127.0.0.1:27118; every test gets its own database
 .venv/bin/python -m pytest -q
 scripts/test-parallel.sh     # or: the suite in one shard per core, all on one shared test MongoDB (nova-test-mongo-shared, kept running); runs queue for slots, half the cores by default (NOVA_TEST_SLOTS)
-python3 -m nova.cli --state /tmp/ph init --pack harbourview --demo --force && \
+python3 -m nova.cli --state /tmp/ph init --overlay harbourview --demo --force && \
   python3 -m nova.cli --state /tmp/ph agents run --once && \
   python3 -m nova.cli --state /tmp/ph verify
 ```

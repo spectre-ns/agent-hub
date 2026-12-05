@@ -7,7 +7,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from conftest import snapshot_hub
+from conftest import clinic_overlay, snapshot_hub
 from nova import workflows as wfmod
 from nova import schema
 from nova.web.server import App, make_handler
@@ -70,17 +70,17 @@ OWNED = {"AllergyIntolerance": "Patient", "Consent": "Patient", "Condition": "Pa
 
 @pytest.fixture
 def clinic(monkeypatch):
-    """The clinic pack with its team and no demo data: one patient, and a server."""
+    """The clinic practice with its team and no demo data: one patient, and a server."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     monkeypatch.delenv("NOVA_ALLOW_EXTERNAL_MODELS", raising=False)
     def build(hub):
-        hub.install("general-practice", demo=False)
+        hub.install(clinic_overlay(), demo=False)
         pat = hub.records.create("Patient", {"name": [{"given": ["Ellen"], "family": "MacLeod"}],
                                              "birthDate": "1958-03-14"})
         visit = hub.records.create("Encounter", {"status": "finished",
                                                  "subject": {"reference": f"Patient/{pat['id']}"}})
         return pat, visit
-    hub, (pat, visit) = snapshot_hub("clinic_types:clinic", "general-practice", build, result=True)
+    hub, (pat, visit) = snapshot_hub("clinic_types:clinic", clinic_overlay(), build, result=True)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(hub, dev=False)))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield hub, f"http://127.0.0.1:{httpd.server_port}", f"Patient/{pat['id']}", f"Encounter/{visit['id']}"

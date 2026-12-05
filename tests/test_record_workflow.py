@@ -1,6 +1,6 @@
 """A record type names the workflow that moves it from open to closed: creating the record starts it, about that
 record; the record's lifecycle state is where the work is; one run, one item, one record for the whole of its life.
-The general-practice pack's visit (Encounter) and its appointment workflow are the worked example."""
+The clinic's visit (Encounter) and its appointment workflow are the worked example."""
 import re
 
 import pytest

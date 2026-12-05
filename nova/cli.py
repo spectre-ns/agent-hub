@@ -2,7 +2,6 @@
 
     nova init --overlay harbourview --demo      an overlay by example name or path (--pack still works)
     nova overlay status|review|upgrade           the installed overlay, under change control
-    nova init --pack general-practice --demo     a new hub in ./state with the pack (and demo patients)
     nova serve --dev                             web + API on http://127.0.0.1:8200/
     nova portal serve --dev --token-file portal.token   the booking portal on http://127.0.0.1:8210/,
                                                         a client of the hub on 8200 (docs/portal.md)

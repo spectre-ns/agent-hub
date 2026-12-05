@@ -1,20 +1,21 @@
 ---
 name: add-overlay
-description: Add a Nova custom overlay (<name>/pack.toml with base = "<pack>", normally in the client's own repository), one client's practice on a shipped pack, or change an existing one such as overlays/harbourview. Use it whenever someone wants a new clinic, office, firm or client org set up on general-practice or on the base organization with the accounting module; wants to choose which modules one practice runs; wants to give one practice its own name, time zone, people, agents or portal; wants a kind of a pack's type for one client (a Farmer under Individual); or wants one practice's own version of a workflow, skill, view or block. This applies even when they don't say "overlay" ("set up Northside on the clinic pack", "a demo firm with crm and dms"). Not for changing a shared pack for every practice, a new module, or a new kind of business (add-pack).
+description: Add a Nova custom overlay (<name>/pack.toml with base = "base" (the base organization) or a pack, normally in the client's own repository), one client's practice on the modules it requires, or change an existing one such as overlays/harbourview. Use it whenever someone wants a new clinic, office, firm or client org set up on the clinic module, the accounting-office pack or any modules; wants to choose which modules one practice runs; wants to give one practice its own name, time zone, people, agents or portal; wants a kind of a pack's type for one client (a Farmer under Individual); or wants one practice's own version of a workflow, skill, view or block. This applies even when they don't say "overlay" ("set up Northside on the clinic pack", "a demo firm with crm and dms"). Not for changing a shared pack for every practice, a new module, or a new kind of business (add-pack).
 ---
 
 # Add a Nova custom overlay
 
-An overlay is a pack that names another as its `base`. It is how one clinic or office gets its own name, people,
-modules and definitions without copying the shared pack. `overlays/harbourview` is the shipped example: seven lines on
-`general-practice`. A client's overlay normally lives in its own repository, not here; `overlays/` in this repository
+An overlay is one practice: it names its `base` (the base organization, `base = "base"`, or a pack) and the modules it
+`requires`. It is how one clinic or office gets its own name, people, modules and definitions. `overlays/harbourview` is
+the shipped example of an overlay on the base organization: a family clinic on the `clinic` and `correspondence`
+modules, with its own people, agents, portal, calendar and demo (`scripts/demo.py`). A client's overlay normally lives in its own repository, not here; `overlays/` in this repository
 holds the examples and demos. Read these before writing anything:
 
 - `docs/customizing.md` §2 (overlays), "A kind of another type", §8 (upgrades)
 - `docs/packs.md`: the `pack.toml` reference (practice, subjects, roles, data classes, grants, members, portal)
 - `nova/pack.py`: the module docstring, `_layers` (what is refused) and `_overlaid` (how the files merge)
 - the base's `pack.toml`, top to bottom: its header says what it is, and every key you replace is there
-- `tests/test_rules.py::test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes`, the mechanism's test
+- `tests/test_rules.py::test_a_custom_overlay_is_the_base_organization_with_its_own_modules_and_changes`, the mechanism's test
 
 ## 1. Is it an overlay?
 
@@ -55,23 +56,27 @@ builds on dms: install it first"); a `[portal] member` that is not one of the me
 
 ## 3. pack.toml
 
-Follow harbourview's header: say what the practice is, that it is a custom overlay that changes only what it says
-here, and that its version is its base's. If its people and clients are made up, say so in the header, as the shipped
+Follow harbourview's header: say what the practice is, that it is a custom overlay (on the base organization) and what
+it runs. If its people and clients are made up, say so in the header, as the shipped
 packs do.
 
 ```toml
-# Northside Family Practice: the general-practice pack with the modules this clinic runs. A custom overlay: it changes
-# only what it says here, and its version is its base's.
-base = "general-practice"
-
-# a wiki and the CRM: installed with the practice
-modules = ["wiki", "crm"]
+# Northside Family Practice: a family clinic on the clinic module, with a wiki and the CRM. A custom overlay on the
+# base organization.
+base = "base"
+requires = ["clinic>=1", "correspondence>=1", "wiki>=14", "crm>=14"]   # id and least version; installed first
 
 [practice]
-id = "northside"                     # the directory's name; otherwise the base's (general-practice's is "harbourview")
+id = "northside"                     # the directory's name when left out
 name = "Northside Family Practice"
-timezone = "America/Toronto"         # whose clock "today" follows
+timezone = "America/Toronto"         # whose clock "today" follows (the base organization does not say)
+
+[[subjects]]
+type = "Patient"                     # what its work is about: a type the clinic module brings
 ```
+
+An overlay on the base organization has its settings, people, agents and portal written out in full (copy what
+`overlays/harbourview/pack.toml` says and change it): the base organization brings no types, members or subjects.
 
 Other `[practice]` keys an overlay often sets: `jurisdiction`, `data_residency`, `escalation_role`, `shortcuts`,
 `agent_rules` (sentences said to every agent), `[practice.outbox.<channel>]` (see `docs/customizing.md` §2).
@@ -89,8 +94,8 @@ practice on the pack and takes a version of its own, so it is the user's to deci
 
 ## 4. Modules
 
-`modules = [...]` lists every module the practice runs, installed with it. List each module's requirements too, and
-put them before the modules that need them, as harbourview does (`["dms", "qms", "wiki", "wiki-sop", "inventory"]`).
+`requires = [...]` lists every module the practice runs (id and least version, `"dms>=11"`), installed with it. List each
+module's requirements too, as harbourview does (`["clinic>=1", "correspondence>=1", "dms>=11", "qms>=10", ...]`).
 See what each one needs with:
 
 ```sh
@@ -128,7 +133,7 @@ Writing `[[members]]` replaces the base's whole list, so the overlay writes ever
   b=packs/<base>; for id in $(grep -A1 '^\[\[members\]\]' $b/pack.toml | grep -o '^id = "[^"]*"' | cut -d'"' -f2)
   do grep -q "\"$id\"" $b/pack.py && printf '%s ' "$id"; done; echo
   # overlays/tidewater's own demo: anne rob priya sophie documents-agent tax-agent bookkeeping-agent client-portal
-  # general-practice:  rana dr-amara dr-liam jo portal lab-feed
+  # overlays/harbourview's own demo: rana dr-amara dr-liam jo portal lab-feed
   ```
 
   Keep those ids (a member's `name` and `title` can be your own), or set the overlay up without `--demo`.

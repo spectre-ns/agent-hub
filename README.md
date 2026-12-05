@@ -82,7 +82,7 @@ change them, from least effort to most:
 | You want to | Do this |
 |---|---|
 | Change how a running practice works | Use the pages under **Settings**: workflows, record types, views, blocks, skills, the team and its agents. Nothing to write |
-| Run your own practice on a pack that ships | Write an **overlay**: a `pack.toml` that names its `base`, your practice's name and people, and the modules you run |
+| Run your own practice | Write an **overlay** on the base organization: a `pack.toml` with `base = "base"`, the modules you run (`requires`), your practice's name and people |
 | Add a capability any practice can install | Write a **module** in `modules/<id>/`: types, views, workflows and roles |
 | Set up a different kind of business | Write a **pack** in `packs/<kind>/`: the subject, roles, data classes, workflows, skills and a small `pack.py` |
 
@@ -90,17 +90,20 @@ An overlay is a few lines:
 
 ```toml
 # northside/pack.toml, in your own repository (overlays/ here holds examples)
-base = "general-practice"            # the pack it builds on: any pack in packs/
-modules = ["wiki", "crm"]
+base = "base"                        # the base organization every overlay starts from
+requires = ["clinic>=1", "correspondence>=1", "wiki>=14"]   # the modules it runs (id and least version)
 
 [practice]
 id = "northside"
 name = "Northside"
 timezone = "America/Toronto"
+
+[[subjects]]
+type = "Patient"                     # a type the clinic module brings
 ```
 
 ```sh
-nova init --pack northside --demo
+nova init --overlay northside --demo
 ```
 
 Some changes can also be asked for in the full-window **Chat**: a policy owner describes a change to a configuration
@@ -862,7 +865,7 @@ owner switch servers on and off, which is tracked. For clients that start a comm
 nova/          the core: hub, engine, workflows, blocks, sandbox, backends, track, authz, records, models, web, cli
   agents/runner.py    an agent's loop: inbox → context → model → answer (or escalate)
   integrations/       Keycloak; Collabora (discovery, proof keys, blank documents) and its WOPI host
-packs/                practice packs (general-practice, project-management): thin roots over modules: roles,
+packs/                practice packs (project-management): thin roots over modules: roles,
                       data classes, grants, members, workflows, skills, blocks, stand-in answers
 overlays/             examples and demos of custom overlays on them (harbourview, openteams, tidewater);
                       a client's own overlay normally lives in its own repository

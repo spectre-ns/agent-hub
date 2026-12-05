@@ -38,6 +38,8 @@ def test_unknown_overlay_and_missing_one(scratch, capsys):
 
 
 def test_overlay_commands_need_an_overlay(scratch):
-    cli.main(["--state", str(scratch), "init", "--pack", "general-practice"])
+    from pathlib import Path
+    neutral = Path(__file__).parent / "packs" / "neutral"   # a pack, not an overlay
+    cli.main(["--state", str(scratch), "init", "--pack", str(neutral)])
     with pytest.raises(SystemExit, match="no overlay is installed"):
         cli.main(["--state", str(scratch), "overlay", "status"])

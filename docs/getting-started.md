@@ -230,7 +230,7 @@ the environment (`NOVA_SECRET`), not from `state/.secret`.
 
 ```sh
 cp deploy/env.example deploy/.env      # then set NOVA_SECRET in it
-docker compose -f deploy/docker-compose.yml run --rm hub init --pack general-practice
+docker compose -f deploy/docker-compose.yml run --rm hub init --pack harbourview
 docker compose -f deploy/docker-compose.yml up hub
 ```
 

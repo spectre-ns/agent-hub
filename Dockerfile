@@ -22,6 +22,6 @@ ENV NOVA_DATABASE=mongodb://mongo:27017/nova?replicaSet=rs0&directConnection=tru
     NOVA_STATE=/state NOVA_PACKS=/app/packs NOVA_OVERLAYS=/app/overlays NOVA_MODULES=/app/modules NOVA_CONNECTORS=/app/connectors NOVA_BASE=/app/base NOVA_ANCHORS=/anchors/track.anchors
 VOLUME /state /anchors
 EXPOSE 8200
-# set up once with: docker compose run --rm hub init --pack general-practice
+# set up once with: docker compose run --rm hub init --pack harbourview
 ENTRYPOINT ["nova"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8200"]

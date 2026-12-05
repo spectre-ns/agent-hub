@@ -25,7 +25,7 @@ nothing about any one business. Read these before writing anything:
 |---|---|
 | Any kind of practice could use it (documents, quality, stock, a wiki, a CRM, project management) | a module |
 | Only one kind of business (anything clinical, a T1 return) | it belongs in that pack (`packs/<pack>`) |
-| One client's choices of modules and people | an overlay (the `add-overlay` skill; `base = "<pack>"`, e.g. `overlays/harbourview`) |
+| One client's choices of modules and people | an overlay (the `add-overlay` skill; `base = "base"`, e.g. `overlays/harbourview`) |
 | Something the core cannot do yet | add it to the core as something any practice could use, then the module |
 
 If the core needs a change, it must stay neutral: `test_the_core_names_no_pack_type` in
@@ -191,9 +191,9 @@ was already installed; a module that builds on this one cannot be installed unti
 
 ## 8. Wire it in
 
-- To show it in the demo: add it to `modules = [...]` in `overlays/harbourview/pack.toml` (a module's requirements
-  before it), and to the list `test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes` in
-  `tests/test_rules.py` asserts for it. A shared pack stays a thin root: it requires its domain module (`general-practice` requires `clinic` and `correspondence`; an overlay such as `tidewater` requires `accounting`, `crm` and `correspondence`) and lists no optional ones.
+- To show it in the demo: add it to `requires = [...]` in `overlays/harbourview/pack.toml` (id and least version; a module's requirements
+  before it), and to the list `test_a_custom_overlay_is_the_base_organization_with_its_own_modules_and_changes` in
+  `tests/test_rules.py` asserts for it. An overlay names every module it runs in `requires` (`tidewater` requires `accounting`, `crm` and `correspondence`).
 - `README.md`: a bullet under "## Modules" (what it keeps, who does what, what is signed, what it needs) and its id
   on the `modules/` line under "## Layout". A module with much to say gets a page of its own, `docs/<id>.md`,
   linked from that bullet (`docs/project-management.md`, `docs/inventory.md`). `docs/customizing.md` §5 names the shipped
@@ -239,7 +239,7 @@ against a dev hub's database.
 export NOVA_DATABASE='mongodb://127.0.0.1:27118/?replicaSet=rs0&directConnection=true'
 export NOVA_DATABASE_NAME=<id>_check
 S=$(mktemp -d)
-.venv/bin/python -m nova.cli --state $S init --pack harbourview --demo --force
+.venv/bin/python -m nova.cli --state $S init --overlay harbourview --demo --force
 # a module it requires that harbourview lacks (harbourview runs dms, qms, wiki, wiki-sop, inventory and project-management): plan,
 # review and install that one first, the same way. A module harbourview already names was installed by `init`:
 # for a change to one of those, use `module plan`, `module review` and `module upgrade` (docs/customizing.md §8)

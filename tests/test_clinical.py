@@ -1,4 +1,4 @@
-"""Clinical checks for the clinic module (on the general-practice pack): record types, summaries, lab review, renewal, notes, facts."""
+"""Clinical checks for the clinic module (on the clinic practice, overlays/harbourview): record types, summaries, lab review, renewal, notes, facts."""
 from pathlib import Path
 
 import pytest

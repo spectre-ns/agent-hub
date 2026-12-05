@@ -2,8 +2,8 @@
 
 `modules/clinic` is what a family medicine practice runs: its patients, visits, results, prescriptions, referrals,
 messages and claims, the workflows that walk them, and the agents that prepare the administrative work. A clinician
-decides and signs; no agent signs a clinical decision. It knows no one clinic: `packs/general-practice` (Harbourview
-Family Medicine, fictional) is the thin root that names one, with its hours, portal, people, agents and demo.
+decides and signs; no agent signs a clinical decision. It knows no one clinic: `overlays/harbourview` (Harbourview
+Family Medicine, fictional) is an overlay on the base organization that names one, with its hours, portal, people, agents and demo.
 
 It requires `correspondence` (the shared `Communication` and the data class `correspondence`) and needs only the core.
 
@@ -40,4 +40,4 @@ It requires `correspondence` (the shared `Communication` and the data class `cor
 
 Its `[practice]` settings (name, time zone, privacy law, outbox rules), `[[subjects]]` (the patient), `[calendar]`
 (hours, slot length), the booking `[portal]`, its members and agents, and its demo. Another clinic is another overlay on
-`general-practice` (see `overlays/harbourview`), or its own pack that `requires = ["clinic"]`.
+the base organization (see `overlays/harbourview`) that `requires = ["clinic>=1", "correspondence>=1"]`.

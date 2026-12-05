@@ -172,12 +172,12 @@ def test_an_overlay_can_not_stand_on_itself_as_the_base(tmp_path, monkeypatch):
 def test_base_as_a_pack_name_is_still_a_pack_when_one_is_named_so(tmp_path, monkeypatch):
     """``base = "<pack>"`` is as it was: a pack on the packs directory is the base, and a base that is an overlay is
     refused."""
-    monkeypatch.setattr(packmod, "MODULES_DIR", ROOT / "modules")  # the pack requires a shipped module
+    pack = str(ROOT / "tests" / "packs" / "neutral")
     d = tmp_path / "client" / "northside"
     d.mkdir(parents=True)
-    (d / "pack.toml").write_text('base = "general-practice"\n[practice]\nname = "Northside"\n')
+    (d / "pack.toml").write_text(f'base = "{pack}"\n[practice]\nname = "Northside"\n')
     p = packmod.load(str(d), run_code=False, run_modules=False)
-    assert p.base == "general-practice" and p.subject_type == "Patient"
+    assert p.base == pack and p.subject_type == "Holder"
     over = tmp_path / "client" / "other"
     over.mkdir()
     (over / "pack.toml").write_text(f'base = "{d}"\n[practice]\nname = "Other"\n')

@@ -445,7 +445,7 @@ def test_the_mcp_core_names_no_module_or_practice(hub):
     import nova
     from nova import pack as packmod
     words = set(packmod.MODULES_DIR.glob("*/module.toml"))
-    banned = {d.parent.name for d in words} | {"general-practice", "Document", "Patient", "clinic"}
+    banned = {d.parent.name for d in words} | {"Document", "Patient", "clinic"}
     root = Path(nova.__file__).parent
     for f in (root / "mcp.py", root / "mcp_bridge.py", root / "web" / "mcp_pages.py", root / "chat.py"):
         for node in ast.walk(ast.parse(f.read_text())):
