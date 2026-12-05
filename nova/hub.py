@@ -1372,37 +1372,34 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                            "pack_py_sha256": p.module_sha256, "digest": p.digest,
                                            "unread": web_access.unread_list(p),
                                            "modules": [m.id for m in p.modules], **({"demo": True} if demo else {})})
-            self._install_part(installer, p, "", root)
             self.db.set_setting("modules", [m.id for m in p.modules])  # installed with the practice: they are its
             # a practice that starts on this version has nothing an older one left: its upgrades are done
             self.db.set_setting("pack_upgrades_done", list(p.upgrades))
+            # the load order: the modules, each after the ones it builds on (``requires``), then the practice (the
+            # base organization with its overlay, in a pack) last, so it may replace a module's definition by id
+            ordered = self._after_what_they_build_on(p.modules)
             mroots = {}
-            for m in p.modules:
+            for m in ordered:
                 mroot = mroots[m.id] = self.track.append(installer, "module.installed", f"module:{m.id}", cause=root,
                                           data={"module": m.id, "version": m.version,
                                                 "pack_py_sha256": m.module_sha256, "digest": m.digest,
                                                 "unread": web_access.unread_list(m)})
                 self._install_part(installer, m, m.id, mroot)
+            self._install_part(installer, p, "", root)
             for m in sorted(p.members, key=lambda m: m.get("kind", "person") != "person"):
                 self._create_member(installer, m, cause=root)
                 if m.get("owner"):
                     self.authz.write([("practice:main", "owner", member_ref(m["id"]))])
-            # every part's types first: a practice's type may extend a module's, and each is checked with all in
-            self._install_types(installer, [(p, ""), *((m, m.id) for m in p.modules)], root)
-            # the modules the practice builds on (``[practice] requires``) before its own workflows, which may start
-            # theirs; then the practice; then the rest
-            first = [m for m in p.modules if m.id in p.requires]
-            for m in first:
+            # every part's types first: a part's type may extend another's, and each is checked with all in
+            self._install_types(installer, [*((m, m.id) for m in ordered), (p, "")], root)
+            for m in ordered:
                 self._install_definitions(installer, m, m.id, root, types=False)
             self._install_definitions(installer, p, "", root, types=False)
-            for m in p.modules:
-                if m not in first:
-                    self._install_definitions(installer, m, m.id, root, types=False)
             # what the modules add to types, views and workflows they do not own, as ``install_module`` puts it in for
             # one installed alone: after every part's own definitions (what each adds to is then in), each module after
             # the ones it builds on, under its own install event
             self._defs_reset()
-            for m in self._after_what_they_build_on(p.modules):
+            for m in ordered:
                 self._install_extensions(installer, m, mroots[m.id])
             self._defs_reset()
             self._modules_changed()
@@ -1682,12 +1679,75 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if broken:
             raise Invalid(f"the module {m.id}'s additions would break workflows the practice runs", broken)
 
+    OVERRIDES = "overlay_overrides"  # setting: "kind:id" -> what the overlay replaced, and the module text it was written against
+
+    def _module_text(self, mid: str, kind: str, did: str) -> str | None:
+        """The text a module itself ships for a definition (not what other modules add to it), as loaded."""
+        m = next((x for x in (self.pack.modules if self.pack else []) if x.id == mid), None)
+        return None if m is None else self._module_text_of(m, kind, did)
+
+    @staticmethod
+    def _module_text_of(m: packmod.Pack, kind: str, did: str) -> str | None:
+        if kind == "skill":
+            sk = m.skills.get(did)
+            return sk.source if sk is not None else None
+        return {"type": m.type_sources, "block": m.block_sources, "workflow": m.workflow_sources,
+                "view": m.view_sources}[kind].get(did)
+
+    @staticmethod
+    def _text_sha(src: str | None) -> str:
+        return hashlib.sha256((src or "").strip().encode()).hexdigest()
+
+    def _replace_by_overlay(self, installer: dict, kind: str, did: str, src: str, module: str, root: int) -> None:
+        """The overlay's own definition goes in over a module's, by id: a new version owned by the practice. What it
+        replaced is recorded (the module, its version, the hash of the module's text it was written against), so a
+        later upgrade of the module leaves the replacement alone and says the module has a newer version."""
+        base = self._text_sha(self._module_text(module, kind, did) or self._active_row(kind, did)["source"])
+        self._put_version(installer, kind, did, src, f"Replaces the {module} module's {kind}", "", root,
+                          f"{kind}.overridden")
+        held = dict(self.db.get_setting(self.OVERRIDES, {}) or {})
+        held[f"{kind}:{did}"] = {"module": module, "module_version": self.module_version(module),
+                                 "base_sha256": base}
+        self.db.set_setting(self.OVERRIDES, held)
+
+    def overlay_overrides(self) -> list[dict]:
+        """The module definitions the overlay replaces, each with ``newer``: the module's text now differs from the one
+        the overlay was written against (the module was upgraded: a person compares and ``acknowledge_override``)."""
+        out = []
+        for key, v in sorted((self.db.get_setting(self.OVERRIDES, {}) or {}).items()):
+            kind, did = key.split(":", 1)
+            now = self._module_text(v["module"], kind, did)
+            newer = now is not None and self._text_sha(now) != v["base_sha256"]
+            out.append({"kind": kind, "id": did, "module": v["module"], "module_version": v.get("module_version"),
+                        "newer": newer, "note": (f"overridden by the overlay, the {v['module']} module has a newer "
+                                                 f"version" if newer else "overridden by the overlay")})
+        return out
+
+    def acknowledge_override(self, actor: dict, kind: str, did: str) -> dict:
+        """A policy owner has compared the module's newer text with the overlay's replacement and keeps the overlay's:
+        the module's text as it is now becomes what the overlay is written against."""
+        if actor.get("kind") != "person":
+            raise Denied("an overlay's replacement is reviewed by a person")
+        self.require(actor, "policy_owner", "practice:main", "keep an overlay's replacement of a module definition")
+        held = dict(self.db.get_setting(self.OVERRIDES, {}) or {})
+        v = held.get(f"{kind}:{did}")
+        if v is None:
+            raise Invalid(f"the overlay does not replace the {kind} {did}")
+        now = self._module_text(v["module"], kind, did)
+        with self.db:
+            held[f"{kind}:{did}"] = {**v, "module_version": self.module_version(v["module"]),
+                                     "base_sha256": self._text_sha(now) if now is not None else v["base_sha256"]}
+            self.db.set_setting(self.OVERRIDES, held)
+            self.track.append(actor, f"{kind}.override_kept", f"{kind}:{did}",
+                              data={"module": v["module"], "module_version": self.module_version(v["module"])})
+        return held[f"{kind}:{did}"]
+
     def module_plan(self, name: str) -> dict:
         """How the module on disk differs from what the practice runs: new definitions, changed ones (proposed on
         upgrade, for a second policy owner), ones the practice changed itself, and whether its code changed."""
         m = packmod.load_module(name, run_code=False)
         plan = {"module": m.id, "version": m.version, "new": [], "changed": [], "kept": [], "same": [],
-                "pending": [], "removed": [], "clashes": [],
+                "pending": [], "removed": [], "clashes": [], "overridden": [], "overridden_newer": [],
                 "code_changed": m.module_sha256 != (self._module_code_sha(m.id) or ""), "roles": [],
                 "data_classes": [], "grants_added": [], "grants_removed": []}
         plan["unread"] = web_access.unread_declared(m)  # what its code (read, not run) lets send an agent's words unread
@@ -1702,10 +1762,18 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         plan["roles"] = [r["id"] for r in m.roles if r["id"] not in have_roles]
         plan["data_classes"] = [d["id"] for d in m.data_classes if d["id"] not in have_dcs]
         ships = set()
+        overrides = self.db.get_setting(self.OVERRIDES, {}) or {}
         for kind, did, src in self._module_definitions(m):
             table, col = self.KINDS[kind]
             ships.add((kind, did))
             owner = self._owner_of(kind, did)
+            ov = overrides.get(f"{kind}:{did}")
+            if ov and ov["module"] == m.id and (kind, did) not in m.extensions:
+                # the overlay replaced it: the upgrade leaves the replacement alone, and says the module moved on
+                plan["overridden"].append(f"{kind} {did}")
+                if self._text_sha(self._module_text_of(m, kind, did)) != ov["base_sha256"]:
+                    plan["overridden_newer"].append(f"{kind} {did}")
+                continue
             if (kind, did) not in m.extensions and owner not in (None, m.id):
                 plan["clashes"].append(f"{kind} {did} belongs to {owner or 'the practice'}")
                 continue
@@ -1726,7 +1794,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 plan["changed"].append(f"{kind} {did}")
         for kind, (table, col) in self.KINDS.items():  # what this version no longer ships
             for did in self.db[table].distinct(col, {"module": m.id}):
-                if self._owner_of(kind, did) == m.id and (kind, did) not in ships and self._active_row(kind, did):
+                if (self._owner_of(kind, did) == m.id and (kind, did) not in ships and self._active_row(kind, did)
+                        and f"{kind}:{did}" not in overrides):
                     plan["removed"].append(f"{kind} {did}")
         return plan
 
@@ -1997,6 +2066,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     self._put_version(actor, kind, r[col], src, f"The {name} module's additions taken out", name,
                                       root, f"{kind}.unextended")
             self.db.set_setting("modules", [x for x in self.installed_modules() if x != name])
+            kept = {k: v for k, v in (self.db.get_setting(self.OVERRIDES, {}) or {}).items() if v["module"] != name}
+            self.db.set_setting(self.OVERRIDES, kept)  # nothing left of the module for an overlay to replace
             self._modules_changed()
             self._defs_reset()
         if m is not None:
@@ -2053,7 +2124,13 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """Version 1 of a definition, active, installed with the practice or a module."""
         table, col = self.KINDS[kind]
         if self.db[table].exists({col: did}):
-            if not (module and self._owner_of(kind, did) == module and not self._active_row(kind, did)):
+            held = self._owner_of(kind, did)
+            if not module and held and self._active_row(kind, did):
+                # the practice (the base organization with its overlay) is installed after its modules: what it
+                # defines under a module's id replaces the module's, and says so (``overlay_overrides``)
+                self._replace_by_overlay(installer, kind, did, src, held, root)
+                return
+            if not (module and held == module and not self._active_row(kind, did)):
                 raise Invalid(f"the {kind} {did} already exists in this practice")
             # this module had it before and was removed: it comes back as a new version
             self._put_version(installer, kind, did, src, f"Installed again with the {module} module", module,
@@ -7588,7 +7665,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
              "type": ("type_versions", "type_id"), "view": ("view_versions", "view_id"),
              "skill": ("skill_versions", "skill_id")}
 
-    SEALS = ("approved", "installed", "extended", "unextended", "upgraded")
+    SEALS = ("approved", "installed", "extended", "unextended", "upgraded", "overridden")
 
     def sealed_sha(self, kind: str, did: str, version: int) -> str | None:
         """The source hash the track recorded when this version was approved, installed or extended: the last such
