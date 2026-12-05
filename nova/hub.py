@@ -28,6 +28,7 @@ from . import ranks
 from .natural import natural_key
 from . import visibility
 from . import reach as reachmod
+from . import connectors
 from . import pack as packmod
 from . import workflows as wfmod
 from .authz import Authorizer, LocalAuthorizer
@@ -279,6 +280,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if isinstance(pack_name, packmod.Pack):
             self.pack = pack_name
         self.module_problems: dict[str, str] = {}
+        self.connector_problems: dict[str, str] = {}  # the same for the connectors the overlay attaches
         self.pack_problem: str | None = None
         self.pack_warnings: list[str] = []  # told to owners; never a problem: the pack is in force and runs
         # modules another process (the command line) installs, upgrades or removes are picked up by sync_modules
@@ -295,6 +297,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     self.pack.modules.remove(m)
                     self.module_problems[m.id] = "the practice pack names it, but it was never installed"
             self._load_installed_modules()
+            self._load_installed_connectors()
         if self.pack:
             self._modules_noted()
         self._defs_reset()
@@ -334,7 +337,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     # ------------------------------------------------------------------ the practice pack, under change control
     PACK_CONFIG = ("practice", "subjects", "calendar", "events", "record_labels", "roles", "data_classes", "grants",
-                   "portal", "models", "internet")
+                   "portal", "models", "internet", "connector_settings")
 
     # A setting an older hub pinned under another name or shape, carried over when the new one is first pinned: the
     # setting, the one it was, and how the old value is read as the new. Only what a policy owner already put into
@@ -844,6 +847,35 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 self.track.append({"id": "hub", "kind": "automation", "name": "Nova"}, "module.refused",
                                   f"module:{mid}", data={"module": mid, "problem": str(exc)})
 
+    def _load_installed_connectors(self) -> None:
+        """Run each connector the overlay attaches, only if its files are the ones signed in at install: its pack.py by
+        hash and every file by digest. One that was never installed, or changed on disk since, is left out (its
+        definitions stay, its code does not run) and named in ``connector_problems``; the practice still starts."""
+        if not self.pack.connectors:
+            return
+        have = set(self.db.get_setting("connectors", []) or [])
+        for c in list(self.pack.connectors):
+            try:
+                if c.id not in have:
+                    raise ValueError(f"the overlay attaches the connector {c.id}, but it was never installed")
+                rows = self.track.trusted({"action": "connector.installed", "subject": f"connector:{c.id}"},
+                                          sort=[("seq", DESC)], limit=1)
+                if not rows:
+                    raise ValueError(f"the connector {c.id} has no signed install on the track: it is not run")
+                new = connectors.load_connector(c.dir, expect_sha256=rows[0]["data"].get("pack_py_sha256"),
+                                                expect_digest=rows[0]["data"].get("digest") or None)
+                self.pack.connectors[self.pack.connectors.index(c)] = new
+                connectors.add_connector(self.pack, new)
+            except Exception as exc:  # noqa: BLE001 - one broken connector never stops the practice starting
+                self.connector_problems[c.id] = str(exc)
+                if c.id not in have:  # not installed: not part of the practice
+                    connectors.remove_connector(self.pack, c)
+                last = self.db.events.find_one({"action": "connector.refused", "subject": f"connector:{c.id}"},
+                                               sort=[("seq", DESC)])
+                if not last or last["data"].get("problem") != str(exc):
+                    self.track.append({"id": "hub", "kind": "automation", "name": "Nova"}, "connector.refused",
+                                      f"connector:{c.id}", data={"connector": c.id, "problem": str(exc)})
+
     MODULE_EVENTS = ("module.installed", "module.upgraded", "module.removed")
 
     def _module_event_seq(self, mid: str) -> int | None:
@@ -1012,7 +1044,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def module_requires(self, mid: str) -> list[str]:
         """What a module builds on, from its module.toml: the loaded one, else as it is on disk."""
-        m = next((x for x in (self.pack.modules if self.pack else []) if x.id == mid), None)
+        m = next((x for x in (self.pack.modules + self.pack.connectors if self.pack else []) if x.id == mid), None)
         if m is None:
             try:
                 m = packmod.load_module(mid, run_code=False)
@@ -1374,21 +1406,30 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                            "modules": [m.id for m in p.modules], **({"demo": True} if demo else {})})
             self._install_part(installer, p, "", root)
             self.db.set_setting("modules", [m.id for m in p.modules])  # installed with the practice: they are its
+            self.db.set_setting("connectors", [c.id for c in p.connectors])  # attached by the overlay, from outside
             # a practice that starts on this version has nothing an older one left: its upgrades are done
             self.db.set_setting("pack_upgrades_done", list(p.upgrades))
-            mroots = {}
+            mroots, croots = {}, {}
             for m in p.modules:
                 mroot = mroots[m.id] = self.track.append(installer, "module.installed", f"module:{m.id}", cause=root,
                                           data={"module": m.id, "version": m.version,
                                                 "pack_py_sha256": m.module_sha256, "digest": m.digest,
                                                 "unread": web_access.unread_list(m)})
                 self._install_part(installer, m, m.id, mroot)
+            for c in p.connectors:  # a connector's files are digested as a module's are: they run only as reviewed
+                croot = croots[c.id] = self.track.append(installer, "connector.installed", f"connector:{c.id}",
+                                                         cause=root, data={"connector": c.id, "version": c.version,
+                                                                           "pack_py_sha256": c.module_sha256,
+                                                                           "digest": c.digest,
+                                                                           "unread": web_access.unread_list(c)})
+                self._install_part(installer, c, c.id, croot)
             for m in sorted(p.members, key=lambda m: m.get("kind", "person") != "person"):
                 self._create_member(installer, m, cause=root)
                 if m.get("owner"):
                     self.authz.write([("practice:main", "owner", member_ref(m["id"]))])
             # every part's types first: a practice's type may extend a module's, and each is checked with all in
-            self._install_types(installer, [(p, ""), *((m, m.id) for m in p.modules)], root)
+            self._install_types(installer, [(p, ""), *((m, m.id) for m in p.modules),
+                                            *((c, c.id) for c in p.connectors)], root)
             # the modules the practice builds on (``[practice] requires``) before its own workflows, which may start
             # theirs; then the practice; then the rest
             first = [m for m in p.modules if m.id in p.requires]
@@ -1398,12 +1439,16 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             for m in p.modules:
                 if m not in first:
                     self._install_definitions(installer, m, m.id, root, types=False)
+            for c in p.connectors:  # after the modules they work on
+                self._install_definitions(installer, c, c.id, root, types=False)
             # what the modules add to types, views and workflows they do not own, as ``install_module`` puts it in for
             # one installed alone: after every part's own definitions (what each adds to is then in), each module after
             # the ones it builds on, under its own install event
             self._defs_reset()
             for m in self._after_what_they_build_on(p.modules):
                 self._install_extensions(installer, m, mroots[m.id])
+            for c in p.connectors:
+                self._install_extensions(installer, c, croots[c.id])
             self._defs_reset()
             self._modules_changed()
         self._modules_noted()
@@ -1415,6 +1460,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         for m in p.modules:
             if demo and m.id not in replaced and m.module is not None and hasattr(m.module, "demo"):
                 m.module.demo(self)
+        for c in p.connectors:
+            if demo and c.module is not None and hasattr(c.module, "demo"):
+                c.module.demo(self)
 
     def as_of(self, days_ago: int, at: str = "09:00"):
         """For a demo's setup: within ``with hub.as_of(12, "14:30"):`` the clock reads that time on the day ``days_ago``
@@ -1630,6 +1678,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 return self.pack_problem or "the practice pack's code is not running"
             return None
         part = next((m for m in self.pack.modules if m.id == owner), None)
+        if part is None:
+            part = next((c for c in self.pack.connectors if c.id == owner), None)
+            if part is not None and part.module is None and part.module_sha256:
+                return self.connector_problems.get(owner) or f"the connector {owner} is not running"
         if part is None or (part.module is None and part.module_sha256):
             return self.module_problems.get(owner) or f"the module {owner} is not running"
         return None
@@ -1638,10 +1690,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         """In words, why a data provider a definition names is not loaded: a module whose code is not running (named
         with its reason: changed since it was reviewed, never installed), the practice pack's own code not running,
         or no installed part that has it."""
-        mods = dict(self.module_problems)
+        mods = {**self.module_problems, **self.connector_problems}
         near = [m for m in mods if name == m or name.startswith(m + "-")] or list(mods)
         if near:
-            return (f"data provider {name!r} is not loaded: " + "; ".join(f"the {m} module is not running ({mods[m]})"
+            return (f"data provider {name!r} is not loaded: " + "; ".join(f"the {m} {'connector' if m in self.connector_problems else 'module'} is not running ({mods[m]})"
                     for m in near))
         if self.pack_problem and self.pack and self.pack.module is None and self.pack.module_sha256:
             return f"data provider {name!r} is not loaded: the practice pack's code is not running ({self.pack_problem})"
@@ -1677,7 +1729,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                     raise Invalid(f"the module {m.id} would change the workflow {did}, not only add to it", redefined)
             src = self._extended_source(row["source"], m.id, fragment)
             self._check_source(kind, did, src)
-            self._put_version(actor, kind, did, src, f"Extended by the {m.id} module", m.id, root, f"{kind}.extended")
+            self._put_version(actor, kind, did, src, f"Extended by the {m.id} {m.kind}", m.id, root, f"{kind}.extended")
         broken = [p for kind, did in m.extensions for p in self._workflows_broken_by(kind, did)]
         if broken:
             raise Invalid(f"the module {m.id}'s additions would break workflows the practice runs", broken)

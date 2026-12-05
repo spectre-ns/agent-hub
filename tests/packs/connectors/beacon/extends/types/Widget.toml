@@ -1,0 +1,8 @@
+# What the beacon connector adds to every widget (a type of the kit module, which the connector needs).
+[[field]]
+name = "beacon_state"
+label = "Beacon state"
+type = "choice"
+choices = ["none", "ok", "lost"]
+by = "workflow"
+help = "where the widget's beacon stands"

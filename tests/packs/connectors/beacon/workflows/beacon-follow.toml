@@ -1,0 +1,36 @@
+id = "beacon-follow"
+title = "Follow a beacon"
+record = "Widget"
+summary = "A worker looks into a signal the beacon sent."
+
+[trigger]
+starters = ["kit-lead"]
+
+[start]
+to = "looking"
+
+[[state]]
+id = "looking"
+label = "Looking into it"
+tone = "active"
+
+[[state.work]]
+id = "look"
+title = "Look into the signal"
+kind = "task"
+role = "kit-worker"
+persons_only = true
+[[state.work.fields]]
+name = "finding"
+type = "text"
+required = true
+
+[[edge]]
+id = "looked"
+from = "looking"
+to = "looked"
+
+[[state]]
+id = "looked"
+label = "Looked into"
+tone = "done"

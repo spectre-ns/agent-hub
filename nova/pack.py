@@ -33,6 +33,11 @@ A **module** (``modules/<id>/module.toml``: document control, quality, product l
 ``[module]`` in place of ``[practice]``. It adds roles, data classes, grants, events, types, workflows, blocks, skills
 and views to whatever practice it is installed in; its workflow, block and view ids start with ``<module id>-``.
 
+A **connector** (``connectors/<id>/connector.toml``, ``nova/connectors.py``) comes from outside Nova (a code host, mail,
+chat) and attaches to the overlay (``connectors = ["<id>"]``, settings under ``[connectors.<id>]``) rather than sitting
+in the module stack: it has the same layout and hook tables as a module, ``needs`` modules the overlay requires, and
+adds only to those modules' definitions.
+
 Everything here is a first version: once installed, the practice owns it and changes it through change control.
 ``nova pack plan`` shows how a newer pack differs from what the practice runs, and ``pack upgrade`` turns the
 differences into proposals for a policy owner to approve.
@@ -125,7 +130,7 @@ class Pack:
     view_sources: dict = field(default_factory=dict)
     events: list = field(default_factory=list)
     version: str = "0"
-    kind: str = "practice"           # or "module"
+    kind: str = "practice"           # or "module", or "connector" (``nova/connectors.py``)
     modules: list = field(default_factory=list)   # overlay Packs (kind = "module") installed with this one
     module_sha256: str = ""          # of pack.py: written to the track at install and upgrade
     digest: str = ""                 # of every file in the module: what a second policy owner reviews
@@ -140,6 +145,8 @@ class Pack:
     base: str = ""                   # a custom overlay's: the pack it is built on (its ``base``); "" for a pack itself
     named_modules: dict = field(default_factory=dict)  # each module a ``modules`` list names: "overlay" or "pack", by
     #                                                    whose pack.toml names it (``module_reasons``)
+    connectors: list = field(default_factory=list)  # Packs (kind = "connector") the overlay attaches: from outside, not in the module stack
+    connector_settings: dict = field(default_factory=dict)  # the overlay's ``[connectors.<id>]`` tables: id -> settings
 
     @property
     def name(self) -> str:
@@ -149,7 +156,7 @@ class Pack:
         return str(self.dir)
 
     def all_parts(self) -> list["Pack"]:
-        return [self, *self.modules]
+        return [self, *self.modules, *self.connectors]
 
     # --- lookups, across the practice and its modules
     def event_label(self, action: str) -> str | None:
@@ -469,9 +476,9 @@ def _subjects(doc: dict, kind: str = "practice") -> list[dict]:
         raise ValueError("pack.toml: [subject] is written [[subjects]] (a practice may have several; the first is "
                          "the main one)")
     rows = doc.get("subjects", [])
-    if kind == "module":
+    if kind != "practice":
         if rows:
-            raise ValueError("module.toml: a module adds to a practice; the practice's [[subjects]] say who its work "
+            raise ValueError(f"{UNIT_FILES[kind]}: a {kind} adds to a practice; the practice's [[subjects]] say who its work "
                              "is about")
         return []
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
@@ -696,6 +703,9 @@ def load(name_or_path: str, kind: str = "practice", expect_sha256: str | None = 
             from None
 
 
+UNIT_FILES = {"practice": "pack.toml", "module": "module.toml", "connector": "connector.toml"}
+
+
 def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
           run_modules: bool | None = None, in_force: bool = False) -> Pack:
     layers = _layers(pack_dir, kind)
@@ -707,10 +717,14 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                             f"was installed (it was "
                             f"{expect_sha256[:12] or 'absent'}, it is {mod_sha[:12] or 'absent'} now): it is not run "
                             f"until a policy owner upgrades the module")
-    docs = [tomllib.loads((d / ("pack.toml" if kind == "practice" else "module.toml")).read_text()) for d in layers]
+    docs = [tomllib.loads((d / UNIT_FILES[kind]).read_text()) for d in layers]
     doc = _overlaid(docs)
-    if kind == "module":
-        doc["practice"] = doc.pop("module", {})
+    if kind in ("module", "connector"):
+        doc["practice"] = doc.pop(kind, {})
+        if kind == "connector":  # a connector says what it needs of the overlay; the loader reads that as requires
+            if "requires" in doc["practice"]:
+                raise ValueError(f"the connector {pack_dir.name}: it says needs, not requires")
+            doc["practice"]["requires"] = doc["practice"].pop("needs", [])
     skills = {}
     for p in [p for d in layers for p in sorted((d / "skills").glob("*.toml"))]:
         try:
@@ -724,7 +738,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     blocks = {}
     for p in [p for d in layers for p in sorted((d / "blocks").glob("*.toml"))]:
         blocks[tomllib.loads(p.read_text())["id"]] = p.read_text()
-    pack_id = doc["practice"].get("id") if kind == "module" else doc["practice"].get("kind", code_dir.name)
+    pack_id = doc["practice"].get("id") if kind != "practice" else doc["practice"].get("kind", code_dir.name)
     pack_id = pack_id or pack_dir.name
     from .contract import check_requires
     check_requires(f"the {kind} {pack_dir.name}", doc["practice"].get("requires_core"))
@@ -755,7 +769,10 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         raise ValueError("roles: 'everyone' is reserved: [grants.everyone] gives every member read access")
     if set(pack.grants.get("everyone", {})) - {"read"}:
         raise ValueError("grants.everyone: every member may be given read access only")
-    if kind == "module":
+    if kind == "connector":
+        from .connectors import check_ids
+        check_ids(pack, pack_dir, workflows, blocks)
+    elif kind == "module":
         if pack_id != pack_dir.name:
             raise ValueError(f"the module in {pack_dir.name}/ calls itself {pack_id}: a module's id is its directory's "
                              f"name, so the practice finds it again when it starts")
@@ -794,15 +811,18 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         pack.guards = dict(getattr(mod, "GUARDS", {}))
         pack.checks = dict(getattr(mod, "CHECKS", {}))
         pack.writes = dict(getattr(mod, "WRITES", {}))
-        pack.ticks = _ticks(getattr(mod, "TICKS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
-        pack.panels = _panels(getattr(mod, "PANELS", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
-        pack.pages = _pages(getattr(mod, "PAGES", {}), pack_id if kind == "module" else None, f"the {kind} {pack_dir.name}")
+        pack.ticks = _ticks(getattr(mod, "TICKS", {}), pack_id if kind != "practice" else None, f"the {kind} {pack_dir.name}")
+        pack.panels = _panels(getattr(mod, "PANELS", {}), pack_id if kind != "practice" else None, f"the {kind} {pack_dir.name}")
+        pack.pages = _pages(getattr(mod, "PAGES", {}), pack_id if kind != "practice" else None, f"the {kind} {pack_dir.name}")
         pack.outside = dict(getattr(mod, "OUTSIDE", {}))
         pack.unread = dict(getattr(mod, "UNREAD", {}))
         agree({"OUTSIDE": pack.outside, "UNREAD": pack.unread}, declared, unreadable, f"the {kind} {pack_dir.name}")
         pack.upgrades = dict(getattr(mod, "UPGRADES", {}))
     for m in pack.modules:
         add_module(pack, m)
+    if kind == "practice":  # what the overlay attaches from outside: checked against the modules it required
+        from .connectors import attach
+        attach(pack, doc.get("connectors"), run_code=run_code if run_modules is None else run_modules and run_code)
     if kind == "practice":  # [[subjects]] name types: each is defined by the practice or a module it requires or names
         defined = {t for part in pack.all_parts() for t in part.type_sources}
         for sub in pack.subjects:
@@ -1100,6 +1120,7 @@ def forked(pack: Pack) -> Pack:
     import copy
     new = copy.copy(pack)
     new.modules = list(pack.modules)
+    new.connectors = list(pack.connectors)
     for what in (*CODE_TABLES, *READ_TABLES):
         setattr(new, what, dict(getattr(pack, what)))
     new.built = list(pack.built)
