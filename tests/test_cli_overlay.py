@@ -29,11 +29,12 @@ def test_init_overlay_by_path(scratch):
     assert Hub(scratch).db.get_setting("overlay") == str(path.resolve())
 
 
-def test_unknown_overlay_and_missing_one(scratch):
+def test_unknown_overlay_and_missing_one(scratch, capsys):
     with pytest.raises(SystemExit, match="no overlay at nowhere"):
         cli.main(["--state", str(scratch), "init", "--overlay", "nowhere"])
-    with pytest.raises(SystemExit, match="name what to set up"):
+    with pytest.raises(SystemExit) as stopped:
         cli.main(["--state", str(scratch), "init"])
+    assert stopped.value.code == 2 and "name what to set up" in capsys.readouterr().err
 
 
 def test_overlay_commands_need_an_overlay(scratch):
