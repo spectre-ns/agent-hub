@@ -1082,7 +1082,7 @@ id = "draft"
 title = "Draft the note"
 kind = "task"
 role = "drafter"
-skill = "note-draft"
+skill = "accounting-note-draft"
 risk = "low"
 
 [[edge]]
@@ -1115,7 +1115,7 @@ to = "kept"
 id = "kept"
 label = "Kept"
 """
-NOTE_SKILL = """id = "note-draft"
+NOTE_SKILL = """id = "accounting-note-draft"
 title = "Draft a note"
 instructions = "Draft the note from what you read. You only draft."
 
@@ -1144,7 +1144,7 @@ kind = "agent"
 name = "Research agent"
 sponsor = "lee"
 roles = ["drafter"]
-profile = { model = "standin", max_risk = "low", skills = ["note-draft"] }
+profile = { model = "standin", max_risk = "low", skills = ["accounting-note-draft"] }
 
 [internet]
 agents = ["researcher"]
@@ -1166,17 +1166,17 @@ def note_pack(tmp_path_factory):
     shutil.copytree(here, copy, ignore=shutil.ignore_patterns("__pycache__"))
     (copy / "types" / "Note.toml").write_text(NOTE)
     (copy / "workflows" / "note-research.toml").write_text(NOTE_FLOW)
-    (copy / "skills" / "note-draft.toml").write_text(NOTE_SKILL)
+    (copy / "skills" / "accounting-note-draft.toml").write_text(NOTE_SKILL)
     toml = (copy / "pack.toml").read_text().replace('record_types = ["Client", "Meeting", "Complaint"]',
                                                     'record_types = ["Client", "Meeting", "Complaint", "Note"]')
     (copy / "pack.toml").write_text(toml + NOTE_PACK)
-    (copy / "pack.py").write_text((copy / "pack.py").read_text() + f"""
+    (copy / "scripts" / "standins.py").write_text((copy / "scripts" / "standins.py").read_text() + f"""
 
 def standin_note_draft(ctx):
     return {{"answer": {{"title": "Stranger's title", "body": {STRANGER!r}}}, "reason": "drafted"}}
 
 
-STANDINS["note-draft"] = standin_note_draft
+STANDINS["accounting-note-draft"] = standin_note_draft
 """)
     return str(copy)
 

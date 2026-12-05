@@ -2,6 +2,8 @@
 # trade (types, roles, data classes, grants, workflows, code) is the module it requires, kit. Invented, and neutral.
 # tests/test_thin_root.py loads it with the module found in tests/packs/thin-modules.
 
+base = "base"
+
 [practice]
 requires_core = "1"
 id = "marina"

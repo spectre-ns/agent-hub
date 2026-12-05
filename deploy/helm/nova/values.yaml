@@ -6,7 +6,7 @@ image:
   tag: "0.1.0"
   pullPolicy: IfNotPresent
 
-pack: harbourview    # the practice (an overlay or a pack), set up by the init job on first install
+overlay: harbourview    # the practice (an overlay), set up by the init job on first install
 
 # Nova's secret (it seals the track and signs sessions): an existing Secret, never a value in this file.
 #   kubectl create secret generic nova-secret --from-literal=NOVA_SECRET="$(openssl rand -hex 32)"

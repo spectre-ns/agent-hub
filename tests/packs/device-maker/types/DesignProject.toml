@@ -187,9 +187,9 @@ by = "workflow"
 requires = ["transfer"]
 label = "Submit the transfer for review"
 # the risk management file approved, management accepting the residual risk, before production makes it (ISO 14971
-# clause 9; 7.1): md.risk-file-approved in the pack's pack.py
+# clause 9; 7.1): device-maker.risk-file-approved in the overlay's scripts
 [[lifecycle.transition.check]]
-code = "md.risk-file-approved"
+code = "device-maker.risk-file-approved"
 
 [[lifecycle.transition]]
 from = ["planning", "inputs", "outputs", "verification", "validation", "transfer"]

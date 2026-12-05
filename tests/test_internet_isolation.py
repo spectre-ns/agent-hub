@@ -816,7 +816,7 @@ def _installed(tmp_path, monkeypatch):
     """OpenTeams installed from a copy of its files (the state, and the copy's pack.toml)."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     monkeypatch.delenv(web_access.ENV, raising=False)
-    copy = tmp_path / "packs" / "openteams"
+    copy = tmp_path / "overlays" / "openteams"
     shutil.copytree(ROOT / "overlays" / "openteams", copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
     Hub(state, pack=str(copy)).install(str(copy))

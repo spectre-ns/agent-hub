@@ -5,7 +5,7 @@ A pack depends on the core, never the other way. The core reads a pack's records
 record schemas (Apache Avro 1.11 JSON form), versioned with ``CORE_CONTRACT``:
 
     nova contract export                  the core's base types
-    nova contract export --pack <dir>     and the pack's types, each naming the base it extends
+    nova contract export --overlay <dir>  and the overlay's (or --module's) types, each naming the base it extends
 
 A pack says which contract it was written for (``requires_core = "1"`` in ``[practice]``, or ``[module]``); a core
 with another major version refuses to load it rather than read its records wrongly. Within a major version the

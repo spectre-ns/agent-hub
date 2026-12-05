@@ -54,6 +54,8 @@
 #  installed before keeps its device as its subject on its own; the rest waits for a policy owner's upgrade.
 version = "7"
 
+base = "base"
+
 [practice]
 requires_core = "1.2"
 id = "fundy-medical"
@@ -219,4 +221,4 @@ kind = "agent"
 name = "Complaint agent"
 sponsor = "omar"
 roles = ["complaint-intake"]
-profile = { max_risk = "medium", skills = ["complaint-triage", "mdr-draft"] }
+profile = { max_risk = "medium", skills = ["device-maker-complaint-triage", "device-maker-mdr-draft"] }

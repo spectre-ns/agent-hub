@@ -46,7 +46,7 @@ spec:
         - name: init
           image: {{ include "ph.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["init", "--if-new", "--pack", "{{ .Values.pack }}"]
+          args: ["init", "--if-new", "--overlay", "{{ .Values.overlay }}"]
           env: {{- include "ph.env" . | nindent 12 }}
           {{- with .Values.hub.envFrom }}
           envFrom: {{- toYaml . | nindent 12 }}

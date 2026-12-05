@@ -1,6 +1,6 @@
 """nova: set up a practice, serve it, run its agents, check its track.
 
-    nova init --overlay harbourview --demo      an overlay by example name or path (--pack still works)
+    nova init --overlay harbourview --demo      an overlay by example name or path
     nova overlay status|review|upgrade           the installed overlay, under change control
     nova serve --dev                             web + API on http://127.0.0.1:8200/
     nova portal serve --dev --token-file portal.token   the booking portal on http://127.0.0.1:8210/,
@@ -34,7 +34,6 @@ Configuration is by environment, so secrets never sit in files the hub writes:
     MEDPLUM_URL, MEDPLUM_CLIENT_ID, MEDPLUM_CLIENT_SECRET   keep records in Medplum
     KEYCLOAK_URL, KEYCLOAK_REALM, KEYCLOAK_CLIENT_SECRET    accept Keycloak tokens (client ``nova``)
     NOVA_COLLABORA_URL, NOVA_WOPI_BASE, NOVA_COLLABORA_DISCOVERY_URL   office documents (Collabora)
-    NOVA_PACKS       where packs live (default: packs/ next to the source)
     NOVA_OVERLAYS    where custom overlays live: a path list (default: overlays/ next to the source, the examples)
     OLLAMA_URL, LITELLM_URL, LITELLM_API_KEY, ANTHROPIC_API_KEY, NOVA_ALLOW_EXTERNAL_MODELS   model backends
     NOVA_DEFAULT_MODEL   the model a new agent is given when it names none (default ollama/qwen3.5:4b)
@@ -128,13 +127,12 @@ def _resolve_overlay(what: str) -> str:
 def cmd_init(args):
     sd = state_dir(args)
     overlay = getattr(args, "overlay", None)
-    if overlay:
-        args.pack = _resolve_overlay(overlay)
-    elif not args.pack:
-        print("name what to set up: --overlay <path or example name> (or --pack, until it is removed)", file=sys.stderr)
+    if not overlay:
+        print("name what to set up: --overlay <path or example name>", file=sys.stderr)
         raise SystemExit(2)
+    path = _resolve_overlay(overlay)
     try:
-        packmod.find(args.pack)  # refused (not found, in two places, kept in the wrong one) before anything is dropped
+        packmod.load(path, run_code=False)  # refused (not an overlay on the base, unreadable) before anything is dropped
     except (FileNotFoundError, ValueError) as exc:
         raise SystemExit(str(exc)) from None
     with database() as store:
@@ -148,13 +146,12 @@ def cmd_init(args):
             kept = _set_aside_anchors(store, sd)  # the dropped track's: the new hub's start afresh
             store.drop_database()
         name = store.name
-    hub = build_hub(args, pack=args.pack)
-    hub.install(args.pack, demo=args.demo)
-    if overlay:
-        hub.db.set_setting("overlay", str(hub.pack.dir))  # alongside `pack`: later commands know the overlay
+    hub = build_hub(args, pack=path)
+    hub.install(path, demo=args.demo)
+    hub.db.set_setting("overlay", str(hub.pack.dir))  # alongside `pack`: later commands know the overlay
     p = hub.practice
-    print(f"{p.get('name')} is set up in the database {name} (state in {sd}/) with the {args.pack} "
-          f"{'overlay' if overlay else 'pack'}: "
+    print(f"{p.get('name')} is set up in the database {name} (state in {sd}/) with the {overlay} "
+          f"overlay: "
           f"{len(hub.members())} members, "
           f"{len(hub.workflows())} workflows" + (", demo records and work" if args.demo else "") + ".")
     anchors = _anchors_path(sd)
@@ -175,7 +172,7 @@ def cmd_serve(args):
     from .web.server import serve
     hub = build_hub(args)
     if not hub.pack:
-        raise SystemExit("no practice here yet; run `nova init --pack <pack>` first")
+        raise SystemExit("no practice here yet; run `nova init --overlay <overlay>` first")
     oidc = None
     if os.environ.get("KEYCLOAK_URL"):
         from .integrations.keycloak import HUB_CLIENT, KeycloakAuth
@@ -1020,7 +1017,7 @@ def cmd_openfga_init(args):
 
     local = Hub(state_dir(args))
     if not local.pack:
-        raise SystemExit("run `nova init --pack <pack>` first; the local tuples are copied into the new store")
+        raise SystemExit("run `nova init --overlay <overlay>` first; the local tuples are copied into the new store")
     name = local.practice.get("id", "practice")
     store = post("/stores", {"name": f"nova-{name}"})
     model = post(f"/stores/{store['id']}/authorization-models", model_json())
@@ -1038,15 +1035,12 @@ def cmd_keycloak_realm(args):
 
 
 def cmd_contract_export(args):
-    """The core's data contract (Avro), and, given a pack or module, how its types extend the core's."""
+    """The core's data contract (Avro), and, given an overlay or module, how its types extend the core's."""
     from . import contract, schema
     from .pack import find
     types = []
-    if args.pack:
-        try:
-            d = find(args.pack, "practice")
-        except FileNotFoundError:
-            d = find(args.pack, "module")
+    if args.overlay or args.module:
+        d = find(args.overlay, "practice") if args.overlay else find(args.module, "module")
         types = list(schema.parse_all({f.name: f.read_text() for f in sorted((d / "types").glob("*.toml"))}).values())
     print(json.dumps(contract.export(types), indent=2, default=decimals.jsonable))
 
@@ -1070,10 +1064,8 @@ def main(argv=None):
 
     p = sub.add_parser("init", help="set up a practice from an overlay")
     p.add_argument("--overlay", help="the overlay to set up: a directory holding one, or the name of an example "
-                                     "under overlays/")
-    p.add_argument("--pack", default=None, help="the practice pack or overlay to set up: a name under packs/ "
-                                                 "or the overlays, or a directory")
-    p.add_argument("--demo", action="store_true", help="add the pack's demo records and start some work")
+                                     "under overlays/ (required)")
+    p.add_argument("--demo", action="store_true", help="add the overlay's demo records and start some work")
     p.add_argument("--force", action="store_true",
                    help="replace an existing practice: drops its database and sets its track's anchors aside")
     p.add_argument("--if-new", action="store_true",
@@ -1336,10 +1328,11 @@ def main(argv=None):
     p.add_argument("--redirect", default="http://localhost:8200/*")
     p.set_defaults(fn=cmd_keycloak_realm)
 
-    ct = sub.add_parser("contract", help="the data contract between the core and the packs").add_subparsers(
+    ct = sub.add_parser("contract", help="the data contract between the core and its modules and overlays").add_subparsers(
         dest="sub", required=True)
-    p = ct.add_parser("export", help="print the core's base types as Avro schemas (and a pack's extensions of them)")
-    p.add_argument("--pack", help="a practice pack or module (name or directory)")
+    p = ct.add_parser("export", help="print the core's base types as Avro schemas (and an overlay's or a module's extensions of them)")
+    p.add_argument("--overlay", help="an overlay (name or directory)")
+    p.add_argument("--module", help="a module (name or directory)")
     p.set_defaults(fn=cmd_contract_export)
 
     p = sub.add_parser("mcp", help="bridge one of Nova's MCP servers to stdio (for clients that start a command)")

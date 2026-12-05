@@ -169,22 +169,6 @@ def test_an_overlay_can_not_stand_on_itself_as_the_base(tmp_path, monkeypatch):
         packmod.load(str(base), run_code=False)
 
 
-def test_base_as_a_pack_name_is_still_a_pack_when_one_is_named_so(tmp_path, monkeypatch):
-    """``base = "<pack>"`` is as it was: a pack on the packs directory is the base, and a base that is an overlay is
-    refused."""
-    pack = str(ROOT / "tests" / "packs" / "neutral")
-    d = tmp_path / "client" / "northside"
-    d.mkdir(parents=True)
-    (d / "pack.toml").write_text(f'base = "{pack}"\n[practice]\nname = "Northside"\n')
-    p = packmod.load(str(d), run_code=False, run_modules=False)
-    assert p.base == pack and p.subject_type == "Holder"
-    over = tmp_path / "client" / "other"
-    over.mkdir()
-    (over / "pack.toml").write_text(f'base = "{d}"\n[practice]\nname = "Other"\n')
-    with pytest.raises(ValueError, match="custom overlay itself"):
-        packmod.load(str(over), run_code=False)
-
-
 def test_an_overlay_on_the_base_installs_its_modules_and_runs(tmp_path):
     d = _overlay(tmp_path, head='requires = ["gadgets>=2", "tags>=1"]\n')
     state = tmp_path / "state"

@@ -160,7 +160,7 @@ def guard_income(values, ctx):
     return ["income may not be over 1000"] if float(values.get("income") or 0) > 1000 else []
 
 
-GUARDS = {"return-prep": guard_income}
+GUARDS = {"accounting-return-prep": guard_income}
 '''
 
 
@@ -171,9 +171,9 @@ def test_an_answer_is_not_taken_unchecked_while_the_code_that_checks_it_waits_fo
     import shutil
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "accounting"
+    copy = tmp_path / "overlays" / "accounting"
     shutil.copytree(ROOT / "tests" / "packs" / "accounting", copy, ignore=shutil.ignore_patterns("__pycache__"))
-    code = copy / "pack.py"
+    code = copy / "scripts" / "standins.py"
     code.write_text(code.read_text() + GUARD)
     state = tmp_path / "state"
     Hub(state, pack=str(copy)).install(str(copy))
@@ -185,14 +185,14 @@ def test_an_answer_is_not_taken_unchecked_while_the_code_that_checks_it_waits_fo
 
     hub = Hub(state)
     agent = M(hub, "prep-agent")
-    assert hub.pack_problem is None and "return-prep" in hub.pack.guards
+    assert hub.pack_problem is None and "accounting-return-prep" in hub.pack.guards
     first, item = a_return(hub, "Avery")
     with pytest.raises(Invalid, match="does not pass"):
         hub.engine.complete(agent, item, {"income": 52000, "summary": "over the line"})
     hub.engine.complete(agent, item, {"income": 900, "summary": "within the line"})  # on to the partner's review
     waiting, item = a_return(hub, "Blake")
 
-    code.write_text(code.read_text() + "\n# a newer image ships a newer pack.py\n")
+    code.write_text(code.read_text() + "\n# a newer image ships a newer script\n")
     hub = Hub(state)
     agent = M(hub, "prep-agent")
     assert hub.pack_problem and hub.pack.guards == {}  # the changed code is not run

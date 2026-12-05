@@ -1,8 +1,8 @@
-"""A thin root: a pack that is only the practice (its words, people, portal, calendar and subjects) over a domain
-module it requires (``[practice] requires``), which holds the trade: the subject type, roles, data classes, grants,
-workflows and code. Every setting of the root that names a role, a data class, a type or a workflow may name the
-module's, the module's ``facts`` answers for its own subjects, and a root with no pack.py is reviewed, installed and
-upgraded as one with code is. The fixtures: tests/packs/thin-root (marina) over tests/packs/thin-modules/kit."""
+"""A thin root: an overlay on the base organization that is only the practice (its words, people, portal, calendar and
+subjects) over a domain module it requires (``[practice] requires``), which holds the trade: the subject type, roles,
+data classes, grants, workflows and code. Every setting of the root that names a role, a data class, a type or a
+workflow may name the module's, the module's ``facts`` answers for its own subjects, and a root with no code of its own
+is reviewed, installed and upgraded as one with code is. The fixtures: tests/packs/thin-root (marina) over tests/packs/thin-modules/kit."""
 
 import shutil
 from pathlib import Path
@@ -209,18 +209,6 @@ def test_a_root_with_no_code_opens_with_no_problem_about_code(tmp_path):
     assert again.pack_problem is None and again.pack.module is None
 
 
-# ------------------------------------------------------------------------------------------------- an overlay
-def test_an_overlay_on_a_thin_root_loads(tmp_path):
-    d = tmp_path / "harbour"
-    d.mkdir()
-    (d / "pack.toml").write_text(f'base = "{THIN}"\n[practice]\nname = "Harbour Kit Shop"\n')
-    p = packmod.load(str(d), run_code=False)
-    assert p.base and p.practice["name"] == "Harbour Kit Shop" and p.requires == ["kit"]
-    assert [m.id for m in p.modules] == ["kit"] and p.subject_type == "Widget" and "kit-lead" in p.role_ids()
-    full = packmod.load(str(d))  # and with the module's code run
-    assert full.facts({"resourceType": "Widget", "id": "z"}) == {"Kit says": "widget z"}
-
-
 def test_a_grant_the_root_gives_a_module_s_role_is_taken_back_when_a_reviewed_upgrade_drops_it(marina, tmp_path):
     """The root's own grants (here, on the module's role and data class) are the root's to give and to drop; the
     module's grants to the same role stay."""
@@ -239,12 +227,10 @@ def test_a_grant_the_root_gives_a_module_s_role_is_taken_back_when_a_reviewed_up
     assert root_grant not in held() and module_grant in held()
 
 
-def test_a_root_that_gains_code_after_it_was_reviewed_without_any_does_not_run_it(tmp_path):
-    """A root installed with no pack.py has an empty code hash sealed; a pack.py that turns up later is code nobody
-    reviewed: it is not run, and the hub says so until the owners review and upgrade."""
-    state, root = tmp_path / "state", tmp_path / "root"
+def test_a_root_that_gains_a_pack_py_is_refused(tmp_path):
+    """An overlay brings no pack.py: its own code is scripts/, reviewed by digest, and a module brings the rest."""
+    root = tmp_path / "root"
     shutil.copytree(THIN, root)
-    Hub(state, pack=str(root)).install(str(root))
     (root / "pack.py").write_text("def facts(rec):\n    return {'Root says': 'hello'}\n")
-    again = Hub(state)
-    assert again.pack_problem and again.pack.module is None
+    with pytest.raises(ValueError, match="brings no pack.py or lib/"):
+        packmod.load(str(root), run_code=False)

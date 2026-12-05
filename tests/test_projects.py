@@ -676,11 +676,6 @@ def test_it_names_no_practice_and_no_shared_pack_installs_it_by_default():
     for word in ("patient", "diagnos", "physician", "Patient", "Practitioner", "Observation", "lighthouse", "Lighthouse",
                  "clinic", "Clinic", "accounting", "tax"):
         assert word not in text, word
-    # optional: no shared pack installs it by default (a custom overlay names the modules its own practice runs)
-    import tomllib
-    for p in (ROOT / "packs").rglob("pack.toml"):
-        doc = tomllib.loads(p.read_text())
-        assert doc.get("base") or "project-management" not in doc.get("modules", []), p
 
 
 def test_its_record_views_list_what_names_the_project_the_epic_and_the_release(firm):

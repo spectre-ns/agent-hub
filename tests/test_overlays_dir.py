@@ -1,8 +1,8 @@
-"""Custom overlays live apart from the packs: ``overlays/`` beside the source holds the examples and demos, and a
-client's own normally live in the client's repository, found through ``NOVA_OVERLAYS`` (a path list) or passed by
-path. A name is looked up in ``packs/`` then the overlays and is refused if both hold it; a pack that names a base is
-not kept among the packs, nor an overlay that names none among the overlays; an overlay by path works anywhere; and a
-hub installed from an overlay's old place opens from where it is now, held to the digest put into force."""
+"""Overlays: ``overlays/`` beside the source holds the examples and demos, and a client's own normally live in the
+client's repository, found through ``NOVA_OVERLAYS`` (a path list) or passed by path. A name is looked up in the
+overlays directories and is refused if two hold it; a practice stands on the base organization (``base = "base"``) and
+nothing else (no pack root, no overlay on an overlay); an overlay by path works anywhere; and a hub installed from an
+overlay's old place opens from where it is now, held to the digest put into force."""
 
 import os
 import shutil
@@ -16,39 +16,21 @@ from nova import pack as packmod
 from nova.hub import Hub
 
 ROOT = Path(__file__).resolve().parent.parent
-IGNORE = shutil.ignore_patterns("__pycache__")
-PACK = ROOT / "tests" / "packs" / "neutral"   # a pack for an overlay to build on
 
 
-def _overlay(where: Path, name: str = "northside", base: str | None = str(PACK)) -> Path:
+def _overlay(where: Path, name: str = "northside", base: str | None = "base") -> Path:
     d = where / name
     d.mkdir(parents=True)
-    (d / "pack.toml").write_text((f'base = "{base}"\n' if base else "") + '[practice]\nname = "Northside"\n')
+    (d / "pack.toml").write_text((f'base = "{base}"\n' if base else "") + '[practice]\nname = "Northside"\n'
+                                 'timezone = "America/Halifax"\n')
     return d
 
 
-def test_a_name_is_found_among_the_packs_and_among_the_overlays(monkeypatch):
-    with monkeypatch.context() as m:
-        m.setattr(packmod, "PACKS_DIR", PACK.parent)
-        assert packmod.find("neutral") == PACK
+def test_a_name_is_found_among_the_overlays(monkeypatch):
     for name in ("harbourview", "tidewater", "openteams"):
         assert packmod.find(name) == ROOT / "overlays" / name
-        assert not (ROOT / "packs" / name).exists()
         p = packmod.load(name, run_code=False, run_modules=False)
-        assert p.base and p.name == name  # shown by its name, not its place
-
-
-def test_a_name_in_both_is_refused_not_picked(tmp_path, monkeypatch):
-    packs, overlays = tmp_path / "packs", tmp_path / "overlays"
-    shutil.copytree(PACK, packs / "twin", ignore=IGNORE)
-    _overlay(overlays, "twin")
-    monkeypatch.setattr(packmod, "PACKS_DIR", packs)
-    monkeypatch.setattr(packmod, "OVERLAYS_DIRS", [overlays])
-    with pytest.raises(ValueError, match="more than one place"):
-        packmod.find("twin")
-    # naming the one meant, by path, is how it is done
-    assert packmod.find(str(packs / "twin")) == (packs / "twin").resolve()
-    assert packmod.find(str(overlays / "twin")) == (overlays / "twin").resolve()
+        assert p.base == "base" and p.name == name  # shown by its name, not its place
 
 
 def test_the_same_name_in_two_overlay_directories_is_refused_too(tmp_path, monkeypatch):
@@ -59,32 +41,23 @@ def test_the_same_name_in_two_overlay_directories_is_refused_too(tmp_path, monke
         packmod.find("northside")
 
 
-def test_a_pack_that_names_a_base_does_not_belong_among_the_packs(tmp_path, monkeypatch):
-    packs = tmp_path / "packs"
-    shutil.copytree(PACK, packs / "neutral", ignore=IGNORE)
-    shutil.copytree(ROOT / "overlays" / "harbourview", packs / "harbourview")
-    monkeypatch.setattr(packmod, "PACKS_DIR", packs)
-    monkeypatch.setattr(packmod, "OVERLAYS_DIRS", [tmp_path / "none"])
-    for how in ("harbourview", str(packs / "harbourview")):
-        with pytest.raises(ValueError, match="belongs among the overlays"):
-            packmod.find(how)
-    assert packmod.find("neutral").name == "neutral"  # the pack itself is as it was
-
-
-def test_an_overlay_directory_holds_overlays_only(tmp_path, monkeypatch):
-    overlays = tmp_path / "overlays"
-    shutil.copytree(PACK, overlays / "yard", ignore=IGNORE)
-    monkeypatch.setattr(packmod, "OVERLAYS_DIRS", [overlays])
-    for how in ("yard", str(overlays / "yard")):
-        with pytest.raises(ValueError, match="is a pack, not an overlay"):
-            packmod.find(how)
+def test_a_practice_that_names_no_base_or_another_one_than_the_base_organization_is_refused(tmp_path):
+    """No pack root any more: a practice says ``base = "base"``; it may not build on a pack, nor on another overlay."""
+    d = _overlay(tmp_path / "a", base=None)
+    with pytest.raises(ValueError, match="names no base"):
+        packmod.load(str(d), run_code=False)
+    other = _overlay(tmp_path / "b", "yard", base="base")
+    d = _overlay(tmp_path / "c", base=str(other))
+    with pytest.raises(ValueError, match="not on another overlay or a pack"):
+        packmod.load(str(d), run_code=False)
+    assert packmod.load(str(other), run_code=False).base == "base"
 
 
 def test_an_overlay_by_path_works_anywhere(tmp_path):
-    for where in (tmp_path / "client" / "repo", tmp_path / "packs", tmp_path / "overlays"):
+    for where in (tmp_path / "client" / "repo", tmp_path / "somewhere", tmp_path / "overlays"):
         d = _overlay(where)
         p = packmod.load(str(d), run_code=False, run_modules=False)
-        assert p.base == str(PACK) and p.practice["name"] == "Northside" and p.name == str(d.resolve())
+        assert p.base == "base" and p.practice["name"] == "Northside" and p.name == str(d.resolve())
         shutil.rmtree(d)
 
 
@@ -110,12 +83,12 @@ def test_overlays_outside_the_repository_are_found_through_NOVA_OVERLAYS(tmp_pat
 
 
 def test_a_hub_installed_from_an_overlay_s_old_place_opens_from_where_it_is_now(tmp_path, monkeypatch):
-    """Rule: a hub keeps the directory it was installed from; when that is gone (the overlays moved out of ``packs/``,
-    or into a client's repository) the pack of that name is found again, and the hub opens with its pack in force:
+    """Rule: a hub keeps the directory it was installed from; when that is gone (the overlays moved out of the repository,
+    or into a client's repository) the overlay of that name is found again, and the hub opens with it in force:
     no problem, the subject it was installed with, its track whole. The digest covers the files and their names inside
-    the pack, never where the pack is, so nothing reads as changed."""
+    the overlay, never where it is, so nothing reads as changed."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    old, new = tmp_path / "old" / "packs", tmp_path / "new" / "overlays"
+    old, new = tmp_path / "old" / "overlays", tmp_path / "new" / "overlays"
     shutil.copytree(ROOT / "overlays" / "harbourview", old / "harbourview")
     state = tmp_path / "state"
     hub = Hub(state, pack=str(old / "harbourview"))
@@ -163,26 +136,19 @@ def test_the_digest_does_not_cover_where_a_pack_is(tmp_path):
     assert packmod.digest(a) == packmod.digest(b) == packmod.digest(ROOT / "overlays" / "harbourview")
 
 
-def test_an_overlay_on_the_base_organization_is_kept_among_the_overlays(tmp_path, monkeypatch):
-    """``base = "base"`` names the base organization shipped with Nova, so the practice is an overlay: found by name among
-    the overlays, refused among the packs, and by path anywhere."""
+def test_an_overlay_on_the_base_organization_is_found_by_name_among_the_overlays(tmp_path, monkeypatch):
+    """``base = "base"`` names the base organization shipped with Nova: the overlay is found by name among the
+    overlays, and by path anywhere."""
     mods = Path(__file__).parent / "packs" / "base-modules"
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
-    packs, overlays = tmp_path / "packs", tmp_path / "overlays"
-    packs.mkdir(parents=True)
-    for where in (packs, overlays):
-        d = where / "shopfront"
-        d.mkdir(parents=True)
-        (d / "pack.toml").write_text(
-            'base = "base"\nrequires = ["gadgets>=2"]\n[practice]\nname = "Shopfront"\ntimezone = "America/Halifax"\n'
-            '[[subjects]]\ntype = "Gadget"\n')
-    monkeypatch.setattr(packmod, "PACKS_DIR", packs)
+    overlays = tmp_path / "overlays"
+    d = overlays / "shopfront"
+    d.mkdir(parents=True)
+    (d / "pack.toml").write_text(
+        'base = "base"\nrequires = ["gadgets>=2"]\n[practice]\nname = "Shopfront"\ntimezone = "America/Halifax"\n'
+        '[[subjects]]\ntype = "Gadget"\n')
     monkeypatch.setattr(packmod, "OVERLAYS_DIRS", [overlays])
-    with pytest.raises(ValueError, match="belongs among the overlays"):
-        packmod.find(str(packs / "shopfront"))
-    (packs / "shopfront" / "pack.toml").unlink()
-    (packs / "shopfront").rmdir()
-    assert packmod.find("shopfront") == (overlays / "shopfront").resolve()
+    assert packmod.find("shopfront") == d.resolve()
     p = packmod.load("shopfront", run_code=False)
     assert p.base == "base" and p.name == "shopfront" and p.subject_type == "Gadget"
     # the base organization is found where Nova ships it, whichever directory the overlays are kept in

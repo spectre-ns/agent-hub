@@ -1,4 +1,4 @@
-id = "mdr-draft"
+id = "device-maker-mdr-draft"
 title = "Draft an adverse event report"
 instructions = """
 A person in regulatory affairs decided a complaint is reportable to a regulator: draft the report from the complaint

@@ -1,4 +1,6 @@
-# A small accounting practice, to show the core knows nothing about medicine. Fictional.
+# A small accounting practice, to show the core knows nothing about medicine. Fictional. An overlay on the base
+# organization (types of its own, no module); its stand-in answer is scripts/standins.py.
+base = "base"
 
 [practice]
 requires_core = "1"
@@ -77,4 +79,4 @@ kind = "agent"
 name = "Preparation agent"
 sponsor = "lee"
 roles = ["preparer"]
-profile = { model = "standin", max_risk = "medium", skills = ["return-prep"] }
+profile = { model = "standin", max_risk = "medium", skills = ["accounting-return-prep"] }

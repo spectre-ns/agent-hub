@@ -19,7 +19,7 @@ from nova.web.records_pages import Download
 from nova.web.server import App
 
 ROOT = Path(__file__).resolve().parent.parent
-SHIPPED = sorted(glob.glob(str(ROOT / "packs/*/workflows/*.toml")) + glob.glob(str(ROOT / "overlays/*/workflows/*.toml")) + glob.glob(str(ROOT / "modules/*/workflows/*.toml"))
+SHIPPED = sorted(glob.glob(str(ROOT / "overlays/*/workflows/*.toml")) + glob.glob(str(ROOT / "modules/*/workflows/*.toml"))
                  + glob.glob(str(ROOT / "tests/packs/*/workflows/*.toml")))
 B = f"{{{bpmn.BPMN}}}"
 

@@ -25,7 +25,7 @@ id = "prepare"
 title = "Prepare the return"
 kind = "task"
 role = "preparer"
-skill = "return-prep"
+skill = "accounting-return-prep"
 risk = "medium"
 context = ["record:tax", "record:profile", "input"]
 

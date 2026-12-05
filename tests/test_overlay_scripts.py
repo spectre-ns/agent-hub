@@ -1,7 +1,7 @@
 """An overlay's ``scripts/``: automation scripts and a demo script, code reviewed by digest like a module's. A changed
 script is not run until a policy owner reviews it and another upgrades to it; its hooks (the tables a module's pack.py
 declares) join the practice's under the overlay's own name; ``init --demo`` runs the required modules' demos, then the
-overlay's. The fixture: an overlay "harbour" on tests/packs/thin-root (over the kit module in tests/packs/thin-modules)."""
+overlay's. The fixture: an overlay "harbour", a copy of tests/packs/thin-root (over the kit module in tests/packs/thin-modules)."""
 
 import shutil
 from pathlib import Path
@@ -49,10 +49,9 @@ def modules_on_offer(tmp_path, monkeypatch):
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
 
 
-def _overlay(tmp_path, scripts: dict | None = None, base: str = THIN) -> Path:
+def _overlay(tmp_path, scripts: dict | None = None) -> Path:
     d = tmp_path / "overlays" / "harbour"
-    d.mkdir(parents=True)
-    (d / "pack.toml").write_text(f'base = "{base}"\n[practice]\nname = "Harbour Kit Shop"\n')
+    shutil.copytree(THIN, d, ignore=IGNORE)
     if scripts is not None:
         (d / "scripts").mkdir()
         for name, src in scripts.items():
@@ -197,7 +196,7 @@ def test_scripts_are_python_files_with_python_names(tmp_path):
     (d / "scripts" / "notes.md").write_text("changed\n")
     assert packmod.load(str(d), run_code=False).digest != before.digest
     (d / "pack.py").write_text("x = 1\n")
-    with pytest.raises(ValueError, match="its own is scripts/"):
+    with pytest.raises(ValueError, match="its own code is scripts/"):
         packmod.load(str(d), run_code=False)
 
 

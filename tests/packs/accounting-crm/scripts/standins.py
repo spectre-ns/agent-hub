@@ -1,10 +1,4 @@
-"""Lighthouse Accounting: a stand-in answer and a summary. Nothing here is medical."""
-
-
-def summarize(rec):
-    if rec.get("resourceType") == "TaxSlip":
-        return f"{rec.get('kind')} {rec.get('amount')}"
-    return None  # the core names the rest from their types
+"""Lighthouse Accounting: a stand-in answer. Nothing here is medical."""
 
 
 def standin_return_prep(ctx):
@@ -16,4 +10,4 @@ def standin_return_prep(ctx):
             "reason": "added up the slips"}
 
 
-STANDINS = {"return-prep": standin_return_prep}
+STANDINS = {"accounting-crm-return-prep": standin_return_prep}

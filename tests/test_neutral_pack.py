@@ -39,8 +39,8 @@ def test_the_outbox_is_read_under_the_practice_s_own_message_class(hub, yard):  
     assert _app(hub)._may_open_outbox(hub.member("jo"))   # the front desk reads the clinic's correspondence
 
 
-def test_setting_up_a_practice_names_its_pack():
-    """``init`` has no pack it assumes."""
+def test_setting_up_a_practice_names_its_overlay():
+    """``init`` has no overlay it assumes."""
     from nova import cli
     with pytest.raises(SystemExit) as stopped:
         cli.main(["init"])

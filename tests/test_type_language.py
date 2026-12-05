@@ -29,7 +29,7 @@ def ok(src: str) -> schema.RecordType:
 
 def test_every_shipped_type_still_parses():
     """The allow-lists are what parse reads: every type a pack, module or test pack ships is within them."""
-    paths = [p for pat in ("packs/*/types", "packs/*/extends/types", "modules/*/types", "modules/*/extends/types",
+    paths = [p for pat in ("overlays/*/types", "modules/*/types", "modules/*/extends/types",
                            "tests/packs/*/types") for p in glob.glob(str(ROOT / pat / "*.toml"))]
     assert paths
     unknown = []
@@ -226,22 +226,20 @@ def test_a_type_s_key_is_its_own_or_one_taken_from_its_label():
 
 def test_every_shipped_type_has_a_key_no_other_shipped_type_has():
     """Shipped types set their keys, unlike in any pack and module they may be installed beside: a module installs
-    into any practice. (Two packs are never in one hub, so a pack's type may share a key with another pack's.) A type
-    under one of its own pack's types shares its parent's key, as a family does (an Individual is a CLI, as a Business
-    is). A custom overlay's type may be a kind of one of its base's types, as the hub reads an overlay with its base."""
+    into any practice. (Two overlays are never in one hub, so an overlay's type may share a key with another's.) A type
+    under one of its own overlay's types shares its parent's key, as a family does (an Individual is a CLI, as a Business
+    is)."""
     import tomllib
 
     def parent_of(p, doc):
         part = Path(p).parent.parent
-        base = tomllib.loads((part / "pack.toml").read_text()).get("base") if (part / "pack.toml").exists() else None
-        for d in [part] + ([ROOT / "packs" / base] if base else []):
-            if (d / "types" / f"{doc.get('extends')}.toml").exists():
-                return d / "types" / f"{doc.get('extends')}.toml"
+        if (part / "types" / f"{doc.get('extends')}.toml").exists():
+            return part / "types" / f"{doc.get('extends')}.toml"
         for d in sorted((ROOT / "modules").glob(f"*/types/{doc.get('extends')}.toml")):  # a module's kind under another's type
             return d
         return Path(p).parent / f"{doc.get('extends')}.toml"
     owners, scoped = {}, []
-    for p in sorted(glob.glob(str(ROOT / "packs/*/types/*.toml")) + glob.glob(str(ROOT / "modules/*/types/*.toml"))):
+    for p in sorted(glob.glob(str(ROOT / "overlays/*/types/*.toml")) + glob.glob(str(ROOT / "modules/*/types/*.toml"))):
         doc = tomllib.loads(Path(p).read_text())
         parent = parent_of(p, doc)
         if "key" not in doc and parent.exists():
@@ -266,7 +264,7 @@ def test_every_shipped_type_has_a_key_no_other_shipped_type_has():
         fields = {f["name"]: f for f in doc.get("field", [])}
         assert ref in fields and fields[ref].get("type") == "reference", f"{p}: key.from {ref!r} is no reference field"
         for target in fields[ref].get("target", []):
-            ttoml = glob.glob(str(ROOT / f"packs/*/types/{target}.toml")) + glob.glob(str(ROOT / f"modules/*/types/{target}.toml"))
+            ttoml = glob.glob(str(ROOT / f"overlays/*/types/{target}.toml")) + glob.glob(str(ROOT / f"modules/*/types/{target}.toml"))
             assert ttoml, f"{p}: key.from target {target} is no shipped type"
             tfields = tomllib.loads(Path(ttoml[0]).read_text()).get("field", [])
             assert any(f["name"] == code and f.get("key_code") for f in tfields), \

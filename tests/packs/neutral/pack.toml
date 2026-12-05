@@ -2,6 +2,8 @@
 # tests/test_core_is_neutral.py renders every page of the core for this practice and reads what the pages say:
 # a word of another practice (a patient, a tax slip, a visit) on any of them is a leak in the core.
 
+base = "base"
+
 [practice]
 requires_core = "1"
 id = "tidewater"

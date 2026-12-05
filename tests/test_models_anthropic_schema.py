@@ -163,7 +163,7 @@ def test_past_sixteen_fields_that_may_be_empty_the_rest_may_be_left_out_instead(
 # ------------------------------------------------------------------------------------------------ every shipped step
 def _parts():
     """Every pack and overlay with its modules, as it loads, and every module alone."""
-    for top in ("packs", "overlays"):
+    for top in ("overlays",):
         for d in sorted((ROOT / top).iterdir()):
             if (d / "pack.toml").exists():
                 p = packmod.load(str(d), run_code=False, run_modules=False)

@@ -1140,7 +1140,7 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
         return [("Pack", f"{pack.name}, version {pack.version}")]
 
     MODULE_REASONS = {"requires": "the {} pack builds on it", "overlay": "the {} overlay adds it",
-                      "pack": "the {} pack names it", "module": "{} builds on it"}
+                      "module": "{} builds on it"}
 
     def module_reasons(self) -> dict[str, tuple[str, str]]:
         """Each installed module, in install order, and why it is here in words (``pack.module_reasons``): what the

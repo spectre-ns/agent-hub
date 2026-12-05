@@ -80,8 +80,7 @@ def allowances() -> dict:
 def vocabulary() -> dict[str, str]:
     """Every word the core may not say, and where it comes from."""
     out: dict[str, str] = {}
-    places = [(d, "practice") for top in ("packs", "overlays") for d in sorted((ROOT / top).iterdir())
-              if (d / "pack.toml").exists()]
+    places = [(d, "practice") for d in sorted((ROOT / "overlays").iterdir()) if (d / "pack.toml").exists()]
     places += [(d, "module") for d in sorted((ROOT / "modules").iterdir()) if (d / "module.toml").exists()]
     # thin-root is a loader fixture: the module it requires is found only by tests/test_thin_root.py
     places += [(d, "practice") for d in sorted((Path(__file__).parent / "packs").iterdir())

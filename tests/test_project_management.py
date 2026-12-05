@@ -1,11 +1,10 @@
-"""The project-management pack (a project-based organisation, lean, naming no module) and the OpenTeams overlay, which
-stands on the base organization: the project-management (which carries work from a page to finished work: it plans an epic
+"""The OpenTeams overlay, which stands on the base organization: the project-management (which carries work from a page to finished work: it plans an epic
 from a page and researches a draft), wiki, contracts, document control and relationships modules, the github connector
 it attaches, its people and its agents (the project-management module's two, a researcher that plans and a
 pull request reviewer), and a demo of a client engagement (private to the people on it), an internal platform and a
 community release. The path from a plan to closed work is tested in test_openteams_path.py.
 
-What they rely on is stated here: the pack installs alone and names no module; the overlay's demo makes three projects,
+What it relies on is stated here: the overlay's demo makes three projects,
 one private, and a person who is not on the private one is shown none of it (nor anything in it) while a project admin
 and its members are; the agents are members of the private project only where it says so; and a won enquiry opens a
 client of the organisation."""
@@ -15,22 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from conftest import item_for, openteams_demo, quiet, snapshot_hub
+from conftest import item_for, openteams_demo, quiet
 from nova import pack as packmod
 from nova.agents.runner import run_all_local
 from nova.hub import Denied, Invalid
 from nova.web.server import App
 
 ROOT = Path(__file__).parent.parent
-BASE, OVERLAY = "project-management", "openteams"
-INSTALLER = {"id": "installer", "kind": "installer", "name": "Installer", "status": "active"}
-
-
-@pytest.fixture
-def shop(monkeypatch):
-    """The base pack alone, with its demo (no module installed: its clients only)."""
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    return snapshot_hub("pm:base", BASE, lambda h: h.install(BASE, demo=True))
+OVERLAY = "openteams"
 
 
 @pytest.fixture
@@ -54,54 +45,6 @@ def _in(h, rec):
 def _project(h, code):
     (rec,) = [r for r in h.records.search("Project", limit=None) if r["code"] == code]
     return f"Project/{rec['id']}", rec
-
-
-# ------------------------------------------------------------------------------------------------- the base pack
-def test_the_pack_requires_only_crm_and_asks_the_core_for_what_every_pack_does():
-    p = packmod.load(str(ROOT / "packs" / BASE))
-    assert p.requires == ["crm"] and [m.id for m in p.modules] == ["crm"] and p.practice["kind"] == BASE
-    assert p.subject["type"] == "Client" and p.practice["escalation_role"] in {r["id"] for r in p.roles}
-    owners = [m for m in p.members if m.get("owner")]
-    assert len(owners) == 1
-    keepers = [m for m in p.members if "director" in m.get("roles", [])]  # policy owners: a proposer and an approver
-    assert len(keepers) >= 2 and all(p.grants["director"].get("policy_owner") for _ in keepers)
-    # the work is the project-management module's: the pack names none of its roles, so it loads without it
-    assert not {"project-management-lead", "project-management-member", "project-management-admin"} & {r["id"] for r in p.roles}
-    assert {r["id"] for r in p.roles} == {"director", "account-manager", "team-member"}
-
-
-def test_it_installs_alone_with_its_demo_and_sets_up_a_client(shop):
-    assert sorted(r["kind"] for r in shop.records.search("Client")) == ["client", "community", "internal"]
-    assert shop.record_type("Project") is None  # no module: no project
-    ava, chloe = shop.member("ava"), shop.member("chloe")
-    made = shop.create_record(chloe, "Client", {"name": "Marlow Press", "kind": "client", "active": True})
-    assert shop.title(made).startswith("Marlow Press") and made["meta"]["key"].startswith("CLI-")
-    ethan = shop.member("ethan")  # a team member reads clients and does not keep them
-    assert shop.may_read(ethan, "Client")
-    with pytest.raises(Denied):
-        shop.create_record(ethan, "Client", {"name": "Another", "kind": "client"})
-    assert shop.track.verify()["ok"] and ava["id"] == "ava"
-
-
-def test_the_project_module_installs_on_it_beside_its_own_roles(monkeypatch):
-    """A module installs on the pack in its own time (tests install modules themselves): its roles are its own, held
-    by whoever the practice gives them to, and a project is made and walked."""
-    monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    from nova.hub import member_ref
-
-    def build(h):
-        h.install(BASE)
-        for name in ("wiki", "project-management"):
-            h.install_module(INSTALLER, name)
-        h.authz.write([("role:project-management-lead", "assignee", member_ref("ben")),
-                       ("role:project-management-member", "assignee", member_ref("ben"))])
-    h = snapshot_hub("pm:base-projects", BASE, build, modules=["wiki", "project-management"])
-    ben = h.member("ben")
-    proj = h.create_record(ben, "Project", {"name": "Site", "code": "SITE", "workflow": "project-management-simple",
-                                            "lead": "ben"})
-    task = h.create_record(ben, "ProjectTask", {"title": "A page", "owned_by": {"reference": f"Project/{proj['id']}"}})
-    assert (task["meta"].get("key") or h.records.read("ProjectTask", task["id"])["meta"]["key"]) == "SITE-1"
-    assert h.track.verify()["ok"]
 
 
 # ------------------------------------------------------------------------------------------------ the overlay
@@ -163,9 +106,9 @@ def test_the_overlay_says_nothing_but_its_name_of_the_company():
         assert word not in text, word
 
 
-def test_the_overlay_makes_no_claim_about_where_its_data_stays(team, shop):
+def test_the_overlay_makes_no_claim_about_where_its_data_stays(team):
     """Nothing has been checked of the company's data, so its sidebar and settings name no jurisdiction and no
-    residency; the base pack's placeholder organisation keeps its own."""
+    residency."""
     p = packmod.load(str(ROOT / "overlays" / OVERLAY)).practice
     assert not p.get("data_residency") and not p.get("jurisdiction")
     app = App(team, dev=False)
@@ -186,20 +129,15 @@ def test_the_overlay_makes_no_claim_about_where_its_data_stays(team, shop):
     assert all(n in page for n in named)
     assert "<td></td>" not in str(app.page_admin({**req, "me": team.member("sophie"), "path": "/settings"}))
     assert "Jurisdiction" not in page and "Canada</td>" not in page  # (the time zone list has its own Canada/ zones)
-    base = App(shop, dev=False)
-    assert "data stays in Canada" in base._sidebar({"path": "/", "query": {}}, shop.member("ava"))
 
 
-def test_the_subject_is_listed_once_in_the_sidebar(team, shop):
-    """The clients are the pack's subject: its own entry, and no second one for the Client record type."""
-    import re
-    for hub in (team, shop):
-        app = App(hub, dev=False)
-        me = hub.member("sophie" if hub is team else "ava")
-        side = app._sidebar({"path": "/", "query": {}}, me)
-        assert side.count("Clients</a>") == 1, hub.pack.name
-        assert 'href="/clients"' in side and "/views/base-client-list" not in side
-        assert 'href="/records/Client"' not in side
+def test_the_subject_is_listed_once_in_the_sidebar(team):
+    """The clients are the overlay's subject: its own entry, and no second one for the Client record type."""
+    app = App(team, dev=False)
+    side = app._sidebar({"path": "/", "query": {}}, team.member("sophie"))
+    assert side.count("Clients</a>") == 1, team.pack.name
+    assert 'href="/clients"' in side and "/views/base-client-list" not in side
+    assert 'href="/records/Client"' not in side
 
 
 def test_its_demo_makes_three_projects_one_of_them_private_with_epics_stories_bugs_and_a_sprint(team):

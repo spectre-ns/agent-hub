@@ -1,39 +1,33 @@
-"""Practice packs: what makes a hub a general practice, a dental office, a law firm or any other practice.
+"""A practice and its parts: what makes a hub a general practice, a dental office, a law firm or any other practice.
 
-A pack is a directory:
+A practice is a **custom overlay** (``<overlay>/pack.toml``, with ``base = "base"``): one client's practice, standing on
+the base organization (``base/``) and on the modules it ``requires``. It is a directory:
 
-    pack.toml          practice defaults, version, roles, data classes and grants, events, calendar, seed members,
-                       and ``modules = [...]``: overlay modules installed with it
-    types/*.toml       record types: the object model (``nova/schema.py``)
+    pack.toml          the practice's settings, roles, data classes and grants, events, calendar, members, portal,
+                       ``requires = [...]`` (the modules it builds on) and ``base = "base"``; any ``[practice]`` key
+                       or top-level key it sets replaces the base's (a ``[practice]`` key at a time, any other key whole)
+    types/*.toml       its own record types (``nova/schema.py``), and ``[types.<TypeId>]`` words for a module's types
     workflows/*.toml   the starting workflows (a practice changes them through change control)
     skills/*.toml      what agents know how to do: instructions and the shape of their answer
     blocks/*.toml      reusable, parameterised steps: python code, injected prompts, external engine calls
     views/*.toml       screens and dashboards (``nova/views.py``)
-    pack.py            optional: deterministic actions, context providers, stand-in answers, summaries, and
-                       ``UPGRADES``: what a new version does to the records an older one left (``Hub.run_pack_upgrades``),
-                       ``TICKS``: clock work run every so many seconds, outside any transaction (``Engine.tick``),
-                       ``OUTSIDE`` (``{provider id: words}``: providers whose text strangers wrote) and ``UNREAD``
-                       (``{action id: {"params": [...], "words": "..."}}``: actions that may send an agent's words
-                       unread; ``nova/web_access.py``).
-                       A ``facts``, ``summarize`` or stand-in that takes an ``is_a`` argument is given the hub's
-                       ``is_a(type, base)``, so it treats a record by its type's family (an overlay's own kind of a
-                       pack's type is that type) rather than by its exact type
-    lib/*.py           optional, with pack.py: more of its code, a module a file (``lib/<name>.py``). Each runs first,
-                       in name order, as a module of its own that sees ``pack`` (pack.py's module) and ``lib`` (every
-                       one of them by name); pack.py then runs, seeing ``lib``. One hash covers pack.py and every one
-                       of them, and only the bytes that were hashed run (``code_sha256``)
+    scripts/*.py       its own code (``nova/overlay_scripts.py``): actions, providers, stand-ins, guards, checks, ticks,
+                       ``UPGRADES`` and ``scripts/demo.py``; ids start with the overlay's name. It has no pack.py or lib/
 
-A **custom overlay** is a practice pack that names another as its ``base = "<pack>"``: one client's practice built on a
-shared pack. It gets the base's code and every definition, and replaces what it has itself: a ``[practice]`` key at a
-time, any other top-level key (``modules``, ``roles``, ``members``...) whole, and a type, workflow, skill, block or view
-by its id. It brings no pack.py of its own (the code that runs is the base's, reviewed with it), and a base is not
-itself an overlay. So two clinics on the clinic module can choose different modules.
+It gets the base organization's roles, views and skills and each required module's definitions, and replaces what it
+has itself: a type, workflow, skill, block or view by its id. An overlay builds on the base organization only, never
+on another overlay. Two clinics on the clinic module can choose different modules.
 
 An overlay may also say a module's type's ``key``, ``label``, ``plural`` and ``summary`` (``[types.<TypeId>]``) without
 replacing the type (``_apply_type_words``): the practice chooses its own record keys and words for what a module brings.
 
 A **module** (``modules/<id>/module.toml``: document control, quality, product lifecycle...) has the same layout with
-``[module]`` in place of ``[practice]``. It adds roles, data classes, grants, events, types, workflows, blocks, skills
+``[module]`` in place of ``[practice]``, and a ``pack.py`` (with ``lib/``) of its own: deterministic actions, context
+providers, stand-in answers, summaries, ``UPGRADES``, ``TICKS``, ``OUTSIDE`` and ``UNREAD`` (``nova/web_access.py``).
+A ``facts``, ``summarize`` or stand-in that takes an ``is_a`` argument is given the hub's ``is_a(type, base)``, so it
+treats a record by its type's family rather than by its exact type. Each ``lib/<name>.py`` runs first, in name order,
+as a module of its own that sees ``pack`` (pack.py's module) and ``lib``; pack.py then runs. One hash covers pack.py
+and every lib file, and only the bytes that were hashed run (``code_sha256``). It adds roles, data classes, grants, events, types, workflows, blocks, skills
 and views to whatever practice it is installed in; its workflow, block and view ids start with ``<module id>-``.
 
 A **connector** (``connectors/<id>/connector.toml``, ``nova/connectors.py``) comes from outside Nova (a code host, mail,
@@ -42,10 +36,10 @@ in the module stack: it has the same layout and hook tables as a module, ``needs
 adds only to those modules' definitions.
 
 Everything here is a first version: once installed, the practice owns it and changes it through change control.
-``nova pack plan`` shows how a newer pack differs from what the practice runs, and ``pack upgrade`` turns the
+``nova overlay status`` shows how a newer overlay differs from what the practice runs, and ``overlay upgrade`` turns the
 differences into proposals for a policy owner to approve.
 
-The core knows no trade: what a practice does is in its modules and packs.
+The core knows no trade: what a practice does is in its modules and overlay.
 """
 
 from __future__ import annotations
@@ -62,17 +56,15 @@ from pathlib import Path
 from . import overlay_scripts
 from .fields import check_spec, normalize
 
-PACKS_DIR = Path(os.environ.get("NOVA_PACKS") or Path(__file__).resolve().parent.parent / "packs")
-# Custom overlays (a practice's own choices on a shipped pack, with a ``base``) live apart from the packs: normally in
-# the client's own tree, found through NOVA_OVERLAYS (a path list, os.pathsep) or passed by path. The directory
-# beside the source holds the examples and demos.
+# Overlays (a practice's own choices on the base organization) are normally in the client's own tree, found through
+# NOVA_OVERLAYS (a path list, os.pathsep) or passed by path. The directory beside the source holds the examples and demos.
 OVERLAYS_DIRS: list[Path] = ([Path(d) for d in os.environ["NOVA_OVERLAYS"].split(os.pathsep) if d]
                              if os.environ.get("NOVA_OVERLAYS")
                              else [Path(__file__).resolve().parent.parent / "overlays"])
 OVERLAYS_DIR = OVERLAYS_DIRS[0]
 MODULES_DIR = Path(os.environ.get("NOVA_MODULES") or Path(__file__).resolve().parent.parent / "modules")
-# The base organization (``base/``, beside ``modules/``): shipped with Nova, an overlay's ``base = "base"``. Not a pack
-# (it has no types, code or subjects, and is never installed alone) and not a module (it is not found by a ``requires``);
+# The base organization (``base/``, beside ``modules/``): shipped with Nova, an overlay's ``base = "base"``. It has no
+# types, code or subjects and is never installed alone, and it is not a module (it is not found by a ``requires``);
 # a unit of its own, whose file is ``base.toml`` with a ``[base]`` table. See :func:`find_base`, :func:`load_base`.
 BASE_ID = "base"
 BASE_DIR = Path(os.environ.get("NOVA_BASE") or Path(__file__).resolve().parent.parent / "base")
@@ -142,7 +134,7 @@ class Pack:
     version: str = "0"
     kind: str = "practice"           # or "module", or "connector" (``nova/connectors.py``)
     modules: list = field(default_factory=list)   # overlay Packs (kind = "module") installed with this one
-    module_sha256: str = ""          # of pack.py: written to the track at install and upgrade
+    module_sha256: str = ""          # of the code (a module's pack.py and lib/, an overlay's scripts/): written to the track at install and upgrade
     digest: str = ""                 # of every file in the module: what a second policy owner reviews
     skills_fn: object = None         # set by the hub: the skills the practice runs now (under change control)
     types_fn: object = None          # set by the hub: the record types the practice has now
@@ -152,9 +144,8 @@ class Pack:
     portal: dict = field(default_factory=dict)      # [portal]: the online booking portal (``nova/portal.py``)
     models: dict = field(default_factory=dict)      # [[models.hosted]]: models off the premises, and who may use them
     internet: dict = field(default_factory=dict)    # [internet]: the agents with internet access, and what they may reach
-    base: str = ""                   # a custom overlay's: the pack it is built on (its ``base``); "" for a pack itself
-    named_modules: dict = field(default_factory=dict)  # each module a ``modules`` list names: "overlay" or "pack", by
-    #                                                    whose pack.toml names it (``module_reasons``)
+    base: str = ""                   # a practice's (an overlay's) ``base``: the base organization; "" for a module or connector
+    named_modules: dict = field(default_factory=dict)  # each module the overlay's ``modules`` list names: "overlay" (``module_reasons``)
     connectors: list = field(default_factory=list)  # Packs (kind = "connector") the overlay attaches: from outside, not in the module stack
     connector_settings: dict = field(default_factory=dict)  # the overlay's ``[connectors.<id>]`` tables: id -> settings
     requires_by: dict = field(default_factory=dict)    # module id -> the overlay whose own ``requires`` names it
@@ -166,7 +157,7 @@ class Pack:
 
     @property
     def name(self) -> str:
-        for top in (PACKS_DIR, *OVERLAYS_DIRS):
+        for top in OVERLAYS_DIRS:
             if self.dir.parent == top.resolve():
                 return self.dir.name
         return str(self.dir)
@@ -590,50 +581,23 @@ def _merged_ext(layers: list[Path]) -> dict:
     return {k: v for d in layers for k, v in _extensions(d).items()}
 
 
-def _base_of(d: Path) -> object:
-    """The ``base`` a pack.toml names, or None; a file that does not read is left for ``load`` to name."""
-    try:
-        return tomllib.loads((d / "pack.toml").read_text()).get("base")
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return None
-
-
-def _in(d: Path, tops) -> bool:
-    return any(d.parent == t.resolve() for t in tops)
-
-
-def _kept_apart(d: Path) -> Path:
-    """A practice found where packs or overlays are kept must be what that directory holds: an overlay (one that names
-    a ``base``) is kept among the overlays, a pack among the packs. A path anywhere else is taken as it is."""
-    if _in(d, [PACKS_DIR]) and _base_of(d):
-        raise ValueError(f"{d.name} names a base, so it is an overlay, not a pack: it belongs among the overlays "
-                         f"({', '.join(map(str, OVERLAYS_DIRS))}), not in {PACKS_DIR}")
-    if _in(d, OVERLAYS_DIRS) and not _base_of(d):
-        raise ValueError(f"{d.name} names no base, so it is a pack, not an overlay: it belongs in {PACKS_DIR}, "
-                         f"not among the overlays")
-    return d
-
-
 def find(name_or_path: str, kind: str = "practice") -> Path:
-    """A practice pack or module by path, or by name: a practice's name in the packs, then the overlays (a name in both
-    is refused, never one picked); a module's in the modules."""
+    """A practice (an overlay) by path, or by name in the overlays directories (a name in two is refused, never one
+    picked); a module by path or by name in the modules."""
     p = Path(name_or_path)
     marker = "pack.toml" if kind == "practice" else "module.toml"
     if (p / marker).exists():
-        return _kept_apart(p.resolve()) if kind == "practice" else p.resolve()
+        return p.resolve()
     if kind == "practice":
-        seen: dict[Path, Path] = {}
-        for top in (PACKS_DIR, *OVERLAYS_DIRS):
-            if (top / name_or_path / marker).exists():
-                seen.setdefault((top / name_or_path).resolve(), top)
+        seen = {(top / name_or_path).resolve(): top for top in OVERLAYS_DIRS if (top / name_or_path / marker).exists()}
         if len(seen) > 1:
-            raise ValueError(f"{name_or_path} is found in more than one place ({', '.join(map(str, seen))}): a name "
-                             f"is kept by one only; pass the path of the one meant")
+            raise ValueError(f"{name_or_path} is found in more than one place ({', '.join(map(str, seen.values()))}): "
+                             f"a name is kept by one only; pass the path of the one meant")
         if seen:
-            return _kept_apart(next(iter(seen)))
+            return next(iter(seen))
     elif (MODULES_DIR / name_or_path / marker).exists():
         return (MODULES_DIR / name_or_path).resolve()
-    raise FileNotFoundError(f"no {kind} {'pack' if kind == 'practice' else ''} at {name_or_path}".replace("  ", " "))
+    raise FileNotFoundError(f"no {kind} {'overlay' if kind == 'practice' else ''} at {name_or_path}".replace("  ", " "))
 
 
 def load_module(name_or_path: str, expect_sha256: str | None = None, *, run_code: bool = True,
@@ -749,30 +713,23 @@ def _merged_requires(docs: list[dict], where: str) -> list[tuple[str, str | None
 
 
 def _layers(pack_dir: Path, kind: str) -> list[Path]:
-    """The directories a pack is read from, base first: a custom overlay is ``[base, overlay]``. ``base = "base"`` is
-    the base organization (``find_base``): an overlay with no pack under it, standing on the modules it requires; any
-    other base is a pack, and a base is not itself an overlay."""
+    """The directories a unit is read from, base first: a practice (an overlay) is ``[base organization, overlay]``
+    (``base = "base"``: ``find_base``); a module or connector is itself alone."""
     if kind != "practice":
         return [pack_dir]
     base = tomllib.loads((pack_dir / "pack.toml").read_text()).get("base")
     if not base:
-        return [pack_dir]
-    if not isinstance(base, str):
-        raise ValueError(f"the practice {pack_dir.name}: base names one pack, or the base organization (\"base\")")
+        raise ValueError(f"the practice {pack_dir.name}: it names no base: a practice is an overlay on the base "
+                         f"organization, so its pack.toml says base = \"{BASE_ID}\"")
+    if base != BASE_ID:
+        raise ValueError(f"the practice {pack_dir.name}: base = {base!r}: an overlay stands on the base organization "
+                         f"(base = \"{BASE_ID}\") and on the modules it requires, not on another overlay or a pack")
     if (pack_dir / "pack.py").exists() or (pack_dir / "lib").exists():
-        raise ValueError(f"the practice {pack_dir.name}: a custom overlay brings no pack.py or lib/; the code that "
-                         f"runs is its base's ({base}), and its own is scripts/")
-    if base == BASE_ID:
-        base_dir = find_base()
-        if base_dir == pack_dir.resolve():
-            raise ValueError(f"the practice {pack_dir.name}: base names itself")
-        return [base_dir, pack_dir]
-    base_dir = find(base)
-    if base_dir == pack_dir:
+        raise ValueError(f"the practice {pack_dir.name}: an overlay brings no pack.py or lib/: its own code is "
+                         f"scripts/ (a module brings the rest)")
+    base_dir = find_base()
+    if base_dir == pack_dir.resolve():
         raise ValueError(f"the practice {pack_dir.name}: base names itself")
-    if tomllib.loads((base_dir / "pack.toml").read_text()).get("base"):
-        raise ValueError(f"the practice {pack_dir.name}: its base {base} is a custom overlay itself; build on the "
-                         f"pack it is built on")
     return [base_dir, pack_dir]
 
 
@@ -792,28 +749,14 @@ def _overlaid(docs: list[dict]) -> dict:
 
 
 def digest(pack_dir: Path) -> str:
-    """One hash over every file of a pack (its code and its definitions), so a review covers all of it; a custom
-    overlay's covers its base's files too, so a change to either is reviewed."""
-    layers = _layers(pack_dir, "practice") if (pack_dir / "pack.toml").exists() else [pack_dir]
-    shared = _base_skills_dir(layers) if (pack_dir / "pack.toml").exists() else None
-    if len(layers) > 1 or shared is not None:
-        h = hashlib.sha256()
-        for d in layers:
-            h.update(_files_digest(d).encode() + b"\0")
-        if shared is not None:  # the base organization's skills are part of what the practice runs
-            h.update(_files_digest(shared).encode() + b"\0")
-        return h.hexdigest()
-    return _files_digest(pack_dir)
-
-
-def _base_skills_dir(layers: list[Path]) -> Path | None:
-    """The base organization's ``skills/`` when the practice is not standing on the base organization (a pack, or an
-    overlay on a pack): its skills (the configuration assistant's) are every practice's, so they reach it here. A
-    practice that stands on the base has them as its first layer."""
-    if (layers[0] / "base.toml").exists():
-        return None
-    d = BASE_DIR.resolve() / "skills"
-    return d if d.is_dir() and any(d.glob("*.toml")) else None
+    """One hash over every file of a unit (its code and its definitions), so a review covers all of it; an overlay's
+    covers the base organization's files too, so a change to either is reviewed."""
+    if not (pack_dir / "pack.toml").exists():
+        return _files_digest(pack_dir)
+    h = hashlib.sha256()
+    for d in _layers(pack_dir, "practice"):
+        h.update(_files_digest(d).encode() + b"\0")
+    return h.hexdigest()
 
 
 def _files_digest(pack_dir: Path) -> str:
@@ -843,9 +786,8 @@ UNIT_FILES = {"practice": "pack.toml", "module": "module.toml", "connector": "co
 def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
           run_modules: bool | None = None, in_force: bool = False) -> Pack:
     layers = _layers(pack_dir, kind)
-    code_dir = layers[0]  # a custom overlay runs its base's code
-    code = _code(code_dir)
-    scripts = overlay_scripts.files(pack_dir) if len(layers) > 1 else None  # a custom overlay's own code (scripts/)
+    code = _code(pack_dir) if kind != "practice" else None  # a module's pack.py; an overlay's code is its scripts/
+    scripts = overlay_scripts.files(pack_dir) if kind == "practice" else None
     mod_sha = overlay_scripts.sha256(code_sha256(code), scripts)
     if expect_sha256 is not None and mod_sha != expect_sha256:
         raise ModuleChanged(f"{pack_dir.name}/pack.py{' and lib/' if len(code or {}) > 1 else ''}{' and scripts/' if scripts else ''} is not the code that "
@@ -857,7 +799,6 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         if not isinstance(d.get("roles", []), list):
             raise ValueError(f"the {kind} {pack_dir.name}: roles are written [[roles]], a table for each; words for a module's role "
                              f"are [role_words.<role id>]")
-    on_base_org = kind == "practice" and (layers[0] / "base.toml").exists()
     doc = _overlaid(docs)
     if kind in ("module", "connector"):
         doc["practice"] = doc.pop(kind, {})
@@ -865,11 +806,10 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
             if "requires" in doc["practice"]:
                 raise ValueError(f"the connector {pack_dir.name}: it says needs, not requires")
             doc["practice"]["requires"] = doc["practice"].pop("needs", [])
-    elif on_base_org:  # the base organization names no practice: the overlay's directory is its id unless it says
+    else:  # the base organization names no practice: the overlay's directory is its id unless it says
         doc["practice"].setdefault("id", pack_dir.name)
     skills = {}
-    shared = _base_skills_dir(layers) if kind == "practice" else None
-    for p in [p for d in ([shared.parent] if shared else []) + layers for p in sorted((d / "skills").glob("*.toml"))]:
+    for p in [p for d in layers for p in sorted((d / "skills").glob("*.toml"))]:
         try:
             sk = parse_skill(p.read_text())
         except ValueError as exc:
@@ -882,7 +822,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
     for p in [p for d in layers for p in sorted((d / "blocks").glob("*.toml"))]:
         blocks[tomllib.loads(p.read_text())["id"]] = p.read_text()
     pack_id = doc["practice"].get("id") if kind != "practice" \
-        else doc["practice"].get("kind", pack_dir.name if on_base_org else code_dir.name)
+        else doc["practice"].get("kind", pack_dir.name)
     pack_id = pack_id or pack_dir.name
     from .contract import check_requires
     check_requires(f"the {kind} {pack_dir.name}", doc["practice"].get("requires_core"))
@@ -894,9 +834,9 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         zone(doc["practice"]["timezone"])
     needs = _merged_requires(docs, f"the {kind} {pack_dir.name}") if kind == "practice" else \
         [parse_require(f"the {kind} {pack_dir.name}", r) for r in doc["practice"].get("requires", []) or []]
-    mod = _load_module(code_dir, pack_id, code) if run_code else None
+    mod = _load_module(pack_dir, pack_id, code) if run_code and code else None
     script_ns = overlay_scripts.run(pack_dir, pack_dir.name, scripts, mod) if run_code and scripts else None
-    pack = Pack(id=pack_id, dir=pack_dir, practice=doc["practice"], roles=doc.get("roles", []), on_base=on_base_org,
+    pack = Pack(id=pack_id, dir=pack_dir, practice=doc["practice"], roles=doc.get("roles", []), on_base=kind == "practice",
                 data_classes=doc.get("data_classes", []), grants=doc.get("grants", {}), members=doc.get("members", []),
                 calendar=doc.get("calendar", {}), skills=skills, workflow_sources=workflows,
                 record_labels=doc.get("record_labels", {}), module=mod, subjects=_subjects(doc, kind),
@@ -908,11 +848,10 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
                 extensions=_merged_ext(layers), portal=dict(doc.get("portal") or {}),
                 models=_models(doc.get("models"), f"the {kind} {pack_dir.name}"),
                 internet=_internet(doc.get("internet"), f"the {kind} {pack_dir.name}", in_force),
-                base=str(docs[-1].get("base") or "") if len(layers) > 1 else "",
+                base=BASE_ID if kind == "practice" else "",
                 requires_by={parse_require("", r)[0]: pack_dir.name for r in docs[-1].get("requires") or []}
-                if kind == "practice" and len(layers) > 1 else {},
-                named_modules={m: "overlay" if len(layers) > 1 and "modules" in docs[-1] else "pack"
-                               for m in doc.get("modules", []) or []} if kind == "practice" else {})
+                if kind == "practice" else {},
+                named_modules={m: "overlay" for m in doc.get("modules", []) or []} if kind == "practice" else {})
     if kind in ("module", "connector"):
         pack.replaces_types = _replaces_types(doc["practice"].get("replaces_types"), kind, pack_dir.name,
                                               pack.type_sources)
@@ -1371,11 +1310,11 @@ def version_key(v) -> tuple:
 
 
 def module_reasons(pack: Pack, installed: list[str]) -> dict[str, list[tuple[str, str]]]:
-    """Why each installed module of a practice is there, as its pack was read (``_layers``): ``{module: [(why,
-    who)]}``. ``why`` is ``requires`` (the pack builds on it: its ``[practice] requires``, installed with it whatever
-    an overlay says; ``who`` the pack, an overlay's base), ``overlay`` (a custom overlay's ``modules`` adds it;
-    ``who`` the overlay), ``pack`` (the pack's own ``modules`` names it) or ``module`` (``who``, another installed
-    module, builds on it). None: a policy owner installed it on the practice's own, on the Modules page."""
+    """Why each installed module of a practice is there: ``{module: [(why, who)]}``. ``why`` is ``requires`` (the
+    overlay's own ``requires`` or the base organization's names it, installed with it whatever else is said; ``who``
+    the overlay, or the base), ``overlay`` (the overlay's ``modules`` adds it; ``who`` the overlay) or ``module``
+    (``who``, another installed module, builds on it). None: a policy owner installed it on the practice's own, on the
+    Modules page."""
     builds_on = {m.id: m.requires for m in pack.modules}
     out = {}
     for mid in installed:

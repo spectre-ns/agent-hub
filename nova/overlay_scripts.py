@@ -7,7 +7,7 @@ reviewed and put into force is not run (the overlay's ``pack_problem``), until a
 upgrades to it (``Hub.review_pack`` / ``Hub.upgrade_pack``). They run in the core's process with the same freedom as
 module code, no more: nothing is run before its bytes were hashed, and only the bytes that were hashed run.
 
-Each script runs in name order as a module of its own that sees ``pack`` (the base's pack.py module, or None) and
+Each script runs in name order as a module of its own that sees ``pack`` (None: an overlay has no pack.py) and
 ``scripts`` (every script by name). What plugs in is the same tables a module's pack.py declares, under ids that start
 with the overlay's name (``<overlay>.<verb>``, or ``<overlay>-<name>`` as a module's providers and guards are named; TICKS, PANELS and
 PAGES are ``<overlay>.<verb>``):
@@ -152,11 +152,11 @@ def run_demo(pack, hub) -> bool:
     return True
 
 
-def status(overlay_dir: Path, in_force_sha: str | None = None, base_sha: str = "") -> dict:
+def status(overlay_dir: Path, in_force_sha: str | None = None) -> dict:
     """For ``nova overlay status``: the scripts on disk (``files``: path -> sha256 of its bytes), the one hash over
-    them with the base's code (``sha256``), the hash in force if given, and whether the scripts wait for review."""
+    them (``sha256``), the hash in force if given, and whether the scripts wait for review."""
     scripts = files(overlay_dir) or {}
-    now = sha256(base_sha, scripts)
+    now = sha256("", scripts)
     return {"files": {p: hashlib.sha256(b).hexdigest() for p, b in scripts.items()}, "sha256": now,
             "demo": "scripts/demo.py" in scripts,
             "in_force": in_force_sha, "changed": in_force_sha is not None and in_force_sha != now}

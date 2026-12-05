@@ -151,7 +151,7 @@ def test_a_provider_no_part_has_is_named_as_missing(shelf, tmp_path):
 
 # ------------------------------------------------------------------------------------- the real route, on a demo
 def _served_demo(tmp_path, monkeypatch):
-    """The harbourview demo, set up as `nova init --pack harbourview --demo` does and then opened as `serve` opens it
+    """The harbourview demo, set up as `nova init --overlay harbourview --demo` does and then opened as `serve` opens it
     (a hub on the state alone, no pack named), with a server on a free port. Returns the hub, its address and a token
     for a project lead."""
     import threading

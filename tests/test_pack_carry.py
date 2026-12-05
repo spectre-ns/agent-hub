@@ -34,7 +34,7 @@ def _earlier(tmp_path, monkeypatch, name):
     files then changed on disk (the pack as shipped today: a later version, not yet reviewed). Its state, and
     the directory of its files."""
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / name
+    copy = tmp_path / "overlays" / name
     shutil.copytree(packmod.find(name), copy, ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
     hub = Hub(state, pack=str(copy))

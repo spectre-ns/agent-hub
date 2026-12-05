@@ -37,9 +37,24 @@ def test_unknown_overlay_and_missing_one(scratch, capsys):
     assert stopped.value.code == 2 and "name what to set up" in capsys.readouterr().err
 
 
+def test_init_takes_an_overlay_only(scratch, capsys):
+    with pytest.raises(SystemExit) as stopped:  # the pack option is gone
+        cli.main(["--state", str(scratch), "init", "--pack", "harbourview"])
+    assert stopped.value.code == 2 and "--pack" in capsys.readouterr().err
+
+
+def test_an_overlay_that_does_not_stand_on_the_base_is_refused_before_anything_is_dropped(scratch, tmp_path):
+    d = tmp_path / "yard"
+    d.mkdir()
+    (d / "pack.toml").write_text('[practice]\nname = "Yard"\ntimezone = "America/Halifax"\n')
+    with pytest.raises(SystemExit, match="names no base"):
+        cli.main(["--state", str(scratch), "init", "--overlay", str(d), "--force"])
+
+
 def test_overlay_commands_need_an_overlay(scratch):
     from pathlib import Path
-    neutral = Path(__file__).parent / "packs" / "neutral"   # a pack, not an overlay
-    cli.main(["--state", str(scratch), "init", "--pack", str(neutral)])
+    from nova.hub import Hub
+    neutral = str(Path(__file__).parent / "packs" / "neutral")   # installed without the CLI: no overlay recorded
+    Hub(scratch, pack=neutral).install(neutral)
     with pytest.raises(SystemExit, match="no overlay is installed"):
         cli.main(["--state", str(scratch), "overlay", "status"])

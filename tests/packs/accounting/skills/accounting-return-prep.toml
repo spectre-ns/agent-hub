@@ -1,4 +1,4 @@
-id = "return-prep"
+id = "accounting-return-prep"
 title = "Prepare a personal return"
 instructions = "Total the client's slips into a draft return. Do not file anything."
 

@@ -1,6 +1,6 @@
 # The accounting fixture practice with the relationships module (crm) installed with it, for the tests that need both.
-# Everything but this file is the accounting fixture's (symlinks).
-# A small accounting practice, to show the core knows nothing about medicine. Fictional.
+# A copy of the accounting fixture (its ids start with this overlay's name, so a script cannot be shared), with crm.
+base = "base"
 
 [practice]
 requires_core = "1"
@@ -80,4 +80,4 @@ kind = "agent"
 name = "Preparation agent"
 sponsor = "lee"
 roles = ["preparer"]
-profile = { model = "standin", max_risk = "medium", skills = ["return-prep"] }
+profile = { model = "standin", max_risk = "medium", skills = ["accounting-crm-return-prep"] }

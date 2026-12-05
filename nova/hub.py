@@ -372,7 +372,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
 
     def _pack_path(self) -> str | None:
         """Where the installed practice pack is: the directory it was installed from, or, when that is gone (an overlay
-        moved out of the source tree, a checkout elsewhere), the pack of that name as ``packmod.find`` finds it now,
+        moved out of the source tree, a checkout elsewhere), the overlay of that name as ``packmod.find`` finds it now,
         remembered. Only the place is looked up again: what the files say is still held to the digest put into force,
         so a different pack of the same name is a change on disk that waits for review, never taken as the same."""
         stored = self.db.get_setting("pack")
@@ -474,11 +474,9 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if not isinstance(p, packmod.Pack) or not p.base:
             return None
         path = Path(self._pack_path())
-        base_dir = packmod.find(p.base)
-        base_sha = packmod.code_sha256(packmod._code(base_dir))
         force = (self._pack_in_force() or {}).get("pack_py_sha256")
-        st = overlay_scripts.status(path, force, base_sha)
-        if not st["files"] and force == base_sha:
+        st = overlay_scripts.status(path, force)
+        if not st["files"] and not force:
             return None
         return {**st, "running": p.scripts is not None, "reviewed_by": self.pack_reviewers(p.digest)}
 

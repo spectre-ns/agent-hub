@@ -2439,16 +2439,16 @@ def test_pack_data_classes_and_roles_are_under_change_control(tmp_path, monkeypa
 
 
 def _building_on(tmp_path, monkeypatch, requires: str, code: str = ""):
-    """A copy of the small accounting pack whose own work is written on modules: ``[practice] requires``."""
+    """A copy of the small accounting overlay whose own work is written on modules: ``[practice] requires``."""
     import shutil
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "accounting"
+    copy = tmp_path / "overlays" / "accounting"
     shutil.copytree(Path(__file__).parent / "packs" / "accounting", copy, ignore=shutil.ignore_patterns("__pycache__"))
     toml = copy / "pack.toml"
     toml.write_text(toml.read_text().replace('escalation_role = "partner"',
                                              f'escalation_role = "partner"\nrequires = {requires}', 1))
     if code:
-        (copy / "pack.py").write_text((copy / "pack.py").read_text() + "\n" + code + "\n")
+        (copy / "scripts" / "demo.py").write_text(code + "\n")
     return copy
 
 
@@ -2562,11 +2562,11 @@ def test_a_pack_upgrade_checks_a_new_workflow_against_the_data_classes_it_brings
 
 
 # -------------------------------------------------------- what a new pack version does to the records an older one left
-# ``UPGRADES`` in a pack's pack.py, run by ``Hub.run_pack_upgrades``. No pack here has an upgrade of its own (no
+# ``UPGRADES`` in an overlay's scripts, run by ``Hub.run_pack_upgrades``. No overlay here has an upgrade of its own (no
 # practice runs an older version of one), so these rules are held on a copy of the accounting practice whose version 2
 # gives a client a standing: a field its Client type gains, and an upgrade that makes each client on file a current one.
 ACCOUNTING = Path(__file__).parent / "packs" / "accounting"
-STANDING = "2-clients-have-a-standing"
+STANDING = "accounting-2-clients-have-a-standing"
 STANDING_FIELD = '''
 [[field]]
 name = "standing"
@@ -2590,7 +2590,7 @@ def give_each_client_a_standing(hub, actor):
     return {"clients_given_a_standing": [row["_id"] for row in rows], "more": len(rows) == hub.UPGRADE_BATCH}
 
 
-UPGRADES = {"2-clients-have-a-standing": give_each_client_a_standing}
+UPGRADES = {"accounting-2-clients-have-a-standing": give_each_client_a_standing}
 '''
 
 
@@ -2617,9 +2617,9 @@ def _upgrade_calls(monkeypatch):
 
 
 def _version_2_arrives(copy):
-    """Version 2 of the firm's pack, on disk: a client has a standing, and pack.py says what that does to the clients
+    """Version 2 of the firm's overlay, on disk: a client has a standing, and its scripts say what that does to the clients
     an older version left (``UPGRADES``)."""
-    toml, code, client = copy / "pack.toml", copy / "pack.py", copy / "types" / "Client.toml"
+    toml, code, client = copy / "pack.toml", copy / "scripts" / "standins.py", copy / "types" / "Client.toml"
     toml.write_text('version = "2"\n' + toml.read_text())
     code.write_text(code.read_text() + STANDING_UPGRADE)
     client.write_text(client.read_text() + STANDING_FIELD)
@@ -2632,7 +2632,7 @@ def _firm_on_disk(tmp_path, monkeypatch, *, version=1, clients=0):
     import shutil
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "accounting"
+    copy = tmp_path / "overlays" / "accounting"
     shutil.copytree(ACCOUNTING, copy, ignore=shutil.ignore_patterns("__pycache__"))
     toml = copy / "pack.toml"
     toml.write_text(toml.read_text() + '\n[[members]]\nid = "pat"\nname = "Pat Comeau, CPA"\nroles = ["partner"]\n')
@@ -2807,7 +2807,7 @@ def _firm_with_prospects(tmp_path, monkeypatch):
     import shutil
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "accounting"
+    copy = tmp_path / "overlays" / "accounting"
     shutil.copytree(ACCOUNTING, copy, ignore=shutil.ignore_patterns("__pycache__"))
     client = (copy / "types" / "Client.toml").read_text()
     (copy / "types" / "Prospect.toml").write_text(re.sub(r'"Client(s?)"', r'"Prospect\1"', client))
@@ -3105,7 +3105,7 @@ def test_modules_the_pack_lists_are_installed_and_stay_installed(tmp_path, monke
 def test_a_custom_overlay_is_the_base_organization_with_its_own_modules_and_changes(tmp_path, monkeypatch):
     """A client's practice is a custom overlay on the base organization: the modules it requires and names, its own
     [practice] keys and its own definitions by id. Its own code is scripts/ (no pack.py), it builds on the base
-    organization or on a pack that is not an overlay itself, and a change to its base changes its digest, so it is
+    organization only (not on a pack or another overlay), and a change to its base changes its digest, so it is
     reviewed."""
     import shutil
     from nova import pack as packmod
@@ -3145,7 +3145,7 @@ def test_a_custom_overlay_is_the_base_organization_with_its_own_modules_and_chan
     on_overlay = tmp_path / "on-overlay"
     on_overlay.mkdir()
     (on_overlay / "pack.toml").write_text(f'base = "{other}"\n')
-    with pytest.raises(ValueError, match="is a custom overlay itself"):
+    with pytest.raises(ValueError, match="not on another overlay or a pack"):
         packmod.load(str(on_overlay), run_modules=False)
 
     state = tmp_path / "state"
@@ -3188,39 +3188,33 @@ def _pack_with_marker(tmp_path, monkeypatch):
     return state, marker, packmod.load(str(copy), run_code=False)
 
 
-def test_pack_code_in_lib_runs_only_as_reviewed_with_pack_py(tmp_path, monkeypatch):
-    """Rule: a pack's code is pack.py and its lib/*.py, a module a file. Each lib module runs first, in name order,
+def test_module_code_in_lib_runs_only_as_reviewed_with_pack_py(tmp_path, monkeypatch):
+    """Rule: a module's code is pack.py and its lib/*.py, a module a file. Each lib module runs first, in name order,
     and sees pack (pack.py's module) and lib; pack.py runs last and sees lib. One hash covers them all (pack.py's own
-    when it is the whole of it, so a pack with no lib keeps the hash it was installed with), and a lib file changed
+    when it is the whole of it, so a module with no lib keeps the hash it was installed with), and a lib file changed
     after the install runs no more than a changed pack.py does."""
     import hashlib
     import shutil
     from nova import pack as packmod
-    from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "lighthouse"   # a pack with code of its own (an overlay's is scripts/)
-    shutil.copytree(Path(__file__).parent / "packs" / "accounting", copy, ignore=shutil.ignore_patterns("__pycache__"))
+    mods = tmp_path / "modules"
+    shutil.copytree(Path(__file__).parent / "packs" / "thin-modules", mods, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(packmod, "MODULES_DIR", mods)
+    copy = mods / "kit"
     alone = hashlib.sha256((copy / "pack.py").read_bytes()).hexdigest()
-    assert packmod.load(str(copy), run_code=False).module_sha256 == alone
+    assert packmod.load_module("kit", run_code=False).module_sha256 == alone
     (copy / "lib").mkdir()
     (copy / "lib" / "more.py").write_text("def twice():\n    return lib.extra.label() * 2\n")
     (copy / "lib" / "extra.py").write_text("ORDER = []\nORDER.append('extra')\n\n\ndef label():\n"
                                            "    return pack._helper() + ';'\n")
     (copy / "pack.py").write_text((copy / "pack.py").read_text() + "\n\ndef _helper():\n    return 'pack.py'\n\n\n"
                                   "EXTRA = lib.more.twice\nlib.extra.ORDER.append('pack.py')\n")
-    p = packmod.load(str(copy))
+    p = packmod.load_module("kit")
     assert p.module.EXTRA() == "pack.py;pack.py;" and p.module.lib.extra.ORDER == ["extra", "pack.py"]
     assert p.module.lib.extra.pack is p.module
     assert p.module_sha256 not in ("", alone)
     with pytest.raises(packmod.ModuleChanged, match="pack.py and lib/ is not the code that was installed"):
-        packmod.load(str(copy), expect_sha256=hashlib.sha256((copy / "pack.py").read_bytes()).hexdigest())
-    state = tmp_path / "state"
-    Hub(state, pack=str(copy)).install(str(copy))
-    assert not Hub(state).pack_problem
-    marker = tmp_path / "ran"
-    (copy / "lib" / "more.py").write_text((copy / "lib" / "more.py").read_text() + f"open({str(marker)!r}, 'a')\n")
-    hub = Hub(state)
-    assert hub.pack_problem and not marker.exists(), "a changed lib file is not run"
+        packmod.load_module("kit", expect_sha256=hashlib.sha256((copy / "pack.py").read_bytes()).hexdigest())
     for name, says in (("_private.py", "a module's name is a Python name"), ("two-words.py", "a Python name")):
         bad = tmp_path / name.split(".")[0]
         (bad / "lib").mkdir(parents=True)
@@ -6988,7 +6982,7 @@ def test_every_shipped_type_fits_its_workflow_and_lists_only_values_a_record_can
     from nova.catalog import lifecycle_fit
     from nova.workflows import parse
     types, flows, packs = [], {}, {}  # each type with the workflows read beside it; every workflow shipped, by id; what each declares as OUTSIDE
-    for part in sorted(d for top in (packmod.PACKS_DIR, *packmod.OVERLAYS_DIRS, packmod.MODULES_DIR)
+    for part in sorted(d for top in (*packmod.OVERLAYS_DIRS, packmod.MODULES_DIR)
                        for d in top.iterdir() if d.is_dir()):
         if part.parent != packmod.MODULES_DIR:
             p = packmod.load(str(part), run_code=False)
@@ -10244,7 +10238,7 @@ def _triage_refused_once(hub):
     pack's guard: the complaint says someone was), its second the stand-in's own. Returns the complaint and the gateway
     and the item, the work not yet handled."""
     from device_maker import _complaint, _item, _today
-    standin = hub.pack.module.STANDINS["complaint-triage"]
+    standin = hub.pack.standins["device-maker-complaint-triage"]
     answers = []
 
     def triage(ctx):
@@ -10252,7 +10246,7 @@ def _triage_refused_once(hub):
         answers.append(out)
         return out if len(answers) > 1 else {**out, "answer": {**out["answer"], "injury": "none"}}
     ref = _complaint(hub, _today(hub))
-    return ref, ModelGateway(hub, standins={"complaint-triage": triage}), _item(hub, ref, "read")
+    return ref, ModelGateway(hub, standins={"device-maker-complaint-triage": triage}), _item(hub, ref, "read")
 
 
 def test_an_agent_s_answer_the_hub_refused_is_on_the_track_and_in_the_work_s_history(company):
@@ -14697,14 +14691,14 @@ def test_records_of_a_type_made_abstract_stay_and_change_only_by_moving_under_it
 
 
 def test_the_runtime_is_the_standard_library_pymongo_and_pypdf():
-    """What the hub, its packs and its modules import at run time: the standard library, pymongo (with bson and
+    """What the hub, its overlays and its modules import at run time: the standard library, pymongo (with bson and
     gridfs, which come with it) and pypdf, and pypdf only where a PDF's words are read."""
     import ast
     import sys
     root = Path(__file__).parent.parent
     allowed = set(sys.stdlib_module_names) | {"nova", "pymongo", "bson", "gridfs", "pypdf", "__future__"}
     found, pdf_users = {}, set()
-    for path in [*root.glob("nova/**/*.py"), *root.glob("packs/*/**/*.py"), *root.glob("modules/*/**/*.py")]:
+    for path in [*root.glob("nova/**/*.py"), *root.glob("overlays/*/**/*.py"), *root.glob("modules/*/**/*.py")]:
         for node in ast.walk(ast.parse(path.read_text(), str(path))):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                 [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module else []
