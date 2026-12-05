@@ -323,6 +323,8 @@ class View:
     of: str | None = None   # the type of the one record it is opened on (``context``)
     period: bool = False    # it is over a period: ``period.from``, ``period.through``, ``period.before``
     lead: bool = False      # of one record: its page opens on this view's tab, first of its tabs, not on its details
+    default_for: list[str] = field(default_factory=list)  # the types it is the default view of: no generated one is made
+    generated: bool = False  # worked out from the types (``nova/defaults.py``), not stored
 
 
 PERIOD_KEYS = ("from", "through", "before")
@@ -886,9 +888,14 @@ def parse(source: str, catalog=None) -> View:
     if of and doc.get("nav") is True:
         problems.append("nav: a view of one record opens on that record's page, not in the sidebar (leave nav out)")
     problems += _scope_problems(widgets, of, period)
+    default_for = doc.get("default_for", [])
+    default_for = [default_for] if isinstance(default_for, str) else default_for
+    if not isinstance(default_for, list) or not all(isinstance(t, str) and t for t in default_for):
+        problems.append('default_for: the record type this view is the default view of (default_for = "Binder"), or a list')
+        default_for = []
     v = View(id=vid, title=str(doc.get("title", "")), summary=str(doc.get("summary", "")).strip(),
              nav=bool(doc.get("nav", not of)), roles=list(doc.get("roles", []) or []), widgets=widgets, source=source,
-             of=of or None, period=period, lead=lead)
+             of=of or None, period=period, lead=lead, default_for=default_for)
     if catalog is not None:
         try:
             problems += [p for p in catalog.check_view(v) if p not in problems]
@@ -965,7 +972,7 @@ def placed(widgets: list[dict]) -> list[dict]:
 
 
 # ============================================================================================ the editor's document
-TOP = ("id", "title", "summary", "of", "period", "lead", "nav", "roles")
+TOP = ("id", "title", "summary", "of", "period", "lead", "nav", "roles", "default_for")
 WIDGET_KEYS = ("kind", "title", "source", "type", "via", "workflow", "role", "status", "where", "rows", "measure", "x",
                "series", "columns", "group_by", "lanes", "stack", "days", "window", "kept", "guide", "sort", "descending", "limit",
                "links", "grid", "column", "order", "sections", "unsectioned", "quick", "start", "end", "add", "empty",
@@ -1264,6 +1271,8 @@ def _words_value(hub, member: dict, rtype: str | None, every_kind: bool = False)
         if f is None and rt:
             f = next((g for g in rt.fields if g["path"] == path), None)
         if f is None:
+            if path == "title" and rt and row.get("resourceType") in (None, rt.id):  # how the record is named
+                return hub.title(row)
             return _value(row, path)
         # a list: each of its values as its item's field says (``requirements`` of ``requirements.*``, or a list field)
         item = f if f.get("list") or f.get("people") else next((g for g in rt.fields

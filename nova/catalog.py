@@ -20,7 +20,7 @@ import re
 import threading
 import tomllib
 
-from . import expr, schema
+from . import defaults, expr, schema
 from . import reach as reachmod
 from . import views as viewmod
 from . import views_history, views_query
@@ -1240,7 +1240,7 @@ class CatalogMixin:
                 if w.get("every_kind") and rt is not None and schema.tree_base(rt) is None:
                     problems.append(f"{where}: every_kind lists every kind of page in a type's tree, and {rt.label} "
                                     f"is in no tree of kinds (a type under the core's Page)")
-                names = {f["name"] for f in rt.fields} | rt.top_keys() if rt else set()
+                names = {f["name"] for f in rt.fields} | rt.top_keys() | {"title"} if rt else set()  # (title: how a record is named)
                 plain = [*w["columns"], *([{"path": w["sort"]}] if w.get("sort") else []),
                          *([{"path": w["group_by"]}] if w["group_by"] and not worked and not hist else []),
                          *([{"path": w["lanes"]}] if w.get("lanes") else [])]
@@ -1408,7 +1408,12 @@ class CatalogMixin:
         return out
 
     def view(self, vid: str, version: int | None = None) -> viewmod.View | None:
-        return self._def_get("view", vid, version)
+        return self._def_get("view", vid, version) or (defaults.view(self, vid) if version is None else None)
+
+    def view_ids(self) -> list[str]:
+        """Every view id: the practice's own, then the generated defaults (``nova/defaults.py``) it has not replaced."""
+        own = self._def_ids("view")
+        return own + [i for i in defaults.generate(self) if i not in own]
 
     def views_for(self, member: dict) -> list[viewmod.View]:
         """The views a member sees in the sidebar (records inside them are still filtered by what they may read)."""
@@ -1418,7 +1423,7 @@ class CatalogMixin:
             v = self.view(vid)
             if v and v.nav and (not v.roles or mine & set(v.roles)):
                 out.append(v)
-        return out
+        return out + [v for v in defaults.nav_views(self) if v.id not in {x.id for x in out}]
 
     def view_refusal(self, member: dict, v: viewmod.View) -> str | None:
         """Why a member may not open a view (its address, typed or followed): it names roles and they hold none of
@@ -1443,6 +1448,7 @@ class CatalogMixin:
             v = self.view(vid)
             if v and v.of and self.is_a(rtype, v.of) and (not v.roles or mine & set(v.roles)):
                 out.append(v)
+        out += [v for v in defaults.owner_views(self, rtype) if v.id not in {x.id for x in out}]
         return sorted(out, key=lambda v: v.title.casefold())
 
     # ------------------------------------------------------------------ skills

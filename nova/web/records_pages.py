@@ -16,7 +16,7 @@ import urllib.parse
 from .. import markup
 from .. import pack as packmod
 from .. import export as exportmod
-from .. import keep, listing, schema, visibility
+from .. import defaults, keep, listing, schema, visibility
 from ..schema import a_an  # noqa: F401  (said here too: pages and web modules import it from this module)
 from ..hub import Conflict, HubError, Denied, Invalid, NotFound
 from .. import clock, decimals
@@ -1390,10 +1390,12 @@ class RecordPages:
 
     def _on_screen(self, rt, op: str) -> list[dict] | None:
         """The tabs of the type's screen for ``op``, each with the editable fields it shows (None: no screen)."""
+        editable = {f["name"]: f for f in self._editable(rt)}
         tabs = rt.screen(op)
+        if tabs is None and op in ("create", "edit"):  # none of its own: one built from its fields (``nova/defaults.py``)
+            tabs = defaults.screen(self.hub, rt, list(editable.values()))
         if tabs is None:
             return None
-        editable = {f["name"]: f for f in self._editable(rt)}
         return [{"label": t["label"], "fields": [editable[n] for n in t["fields"] if n in editable]} for t in tabs]
 
     def _advanced_off_screen(self, rt, op: str) -> list[dict]:
@@ -3723,7 +3725,7 @@ class RecordPages:
         owner = me["kind"] == "person" and hub.is_policy_owner(me)
         tree = next((w.get("type") for w in v.widgets if w.get("kind") == "tree"), None) if hasattr(v, "widgets") else None
         return self.layout(req, v.title, "".join(out), subnav=self.navigator(me, tree) if tree else "",
-                           actions=f'<a class="btn" href="/define/views/{e(vid)}">Change this view</a>' if owner else "")
+                           actions=f'<a class="btn" href="/define/views/{e(vid)}">Change this view</a>' if owner and not v.generated else "")
 
     def view_of_html(self, req, me, v, ref: str | None, *, keep: dict | None = None) -> str:
         """A view of one record over a period: on the record's page (``keep``: what its address keeps, the tab),

@@ -71,7 +71,7 @@ class DashboardPages:
         flows = [{"id": w["workflow"].id, "title": w["workflow"].title} for w in hub.workflows()]
         roles = [{"id": r["id"], "name": r.get("name") or r["id"]} for r in hub.roles()]
         pages = [{"label": v.title, "href": f"/views/{v.id}"} for v in
-                 (hub.view(i) for i in hub._def_ids("view")) if v]
+                 (hub.view(i) for i in hub.view_ids()) if v]
         pages += [{"label": t["plural"] or t["label"], "href": f"/records/{t['id']}"} for t in types]
         pages += [{"label": "Inbox", "href": "/"}, {"label": "Board", "href": "/board"},
                   {"label": "Start work", "href": "/start"}, {"label": "Runs", "href": "/runs"}]
