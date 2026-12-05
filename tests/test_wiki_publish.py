@@ -4,7 +4,7 @@ way to say it; the demo's kept research page is marked as an agent's words read 
 
 import pytest
 
-from conftest import snapshot_hub
+from conftest import a_space, snapshot_hub
 from nova import keep
 from nova.hub import Denied, Invalid
 
@@ -18,7 +18,7 @@ def team(monkeypatch):
 
 
 def draft(h, owner=OLIVIA, title="Plugin loading notes"):
-    return f"WikiPage/{h.create_record(h.member(owner), 'WikiPage', {'title': title, 'body': 'Words.', 'keeper': owner})['id']}"
+    return f"WikiPage/{h.create_record(h.member(owner), 'WikiPage', {'title': title, 'body': 'Words.', 'keeper': owner, 'owned_by': a_space(h)})['id']}"
 
 
 def status(h, ref):
@@ -68,7 +68,7 @@ def test_another_wiki_editor_is_refused_in_words_that_say_who_may_and_is_not_off
 
 def test_a_page_with_nobody_named_is_published_by_a_wiki_owner_alone(team):
     h = team
-    ref = f"WikiPage/{h.create_record(h.member(ETHAN), 'WikiPage', {'title': 'Nobody’s page'})['id']}"
+    ref = f"WikiPage/{h.create_record(h.member(ETHAN), 'WikiPage', {'title': 'Nobody’s page', 'owned_by': a_space(h)})['id']}"
     assert "Publish" not in moves(h, ETHAN, ref)[0]
     with pytest.raises(Denied):
         h.move_record(h.member(ETHAN), ref, "published")

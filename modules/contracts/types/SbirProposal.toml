@@ -1,19 +1,20 @@
 # A proposal for one SBIR or STTR topic the lead picked from a batch, a page in the wiki tree under that batch. Its application is
 # drafted by the analyst agent, kept by its SME as the page's own body, reviewed by the SME and a manager, submitted to the
-# agency and closed by the agency's answer, or withdrawn. Its status is where the proposal's own workflow, sbir-proposal, has it. The
+# agency and closed by the agency's answer, or withdrawn. Its status is where the proposal's own workflow, contracts-proposal, has it. The
 # topic's words are copied from the batch's row as they were read: written by a stranger, shown to people, and to an agent only
-# through the module's provider. Its class is sbir, so a reader who may not read SBIR sees it nowhere in the tree.
+# through the module's provider. Its class is contracts, so a reader who may not read SBIR sees it nowhere in the tree.
 id = "SbirProposal"
-extends = "Page"
+extends = "Page"        # a kind of Page, not of WikiPage: it keeps its own class, states and workflow
+owner = "SbirBatch"     # the batch it was picked from owns it; it sits under it
 key = "SBIR"
 label = "SBIR proposal"
 plural = "SBIR proposals"
-data_class = "sbir"
+data_class = "contracts"
 flag = "status"
 order = 51
 title = "{topic_number} {title}"
 parent = "batch"        # it sits under the batch it was picked from
-workflow = { id = "sbir-proposal" }
+workflow = { id = "contracts-proposal" }
 summary = "A proposal for one SBIR topic: its application, SME and management review, submission and the agency's answer."
 
 [base]
@@ -22,6 +23,9 @@ keeper = "sme"
 
 [navigator]
 hide = ["withdrawn"]    # its own states only: the wiki gives the tops
+
+[[check]]
+code = "contracts.owned-in-tree"   # owned by the batch it sits under
 
 [[field]]
 name = "batch"
@@ -96,7 +100,7 @@ type = "text"
 name = "sme"
 label = "SME"
 type = "member"
-roles = ["sbir-sme"]
+roles = ["contracts-sme"]
 help = "answers for the proposal: keeps and improves the application and records the agency's answer"
 
 [[field]]
@@ -104,7 +108,7 @@ name = "manager"
 label = "Manager"
 type = "member"
 by = "workflow"
-roles = ["sbir-manager"]
+roles = ["contracts-manager"]
 help = "who reviewed it for management: the one picked when it was sent to management review"
 
 [[field]]

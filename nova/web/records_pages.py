@@ -1913,6 +1913,8 @@ class RecordPages:
             if (f["type"] == "reference" and not f["path"].endswith(".*") and isinstance(got, str)
                     and got.split("/", 1)[0] in self.hub.concrete(f["target"]) and not (kept or {}).get(f["path"])):
                 seed = schema.put({"resourceType": rtype, **(seed or {})}, f["path"], {"reference": got})
+        if seed and rt.owner and rt.parent:  # a page made under a page starts owned by it (and the other way round)
+            seed = hub.owner_follows_parent(rt, None, seed)
         err = f'<div class="flash error" role="alert">{self.refusal_html(error, doing="create")}</div>' if error else ""
         crumbs = [("/records", "Records"), (f"/records/{rtype}", rt.plural), (None, "Create")]
         skip, own, cancel, back = (), "", f"/records/{e(rtype)}", '<a class="btn subtle back" href="/start" data-modal>← Back</a>'
@@ -3236,8 +3238,9 @@ class RecordPages:
         def a(r, cls=""):
             here = ' aria-current="page"' if link(r) == ref else ""
             key = "" if cls == "top" else self.key_tag_of(r, hub.title(r))  # a space is named, not keyed: its key is no help in a list of spaces
+            badge = "" if cls == "top" and nav.get("spaces") else self._kind_badge(rtype, r)
             return (f'<a class="{cls}" href="{e(self.record_href(link(r)))}"{here}{self._tree_tip(r)}>{key}'
-                    f'{e(hub.title(r))}{self._kind_badge(rtype, r)}</a>')
+                    f'{e(hub.title(r))}{badge}</a>')
         tops = "".join(f'<li>{a(r, "top")}</li>' for r in nav["tops"]) or '<li class="muted">None yet</li>'
         top = next((r for r in nav["tops"] if link(r) == nav["top"]), None)
         rows = nav["tree"]
@@ -3260,17 +3263,24 @@ class RecordPages:
         pages = ""
         if top is not None:
             inner, _ = branch(0, 0)
-            add = (f'<a class="btn subtle add" href="/records/{e(rtype)}/new?parent={e(urllib.parse.quote(nav["top"]))}" data-modal>'
+            ask = lambda t: ("owned_by" if nav.get("spaces") and hub.record_type(t).owner else "parent")  # a space owns, a page holds
+            add = (f'<a class="btn subtle add" href="/records/{e(rtype)}/new?{ask(rtype)}={e(urllib.parse.quote(nav["top"]))}" data-modal>'
                    f'+ Add under {e(hub.title(top))}</a>' if self._may_create(me, rtype) else "")
-            add += "".join(f'<a class="btn subtle add" href="/records/{e(t)}/new?parent={e(urllib.parse.quote(nav["top"]))}"'
+            add += "".join(f'<a class="btn subtle add" href="/records/{e(t)}/new?{ask(t)}={e(urllib.parse.quote(nav["top"]))}"'
                            f' data-modal>+ New {e(hub.record_type(t).label)}</a>'
                            for t in hub.tree_types(rtype)[1:] if self._may_create(me, t)
-                           and self._sits_under(hub.record_type(t), top))
+                           and (self._owned_in(hub.record_type(t), top) if nav.get("spaces") else self._sits_under(hub.record_type(t), top)))
             pages = (f'<div class="sec">{e(hub.title(top))}</div>{add}'
                      + (f'<ul class="pagetree">{inner}</ul>' if inner else '<p class="muted">No pages under it yet.</p>'))
         return (f'<nav class="subnav" aria-label="{e(label)} and pages"><details class="spaces" '
                 f'{"" if top is not None else "open"}><summary class="sec">{e(label)}</summary><ul class="tops">{tops}'
                 f'</ul></details>{pages}</nav>')
+
+    def _owned_in(self, rt, owner: dict) -> bool:
+        """Whether a record of the type ``rt`` may be owned by ``owner`` (a record): its type is, or is under, one the
+        type's owner names."""
+        ort = self.hub.record_type(owner.get("resourceType") or "")
+        return bool(rt is not None and rt.owner and ort is not None and any(ort.is_a(x) for x in rt.owner["target"]))
 
     def _kind_badge(self, rtype: str, r: dict) -> str:
         """In a tree of several types, a record of another type than the tree's carries its type's name."""

@@ -8,7 +8,7 @@ from nova.web.server import App
 
 def test_an_assign_field_names_the_role_by_its_name_not_its_id():
     stub = SimpleNamespace(hub=SimpleNamespace(role_name=lambda r: "SBIR manager role"), human=App.human)
-    need = {"key": "w/review", "title": "Review", "role": "sbir-manager", "workflow": "w", "people": [], "barred": []}
+    need = {"key": "w/review", "title": "Review", "role": "contracts-manager", "workflow": "w", "people": [], "barred": []}
     out = App._assign_selects(stub, [need], {}, here="w")
     assert "everyone who holds the SBIR manager role." in out and "Sbir manager" not in out
 

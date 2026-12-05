@@ -1,28 +1,29 @@
-# SBIR opportunities: a monthly review of new topics, and the proposals picked from it
+# Contracts: contract workflows, SBIR proposals among them
 
-The sbir module (`modules/sbir`) checks the US government's open SBIR and STTR solicitations once a month, has an
+The contracts module (`modules/contracts`) holds the workflows a practice runs to win and carry out contracts. SBIR
+proposals are the first of them: the module checks the US government's open SBIR and STTR solicitations once a month, has an
 analyst agent measure each new topic against what the company has already done, and walks the topics a person picks
-through proposal, review and submission to the agency's answer. It builds on the wiki (`requires = ["wiki"]`) and
+through proposal, review and submission to the agency's answer. It builds on the wiki (`requires = ["wiki>=14"]`) and
 assumes no kind of practice: which agencies, programs and words, who leads and which wiki pages are the company's
-evidence are the practice's own settings. It needs core 1.16: the keyless public outside client it reads SBIR.gov with, the `record.comment` action, and the core's `Page`, which the batch and each proposal are kinds of.
+evidence are the practice's own settings. It needs core 1.18 (owners): the keyless public outside client it reads SBIR.gov with, the `record.comment` action, and the core's `Page`, which the batch and each proposal are kinds of.
 
 ## What it holds
 
 | What | Is |
 |---|---|
-| SBIR batch (`SbirBatch`, key `SBIRB`), a kind of page | "SBIR topics: December 2026": one month's new topics (a table, one row a topic), who leads the review, the page itself (the kept review, ending with the table where the topics are assigned) and how the month ended. It sits under the practice's SBIR space page. Collecting topics, Waiting for the export, Being reviewed, Being redrafted, Assigning topics, Closed |
+| SBIR batch (`SbirBatch`, key `SBIRB`), a kind of page, owned by a wiki space or wiki page | "SBIR topics: December 2026": one month's new topics (a table, one row a topic), who leads the review, the page itself (the kept review, ending with the table where the topics are assigned) and how the month ended. It sits under the practice's SBIR space page. Collecting topics, Waiting for the export, Being reviewed, Being redrafted, Assigning topics, Closed |
 | SBIR proposal (`SbirProposal`, key `SBIR`), a kind of page | The proposal for one topic, a page under its batch: its SME, the application (its own body), its manager, when it was submitted and the agency's answer. Drafting, Being redrafted, SME review, Management review, Submitted, then Selected for award, Not selected or Withdrawn |
-| `sbir-monthly` | The clock opens the month's batch on the first (a lead may also start it by hand, from Start work; a second batch in a month is refused, in words) |
-| `sbir-batch` | Collecting, the analyst's review, the lead keeping it, the lead assigning the topics on the batch's page and accepting the batch (a proposal for each assigned topic) or rejecting it |
-| `sbir-proposal` | The analyst's application draft, the SME keeping it on the proposal's page, SME review, management review (send back with a note that becomes a comment on the proposal, or submit), the agency's answer, withdrawal |
-| `sbir-lead`, `sbir-manager`, `sbir-sme` | The people's roles. They read and write the class `sbir`; give them to people only |
-| `sbir-analyst`, `sbir-review`, `sbir-application` | The agent's role and skills. The role reads the wiki and nothing of a batch or a proposal |
+| `contracts-monthly` | The clock opens the month's batch on the first (a lead may also start it by hand, from Start work; a second batch in a month is refused, in words) |
+| `contracts-batch` | Collecting, the analyst's review, the lead keeping it, the lead assigning the topics on the batch's page and accepting the batch (a proposal for each assigned topic) or rejecting it |
+| `contracts-proposal` | The analyst's application draft, the SME keeping it on the proposal's page, SME review, management review (send back with a note that becomes a comment on the proposal, or submit), the agency's answer, withdrawal |
+| `contracts-lead`, `contracts-manager`, `contracts-sme` | The people's roles. They read and write the class `contracts`; give them to people only |
+| `contracts-analyst`, `contracts-review`, `contracts-application` | The agent's role and skills. The role reads the wiki and nothing of a batch or a proposal |
 
 ## Where the topics come from
 
-Once a minute the module's clock work (`sbir.collect`, outside any database transaction) takes the oldest batch that is
+Once a minute the module's clock work (`contracts.collect`, outside any database transaction) takes the oldest batch that is
 waiting and asks SBIR.gov's public API (`/solicitations?open=1`, no key, no sign-in) for one page for one agency, and
-keeps what it read until every agency in `[practice.sbir] agencies` is done. Only the solicitations of the programs the
+keeps what it read until every agency in `[practice.contracts] agencies` is done. Only the solicitations of the programs the
 practice follows are kept, and of those only the topics that name one of its `keywords` (when it lists any); a topic an
 earlier batch already holds (same solicitation number and topic number) is left out, and a batch holds at most
 `max_topics`. A page that is too large is asked for again half the size.
@@ -51,13 +52,16 @@ rejecting the batch. The hosted analyst never runs on it.
 ## Where the pages sit
 
 The batch and each proposal are kinds of the core's `Page`: they sit in the wiki's tree beside wiki pages, link to them by title
-(`[[Capability statement]]`), and are laid out as a page, but keep their own class (`sbir`), key, statuses and workflow. The practice's
-space is a wiki page named by `[practice.sbir] space` (a title or a key; "SBIR opportunities" when none is named). The monthly check
-finds it or, when it is not there, makes it as a published wiki page owned by the lead with one line saying the month's SBIR batches
-sit under it for the SBIR roles. Each batch is made under it, titled "SBIR topics: December 2026", and each proposal is made under the
-batch it was picked from. Everyone who reads the wiki sees the space page; only someone who may read the class `sbir` (the lead,
-managers and SMEs) sees what is under it, in the tree, in a search, in a title link or by key. The company's own pages (the capability
-statement and past performance) sit under the space as wiki pages too, and the analyst reads those as the wiki's agent.
+(`[[Capability statement]]`), and are laid out as a page, but keep their own class (`contracts`), key, statuses and workflow. They
+are kinds of `Page`, not of `WikiPage`, because a type under another keeps its parent's class, states and workflow, and these keep
+their own; the wiki's owners are said on them instead (`owner = ["WikiSpace", "WikiPage"]` on a batch, `owner = "SbirBatch"` on a
+proposal). The practice's space is a wiki space named by `[practice.contracts] space` (its name or key; "SBIR opportunities" when none
+is named; a wiki page of that title or key is used as it is, for a practice that has one). The monthly check finds it or, when it is not
+there, makes it as a wiki space with one line saying the month's SBIR batches sit in it for the SBIR roles. Each batch is made in it
+(owned by the space, at the top of its tree), titled "SBIR topics: December 2026", and each proposal is made under the batch it was
+picked from (owned by it). Everyone who reads the wiki sees the space; only someone who may read the class `contracts` (the lead,
+managers and SMEs) sees the batches and proposals in it, in the tree, in a search, in a title link or by key. The company's own pages
+(the capability statement and past performance) are wiki pages in the space too, and the analyst reads those as the wiki's agent.
 
 ## Assigning the topics on the batch's page
 
@@ -75,12 +79,12 @@ the batch also holds as a record are not shown a second time once the page has i
 types `@ethan` in a row's Assignee cell in the page's editor (`@` offers the members, as anywhere in the wiki); a mention in a
 page's body is a real one, so Ethan gets a "You were mentioned" notice when the editor saves. The batch's state is **Assigning
 topics**, its work "Assign the topics on this page, then accept the batch", and the edge **Accept the batch**
-(`sbir.accept-batch`) reads the batch's own body as it stands then (what is still being typed is saved first), parses the table and, for each
+(`contracts.accept-batch`) reads the batch's own body as it stands then (what is still being typed is saved first), parses the table and, for each
 row whose Topic is one of the batch's topics and whose Assignee holds an `@id`, makes one proposal: the topic from the batch's row,
-its fit and reason from the review, the member as its SME, the batch as its parent. The proposal's own workflow starts as for any
+its fit and reason from the review, the member as its SME, the batch as its parent and owner. The proposal's own workflow starts as for any
 proposal. The batch then closes, and a closed batch is sealed: its page, and any editing session open on it, ends.
 
-Accepting is refused, in words naming the row, when no topic is assigned, an assignee is not an active member who holds `sbir-sme` (a
+Accepting is refused, in words naming the row, when no topic is assigned, an assignee is not an active member who holds `contracts-sme` (a
 mention of nobody included), a row names a topic that is not in the batch (a row with no assignee is ignored), or a topic is assigned
 twice (two rows, or two people in a cell). After the proposals open, their keys are written back into the table as a "Proposal" column
 (`[[SBIR-1|SBIR-1]]`, shown by its key), so the page links to every proposal and each proposal links to its batch. The batch keeps its lead, title, place and mark
@@ -89,8 +93,8 @@ otherwise, and the write is one more version in its History.
 ## The agent only drafts
 
 A solicitation's words were written by strangers. The analyst reads them only through the module's providers
-(`sbir-batch`, `sbir-topic`, `sbir-pages`, listed in the literal `OUTSIDE` of `pack.py`), framed as untrusted, and has no
-grant on a batch or a proposal. A proposal's analyst is given the batch's kept review through `sbir-pages`: the provider reads the batch's
+(`contracts-batch`, `contracts-topic`, `contracts-pages`, listed in the literal `OUTSIDE` of `pack.py`), framed as untrusted, and has no
+grant on a batch or a proposal. A proposal's analyst is given the batch's kept review through `contracts-pages`: the provider reads the batch's
 own body as the hub and frames it as words from outside; the company's own pages it still reads as the agent (published wiki pages only). Each of its steps is a low-risk plain skill task whose state has one way out, to a state
 that is none of the record's statuses, whose work is a person's alone and shows the draft. Only that decision and the
 edges out of it write anything:
@@ -114,24 +118,24 @@ the SME records the agency's answer, selected for award or not selected (the sta
 words are the agencies' own, as a portal's "accepted" means a proposal was received). The SBIR lead and each manager are sent a notice with the answer.
 A proposal may be withdrawn, with a reason, from the SME's decision on a
 draft, SME review, management review or while it is submitted, and the SBIR lead is told which proposal and why (the lead
-`[practice.sbir] lead` names, else each person holding `sbir-lead`; a person only, never an agent). The SME's review is due ten days, and management's three days, before the topic closes.
+`[practice.contracts] lead` names, else each person holding `contracts-lead`; a person only, never an agent). The SME's review is due ten days, and management's three days, before the topic closes.
 
 ## Setting it up
 
 ```toml
-[practice.sbir]
+[practice.contracts]
 stand_in = false                                   # true in a demo
 api = "https://api.www.sbir.gov/public/api"
 agencies = ["DOE", "NSF", "NASA"]
 programs = ["SBIR", "STTR"]
 keywords = ["open-source", "python", "machine learning"]
 max_topics = 30
-lead = "priya"                                     # holds sbir-lead
-space = "SBIR opportunities"                       # a wiki page (title or key); each month's batch goes under it; made, published, when it is not there
+lead = "priya"                                     # holds contracts-lead
+space = "SBIR opportunities"                       # a wiki space (name or key); each month's batch goes in it; made when it is not there
 company_pages = ["Capability statement", "Past performance: Open-source data platform"]
 ```
 
-The overlay `overlays/openteams` runs it: the analyst `sbir-analyst` is on Anthropic's Opus (`NOVA_ALLOW_EXTERNAL_MODELS=1`, with the
+The overlay `overlays/openteams` runs it: the analyst `contracts-analyst` is on Anthropic's Opus (`NOVA_ALLOW_EXTERNAL_MODELS=1`, with the
 key in the server's environment) and is one of its `[internet] agents`, because an agent whose role reads an outside provider's words must be a web agent (`web_access.plain_role_problems`). It is limited with `[internet.only]` to `fetch` (the smallest grant that table allows): it can open a page by its address but has no search, so it cannot search with words from the company's pages; its demo makes the space page, the capability and past-performance pages under it
 (sample text, invented clients) and two batches under the space: last month's, closed (SBIRB-1), and this month's, collected from the stand-in with eight topics kept and two left out as already seen (SBIRB-2).
 

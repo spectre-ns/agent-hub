@@ -2,8 +2,8 @@
 
 The lead keeps the analyst's review as the batch's body, whose last part, "Assign the topics", is a table with a row for each
 topic of the batch and an empty Assignee. They put an ``@person`` in the Assignee of each topic to pursue, in the page's editor,
-then accept the batch (``sbir.accept-batch``): the body is read as it stands at that moment (what is being typed included), each
-topic with an ``@member`` who holds ``sbir-sme`` becomes one proposal (that member its SME), the proposals' keys are written back
+then accept the batch (``contracts.accept-batch``): the body is read as it stands at that moment (what is being typed included), each
+topic with an ``@member`` who holds ``contracts-sme`` becomes one proposal (that member its SME), the proposals' keys are written back
 into the table as a Proposal column, and the batch closes. The rules on what is accepted (``problems``) are the product's own: they refuse in words before anything is made,
 at the lead's decision (``guards.decision``) and again here."""
 
@@ -111,7 +111,7 @@ def flush(hub, batch: dict) -> None:
 def problems(hub, batch: dict, text: str | None = None) -> tuple[list[tuple[dict, str, str]], list[str]]:
     """``(assignments, problems)`` for accepting ``batch``: the assignments are ``(batch row, member id, the row's id)`` in the batch's order,
     and the problems say, in words, what is wrong (nothing is assigned, an assignee is not an active member holding
-    ``sbir-sme``, a row names a topic that is not in the batch, a topic is assigned twice). ``text``: the page's words (as
+    ``contracts-sme``, a row names a topic that is not in the batch, a topic is assigned twice). ``text``: the page's words (as
     they stand now when not given)."""
     from nova.mentions import mentioned_ids
     lb = _lb()
@@ -121,7 +121,7 @@ def problems(hub, batch: dict, text: str | None = None) -> tuple[list[tuple[dict
     found = rows_of(current_text(hub, batch) if text is None else text)
     if found is None:
         return [], [f"This page has no topics table (a table with Topic and Assignee columns). Put one back, with {HOW[0].lower()}{HOW[1:]}"]
-    holders = {m["id"] for m in hub.active_holders("sbir-sme")}
+    holders = {m["id"] for m in hub.active_holders("contracts-sme")}
     out: dict[int, tuple[str, str]] = {}
     bad: list[str] = []
     for r in found:
@@ -195,7 +195,7 @@ def write_back(body: str, keys: dict[str, str]) -> str:
 
 
 def act_accept_batch(engine, run, step, params, actor):
-    """``sbir.accept-batch``: the accept edge of the batch. Reads the batch's own body as it stands now (what is being typed
+    """``contracts.accept-batch``: the accept edge of the batch. Reads the batch's own body as it stands now (what is being typed
     is saved first), refuses in words what the rules above refuse, makes one proposal for each assigned topic (its topic, fit and
     reason from the batch's row, ``sme`` the assignee, ``batch`` this batch: the proposal's own workflow starts as for any
     proposal, and each sits under the batch), and writes the proposals' keys back into the body's table as a Proposal column,
@@ -205,7 +205,7 @@ def act_accept_batch(engine, run, step, params, actor):
     ref = str(run.get("record") or "")
     batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
     if not batch:
-        raise ValueError("sbir.accept-batch: the run is about an SBIR batch")
+        raise ValueError("contracts.accept-batch: the run is about an SBIR batch")
     flush(hub, batch)
     batch = hub.records.read(*ref.split("/", 1))
     picks, bad = problems(hub, batch, str(batch.get("body") or ""))

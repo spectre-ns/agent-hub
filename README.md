@@ -470,7 +470,7 @@ policy owner reviews a module's code and another installs it (`nova module revie
     has records, or a workflow with work under way, is refused.
   - **From version 7:** requirements and verifications are added. An upgrade from 6 keeps its change orders and their
     work as they are.
-- **wiki**: pages of formatted text in a tree. A page with nothing above it is a space's home page.
+- **wiki**: pages of formatted text in a tree. A space is a record of its own that owns the pages at the top of its tree; every page is owned by a space or by the page it sits under.
   - **Links:** a page links another by its title (`[[On-call guide]]`), any record as `[[Type/id]]`, and a piece of
     work as `[[work:<id>]]`. The record shows the page on its Linked tab, so a controlled document or a CAPA lists the
     pages that explain it.
@@ -491,20 +491,20 @@ policy owner reviews a module's code and another installs it (`nova module revie
 - **wiki-research**: ask for research on an empty draft wiki page. An agent with internet access searches the web and drafts
   the page with its sources and what it could not find; the person who asked reads the draft and its sources, and keeps it
   (the page gets the text, a note saying who drafted it, when, from the web and who kept it, a warning that the web was read, and stays a draft) or drops it. It does not start while the server's internet access is off. A
-  source the agent never read is refused. It needs wiki.
+  source the agent never read is refused. It needs the wiki.
 - **github**: the pull requests of a project's repositories, read from GitHub by polling with tokens held in the server's
   environment. Each is linked to the stories it names, and a story follows its review and merge: it is finished when no pull
   request for it is open and at least one is merged. A member can send a comment to a pull request, and a repository may opt
   in to a review by an agent, posted as one comment, checked twice and with a token of its own; Nova never approves or
   merges. A stand-in for GitHub serves demos. See [docs/github.md](docs/github.md). It needs projects 10.
-- **sbir**: SBIR and STTR opportunities. Once a month a batch of the new topics of SBIR.gov's open solicitations is collected
+- **contracts**: contract workflows, SBIR and STTR opportunities among them. Once a month a batch of the new topics of SBIR.gov's open solicitations is collected
   (a page at a time by the clock, or from an export the lead attaches when the API does not answer; a stand-in serves demos),
   and an analyst agent drafts a review of them against the company's own wiki pages (a capability statement and
-  past-performance pages). The batch and each proposal are kinds of page, in the wiki's tree (the batches under the practice's "SBIR opportunities" page, seen
+  past-performance pages). The batch and each proposal are kinds of page, in the wiki's tree (the batches in the practice's "SBIR opportunities" wiki space, seen
   only by the SBIR roles). The lead keeps the review as the batch's own page, types an @person (the SME) in the Assignee of each topic worth pursuing in its
   table, and accepts the batch; each assigned topic becomes a proposal page under the batch: the analyst drafts its application, the SME keeps it on that page, and it goes through SME review,
   management review (send back with a note, kept as a comment, or submit) and the agency's answer, or is withdrawn. The agent only drafts, and no agent reads a
-  batch or a proposal. See [docs/sbir.md](docs/sbir.md). It needs wiki.
+  batch or a proposal. See [docs/contracts.md](docs/contracts.md). It needs the wiki.
 - **crm**, relationships: organisations and contacts outside the practice, their interactions, follow-ups and
   enquiries, with consent to commercial messages (CASL). Business data only. It installs alone.
   - **Enquiries come in** by hand, through the portal's enquiry form (offered once the practice gives its portal's
@@ -870,8 +870,8 @@ packs/                practice packs (general-practice, accounting-office, proje
 overlays/             examples and demos of custom overlays on them (harbourview, openteams, tidewater-crm);
                       a client's own overlay normally lives in its own repository
 modules/              dms (document control), qms (quality), plm (changes, requirements), wiki, wiki-sop,
-                      wiki-epic, wiki-research, inventory, crm, projects, github, sbir
+                      wiki-epic, wiki-research, inventory, crm, projects, github, contracts
 tests/                rules, web (real HTTP), a practice of another kind
 deploy/               docker compose, Helm chart, LiteLLM config, env example
-docs/                 getting started, customizing, workflows, packs, projects, github, sbir, the booking portal, inventory compliance
+docs/                 getting started, customizing, workflows, packs, projects, github, contracts, the booking portal, inventory compliance
 ```

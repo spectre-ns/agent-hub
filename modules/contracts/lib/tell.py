@@ -17,20 +17,20 @@ def _active_person(hub, mid) -> bool:
 
 
 def lead_ids(hub) -> list[str]:
-    """The SBIR lead: the person ``[practice.sbir] lead`` names when they are an active person, else each active person
-    holding ``sbir-lead``."""
+    """The SBIR lead: the person ``[practice.contracts] lead`` names when they are an active person, else each active person
+    holding ``contracts-lead``."""
     try:
         named = lib.config.settings(hub)["lead"]   # noqa: F821
     except ValueError:
         named = ""
     if _active_person(hub, named):
         return [named]
-    return [m["id"] for m in hub.active_holders("sbir-lead", persons_only=True)]
+    return [m["id"] for m in hub.active_holders("contracts-lead", persons_only=True)]
 
 
 def manager_ids(hub) -> list[str]:
-    """Each active person holding ``sbir-manager``."""
-    return [m["id"] for m in hub.active_holders("sbir-manager", persons_only=True)]
+    """Each active person holding ``contracts-manager``."""
+    return [m["id"] for m in hub.active_holders("contracts-manager", persons_only=True)]
 
 
 def _name(hub, ref: str) -> str:
@@ -41,7 +41,7 @@ def _name(hub, ref: str) -> str:
 
 
 def act_tell(engine, run, step, params, actor):
-    """``sbir.tell``: tells the SBIR lead, by a notice, that a proposal was withdrawn and why, or, with ``managers``, tells the
+    """``contracts.tell``: tells the SBIR lead, by a notice, that a proposal was withdrawn and why, or, with ``managers``, tells the
     lead and each manager the agency's answer. ``reason`` is the person's own words; ``answer`` is what the agency said, in
     words. People only: a notice is never sent to an agent."""
     hub = engine.hub
@@ -61,6 +61,6 @@ def act_tell(engine, run, step, params, actor):
         if engine.alert(run, step, _cap(text), assignee=mid):   # never ``about``: the record is final, which would close it
             told.append(hub.member(mid)["name"])
     if not who:   # nobody holds the lead's role on duty: the practice's escalation role, as for any late work
-        engine.alert(run, step, _cap(text), role="sbir-lead")
+        engine.alert(run, step, _cap(text), role="contracts-lead")
     names = told[0] if len(told) == 1 else ", ".join(told[:-1]) + " and " + told[-1] if told else ""
     return {"told": told, "summary": f"Sent a notice to {names}." if told else "No notice sent to a person: nobody on duty holds the SBIR lead's role."}

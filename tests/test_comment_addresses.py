@@ -34,7 +34,7 @@ def test_every_way_of_writing_a_new_address_is_refused(body):
 @pytest.mark.parametrize("body", [
     "Node.js and Next.js", "e.g. this, i.e. that", "v1.2.3 and v10.0.1", "pi is 3.14 or 3.5.1", "edit file.py", "setup.cfg",
     "README.md", "U.S. and Ph.D.", "see main.py and run.sh", "ASP.NET", "1.Work item", "Fine.It was late",
-    "a.k.a. etc. Dr. Smith, Inc. and Co. Ltd.", "@sbir-analyst thanks.", "$3.50, 25.5% and 1,000.00", "at 10:30",
+    "a.k.a. etc. Dr. Smith, Inc. and Co. Ltd.", "@contracts-analyst thanks.", "$3.50, 25.5% and 1,000.00", "at 10:30",
     "1.2.3.4.5 is not an address", "Step 2: check the budget", "run it on localhost today",
 ])
 def test_ordinary_prose_is_not_taken_for_an_address(body):

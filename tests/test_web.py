@@ -1357,7 +1357,8 @@ def test_a_wiki_has_a_second_column_of_spaces_and_the_open_spaces_page_tree(hub,
     pages = {p["title"]: p for p in hub.records.search("WikiPage", limit=None)}
     hand, oncall = pages["Clinic handbook"], pages["On-call guide"]
     # a second space, and an archived page in the first
-    for form in ({"title": "Meetings", "body": "notes"},
+    meetings = hub.create_record(hub.member("sam"), "WikiSpace", {"name": "Meetings"})
+    for form in ({"title": "Meetings", "body": "notes", "owned_by": f"WikiSpace/{meetings['id']}"},
                  {"title": "Old rota", "body": "x", "parent": f"WikiPage/{hand['id']}"}):
         assert call(server, "POST", "/records/WikiPage", sam, form=form)[0] == 303
     old = next(p for p in hub.records.search("WikiPage", limit=None) if p["title"] == "Old rota")
@@ -1366,9 +1367,9 @@ def test_a_wiki_has_a_second_column_of_spaces_and_the_open_spaces_page_tree(hub,
     page = call(server, "GET", f"/records/WikiPage/{oncall['id']}", sam)[1]
     nav = re.search(r'<nav class="subnav".*?</nav>', page, re.S).group(0)
     assert 'class="shell has-subnav"' in page and 'aria-label="Spaces and pages"' in nav
-    assert ">Clinic handbook</a>" in nav and ">Meetings</a>" in nav            # every space
+    assert ">Clinic</a>" in nav and ">Meetings</a>" in nav and ">IT</a>" in nav            # every space
     assert f'href="/records/WikiPage/{oncall["id"]}" aria-current="page"' in nav  # this page, in its space's tree
-    assert '<ul class="pagetree">' in nav and "Add under Clinic handbook" in nav
+    assert '<ul class="pagetree">' in nav and "Add under Clinic" in nav
     # a page with pages under it is listed by its title, folded or not: only what is under it folds away
     how = pages["How we work"]
     key = r'<span class="key">[A-Z]+-\d+</span> '  # a page in the tree is keyed, so it can be told apart and found again
