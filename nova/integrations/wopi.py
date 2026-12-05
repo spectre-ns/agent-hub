@@ -130,10 +130,11 @@ class Wopi:
         lc = rt.lifecycle if rt else None
         return bool(lc and schema.first(rec, lc["path"]) in lc.get("locked", []))
 
-    def may_edit(self, member: dict, rec: dict) -> bool:
-        """The hub's own write check for the record, and its lifecycle: a released document opens read-only."""
+    def may_edit(self, member: dict, rec: dict, field: str) -> bool:
+        """The hub's own write check for the record, and its lifecycle: a released document opens read-only. Only a
+        field that says ``office = true`` is edited in the office suite; any other attachment opens to read only."""
         return (member.get("status") == "active" and self.hub.may_write(member, rec["resourceType"])
-                and not self.locked(rec))
+                and bool(self._field(rec["resourceType"], field).get("office")) and not self.locked(rec))
 
     def open(self, member: dict, ref: str, field: str, blob: str) -> dict:
         """The session for this attachment: the open one whose current blob this is, else a new one. Reading the
@@ -278,7 +279,7 @@ class Wopi:
         rec = self.hub.read_record(member, sess["ref"])
         blob = self.current_blob(sess)
         meta = self.hub.db.file_meta(blob) or {}
-        write = bool(claims.get("w")) and self.may_edit(member, rec)
+        write = bool(claims.get("w")) and self.may_edit(member, rec, sess["field"])
         if write:
             self._join(sess, member["id"])
         rtype, rid = sess["ref"].split("/", 1)
@@ -318,7 +319,7 @@ class Wopi:
         if held and headers.get("x-wopi-lock", "") != held:
             return self._json(409, {"error": "the file is locked"}, {"X-WOPI-Lock": held})
         rec = self.hub.read_record(member, sess["ref"])
-        if not claims.get("w") or not self.may_edit(member, rec):
+        if not claims.get("w") or not self.may_edit(member, rec, sess["field"]):
             raise Denied("you may read this document but not change it"
                          + (": revise the record first" if self.locked(rec) else ""))
         stamp = hdr("timestamp")
@@ -381,7 +382,7 @@ class Wopi:
                 except HubError:
                     by = member
                 rec = self.hub.read_record(by, sess["ref"])
-                if self.may_edit(by, rec):
+                if self.may_edit(by, rec, sess["field"]):
                     self.commit(by, sess, reason="closed")
             self.db.update({"_id": sess["_id"]}, {"$set": {"joined": []}})  # the last person left: the sitting is over
             return 200, {}, b""

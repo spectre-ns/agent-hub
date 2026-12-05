@@ -23,7 +23,7 @@ def test_a_module_whose_definitions_changed_on_disk_is_not_loaded(tmp_path, monk
     served, cli, d = _served(tmp_path, monkeypatch)
     cli.approve_module_code(M(cli, "dr-amara"), "dms")
     cli.install_module(M(cli, "rana"), "dms")
-    wf = d / "workflows" / "dms-review.toml"
+    wf = d / "workflows" / "dms-document.toml"
     wf.write_text(wf.read_text() + "\n# edited after the review\n")
     st = served.module_status("dms")
     assert st["state"] == "not_running" and "reviewed" in st["why"]

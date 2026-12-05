@@ -214,7 +214,7 @@ def test_a_click_or_a_key_on_a_state_or_a_way_out_opens_its_details_beside_the_g
 
 
 def test_a_way_out_taken_with_no_click_is_dotted_and_says_auto_and_a_decision_says_who_signs(firm):  # noqa: F811
-    got = served(firm, "/workflows/dms-review", DMS, 1440, 900)
+    got = served(firm, "/workflows/dms-document", DMS, 1440, 900)
     assert got.get("error") is None, got.get("error")
     assert got["autos"] and all(a.startswith("auto") for a in got["autos"]) and got["dotted"] >= len(got["autos"])
     assert not any(p.startswith("auto") for p in got["plain"])

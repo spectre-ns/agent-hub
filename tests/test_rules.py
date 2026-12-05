@@ -1194,10 +1194,10 @@ def test_a_lifecycle_move_reserved_to_workflows_is_refused_to_people(quality):
     assert d["status"] == "draft"
     ref = f"Document/{d['id']}"
     with pytest.raises((Denied, Invalid)):  # only its workflow puts it there (a revision walked from in force)
-        hub.update_record(rana, ref, {"status": "approved"})
-    hub.update_record(rana, ref, {"status": "in-review"})
+        hub.update_record(rana, ref, {"status": "released"})
+    hub.update_record(rana, ref, {"status": "review"})
     with pytest.raises(Denied):  # a move only a signed review makes
-        hub.update_record(rana, ref, {"status": "approved"})
+        hub.update_record(rana, ref, {"status": "released"})
     with pytest.raises(Invalid):
         hub.update_record(rana, ref, {"status": "no-such-state"})
 
@@ -1226,14 +1226,14 @@ def test_modules_meet_at_the_record_a_capa_sends_its_documents_for_review(qualit
                 if i["step_id"] == "verify"]
     hub.update_record(rana, dref, {"body": "Name the cover clinician in the SOP"})  # the author revises it
     for ref in (dref, f"Document/{draft['id']}"):
-        hub.update_record(rana, ref, {"status": "in-review"})
-    for review in hub.db.runs.find({"workflow_id": "dms-review", "status": "running"}):
+        hub.update_record(rana, ref, {"status": "review"})
+    for review in hub.db.runs.find({"workflow_id": "dms-document", "status": "running"}):
         i = item_for(hub, hub.engine.run(review["id"]), "approve")
         with pytest.raises(Denied):  # whoever wrote the document does not approve it
             hub.engine.claim(rana, i)
         hub.engine.claim(amara, i)
         hub.engine.decide(amara, i, "approve")
-    assert hub.records.read(*dref.split("/"))["status"] == "approved"
+    assert hub.records.read(*dref.split("/"))["status"] == "released"
     assert hub.engine.run(run["id"])["steps"]["documents-approved"]["state"] == "done"
     v = item_for(hub, run, "verify")
     with pytest.raises(Denied):  # whoever investigated does not also verify
@@ -1336,8 +1336,8 @@ def test_an_office_document_saved_in_collabora_becomes_a_new_version_by_its_edit
     assert hub.read_file(rana, ref, hub.read_record(rana, ref)["file"]["blob"])[0] == b"draft two"
 
     installer = {"id": "module:dms", "kind": "automation", "name": "Document control", "status": "active"}
-    released = hub.create_record(installer, "Document", {"title": "Released", "status": "approved", "file": att})
-    assert not w.may_edit(rana, released)
+    released = hub.create_record(installer, "Document", {"title": "Released", "status": "released", "file": att})
+    assert not w.may_edit(rana, released, "file")
     sess = w.open(rana, f"Document/{released['id']}", "file", att["blob"])
     assert put(rana, b"sneaky", **{"x-cool-wopi-isexitsave": "true"}) == 403
 
@@ -1347,7 +1347,7 @@ def test_a_signature_can_be_limited_to_a_role_and_a_state(quality):
     rana = M(hub, "rana")
     meaning = "I checked this document against the audit"  # the modules' own meanings are their gates' now
     src = (hub.record_type("Document").source
-           + f'\n[[signature]]\nmeaning = "{meaning}"\nstates = ["approved"]\nroles = ["quality-manager"]\n')
+           + f'\n[[signature]]\nmeaning = "{meaning}"\nstates = ["released"]\nroles = ["quality-manager"]\n')
     hub.approve(M(hub, "dr-amara"), "type", "Document", hub.propose("type", rana, src, "an audit check")["version"])
     draft = hub.create_record(rana, "Document", {"title": "T", "body": "B"})
     with pytest.raises(Invalid):  # only while it is in force
@@ -1361,11 +1361,11 @@ def test_a_gate_decision_is_a_signature_on_its_record_and_survives_the_move_it_m
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     d = hub.create_record(rana, "Document", {"title": "Hand hygiene", "body": "Wash."})
     ref = f"Document/{d['id']}"
-    hub.update_record(rana, ref, {"status": "in-review"})
+    hub.update_record(rana, ref, {"status": "review"})
     i = item_for(hub, hub.engine.runs(record=ref)[0], "approve")
     hub.engine.claim(amara, i)
     hub.engine.decide(amara, i, "approve")
-    assert hub.records.read("Document", d["id"])["status"] == "approved"
+    assert hub.records.read("Document", d["id"])["status"] == "released"
     sig = next(s for s in hub.signatures(amara, ref) if s["outcome"] == "approve")
     assert sig["by"] == "dr-amara" and sig["valid"] and sig["current"]  # approving did not leave it covering nothing
 
@@ -1375,9 +1375,9 @@ def test_cancelled_work_hands_the_record_back_instead_of_stranding_it(quality):
     rana = M(hub, "rana")
     d = hub.create_record(rana, "Document", {"title": "Sharps", "body": "Bin."})
     ref = f"Document/{d['id']}"
-    hub.update_record(rana, ref, {"status": "in-review"})
+    hub.update_record(rana, ref, {"status": "review"})
     hub.engine.cancel(rana, hub.engine.runs(record=ref)[0]["id"], "wrong draft")
-    assert hub.records.read("Document", d["id"])["status"] == "draft"  # abandoned = { in-review = draft }
+    assert hub.records.read("Document", d["id"])["status"] == "draft"  # abandoned = { review = draft }
     hub.update_record(rana, ref, {"body": "Use the yellow bin."})  # editable again
 
 
@@ -1395,13 +1395,13 @@ def test_a_signature_that_moves_a_record_waits_for_open_work_on_it(quality):
     hub = quality
     rana = M(hub, "rana")
     src = (hub.record_type("Document").source
-           + '\n[[signature]]\nmeaning = "Withdrawn"\nstates = ["in-review"]\nmoves_to = "draft"\n'
+           + '\n[[signature]]\nmeaning = "Withdrawn"\nstates = ["review"]\nmoves_to = "draft"\n'
              'roles = ["quality-manager"]\n')
     p = hub.propose("type", rana, src, "a withdrawal signature")
     hub.approve(M(hub, "dr-amara"), "type", "Document", p["version"])
     d = hub.create_record(rana, "Document", {"title": "X", "body": "Y"})
     ref = f"Document/{d['id']}"
-    hub.update_record(rana, ref, {"status": "in-review"})
+    hub.update_record(rana, ref, {"status": "review"})
     with pytest.raises(Invalid):  # the review is open: it decides, not a signature beside it
         hub.sign_record(rana, ref, "Withdrawn")
 
@@ -1648,25 +1648,25 @@ def test_an_upgrade_adds_what_is_new_and_proposes_what_changed(hub, mods):
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     install(hub, "dms")
     wf = mods / "dms" / "workflows"
-    path = next(p for p in wf.glob("*.toml") if 'id = "dms-review"' in p.read_text())
+    path = next(p for p in wf.glob("*.toml") if 'id = "dms-document"' in p.read_text())
     path.write_text(path.read_text().replace('title = "', 'title = "Reviewed: ', 1))
     view = next((mods / "dms" / "views").glob("*.toml")).read_text()
     (mods / "dms" / "views" / "zz-new.toml").write_text(
         view.replace(f'id = "{__import__("tomllib").loads(view)["id"]}"', 'id = "dms-new-board"', 1))
     plan = hub.module_plan("dms")
-    assert "workflow dms-review" in plan["changed"] and "view dms-new-board" in plan["new"]
+    assert "workflow dms-document" in plan["changed"] and "view dms-new-board" in plan["new"]
     assert plan["needs_review"] and not plan["reviewed_by"]
     with pytest.raises(Denied):  # new definitions arrive active: someone else reviews the module first
         hub.upgrade_module(rana, "dms")
     hub.approve_module_code(amara, "dms")
     out = hub.upgrade_module(rana, "dms")
     assert hub.view("dms-new-board") is not None
-    assert not hub.workflow("dms-review")[0].title.startswith("Reviewed")  # proposed, not yet in force
-    p = next(x for x in out["proposed"] if x["id"] == "dms-review")
+    assert not hub.workflow("dms-document")[0].title.startswith("Reviewed")  # proposed, not yet in force
+    p = next(x for x in out["proposed"] if x["id"] == "dms-document")
     with pytest.raises(Denied):  # whoever upgraded does not also approve
-        hub.approve_workflow(rana, "dms-review", p["version"])
-    hub.approve_workflow(amara, "dms-review", p["version"])
-    assert hub.workflow("dms-review")[0].title.startswith("Reviewed")
+        hub.approve_workflow(rana, "dms-document", p["version"])
+    hub.approve_workflow(amara, "dms-document", p["version"])
+    assert hub.workflow("dms-document")[0].title.startswith("Reviewed")
 
 
 def test_an_upgrades_new_types_may_point_at_each_other_as_on_install(hub, mods):
@@ -1899,7 +1899,7 @@ def _notify_module(mods):
     m = mods / "dms-notify"
     (m / "extends" / "workflows").mkdir(parents=True)
     (m / "module.toml").write_text('[module]\nid = "dms-notify"\nname = "Notify"\nversion = "1"\nrequires = ["dms"]\n')
-    return m / "extends" / "workflows" / "dms-review.toml"
+    return m / "extends" / "workflows" / "dms-document.toml"
 
 
 def test_a_module_extends_another_modules_workflow_by_adding_only(hub, mods):
@@ -1912,12 +1912,12 @@ def test_a_module_extends_another_modules_workflow_by_adding_only(hub, mods):
         '[edge.do.params]\nto = "{{record.owner}}"\nsubject = "Reviewed"\nbody = "Your document was reviewed."\n'
         '[[state]]\nstate = "draft"\n[[state.work]]\nid = "proofread"\nkind = "task"\nrole = "document-author"\n'
         'title = "Proofread it"\n[[state.work.fields]]\nname = "typos"\ntype = "text"\n'
-        '[[edge]]\nid = "hold"\nfrom = "in-review"\nto = "on-hold"\n'
+        '[[edge]]\nid = "hold"\nfrom = "review"\nto = "on-hold"\n'
         '[[state]]\nid = "on-hold"\n[[state.work]]\nid = "unhold"\nkind = "task"\nrole = "document-controller"\n'
         '[[state.work.fields]]\nname = "why"\ntype = "text"\n'
-        '[[edge]]\nid = "resume"\nfrom = "on-hold"\nto = "in-review"\n')
+        '[[edge]]\nid = "resume"\nfrom = "on-hold"\nto = "review"\n')
     install(hub, "dms-notify")
-    wf = hub.workflow("dms-review")[0]
+    wf = hub.workflow("dms-document")[0]
     tell = wf.step("tell-owner")
     assert tell.on_edge == "approve" and "publish" in tell.after  # runs on the approve edge, once it is published
     assert wf.step("proofread").at_state == "draft" and wf.step("proofread").after == wf.step("revise").after
@@ -1925,7 +1925,7 @@ def test_a_module_extends_another_modules_workflow_by_adding_only(hub, mods):
     assert wf.step("approve").outcomes == ["approve", "return", "hold"]  # the base's edges, unchanged, then the new one
     assert wf.step("publish").on_edge == "approve"
     hub.uninstall_module(M(hub, "rana"), "dms-notify", "not needed")
-    wf = hub.workflow("dms-review")[0]
+    wf = hub.workflow("dms-document")[0]
     assert not any(st.id in ("tell-owner", "proofread", "unhold") for st in wf.steps)
     assert wf.step("approve").outcomes == ["approve", "return"]
 
@@ -1937,7 +1937,7 @@ def test_a_module_extends_another_modules_workflow_by_adding_only(hub, mods):
     ('[[edge]]\nedge = "approve"\nto = "draft"\n', "add only automations"),             # re-routes an edge
     ('[[edge]]\nedge = "approve"\nwhen = "1 == 2"\n', "add only automations"),           # or says when it is offered
     ('[[edge]]\nedge = "approve"\ndo = []\nfrom = "draft"\n', "add only automations"),  # or where it leaves from
-    ('[[edge]]\nid = "approve"\nfrom = "in-review"\nto = "draft"\n', "has this edge"),  # redefines it
+    ('[[edge]]\nid = "approve"\nfrom = "review"\nto = "draft"\n', "has this edge"),  # redefines it
     ('[[state]]\nid = "draft"\n', "has this state"),                                  # a state it already has
     ('[[state]]\nstate = "draft"\nlabel = "Scribbles"\n', "adds only its work"),       # relabels a state
     ('[[state]]\nstate = "draft"\n[[state.work]]\nid = "revise"\nkind = "task"\nrole = "document-author"\n',
@@ -1947,13 +1947,13 @@ def test_a_module_extends_another_modules_workflow_by_adding_only(hub, mods):
 ])
 def test_a_module_never_changes_or_removes_what_a_workflow_it_extends_says(hub, mods, bad, says):
     install(hub, "dms")
-    before = hub.workflow("dms-review")[1]["source"]
+    before = hub.workflow("dms-document")[1]["source"]
     _notify_module(mods).write_text(bad)
     with pytest.raises((Invalid, ValueError)) as exc:
         install(hub, "dms-notify")
     problems = getattr(exc.value, "problems", None) or [str(exc.value)]
     assert any(says in p for p in problems), problems
-    assert hub.workflow("dms-review")[1]["source"] == before
+    assert hub.workflow("dms-document")[1]["source"] == before
 
 
 def test_work_an_agent_gives_up_goes_to_a_person_who_can_do_it(hub):
@@ -1988,7 +1988,7 @@ def test_every_member_reads_documents_and_the_approver_sees_what_they_sign(quali
         hub.update_record(liam, dref, {"status": "draft"})
     hub.update_record(rana, dref, {"status": "draft"})
     hub.update_record(rana, dref, {"body": "Call back every critical result within one hour"})
-    hub.update_record(rana, dref, {"status": "in-review"})
+    hub.update_record(rana, dref, {"status": "review"})
     review = hub.engine.runs(record=dref)[0]
     i = item_for(hub, review, "approve")
     ctx = json.dumps(hub.engine.context(amara, i))
@@ -1999,7 +1999,7 @@ def test_every_member_reads_documents_and_the_approver_sees_what_they_sign(quali
     with pytest.raises(Invalid):  # signed against something other than what was shown
         hub.engine.decide(amara, i, "approve", seen="0" * 64)
     hub.engine.decide(amara, i, "approve", seen=hub.engine.shown_digest(amara, i))
-    assert hub.records.read(*dref.split("/"))["status"] == "approved"
+    assert hub.records.read(*dref.split("/"))["status"] == "released"
 
 
 def test_staff_keep_the_approved_version_while_a_document_is_revised(quality):
@@ -2011,12 +2011,12 @@ def test_staff_keep_the_approved_version_while_a_document_is_revised(quality):
     hub.update_record(rana, dref, {"status": "draft"})
     hub.update_record(rana, dref, {"body": "A half-written revision"})
     used = hub.in_use_version(liam, dref)
-    assert used["data"]["status"] == "approved" and used["data"].get("body") == old
+    assert used["data"]["status"] == "released" and used["data"].get("body") == old
     hub.update_record(rana, dref, {"status": "retiring", "obsolete_reason": "Replaced"})  # proposed obsolete
-    g = item_for(hub, _own_run(hub, dref, "dms-review"), "retire")
+    g = item_for(hub, _own_run(hub, dref, "dms-document"), "retire")
     hub.engine.claim(M(hub, "dr-amara"), g)
-    hub.engine.decide(M(hub, "dr-amara"), g, "obsolete")  # a document controller's signed decision
-    assert hub.records.read(*dref.split("/", 1))["status"] == "obsolete"
+    hub.engine.decide(M(hub, "dr-amara"), g, "supersede")  # a document controller's signed decision
+    assert hub.records.read(*dref.split("/", 1))["status"] == "superseded"
     assert hub.in_use_version(liam, dref) is None  # a withdrawn document has no version in use
 
 
@@ -2200,8 +2200,8 @@ def test_only_the_authors_of_this_revision_may_not_approve_it(quality):
     def revise(by, text, approver):
         hub.update_record(by, dref, {"status": "draft"})
         hub.update_record(by, dref, {"body": text})
-        hub.update_record(by, dref, {"status": "in-review"})
-        run = hub.db.runs.find_one({"workflow_id": "dms-review", "status": "running"})
+        hub.update_record(by, dref, {"status": "review"})
+        run = hub.db.runs.find_one({"workflow_id": "dms-document", "status": "running"})
         i = item_for(hub, hub.engine.run(run["id"]), "approve")
         with pytest.raises(Denied):
             hub.engine.claim(by, i)
@@ -2210,7 +2210,7 @@ def test_only_the_authors_of_this_revision_may_not_approve_it(quality):
 
     revise(amara, "Revision by Amara", rana)
     revise(rana, "Revision by Rana", amara)  # Amara wrote an earlier revision, not this one
-    assert hub.records.read(*dref.split("/"))["status"] == "approved"
+    assert hub.records.read(*dref.split("/"))["status"] == "released"
 
 
 def test_whoever_had_a_document_open_to_edit_in_collabora_does_not_approve_it(quality):
@@ -2236,8 +2236,8 @@ def test_whoever_had_a_document_open_to_edit_in_collabora_does_not_approve_it(qu
     assert call(amara, "POST", **{"x-wopi-override": "UNLOCK", "x-wopi-lock": "L"}) == 200
     assert hub.revision_authors(ref) == {"dr-amara", "rana"}
 
-    hub.update_record(amara, ref, {"status": "in-review"})
-    run = next(r for r in hub.db.runs.find({"workflow_id": "dms-review", "status": "running"}) if r["record"] == ref)
+    hub.update_record(amara, ref, {"status": "review"})
+    run = next(r for r in hub.db.runs.find({"workflow_id": "dms-document", "status": "running"}) if r["record"] == ref)
     i = item_for(hub, hub.engine.run(run["id"]), "approve")
     for author in (amara, rana):
         with pytest.raises(Denied):
@@ -4414,7 +4414,7 @@ def test_a_page_links_a_record_by_its_key_or_the_number_people_call_it_and_only_
     assert hub.mention_links(hub.record_type("WikiPage"), page) == [("mentions", sref)]
     assert {"rel": "mentions", "ref": pref} in hub.linked(amara, sref)
     form = hub.create_record(HUB_ITSELF, "Document", {"title": "Critical result form", "number": "FRM-900",
-                                                      "status": "draft", "owner": "dr-amara"})
+                                                      "status": "draft", "keeper": "dr-amara"})
     fref = f"Document/{form['id']}"
     assert {"rel": "mentions", "ref": pref} in hub.linked(amara, fref)  # named before it had the number
     hub.update_record(HUB_ITSELF, fref, {"number": "FRM-901"})
@@ -4433,7 +4433,7 @@ def test_a_key_or_number_begun_offers_the_records_whose_names_start_so_shortest_
     hub, amara = wiki, M(wiki, "dr-amara")
     made = {}
     for n in ("SOP-240", "SOP-115", "SOP-110", "WI-210", "WI-21"):
-        doc = hub.create_record(HUB_ITSELF, "Document", {"title": n, "number": n, "status": "draft", "owner": "dr-amara"})
+        doc = hub.create_record(HUB_ITSELF, "Document", {"title": n, "number": n, "status": "draft", "keeper": "dr-amara"})
         made[n] = f"Document/{doc['id']}"
     got = hub.names_starting(amara, " sop-11 ")
     assert [(g["name"], g["ref"]) for g in got] == [("SOP-110", made["SOP-110"]), ("SOP-115", made["SOP-115"])]
@@ -4585,8 +4585,8 @@ def test_a_part_a_change_order_names_is_held_until_the_change_is_released(produc
 
     # the specification goes through document control again (dms), by someone who did not write it
     hub.update_record(rana, spec, {"body": doc["body"].replace("10x10", "15x15")})
-    hub.update_record(rana, spec, {"status": "in-review"})
-    review = next(r for r in hub.db.runs.find({"workflow_id": "dms-review", "record": spec, "status": "running"}))
+    hub.update_record(rana, spec, {"status": "review"})
+    review = next(r for r in hub.db.runs.find({"workflow_id": "dms-document", "record": spec, "status": "running"}))
     d = item_for(hub, hub.engine.run(review["id"]), "approve")
     hub.engine.claim(amara, d)
     hub.engine.decide(amara, d, "approve")
@@ -6322,12 +6322,12 @@ def test_records_nothing_walks_are_picked_up_after_an_approval_once_per_version_
     after the type that names it (``Hub._check_hand_over``; tests/test_module_workflows.py)."""
     install(hub, "dms")
     doc = hub.records.create("Document", {"resourceType": "Document", "title": "Filed before", "body": "B",
-                                          "status": "draft", "owner": "rana"})
+                                          "status": "draft", "keeper": "rana"})
     ref = f"Document/{doc['id']}"
     assert not hub.db.runs.find_one({"record": ref})
     hub.db.set_setting(hub.WALKED, {})
     assert hub.walk_unwalked() == {"Document": 1}
-    assert _own_run(hub, ref, "dms-review")
+    assert _own_run(hub, ref, "dms-document")
     assert hub.walk_unwalked() == {}
     hub.db.set_setting(hub.WALKED, {})
     assert hub.walk_unwalked() == {}  # it is walked: never a second run
@@ -6342,11 +6342,11 @@ def test_a_resting_wait_is_rechecked_only_by_its_own_record_is_not_open_work_and
     install(hub, "dms")
     rana = M(hub, "rana")
     docs = [hub.records.create("Document", {"resourceType": "Document", "title": f"SOP {n}", "body": "B",
-                                            "status": "approved", "revision": 1, "owner": "rana"}) for n in (1, 2)]
+                                            "status": "released", "revision": 1, "keeper": "rana"}) for n in (1, 2)]
     hub.db.set_setting(hub.WALKED, {})
     hub.walk_unwalked()
     refs = [f"Document/{d['id']}" for d in docs]
-    runs = [_own_run(hub, r, "dms-review") for r in refs]
+    runs = [_own_run(hub, r, "dms-document") for r in refs]
     for r, ref in zip(runs, refs):
         assert r["steps"]["in-force"]["state"] == "waiting" and r["waits_on"] == ref and r["resting"] is True
         assert hub.engine.item(r["item"])["resting"] is True
@@ -6358,7 +6358,7 @@ def test_a_resting_wait_is_rechecked_only_by_its_own_record_is_not_open_work_and
     assert woke == [runs[0]["id"]]  # the other document's wait cannot see this write
     monkeypatch.setattr(hub.engine, "advance", real)
     from nova import analytics
-    assert all(f["open"] == 0 for f in analytics.report(hub, rana)["workflows"] if f["id"] == "dms-review")
+    assert all(f["open"] == 0 for f in analytics.report(hub, rana)["workflows"] if f["id"] == "dms-document")
     hub.uninstall_module(rana, "dms", "no longer needed")
     assert all(hub.engine.run(r["id"])["status"] == "cancelled" for r in runs)
 
@@ -6457,7 +6457,7 @@ def test_a_run_moving_a_record_nothing_walks_moves_it_and_its_workflow_picks_it_
         m.module.demo(hub)
     rana = M(hub, "rana")
     doc = hub.records.create("Document", {"resourceType": "Document", "title": "Old SOP", "body": "B",
-                                          "status": "approved", "revision": 3, "owner": "rana"})
+                                          "status": "released", "revision": 3, "keeper": "rana"})
     dref = f"Document/{doc['id']}"
     assert not hub.db.runs.find_one({"record": dref})   # approved before its type named a workflow
     capa = hub.create_record(rana, "CAPA", {"title": "Old SOP", "kind": "corrective", "problem": "P",
@@ -6468,7 +6468,7 @@ def test_a_run_moving_a_record_nothing_walks_moves_it_and_its_workflow_picks_it_
     hub.engine.complete(rana, i, {"root_cause": "R", "plan": "P"})
     assert hub.records.read("Document", doc["id"])["status"] == "draft"
     assert hub.engine.run(run["id"])["steps"]["revise-documents"]["state"] == "done"
-    walk = _own_run(hub, dref, "dms-review")
+    walk = _own_run(hub, dref, "dms-document")
     assert hub.engine.run(walk["id"])["steps"]["revise"]["state"] == "active"  # a task, the revision with its owner
 
     jo = M(hub, "jo")
@@ -7225,7 +7225,7 @@ def test_the_wiki_holds_no_controlled_documents_and_a_page_becomes_one_only_as_a
     run = hub.engine.start(rana, "wiki-sop-file", record=pref, inputs={"number": "SOP-030", "title": "Cleaning"})
     assert hub.engine.run(run["id"])["status"] == "completed"
     doc = next(d for d in hub.records.search("Document", limit=None) if d.get("number") == "SOP-030")
-    assert doc["status"] == "draft" and doc["title"] == "Cleaning" and doc["owner"] == "rana"
+    assert doc["status"] == "draft" and doc["title"] == "Cleaning" and doc["keeper"] == "rana"
     assert hub.records.read("WikiPage", page["id"])["body"] == page["body"]  # the page itself is not changed
     data, meta = hub.read_file(rana, f"Document/{doc['id']}", doc["file"]["blob"])
     assert data.startswith(b"%PDF-") and b"Between patients" in data and b"SOP-030 Cleaning" in data
@@ -8052,18 +8052,18 @@ def test_run_today_is_the_day_a_step_or_edge_is_done_not_the_day_its_run_began(q
     hub = quality
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
     hub.engine._now = _utc(2026, 11, 2, 15, 0)  # 11:00 in Halifax
-    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "keeper": "rana"})
     ref = f"Document/{d['id']}"
-    run = open_run(hub, "dms-review", ref)
+    run = open_run(hub, "dms-document", ref)
     assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"
-    hub.update_record(rana, ref, {"status": "in-review"})
+    hub.update_record(rana, ref, {"status": "review"})
     hub.engine._now = _utc(2026, 11, 12, 2, 0)  # 22:00 on the 11th in Halifax: the practice's date, not UTC's
     assert hub.engine._live_ctx(hub.engine.run(run["id"]))["run"]["today"] == "2026-11-11"
     i = item_for(hub, run, "approve")
     hub.engine.claim(amara, i)
     hub.engine.decide(amara, i, "approve")
     doc = hub.records.read(*ref.split("/", 1))
-    assert doc["status"] == "approved"
+    assert doc["status"] == "released"
     assert (doc["effective"], doc["review_by"]) == ("2026-11-11", "2027-11-11")
     assert hub.engine.run(run["id"])["ctx"]["run"]["today"] == "2026-11-02"  # the day it began, as it was
 
@@ -8074,10 +8074,10 @@ def test_a_step_done_keeps_its_doers_name_for_the_text_a_later_step_writes(quali
     from test_module_workflows import open_run
     hub = quality
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
-    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "keeper": "rana"})
     ref = f"Document/{d['id']}"
-    run = open_run(hub, "dms-review", ref)
-    hub.update_record(rana, ref, {"status": "in-review"})
+    run = open_run(hub, "dms-document", ref)
+    hub.update_record(rana, ref, {"status": "review"})
     i = item_for(hub, run, "approve")
     hub.engine.claim(amara, i)
     hub.engine.decide(amara, i, "approve")
@@ -8094,10 +8094,10 @@ def test_a_persons_move_out_of_an_automated_state_heads_what_it_set_going(qualit
     from test_module_workflows import open_run
     hub = quality
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
-    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "keeper": "rana"})
     ref = f"Document/{d['id']}"
-    run = open_run(hub, "dms-review", ref)
-    hub.update_record(rana, ref, {"status": "in-review"})
+    run = open_run(hub, "dms-document", ref)
+    hub.update_record(rana, ref, {"status": "review"})
     i = item_for(hub, run, "approve")
     hub.engine.claim(amara, i)
     hub.engine.decide(amara, i, "approve")
@@ -8129,8 +8129,8 @@ def test_a_move_the_hub_makes_when_a_wait_ends_later_heads_its_own_block(quality
     app = App(hub, dev=False)
     assert "After “Plan agreed”" in html.unescape(app._activity_html(rana, ref, "/x"))  # it waits: her move's
     hub.update_record(rana, dref, {"body": "Name the cover clinician in the SOP"})
-    hub.update_record(rana, dref, {"status": "in-review"})
-    i = item_for(hub, open_run(hub, "dms-review", dref), "approve")
+    hub.update_record(rana, dref, {"status": "review"})
+    i = item_for(hub, open_run(hub, "dms-document", dref), "approve")
     hub.engine.claim(amara, i)
     hub.engine.decide(amara, i, "approve")
     assert hub.records.read("CAPA", capa["id"])["status"] == "verification"
@@ -8138,19 +8138,19 @@ def test_a_move_the_hub_makes_when_a_wait_ends_later_heads_its_own_block(quality
     ready = moves[-1]
     assert ready["edge"] == "ready" and ready["ran"] == [] and ready["after_person"] is True, ready
     assert ready["who"].startswith("workflow:qms-capa@") and ready["at"]
-    assert ready["set_off"] == {"wait": "Wait until every affected document is approved", "timed_out": False,
+    assert ready["set_off"] == {"wait": "Wait until every affected document is released", "timed_out": False,
                                 "time": False, "ref": dref, "readable": True, "change": "transitioned",
-                                "to": "approved", "by": None, "via": None,
+                                "to": "released", "by": None, "via": None,
                                 "workflow": "Control a document"}  # the document's own workflow moved it
     went = hub.db.events.find_one({"seq": hub.db.events.find_one({"seq": ready["seq"]})["cause"]})
-    assert (went["action"], went["subject"], went["data"]["to"]) == ("record.transitioned", dref, "approved")
+    assert (went["action"], went["subject"], went["data"]["to"]) == ("record.transitioned", dref, "released")
     (plan,) = [m for m in moves if m["edge"] == "plan-agreed"]
     assert plan["set_off"] is None and plan["who"] == "rana" and plan["ran"]  # her move keeps its own block
     block = html.unescape(app._activity_html(rana, ref, "/x"))
     assert "After “Ready for verification”" in block and "Plan agreed" not in block
     assert '<span class="badge automation">automation</span>' in block and "Moved on by itself" in block
-    assert "“Wait until every affected document is approved” was over when " in block
-    assert f'<a href="{app.record_href(dref)}">' in block and "</a> moved to Approved by “Control a document”.</p>" \
+    assert "“Wait until every affected document is released” was over when " in block
+    assert f'<a href="{app.record_href(dref)}">' in block and "</a> moved to Released by “Control a document”.</p>" \
         in block
 
 
@@ -8233,10 +8233,10 @@ def test_another_runs_move_out_of_an_automated_state_heads_what_it_set_going(qua
     from nova.web.server import App
     hub = quality
     rana, amara = M(hub, "rana"), M(hub, "dr-amara")
-    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "owner": "rana"})
+    d = hub.create_record(rana, "Document", {"title": "Sterile field", "body": "Keep it sterile.", "keeper": "rana"})
     ref = f"Document/{d['id']}"
-    run = open_run(hub, "dms-review", ref)
-    hub.update_record(rana, ref, {"status": "in-review"})
+    run = open_run(hub, "dms-document", ref)
+    hub.update_record(rana, ref, {"status": "review"})
     i = item_for(hub, run, "approve")
     hub.engine.claim(amara, i)
     hub.engine.decide(amara, i, "approve")
@@ -9931,7 +9931,7 @@ def test_what_a_member_may_not_do_is_each_move_once_with_the_reason_that_keeps_t
                                           "does not also do this") for label in ("Passed", "Failed", "Run it again")]
     # an approved document: what its workflow makes is no one's to make by hand, here or on a board; what people
     # make (revise it, propose making it obsolete) is offered as the record page offers it
-    doc = _first(hub, "Document", status="approved")
+    doc = _first(hub, "Document", status="released")
     rt = hub.record_type("Document")
     for who in ("kayla", "ruth", "ken"):
         me = hub.member(who)

@@ -132,9 +132,9 @@ def test_an_agent_never_approves_a_controlled_document(wiki):
     rana = M(hub, "rana")
     hub.authz.write([("role:document-controller", "assignee", member_ref(AGENT))])  # even holding the role
     assert "document-controller" in M(hub, AGENT)["roles"]
-    d = hub.create_record(rana, "Document", {"title": "Sharps", "number": "SOP-090", "owner": "rana"})
-    hub.update_record(rana, f"Document/{d['id']}", {"status": "in-review"})
-    run = next(r for r in hub.engine.runs(status="running") if r["workflow_id"] == "dms-review"
+    d = hub.create_record(rana, "Document", {"title": "Sharps", "number": "SOP-090", "keeper": "rana"})
+    hub.update_record(rana, f"Document/{d['id']}", {"status": "review"})
+    run = next(r for r in hub.engine.runs(status="running") if r["workflow_id"] == "dms-document"
                and r["record"] == f"Document/{d['id']}")
     i = item_for(hub, run, "approve")
     ok, why = hub.engine.eligibility(M(hub, AGENT), hub.engine.item(i))

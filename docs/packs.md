@@ -305,6 +305,25 @@ Sources section for the addresses the text does not hold, each web address (http
 when they press Create, by the same write as any record is, under their grants. The track has `chat.answer_kept` (ids and
 counts, never words). See docs/customizing.md, "Talking to an agent".
 
+### A file edited in the office suite
+
+An attachment field that says `office = true` holds a file edited in the browser, together, in the office suite
+(Collabora Online, over WOPI): an OpenDocument file (`.odt`, `.ods`, `.odp`). The capability is the field's, not the
+type's (a core type names no module):
+
+```toml
+[[field]]
+name = "file"
+type = "attachment"
+office = true
+```
+
+A person who may write the record, while its lifecycle does not lock it, sees **Edit together** beside the file and
+**New document** (a blank text document, spreadsheet or presentation) in the field; a file saved in the editor is a new
+blob, so each save is a new version of the record (its signatures, which cover the file, then no longer hold). A file in
+an attachment field without `office` still opens to be read in the suite, never edited. `office` is for an attachment
+field only. A type with a lifecycle `locked` state (a document in review or released) opens its file read-only.
+
 ### Words read from a file
 
 A text field may hold the words of an attachment field's file, read by Nova when the file is attached:

@@ -67,7 +67,7 @@ def step_state(hub, run, sid):
 
 
 def _doc(hub):
-    return next(f"Document/{d['id']}" for d in hub.records.search("Document", limit=None) if d["status"] == "approved")
+    return next(f"Document/{d['id']}" for d in hub.records.search("Document", limit=None) if d["status"] == "released")
 
 
 FINDINGS = [{"number": 1, "clause": "4.2.4", "finding": "Two copies of SOP-014 in use", "grade": "major"},
@@ -462,7 +462,7 @@ def test_a_capa_s_investigation_names_the_documents_it_affects_in_its_own_dialog
     sop = hub.records.search("Document", limit=None)[0]
     dref = f"Document/{sop['id']}"
     draft = f"Document/{hub.create_record(rana, 'Document', {'title': 'Cover rota'})['id']}"
-    assert sop["status"] == "approved"
+    assert sop["status"] == "released"
     capa = hub.create_record(rana, "CAPA", {"title": "Missed callback", "kind": "corrective", "problem": "P",
                                             "documents": [draft]})
     ref = f"CAPA/{capa['id']}"

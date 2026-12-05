@@ -171,11 +171,11 @@ to = "rejected"               # back with its author: the next pass is the next 
 
 [[edge.do]]
 id = "revise-documents"
-title = "Open each approved document for revision"
+title = "Open each released document for revision"
 when = "hold.ok and record.opened != true"   # a change returned and sent again does not revise its documents again
 action = "record.update"
 for_each = "{{record.documents}}"
-where = "each_record.status == 'approved'"
+where = "each_record.status == 'released'"
 [edge.do.params]
 ref = "{{each}}"
 [edge.do.params.set]
@@ -213,13 +213,13 @@ tone = "active"
 
 [[state.work]]
 id = "documents-approved"
-title = "Wait until every changed document is approved"
+title = "Wait until every changed document is released"
 kind = "wait"
 role = "document-controller"
 for_each = "{{record.documents}}"
-until = "each_record.status == 'approved' or each_record.status == 'obsolete'"
-instructions = """Each changed document is listed with where it is and who holds it: its owner revises it and a
-document controller approves it, in its own work."""
+until = "each_record.status == 'released' or each_record.status == 'superseded'"
+instructions = """Each changed document is listed with where it is and who holds it: its keeper revises it and a
+document controller releases it, in its own work."""
 
 [[edge]]
 id = "documents-done"

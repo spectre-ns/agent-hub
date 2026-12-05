@@ -143,7 +143,7 @@ def test_check_file_info_for_a_writer_a_reader_and_a_locked_record(wopi):
     rana = M(hub, "rana")
     installer = {"id": "module:dms", "kind": "automation", "name": "Document control", "status": "active"}
     att = hub.add_file(rana, "Document", cool.blank_document("odt"), "Released.odt", cool.mime_of("odt"))
-    rel = hub.create_record(installer, "Document", {"title": "Released", "status": "approved", "file": att})
+    rel = hub.create_record(installer, "Document", {"title": "Released", "status": "released", "file": att})
     fid, token = _open(w, hub, f"Document/{rel['id']}", att["blob"], "rana")
     assert json.loads(_call(w, "GET", fid, token)[2])["UserCanWrite"] is False  # locked: read-only
     assert _call(w, "POST", fid, token, b"x", x_cool_wopi_isexitsave="true")[0] == 403
@@ -365,7 +365,7 @@ def test_a_signed_file_saved_again_is_said_to_be_unsigned(docs, mock_cool, monke
     app = App(hub, dev=True)
     installer = {"id": "module:dms", "kind": "automation", "name": "Document control", "status": "active"}
     att = hub.add_file(M(hub, "rana"), "Document", cool.blank_document("odt"), "Signed.odt", cool.mime_of("odt"))
-    ref, blob = f"Document/{hub.create_record(installer, 'Document', {'title': 'S', 'status': 'approved', 'file': att})['id']}", att["blob"]
+    ref, blob = f"Document/{hub.create_record(installer, 'Document', {'title': 'S', 'status': 'released', 'file': att})['id']}", att["blob"]
     hub.sign_record(M(hub, "dr-amara"), ref, "I have read and understood this document")
     assert "Revise" in _page(app, f"/records/{ref}/office/file/{blob}")[2].decode()  # released: read-only, says why
     hub.update_record(M(hub, "dr-amara"), ref, {"status": "draft"})  # Revise: numbered as the next revision
@@ -374,3 +374,22 @@ def test_a_signed_file_saved_again_is_said_to_be_unsigned(docs, mock_cool, monke
     fid, token = _open(app.wopi, hub, ref, blob, "rana")
     assert _call(app.wopi, "POST", fid, token, _odt("changed"), x_cool_wopi_isexitsave="true")[0] == 200
     assert "this version is not signed" in _page(app, f"/records/{ref}")[2].decode()
+
+
+# ---------------------------------------------------------------------------------------------------- the field's flag
+def test_only_an_attachment_field_that_says_office_is_edited_in_the_office_suite(wopi, monkeypatch):
+    """The capability is the field's: Document's file says ``office = true``. A field without it opens to read only
+    (a person who may write the record is not offered the editor), and ``office`` on anything but an attachment is
+    refused."""
+    w, hub, ref, blob = wopi
+    f = hub.record_type("Document").field("file")
+    assert f["office"] is True
+    fid, token = _open(w, hub, ref, blob, "rana")
+    assert json.loads(_call(w, "GET", fid, token)[2])["UserCanWrite"] is True
+    monkeypatch.setitem(f, "office", False)
+    assert json.loads(_call(w, "GET", fid, token)[2])["UserCanWrite"] is False
+    assert _call(w, "POST", fid, token, b"x", x_cool_wopi_isexitsave="true")[0] == 403
+    monkeypatch.undo()
+    bad = 'id = "Thing"\ndata_class = "clinical"\n[[field]]\nname = "title"\noffice = true\n'
+    with pytest.raises(Exception, match="office is for an attachment field"):
+        hub.check_definition("type", bad)

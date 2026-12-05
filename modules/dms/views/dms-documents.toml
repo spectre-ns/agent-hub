@@ -13,5 +13,5 @@ columns = ["title", "number", "revision"]
 kind = "table"
 source = "items"
 title = "Reviews waiting"
-workflow = "dms-review"
+workflow = "dms-document"
 status = ["open", "claimed"]
