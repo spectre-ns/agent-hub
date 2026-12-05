@@ -19,7 +19,7 @@ CALLBACK = '''id = "callback"
 title = "Call back"
 record = "Patient"
 [trigger]
-starters = ["front-desk"]
+starters = ["clinic-front-desk"]
 one_open_per = "input.phone"
 allow_duplicate = true
 [[input]]
@@ -34,7 +34,7 @@ id = "to-call"
 id = "call"
 title = "Call them back"
 kind = "task"
-role = "front-desk"
+role = "clinic-front-desk"
 [[state.work.fields]]
 name = "note"
 label = "What was said"
@@ -69,30 +69,30 @@ def _text(page: str) -> str:
 
 def test_one_open_request_per_patient(hub):
     jo, pats = M(hub, "jo"), hub.records.search("Patient")
-    first = hub.engine.start(jo, "appointment-request", record=f"Patient/{pats[0]['id']}",
+    first = hub.engine.start(jo, "clinic-appointment-request", record=f"Patient/{pats[0]['id']}",
                              inputs={"reason": "check-up", "urgency": "routine"})
     with pytest.raises(Duplicate) as exc:
-        hub.engine.start(jo, "appointment-request", record=f"Patient/{pats[0]['id']}",
+        hub.engine.start(jo, "clinic-appointment-request", record=f"Patient/{pats[0]['id']}",
                          inputs={"reason": "check-up", "urgency": "routine"})
     assert exc.value.run["id"] == first["id"] and not exc.value.allowed
     with pytest.raises(Duplicate):  # not allowed by the workflow: confirming changes nothing
-        hub.engine.start(jo, "appointment-request", record=f"Patient/{pats[0]['id']}",
+        hub.engine.start(jo, "clinic-appointment-request", record=f"Patient/{pats[0]['id']}",
                          inputs={"reason": "check-up", "urgency": "routine"}, allow_duplicate=True)
-    hub.engine.start(jo, "appointment-request", record=f"Patient/{pats[1]['id']}",
+    hub.engine.start(jo, "clinic-appointment-request", record=f"Patient/{pats[1]['id']}",
                      inputs={"reason": "check-up", "urgency": "routine"})  # another patient: fine
     # one open request: the patient's booked visits walk the same workflow, and are not requests
-    assert len(hub.db.runs.find({"workflow_id": "appointment-request", "status": "running",
+    assert len(hub.db.runs.find({"workflow_id": "clinic-appointment-request", "status": "running",
                                  "ctx.run.start_state": "requested", "subject": f"Patient/{pats[0]['id']}"})) == 1
 
 
 def test_a_second_press_names_the_open_item(hub, server):  # noqa: F811
     pat = hub.records.search("Patient")[0]
     jo = token(hub, "jo")
-    form = {"_workflow": "appointment-request", "_record": f"Patient/{pat['id']}", "reason": "check-up",
+    form = {"_workflow": "clinic-appointment-request", "_record": f"Patient/{pat['id']}", "reason": "check-up",
             "urgency": "routine", "kind": "check-up"}
     code, _ = call(server, "POST", "/start", jo, form=form)
     assert code in (200, 303)  # started: the run, or a page saying so
-    asked = {"workflow_id": "appointment-request", "ctx.run.start_state": "requested", "subject": f"Patient/{pat['id']}"}
+    asked = {"workflow_id": "clinic-appointment-request", "ctx.run.start_state": "requested", "subject": f"Patient/{pat['id']}"}
     run = hub.db.runs.find_one(asked)
     code, page = call(server, "POST", "/start", jo, form=form)
     assert code == 409
@@ -142,10 +142,10 @@ def test_a_form_is_sent_once():
 
 def test_any_status_shows_every_run_and_stays_chosen(hub, server):  # noqa: F811
     jo, pats = M(hub, "jo"), hub.records.search("Patient")
-    gone = hub.engine.start(jo, "appointment-request", record=f"Patient/{pats[0]['id']}",
+    gone = hub.engine.start(jo, "clinic-appointment-request", record=f"Patient/{pats[0]['id']}",
                             inputs={"reason": "check-up", "urgency": "routine"})
     hub.engine.cancel(M(hub, "rana"), gone["id"], "booked by phone")
-    live = hub.engine.start(jo, "appointment-request", record=f"Patient/{pats[1]['id']}",
+    live = hub.engine.start(jo, "clinic-appointment-request", record=f"Patient/{pats[1]['id']}",
                             inputs={"reason": "check-up", "urgency": "routine"})
     rana = token(hub, "rana")
     # a row opens the record the work walks (as in Jira), not the run's steps
@@ -181,7 +181,7 @@ def test_conditions_read_as_sentences():
 def test_run_and_track_pages_speak_plainly(worked, server):  # noqa: F811
     hub = worked
     rana, amara = token(hub, "rana"), token(hub, "dr-amara")
-    run = next(r for r in hub.engine.runs(limit=50) if r["workflow_id"] == "lab-result-review")
+    run = next(r for r in hub.engine.runs(limit=50) if r["workflow_id"] == "clinic-lab-result-review")
     _, page = call(server, "GET", f"/records/{run['record']}?tab=history", amara)  # its steps, in its history
     seen = _text(page)
     assert "input." not in seen and "==" not in seen and "Review the result" in seen
@@ -261,21 +261,21 @@ def test_the_board_explains_its_marks(hub, server):  # noqa: F811
 
 def test_the_board_by_step(hub, server):  # noqa: F811
     pat = hub.records.search("Patient")[0]
-    hub.engine.start(M(hub, "jo"), "appointment-request", record=f"Patient/{pat['id']}",
+    hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=f"Patient/{pat['id']}",
                      inputs={"reason": "check-up", "urgency": "routine"})
-    wf = hub.workflow("appointment-request")[0]
-    code, page = call(server, "GET", "/board?group=step&workflow=appointment-request", token(hub, "jo"))
+    wf = hub.workflow("clinic-appointment-request")[0]
+    code, page = call(server, "GET", "/board?group=step&workflow=clinic-appointment-request", token(hub, "jo"))
     assert code == 200
     shown = [s.title for s in wf.steps if s.kind in ("task", "gate", "wait")]
     assert shown and all(f'aria-label="{html.escape(t)}"' in page for t in shown)
-    assert '<option value="appointment-request" selected' in page
+    assert '<option value="clinic-appointment-request" selected' in page
 
 
 def test_what_a_move_ran_reads_plainly_in_history(hub, server):  # noqa: F811
     """History's nested journey (each stage, its work, each move and what it ran) speaks as the page does: no ids,
     no conditions, no "run", and never "skipped"."""
     from tests.test_clinic_records import LAB, _pat as _patient
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_patient(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_patient(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "abnormal", "rationale": "low"})
@@ -296,7 +296,7 @@ def test_the_block_of_what_a_move_set_going_reads_plainly(hub, server):  # noqa:
     """The work section's block (``rw-activity``) speaks as the page does: the edge's and the automations' own
     words and the outcome in words; no ids, no conditions, no "run"."""
     from tests.test_clinic_records import LAB, _pat as _patient
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_patient(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_patient(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "abnormal", "rationale": "low"})

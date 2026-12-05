@@ -1,4 +1,4 @@
-"""Clinical checks for the general-practice pack: record types, summaries, lab review, renewal, notes, facts."""
+"""Clinical checks for the clinic module (on the general-practice pack): record types, summaries, lab review, renewal, notes, facts."""
 from pathlib import Path
 
 import pytest
@@ -11,7 +11,7 @@ def read(hub, ref):
     return hub.records.read(rtype, rid)
 
 
-PACK = Path(__file__).resolve().parent.parent / "packs" / "general-practice"
+PACK = Path(__file__).resolve().parent.parent / "modules" / "clinic"
 
 
 @pytest.fixture(scope="module")
@@ -20,7 +20,9 @@ def types():
 
 
 def test_every_type_parses_and_matches_its_file(types):
-    assert len(types) == 19  # a follow-up (Task, pack version 5); Appointment became the Visit (pack version 2); a patient's Consent directive
+    # eighteen types of its own; the nineteenth, Communication, is the correspondence module's, which the clinic extends
+    # (a follow-up (Task, pack version 5); Appointment became the Visit (pack version 2); a patient's Consent directive)
+    assert len(types) == 18 and "Communication" not in types
     for name, rt in types.items():
         assert rt.id == name
     assert [rt.id for rt in types.values() if rt.subject] == ["Patient"]
@@ -55,7 +57,7 @@ def test_a_result_summary_never_hides_one_value_behind_another(hub):
 
 
 def test_abnormal_result_cannot_be_filed_as_normal(worked):
-    run = run_of(worked, "lab-result-review")
+    run = run_of(worked, "clinic-lab-result-review")
     amara = M(worked, "dr-amara")
     with pytest.raises(Exception):  # filing it as normal is an edge not offered for an abnormal result
         worked.engine.decide(amara, item_for(worked, run, "review"), "file-normal", "")
@@ -70,7 +72,7 @@ def test_abnormal_result_cannot_be_filed_as_normal(worked):
 
 
 def test_renewal_has_authored_on_and_dispense_request(worked):
-    run = run_of(worked, "prescription-renewal")
+    run = run_of(worked, "clinic-prescription-renewal")
     worked.engine.decide(M(worked, "dr-amara"), item_for(worked, run, "decide"), "renew", "")
     run_all_local(worked, log=quiet)
     orders = worked.records.search("MedicationRequest")
@@ -144,7 +146,7 @@ def _outbox(hub, run):
 
 
 def test_a_red_flag_message_goes_straight_to_a_nurse(hub):
-    run = hub.engine.start(M(hub, "jo"), "patient-question", record=_pat(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-patient-question", record=_pat(hub),
                            inputs={"question": "I have had crushing chest pain since this morning, is that ok?"})
     run = hub.engine.run(run["id"])
     assert run["ctx"]["screen"]["red_flag"] is True and "chest pain" in run["ctx"]["screen"]["flags"]
@@ -156,7 +158,7 @@ def test_a_red_flag_message_goes_straight_to_a_nurse(hub):
 
 
 def test_an_ordinary_message_is_drafted_and_a_declined_draft_reaches_a_nurse(hub):
-    run = hub.engine.start(M(hub, "jo"), "patient-question", record=_pat(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-patient-question", record=_pat(hub),
                            inputs={"question": "What are your hours on Saturday?"})
     assert hub.engine.run(run["id"])["ctx"]["screen"]["red_flag"] is False
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "draft"),
@@ -169,7 +171,7 @@ def test_an_ordinary_message_is_drafted_and_a_declined_draft_reaches_a_nurse(hub
 
 def test_a_lab_value_out_of_range_is_never_filed_as_normal(hub):
     pat = _pat(hub)
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=pat, inputs={
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=pat, inputs={
         "test": "Potassium", "value": "6.8", "unit": "mmol/L", "range": "3.5-5.0", "flag": "normal"})
     run = hub.engine.run(run["id"])
     assert run["ctx"]["check"]["band"] == "critical"
@@ -179,20 +181,20 @@ def test_a_lab_value_out_of_range_is_never_filed_as_normal(hub):
     assert run["steps"]["review"]["state"] == "skipped"
     assert run["ctx"]["run"]["record"] and read_review(hub, run) == "received"  # straight to in review
     item = hub.engine.item(item_for(hub, run, "review-critical"))
-    assert item["priority"] == "urgent" and item["role"] == "physician"
+    assert item["priority"] == "urgent" and item["role"] == "clinic-physician"
 
 
 def test_a_critical_result_reaches_every_physician_on_the_board_at_once(hub):
     """The page waits for its connector; meanwhile each physician on duty has an urgent notice of their own, which
     names no test, value or patient and shows the page's status; the run says who was told and where the page is."""
     pat = _pat(hub)
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=pat, inputs={
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=pat, inputs={
         "test": "Potassium", "value": "7.1", "unit": "mmol/L", "range": "3.5-5.0", "flag": "critical"})
     run = hub.engine.run(run["id"])
     assert run["steps"]["tell-physicians"]["state"] == "done"
     page = run["ctx"]["page"]["message_id"]
     notices = hub.db.items.find({"run_id": run["id"], "kind": "notice", "step_id": "tell-physicians"})
-    physicians = {m["id"] for m in hub.active_holders("physician", persons_only=True)}
+    physicians = {m["id"] for m in hub.active_holders("clinic-physician", persons_only=True)}
     assert physicians and {n["assignee"] for n in notices} == physicians and len(notices) == len(physicians)
     for n in notices:
         assert n["priority"] == "urgent" and n["status"] == "open"
@@ -202,7 +204,7 @@ def test_a_critical_result_reaches_every_physician_on_the_board_at_once(hub):
     assert f"message #{page}" in said and "waiting to be sent" in said
     assert all(hub.member(p)["name"] in said for p in physicians)
     # a result that is not critical tells nobody this way
-    calm = hub.engine.run(hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=pat, inputs={
+    calm = hub.engine.run(hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=pat, inputs={
         "test": "Potassium", "value": "4.1", "unit": "mmol/L", "range": "3.5-5.0", "flag": "normal"})["id"])
     assert calm["steps"]["tell-physicians"]["state"] == "skipped"
 
@@ -226,7 +228,7 @@ def test_no_lab_result_is_refused_over_its_flag_and_the_flag_is_read_in_code(hub
     data = {**CREATININE, **({} if flag is None else {"flag": flag})}
     (run,) = hub.engine.emit(M(hub, "lab-feed"), "lab.result", record=pat, data=data)
     run = hub.engine.run(run["id"])
-    assert run["workflow_id"] == "lab-result-review" and run["status"] == "running"
+    assert run["workflow_id"] == "clinic-lab-result-review" and run["status"] == "running"
     ob = read(hub, run["record"])
     assert ob["subject"]["reference"] == pat and ob["valueQuantity"]["value"] == 90
     sent = (flag or "").strip()
@@ -235,7 +237,7 @@ def test_no_lab_result_is_refused_over_its_flag_and_the_flag_is_read_in_code(hub
     if band == "critical":
         assert run["steps"]["page"]["state"] == "done" and run["steps"]["sort"]["state"] == "skipped"
         item = hub.engine.item(item_for(hub, run, "review-critical"))
-        assert item["priority"] == "urgent" and item["role"] == "physician"
+        assert item["priority"] == "urgent" and item["role"] == "clinic-physician"
     else:
         assert run["steps"]["page"]["state"] == "skipped" and ob["review"] == "sorting"
 
@@ -244,19 +246,19 @@ def test_no_lab_result_is_refused_over_its_flag_and_the_flag_is_read_in_code(hub
 def test_a_result_with_no_flag_or_one_nobody_can_read_is_never_filed_as_normal(hub, flag):
     """A value inside its range that the sort calls normal is still not offered as "File as normal" when the lab's
     flag is missing or unrecognised: it goes to a physician's review like any other, and choosing it is refused."""
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**CREATININE, **({"flag": flag} if flag else {})})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "normal", "rationale": "inside the range"})
     run_all_local(hub, log=quiet)
     run = hub.engine.run(run["id"])
     assert run["ctx"]["flag"]["band"] == "unknown" and read_review(hub, run) == "received"
-    step = hub.workflow("lab-result-review")[0].step("review")
+    step = hub.workflow("clinic-lab-result-review")[0].step("review")
     assert hub.engine.open_outcomes(run, step) == ["no-action-needed", "call-patient", "book-visit"]
     with pytest.raises(Exception):
         hub.engine.decide(M(hub, "dr-amara"), item_for(hub, run, "review"), "file-normal", "")
     # the same value flagged N is offered it: the three still have to agree
-    ok = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs={**CREATININE, "flag": "N"})
+    ok = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub), inputs={**CREATININE, "flag": "N"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, ok, "sort"),
                         {"category": "normal", "rationale": "inside the range"})
     run_all_local(hub, log=quiet)
@@ -289,7 +291,7 @@ def test_a_result_the_lab_files_itself_is_read_from_its_codes_too(hub, interpret
 def test_the_sort_may_not_lower_a_flag_the_lab_sent_as_a_code(hub):
     """The sort may raise what the lab said, never lower it, and that holds for a flag sent as a code: H is abnormal."""
     from nova.hub import Invalid
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub), inputs={**CREATININE, "flag": "H"})
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub), inputs={**CREATININE, "flag": "H"})
     with pytest.raises(Invalid) as refused:
         hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                             {"category": "normal", "rationale": "inside the range"})
@@ -300,7 +302,7 @@ def test_the_sort_may_not_lower_a_flag_the_lab_sent_as_a_code(hub):
 
 def test_a_patient_nobody_could_reach_goes_to_a_physician(hub):
     pat = _pat(hub)
-    run = hub.engine.start(M(hub, "jo"), "appointment-request", record=pat,
+    run = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=pat,
                            inputs={"reason": "I can barely breathe since this morning"})
     run = hub.engine.run(run["id"])
     assert run["steps"]["safety-net"]["state"] == "done"  # told to call 911, though nobody marked it urgent
@@ -308,12 +310,12 @@ def test_a_patient_nobody_could_reach_goes_to_a_physician(hub):
                         {"outcome": "could-not-reach", "advice": "no answer, left a voicemail"})
     run = hub.engine.run(run["id"])
     item = hub.engine.item(item_for(hub, run, "not-reached"))
-    assert item["role"] == "physician" and item["priority"] == "urgent"
+    assert item["role"] == "clinic-physician" and item["priority"] == "urgent"
 
 
 def test_the_range_check_reads_values_and_ranges(hub):
     from nova import sandbox
-    blk, _ = hub.block("lab-range-check")
+    blk, _ = hub.block("clinic-lab-range-check")
     band = lambda **i: sandbox.run_code(blk.code, {"unit": "", "range": "", **i})["output"]["band"]  # noqa: E731
     assert band(test="Sodium", value="139", unit="mmol/L", range="135 - 145") == "normal"
     assert band(test="Sodium", value="131", unit="mmol/L", range="135-145") == "abnormal"
@@ -361,7 +363,7 @@ def test_the_range_check_reads_values_and_ranges(hub):
 def test_critical_limits_hold_in_any_unit(test, value, unit, rng, want):
     from nova import sandbox
     import tomllib
-    code = tomllib.loads((PACK / "blocks" / "lab-range-check.toml").read_text())["code"]
+    code = tomllib.loads((PACK / "blocks" / "clinic-lab-range-check.toml").read_text())["code"]
     out = sandbox.run_code(code, {"test": test, "value": value, "unit": unit, "range": rng})["output"]
     if want == "abnormal" and not rng:
         assert out["band"] == "unknown", out
@@ -372,7 +374,7 @@ def test_critical_limits_hold_in_any_unit(test, value, unit, rng, want):
 def _screen():
     import tomllib
     ns = {}
-    exec(tomllib.loads((PACK / "blocks" / "patient-message-screen.toml").read_text())["code"], ns)  # the pack's own code
+    exec(tomllib.loads((PACK / "blocks" / "clinic-patient-message-screen.toml").read_text())["code"], ns)  # the pack's own code
     return ns["run"]
 
 
@@ -400,7 +402,7 @@ def test_the_red_flag_screen_lets_ordinary_messages_through(message):
 
 
 def test_a_denied_warning_sign_goes_to_a_nurse_not_an_agent(hub):
-    run = hub.engine.start(M(hub, "jo"), "patient-question", record=_pat(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-patient-question", record=_pat(hub),
                            inputs={"question": "No chest pain, just a cough for two weeks. Can I come in?"})
     run = hub.engine.run(run["id"])
     assert run["ctx"]["screen"]["red_flag"] is False and run["ctx"]["screen"]["unsure"] is True
@@ -511,11 +513,11 @@ def test_a_desk_booking_is_booked_at_once_only_for_a_plainly_routine_reason(hub)
     first: an ordinary slot is fine (the desk's slot is booked), or sooner (the scheduler proposes one)."""
     jo, noor = M(hub, "jo"), M(hub, "noor")
     pat = _pat(hub)
-    run = hub.engine.start(jo, "appointment-request", record=pat, inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={
         "reason": "my knee hurts when I run", "kind": "new-concern", "slot": "2027-03-09T09:00|dr-liam"})
     assert not _visits_at(hub, "2027-03-09T09:00")  # not booked before a nurse read it
     triage = hub.engine.item(item_for(hub, run, "triage"))
-    assert triage["role"] == "nurse" and hub.engine.run(run["id"])["steps"]["book-chosen"]["state"] == "skipped"
+    assert triage["role"] == "clinic-nurse" and hub.engine.run(run["id"])["steps"]["book-chosen"]["state"] == "skipped"
     hub.engine.complete(noor, triage["id"], {"outcome": "book-a-slot"})
     (v,) = _visits_at(hub, "2027-03-09T09:00")
     assert v["subject"]["reference"] == pat
@@ -523,7 +525,7 @@ def test_a_desk_booking_is_booked_at_once_only_for_a_plainly_routine_reason(hub)
     assert run["steps"]["book-slot"]["state"] == "done" and run["steps"]["confirm-slot"]["state"] == "done"
     assert run["steps"]["propose"]["state"] == "skipped" and v["status"] == "planned"  # booked: nothing to propose
     # sooner: the desk's slot is not booked, the scheduler proposes another
-    run = hub.engine.start(jo, "appointment-request", record=pat, inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=pat, inputs={
         "reason": "a rash on my arm", "kind": "new-concern", "slot": "2027-03-09T10:00|dr-liam"})
     hub.engine.complete(noor, item_for(hub, run, "triage"), {"outcome": "book-it-soon"})
     run = hub.engine.run(run["id"])
@@ -543,24 +545,24 @@ def test_a_screen_that_fails_still_reaches_a_nurse(hub, monkeypatch):
     pats = [f"Patient/{p['id']}" for p in hub.records.search("Patient")][:3]  # one open request per patient
     for pat, inputs in zip(pats, ({"reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-liam"},
                                   {"reason": "a form for work"})):
-        run = hub.engine.run(hub.engine.start(M(hub, "jo"), "appointment-request", record=pat,
+        run = hub.engine.run(hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=pat,
                                               inputs=inputs)["id"])
         assert run["steps"]["screen"]["state"] == "failed"
         nurse = hub.engine.item(item_for(hub, run, "nurse-call"))
-        assert nurse["role"] == "nurse" and nurse["priority"] == "urgent"
+        assert nurse["role"] == "clinic-nurse" and nurse["priority"] == "urgent"
         # what waited on the screen along its edge is passed over, not left waiting for ever
         assert run["steps"]["book-chosen"]["state"] == "skipped" and not _visits_at(hub, "2027-03-09T11:00")
         assert run["steps"]["screen"].get("failed_over")
     # a screen that runs: no nurse call for plain paperwork
     monkeypatch.setattr(type(hub.engine), "_run_block", real)
-    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "appointment-request", record=pats[2],
+    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=pats[2],
                                           inputs={"reason": "a form for work"})["id"])
     assert run["steps"]["nurse-call"]["state"] == "skipped"
 
 
 def test_the_request_form_does_not_ask_for_the_machine_slot(hub):
     from nova.web.server import App
-    wf = hub.workflow("appointment-request")[0]
+    wf = hub.workflow("clinic-appointment-request")[0]
     assert next(i for i in wf.inputs if i["name"] == "slot").get("hidden") is True
     urgency = next(i for i in wf.inputs if i["name"] == "urgency")
     page = App(hub, dev=False)._field(urgency, [{"value": c, "label": c} for c in urgency["choices"]], None)
@@ -570,10 +572,10 @@ def test_the_request_form_does_not_ask_for_the_machine_slot(hub):
 def test_a_clean_routine_booking_from_a_slot_sends_no_emergency_message(hub):
     """The safety-net message goes only when the desk picked no slot or the screen flags or is unsure: its condition
     is a step setting, not a message parameter (it once sat under params and so went to every patient)."""
-    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "appointment-request", record=_pat(hub), inputs={
+    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_pat(hub), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-liam"})["id"])
     assert run["steps"]["safety-net"]["state"] == "skipped"
-    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "appointment-request", record=_pat(hub),
+    run = hub.engine.run(hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_pat(hub),
                                           inputs={"reason": "a form for work"})["id"])
     assert run["steps"]["safety-net"]["state"] == "done"
 

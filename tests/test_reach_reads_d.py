@@ -66,7 +66,7 @@ def test_the_mention_picker_refuses_a_record_out_of_reach_as_it_refuses_one_that
 # -------------------------------------------------------------------------------- a search with no one in particular
 NOTE = '''id = "Note"
 label = "Note"
-data_class = "clinical"
+data_class = "clinic-clinical"
 title = "{title}"
 [[field]]
 name = "title"
@@ -102,7 +102,7 @@ def test_a_search_with_no_member_hands_back_no_stub_and_a_typed_title_out_of_rea
 # ------------------------------------------------------------------------------------------------------ duplicates
 CASE = '''id = "Case"
 label = "Case"
-data_class = "clinical"
+data_class = "clinic-clinical"
 extends = "Subject"
 subject = true
 [access]
@@ -156,7 +156,7 @@ def test_a_message_to_one_member_about_a_record_out_of_their_reach_goes_out_neut
 # ---------------------------------------------------------------------------------------------------- the calendar
 SLOT = '''id = "Slot"
 label = "Slot"
-data_class = "clinical"
+data_class = "clinic-clinical"
 extends = "Booking"
 [access]
 scope = "team"

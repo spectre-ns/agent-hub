@@ -219,7 +219,7 @@ def test_litellm_is_told_no_level():
 def _booking(hub, n=0):
     """A visit asked for and read (for the ``n``-th patient): the scheduling agent's step waits for it."""
     family = sorted({p["name"][0]["family"] for p in hub.records.search("Patient")})[n]
-    run = hub.engine.start(M(hub, "jo"), "appointment-request", record=_pat(hub, family),
+    run = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_pat(hub, family),
                            inputs={"reason": "my knee hurts when I run", "kind": "new-concern"})
     hub.engine.complete(M(hub, "noor"), item_for(hub, run, "triage"), {"outcome": "book-a-slot"})
     return run

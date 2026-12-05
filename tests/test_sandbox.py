@@ -131,7 +131,7 @@ def run(input):
 
 
 def test_the_pack_block_runs_in_the_sandbox():
-    block = blocks.parse((ROOT / "packs/general-practice/blocks/missed-appointment-fee.toml").read_text())
+    block = blocks.parse((ROOT / "modules/clinic/blocks/clinic-missed-appointment-fee.toml").read_text())
     run = lambda **kw: sandbox.run_code(block.code, kw)["output"]  # noqa: E731
     assert run(notice_hours=2, missed_this_year=1, fee=50) == {
         "charge": True, "amount": 50, "late": True,

@@ -10,7 +10,7 @@ from tests.conftest import M
 
 JOB = '''id = "Job"
 key = "JOB"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "title"
 [[field]]

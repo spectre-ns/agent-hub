@@ -9,7 +9,7 @@ from nova.workflows import DefinitionError
 
 FOLDER = '''id = "Folder"
 title = "{name}"
-data_class = "visits"
+data_class = "clinic-visits"
 [[field]]
 name = "name"
 required = true
@@ -20,7 +20,7 @@ type = "member"
 name = "sharers"
 type = "member"
 list = true
-change_by = { fields = ["owner"], roles = ["physician"] }
+change_by = { fields = ["owner"], roles = ["clinic-physician"] }
 '''
 
 
@@ -72,9 +72,9 @@ def test_change_by_is_checked_when_the_type_is_proposed(hub):
         return ""
     assert "no field 'boss'" in refused(FOLDER.replace('fields = ["owner"]', 'fields = ["boss"]'))
     assert "name is string" in refused(FOLDER.replace('fields = ["owner"]', 'fields = ["name"]'))
-    assert "there is no role 'wizard'" in refused(FOLDER.replace('roles = ["physician"]', 'roles = ["wizard"]'))
-    assert "change_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["physician"] }', '"owner"'))
-    assert "change_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["physician"] }', '{}'))
+    assert "there is no role 'wizard'" in refused(FOLDER.replace('roles = ["clinic-physician"]', 'roles = ["wizard"]'))
+    assert "change_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["clinic-physician"] }', '"owner"'))
+    assert "change_by is a table" in refused(FOLDER.replace('{ fields = ["owner"], roles = ["clinic-physician"] }', '{}'))
     assert refused(FOLDER) == ""
 
 
@@ -90,7 +90,7 @@ def test_the_projects_module_gives_private_and_lead_the_same_change_by_as_member
     assert [fields[n].get("change_by") for n in ("members", "private", "lead")] == [want] * 3
 
     # and a type that gives two fields the one rule: a member who may write the record changes neither
-    src = FOLDER.replace('name = "sharers"', 'name = "shared"\ntype = "boolean"\nchange_by = { fields = ["owner"], roles = ["physician"] }\n'
+    src = FOLDER.replace('name = "sharers"', 'name = "shared"\ntype = "boolean"\nchange_by = { fields = ["owner"], roles = ["clinic-physician"] }\n'
                          '[[field]]\nname = "sharers"')
     _folders(hub, src)
     ref = f"Folder/{hub.create_record(M(hub, 'jo'), 'Folder', {'name': 'a', 'owner': 'noor', 'sharers': ['jo']})['id']}"

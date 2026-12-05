@@ -16,7 +16,7 @@ from nova.web.server import App
 from test_web import call, server, token  # noqa: F401 - server is a fixture
 
 CHORE = '''id = "Chore"
-data_class = "visits"
+data_class = "clinic-visits"
 title = "{title}"
 {top}
 [[field]]
@@ -44,7 +44,7 @@ label = "Waiting"
 id = "take"
 title = "Take it up"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 [[state.work.fields]]
 name = "note"
 type = "text"
@@ -60,7 +60,7 @@ label = "Working"
 id = "do"
 title = "Do it"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 [[state.work.fields]]
 name = "note"
 type = "text"
@@ -114,7 +114,7 @@ def test_a_card_moved_by_its_workflow_s_edges_offers_the_dialog_of_each_edge_the
     assert got["how"] == "screen" and got["label"] == "Start it…"
     assert got["href"].split("?")[0] == f"/items/{item['id']}/answer"
     assert urllib.parse.parse_qs(got["href"].split("?")[1]) == {"_back": ["/views/t"]}  # its one way on: no outcome to say
-    assert _moves(_board(hub, "jo"), ref) is None  # a front-desk member is not who the step is for: a card, no moves
+    assert _moves(_board(hub, "jo"), ref) is None  # a clinic-front-desk member is not who the step is for: a card, no moves
 
 
 def test_the_dialog_of_an_edge_makes_the_move_when_it_is_submitted_and_the_card_waits_where_it_is_until_then(chores, server):

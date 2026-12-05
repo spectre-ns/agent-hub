@@ -19,7 +19,7 @@ from test_wiki_research import firm, internet, pack_dir, researched  # noqa: F40
 ROOT = Path(__file__).parent.parent
 
 CHORE = '''id = "Chore"
-data_class = "visits"
+data_class = "clinic-visits"
 title = "{title}"
 parent = "parent"
 {top}
@@ -67,7 +67,7 @@ CHORE_FLOW = '''id = "chore-flow"
 title = "Chore"
 record = "Chore"
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 [start]
 to = "waiting"
 [[state]]
@@ -77,7 +77,7 @@ label = "Waiting"
 id = "take"
 title = "Take it up"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 [[state.work.fields]]
 name = "note"
 type = "text"
@@ -104,7 +104,7 @@ label = "Working"
 id = "do"
 title = "Do it"
 kind = "task"
-role = "physician"
+role = "clinic-physician"
 [[state.work.fields]]
 name = "note"
 type = "text"
@@ -121,7 +121,7 @@ label = "Checking"
 id = "check"
 title = "Check it"
 kind = "gate"
-role = "physician"
+role = "clinic-physician"
 meaning = "I checked it"
 [[edge]]
 id = "pass"
@@ -141,7 +141,7 @@ CLOSER = '''id = "{wid}"
 title = "Close chores"
 record = "{rtype}"
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 [[input]]
 name = "target"
 type = "string"
@@ -316,7 +316,7 @@ def test_a_pick_of_someone_who_does_not_hold_the_role_fails_the_step(chores):
     run = _go(hub, ref, "checking", '[start.do.params.answer]\nnote = "x"\n[start.do.params.assign]\n'
                                     '"chore-flow/check" = "jo"\n')  # jo is front desk
     st = run["steps"]["close"]
-    assert st["state"] == "failed" and "physician" in st["error"]
+    assert st["state"] == "failed" and "clinic-physician" in st["error"]
     assert _status(hub, ref) == "working" and hub.engine.run(_run(hub, ref)["id"])["steps"]["do"]["state"] == "active"
 
 
@@ -448,10 +448,10 @@ def test_the_people_following_the_record_are_told_as_when_a_person_finishes_the_
 # ------------------------------------------------------------------------------- a guard on the work's answer is run
 @pytest.fixture
 def guarded(chores):
-    """The chore flow with a skill on its ``do`` work (``lab-triage``, whose guard each test replaces), so the answer
+    """The chore flow with a skill on its ``do`` work (``clinic-lab-triage``, whose guard each test replaces), so the answer
     to that work has a guard to pass. Records made after this walk the new version."""
     hub = chores
-    src = CHORE_FLOW.replace('id = "do"\ntitle = "Do it"\nkind = "task"\n', 'id = "do"\ntitle = "Do it"\nkind = "task"\nskill = "lab-triage"\n')
+    src = CHORE_FLOW.replace('id = "do"\ntitle = "Do it"\nkind = "task"\n', 'id = "do"\ntitle = "Do it"\nkind = "task"\nskill = "clinic-lab-triage"\n')
     assert src != CHORE_FLOW
     hub.approve_workflow(M(hub, "dr-amara"), "chore-flow", hub.propose_workflow(M(hub, "rana"), src, "skilled")["version"])
     return hub
@@ -467,7 +467,7 @@ def test_a_guard_that_passes_for_an_automation_lets_the_work_be_taken(guarded, m
     def guard(values, ctxview):
         seen.append((values, ctxview))
         return []
-    monkeypatch.setitem(hub.pack.guards, "lab-triage", guard)
+    monkeypatch.setitem(hub.pack.guards, "clinic-lab-triage", guard)
     ref = _chore(hub, hours=2)
     _go(hub, ref, "working")
     run = _go(hub, ref, "checking", ANSWER)
@@ -480,7 +480,7 @@ def test_a_guard_that_passes_for_an_automation_lets_the_work_be_taken(guarded, m
 
 def test_a_guard_that_refuses_fails_the_calling_step_in_its_words_and_changes_nothing(guarded, monkeypatch):
     hub = guarded
-    monkeypatch.setitem(hub.pack.guards, "lab-triage", lambda values, ctxview: ["the note must name the room swept"])
+    monkeypatch.setitem(hub.pack.guards, "clinic-lab-triage", lambda values, ctxview: ["the note must name the room swept"])
     ref = _chore(hub, hours=2)
     _go(hub, ref, "working")
     run = _go(hub, ref, "checking", ANSWER)
@@ -493,7 +493,7 @@ def test_a_guard_that_refuses_fails_the_calling_step_in_its_words_and_changes_no
 def test_a_guard_whose_code_is_not_running_leaves_the_work_not_taken(guarded, monkeypatch):
     hub = guarded
     monkeypatch.setattr(hub.pack, "guards", {})  # not loaded: its code waits for review
-    monkeypatch.setattr(hub, "code_not_running", lambda kind, did: "its module is not running" if did == "lab-triage" else None)
+    monkeypatch.setattr(hub, "code_not_running", lambda kind, did: "its module is not running" if did == "clinic-lab-triage" else None)
     ref = _chore(hub, hours=2)
     _go(hub, ref, "working")
     run = _go(hub, ref, "checking", ANSWER)
@@ -567,7 +567,7 @@ def test_the_work_that_decides_on_an_outside_draft_is_not_taken_by_the_real_pred
     assert not web_access.decides_on_draft(hub.workflow("wiki-research-page")[0], draft, hub.web_roles(), hub.pack)
     assert walked["steps"]["approve"]["state"] == "active"
     src = CLOSER.replace("{wid}", "close-the-page").replace("{rtype}", "WikiPage").replace("{to}", "kept")
-    src = src.replace('starters = ["physician"]', 'starters = ["partner"]')
+    src = src.replace('starters = ["clinic-physician"]', 'starters = ["partner"]')
     lee = hub.member("lee")
     hub.approve_workflow(lee, "close-the-page", hub.propose_workflow(hub.member("kim"), src, "closer")["version"])
     run = hub.engine.run(hub.engine.start(lee, "close-the-page", record=ref, inputs={"target": ref})["id"])
@@ -583,8 +583,8 @@ def test_the_work_that_decides_on_an_outside_draft_is_not_taken_by_the_real_pred
 def barred(chores):
     """The chore flow where ``do`` may not be done by whoever did ``take``. Chores made after this walk the new version."""
     hub = chores
-    src = CHORE_FLOW.replace('id = "do"\ntitle = "Do it"\nkind = "task"\nrole = "physician"\n',
-                             'id = "do"\ntitle = "Do it"\nkind = "task"\nrole = "physician"\nnot_by = ["take"]\n')
+    src = CHORE_FLOW.replace('id = "do"\ntitle = "Do it"\nkind = "task"\nrole = "clinic-physician"\n',
+                             'id = "do"\ntitle = "Do it"\nkind = "task"\nrole = "clinic-physician"\nnot_by = ["take"]\n')
     assert src != CHORE_FLOW
     hub.approve_workflow(M(hub, "dr-amara"), "chore-flow", hub.propose_workflow(M(hub, "rana"), src, "barred")["version"])
     return hub
@@ -649,7 +649,7 @@ def test_a_pick_that_is_refused_leaves_nothing_of_the_move_on_the_track(chores):
     actor = hub.engine.automation_actor(caller)
     step = hub.workflow("the-caller")[0].step("close")
     before = hub.db.events.count({"run_id": walked["id"], "action": "item.claimed"})
-    with pytest.raises(Exception, match="physician"):  # jo is front desk: not for the work the move sets going
+    with pytest.raises(Exception, match="clinic-physician"):  # jo is front desk: not for the work the move sets going
         engmod.act_record_advance(hub.engine, caller, step, {
             "ref": ref, "to": "checking", "answer": {"note": "x"}, "assign": {"chore-flow/check": "jo"}}, actor)
     assert hub.db.events.count({"run_id": walked["id"], "action": "item.claimed"}) == before

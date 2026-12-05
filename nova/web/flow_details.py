@@ -466,7 +466,7 @@ class FlowDetails:
         if act == "workflow.start":
             return (f"Starts the {ctx.workflow_title(p.get('workflow'))} workflow on "
                     f"{ctx.ref_words(p.get('record'))}{each}{keep}.")
-        if act in ("message.send", "notice.send"):
+        if act == "message.send" or (act or "").endswith(".notice-send"):   # a module's notice to the board reads the same
             to = ctx.recipient(p.get("to"))
             subject = str(p.get("subject") or "")
             about = ("" if not subject else f" about {ctx.say(subject)}" if PLACEHOLDER.fullmatch(subject.strip())

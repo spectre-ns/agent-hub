@@ -19,7 +19,7 @@ from test_web import call, server, token  # noqa: F401 - server is a fixture
 
 CRATE = '''id = "Crate"
 title = "{title}"
-data_class = "visits"
+data_class = "clinic-visits"
 [[field]]
 name = "title"
 required = true
@@ -39,7 +39,7 @@ label = "Ship"
 
 PARCEL = '''id = "Parcel"
 title = "{name}"
-data_class = "visits"
+data_class = "clinic-visits"
 [[field]]
 name = "name"
 required = true
@@ -57,7 +57,7 @@ type = "number"
 '''
 
 SLIP = '''id = "Slip"
-data_class = "visits"
+data_class = "clinic-visits"
 [[field]]
 name = "name"
 [[field]]
@@ -449,7 +449,7 @@ order = "rank"
 # ------------------------------------------------------------------------------------------------ limited sections
 DEPOT = '''id = "Depot"
 title = "{name}"
-data_class = "visits"
+data_class = "clinic-visits"
 [[field]]
 name = "name"
 required = true
@@ -457,7 +457,7 @@ required = true
 
 BIN = '''id = "Bin"
 title = "{name}"
-data_class = "visits"
+data_class = "clinic-visits"
 [[field]]
 name = "name"
 required = true
@@ -482,7 +482,7 @@ label = "Seal"
 
 CARTON = '''id = "Carton"
 title = "{name}"
-data_class = "visits"
+data_class = "clinic-visits"
 [[field]]
 name = "name"
 required = true

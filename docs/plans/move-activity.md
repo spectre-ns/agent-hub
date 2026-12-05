@@ -241,7 +241,7 @@ Each step leaves the suite green. Steps 1 to 3 are useful without 4.
 ## Tests
 
 - `tests/test_activity.py` (new), on the demo install with `lab-result-review`
-  (`packs/general-practice/workflows/lab-result-review.toml`; helpers in `tests/conftest.py`: `run_of`,
+  (`modules/clinic/workflows/clinic-lab-result-review.toml`; helpers in `tests/conftest.py`: `run_of`,
   `item_for`, `follow_up_run`):
   - "needs a call": the move lists that edge's automations only, each done; the follow-up Task is in `started`
     with its run; the other outcomes' automations are absent; the Task's run has `ctx.run.origin`, and

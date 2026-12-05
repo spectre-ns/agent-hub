@@ -11,7 +11,7 @@ def _app(hub):
     return App(hub, dev=True)
 
 
-def test_a_new_workflow_starts_in_the_practice_s_own_words(yard, hub):  # noqa: F811
+def test_a_new_workflow_starts_in_the_practice_s_own_words(hub, yard):  # noqa: F811
     """The workflow a new one starts from names this practice's subject, a role its author holds, the role that
     hears when work is stuck and the subject's data class, and it is a workflow the hub accepts as written."""
     boatyard, _ = yard
@@ -23,11 +23,11 @@ def test_a_new_workflow_starts_in_the_practice_s_own_words(yard, hub):  # noqa: 
     assert wf.record == "Holder" and {s.role for s in wf.steps if s.role} == {"dock-office", "yard-lead"}
     clinic = _app(hub)._new_workflow(hub.member("jo"))
     assert 'record = "Patient"' in clinic and hub.check_workflow(clinic).record == "Patient"
-    for other in ("front-desk", "practice-manager", "demographics"):   # the clinic's words stay in the clinic
+    for other in ("clinic-front-desk", "clinic-practice-manager", "clinic-demographics"):   # the clinic's words stay in the clinic
         assert other not in source
 
 
-def test_the_outbox_is_read_under_the_practice_s_own_message_class(yard, hub):  # noqa: F811
+def test_the_outbox_is_read_under_the_practice_s_own_message_class(hub, yard):  # noqa: F811
     """Who reads the outbox is who reads the data class the practice files messages under ([practice]
     message_class), whatever it is called: the core names no class of its own."""
     boatyard, _ = yard
@@ -159,7 +159,7 @@ def test_no_subject_s_path_can_be_an_address_of_the_core(yard):  # noqa: F811
 
 
 # ------------------------------------------------------------------------------------------- the portal
-def test_a_portal_asks_only_what_its_practice_says_to_sign_in(yard, hub):  # noqa: F811
+def test_a_portal_asks_only_what_its_practice_says_to_sign_in(hub, yard):  # noqa: F811
     """What a person gives with their identifier is the practice's to say ([portal.identity] check). The boatyard
     asks nothing more than the berth and the code it sends; the clinic asks a date of birth, as a date of birth."""
     from nova.portal import Portal

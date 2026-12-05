@@ -15,7 +15,7 @@ from test_web import call, server, token  # noqa: F401 - server is a fixture
 SHIPMENT = '''id = "Shipment"
 extends = "Subject"
 key = "SHX"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "name"
 [[field]]
@@ -27,7 +27,7 @@ type = "date"
 '''
 PARCEL = '''id = "Parcel"
 key = "PCX"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "name"
 [[field]]
@@ -305,18 +305,18 @@ def _toml(v):
 
 def test_a_reader_who_may_not_read_a_field_is_told_what_they_need_and_given_no_number(hub):
     _fixture(hub)
-    _type(hub, PARCEL.replace('name = "cost"\ntype = "decimal"', 'name = "cost"\ntype = "decimal"\ndata_class = "billing"'),
+    _type(hub, PARCEL.replace('name = "cost"\ntype = "decimal"', 'name = "cost"\ntype = "decimal"\ndata_class = "clinic-billing"'),
           "Parcel")
     view = viewmod.View(id="t", title="T", widgets=[_widget(days=3, measure="sum(cost)")[0]])
-    assert viewmod.compute(hub, M(hub, "noor"), view)[0]["note"] == "needs access to billing records"
-    assert viewmod.compute(hub, M(hub, "rana"), view)[0]["note"] == "needs access to clinical records"
+    assert viewmod.compute(hub, M(hub, "noor"), view)[0]["note"] == "needs access to clinic-billing records"
+    assert viewmod.compute(hub, M(hub, "rana"), view)[0]["note"] == "needs access to clinic-clinical records"
     view = viewmod.View(id="t", title="T", widgets=[_widget(days=3, where="record.cost > 1")[0]])
-    assert viewmod.compute(hub, M(hub, "noor"), view)[0]["note"] == "needs access to billing records"
+    assert viewmod.compute(hub, M(hub, "noor"), view)[0]["note"] == "needs access to clinic-billing records"
 
 
 SAMPLE = '''id = "Sample"
 key = "SMX"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "patient"
 type = "reference"
@@ -340,7 +340,7 @@ def test_a_record_withheld_at_its_subject_s_request_is_not_counted_and_the_widge
         _on(hub, ref, 2)
     hub.create_record(M(hub, "rana"), "Consent", {
         "patient": {"reference": p1}, "status": "active", "received": "2026-11-01",
-        "request": "Please keep these from everyone but my own doctor.", "withhold_classes": ["clinical"],
+        "request": "Please keep these from everyone but my own doctor.", "withhold_classes": ["clinic-clinical"],
         "allow_members": [{"reference": "Practitioner/dr-amara"}]})
     view = viewmod.View(id="t", title="T", widgets=[_widget(type="Sample", days=3, measure="sum(weight)")[0]])
     mine = viewmod.compute(hub, amara, view)[0]
@@ -398,7 +398,7 @@ days = 4
 # ---------------------------------------------------------------------------------------------------- via
 WAVE = '''id = "Wave"
 key = "WVX"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "name"
 [[field]]

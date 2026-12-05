@@ -10,7 +10,7 @@ from conftest import M
 from nova import schema
 from nova.hub import Invalid
 
-THING = 'id = "Thing"\ndata_class = "clinical"\nkey = "THG"\n[[field]]\nname = "name"\n'
+THING = 'id = "Thing"\ndata_class = "clinic-clinical"\nkey = "THG"\n[[field]]\nname = "name"\n'
 
 
 def _in_force(hub, src):
@@ -63,14 +63,14 @@ def test_a_type_under_a_core_base_counts_the_base_in_its_depth():
 def test_a_type_may_not_take_a_core_type_s_id():
     for tid in ("Record", "Page"):
         with pytest.raises(schema.DefinitionError, match=f"id: {tid} is"):
-            schema.parse(f'id = "{tid}"\ndata_class = "clinical"\n')
+            schema.parse(f'id = "{tid}"\ndata_class = "clinic-clinical"\n')
 
 
 def _chain(n, base=None):
     src = {}
     for i in range(n):
         ext = f'extends = "T{i - 1}"\n' if i else (f'extends = "{base}"\n' if base else "")
-        src[f"T{i}"] = f'id = "T{i}"\n{ext}data_class = "clinical"\n'
+        src[f"T{i}"] = f'id = "T{i}"\n{ext}data_class = "clinic-clinical"\n'
     return src
 
 
@@ -102,11 +102,11 @@ def test_every_type_is_a_record_but_record_is_no_family_root(hub):
 def test_a_hub_type_may_extend_record_and_cannot_be_named_record(hub):
     rt = _in_force(hub, THING.replace('id = "Thing"\n', 'id = "Thing"\nextends = "Record"\n'))
     assert rt.extends is None and rt.is_a("Record")
-    assert any("Record" in p and "root type" in p for p in _refused(hub, 'id = "Record"\ndata_class = "clinical"\n'))
+    assert any("Record" in p and "root type" in p for p in _refused(hub, 'id = "Record"\ndata_class = "clinic-clinical"\n'))
 
 
 def test_a_chain_under_a_core_base_is_checked_from_record_in_a_hub(hub):
-    _in_force(hub, 'id = "T0"\nextends = "Page"\ndata_class = "clinical"\n')
+    _in_force(hub, 'id = "T0"\nextends = "Page"\ndata_class = "clinic-clinical"\n')
     for i in range(1, 7):
         _in_force(hub, f'id = "T{i}"\nextends = "T{i - 1}"\n')
     assert hub.record_type("T6").depth == 8

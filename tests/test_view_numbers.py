@@ -15,7 +15,7 @@ from nova.web import charts
 
 ACCOUNT = '''id = "Account"
 key = "ACX"
-data_class = "billing"
+data_class = "clinic-billing"
 [[field]]
 name = "name"
 [[field]]
@@ -31,7 +31,7 @@ rel = "subject"
 
 SALE = '''id = "Sale"
 key = "SLX"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "memo"
 [[field]]
@@ -67,7 +67,7 @@ type = "boolean"
 name = "margin"
 type = "decimal"
 scale = 2
-data_class = "billing"
+data_class = "clinic-billing"
 [[field]]
 name = "lines"
 type = "table"
@@ -82,7 +82,7 @@ scale = 2
 
 ENTRY = '''id = "Entry"
 key = "ENX"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "memo"
 [[field]]
@@ -293,12 +293,12 @@ def test_a_number_the_reader_may_not_read_says_what_it_needs(hub):
     p1, _ = _patients(hub)
     acc = _account(hub, p1, "east")
     _sale(hub, memo="s", patient=p1, account=acc, amount="3.00")
-    assert _show(hub, "rana", kind="count", measure="sum(amount)")["note"] == "needs access to clinical records"
+    assert _show(hub, "rana", kind="count", measure="sum(amount)")["note"] == "needs access to clinic-clinical records"
     noor = _show(hub, "noor", kind="chart", measure="sum(amount)", group_by="account.region")
-    assert noor["note"] == "needs access to billing records" and noor["counts"] == {}
-    assert _show(hub, "noor", kind="count", measure="sum(margin)")["note"] == "needs access to billing records"
+    assert noor["note"] == "needs access to clinic-billing records" and noor["counts"] == {}
+    assert _show(hub, "noor", kind="count", measure="sum(margin)")["note"] == "needs access to clinic-billing records"
     assert _show(hub, "noor", kind="count", measure="sum(amount)",
-                 where="record.margin > 1")["note"] == "needs access to billing records"
+                 where="record.margin > 1")["note"] == "needs access to clinic-billing records"
     assert _show(hub, "noor", kind="count", measure="sum(amount)")["number"] == Decimal("3.00")
     assert _show(hub, "dr-amara", kind="chart", measure="sum(amount)", group_by="account.region")["counts"] == {
         "East": Decimal("3.00")}
@@ -307,7 +307,7 @@ def test_a_number_the_reader_may_not_read_says_what_it_needs(hub):
 def test_what_a_subject_withheld_is_not_added_up(hub):
     _types(hub)
     p1, p2 = _patients(hub)
-    _lockbox(hub, p1, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    _lockbox(hub, p1, withhold_classes=["clinic-clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
     _sale(hub, memo="hers", patient=p1, amount="5.00", placed_on="2026-03-01")
     _sale(hub, memo="his", patient=p2, amount="7.00", placed_on="2026-03-02")
     assert _show(hub, "dr-amara", kind="count", measure="sum(amount)")["number"] == Decimal("12.00")
@@ -321,7 +321,7 @@ def test_what_a_subject_withheld_is_not_added_up(hub):
 def test_a_reference_followed_shows_what_its_record_withholds_as_none(hub):
     _types(hub)
     p1, p2 = _patients(hub)
-    _lockbox(hub, p1, withhold_classes=["billing"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    _lockbox(hub, p1, withhold_classes=["clinic-billing"], allow_members=[{"reference": "Practitioner/dr-amara"}])
     east, west = _account(hub, p1, "east"), _account(hub, p2, "west")
     _sale(hub, memo="one", patient=p2, account=east, amount="1.00")
     _sale(hub, memo="two", patient=p2, account=west, amount="2.00")
@@ -521,7 +521,7 @@ def test_a_widget_counts_a_tables_rows_and_nets_two_of_its_columns(hub):
 
 def test_the_rows_of_a_record_withheld_are_not_counted_and_the_widget_says_so(hub):
     p1, _, cash, sales = _books(hub)
-    _lockbox(hub, p1, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    _lockbox(hub, p1, withhold_classes=["clinic-clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
     rows = dict(type="Entry", rows="lines", measure="sum(lines.*.amount_in - lines.*.amount_out)")
     assert _show(hub, "dr-amara", kind="count", **rows)["aside"] is None
     noor = _show(hub, "noor", kind="chart", group_by="lines.*.account", **rows)  # she reads no accounts: their ids
@@ -530,7 +530,7 @@ def test_the_rows_of_a_record_withheld_are_not_counted_and_the_widget_says_so(hu
     # what the condition reads of a withheld record is not shown either: it is still said, not counted
     assert _show(hub, "dr-liam", kind="count", where="record.memo == 'first'", **rows)["number"] == Decimal("0.00")
     assert _show(hub, "noor", kind="chart", group_by="lines.*.account.region", **rows)["note"] == \
-        "needs access to billing records"
+        "needs access to clinic-billing records"
 
 
 def test_a_widget_over_rows_says_what_it_cannot_count(hub):
@@ -611,13 +611,13 @@ type = "Entry"
 HOUSEHOLD = '''id = "Household"
 extends = "Subject"
 key = "HHX"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "name"
 '''
 NOTE = '''id = "Note"
 key = "NTX"
-data_class = "clinical"
+data_class = "clinic-clinical"
 [[field]]
 name = "text"
 [[field]]
@@ -775,7 +775,7 @@ def test_a_board_s_quick_filters_each_keep_what_their_condition_holds_and_togeth
 def test_a_board_s_quick_filters_still_show_only_what_the_reader_may_read(hub):
     _types(hub)
     p1, p2 = _patients(hub)
-    _lockbox(hub, p1, withhold_classes=["clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
+    _lockbox(hub, p1, withhold_classes=["clinic-clinical"], allow_members=[{"reference": "Practitioner/dr-amara"}])
     _sale(hub, memo="hers", patient=p1, status="won", qty=5)
     _sale(hub, memo="his", patient=p2, status="won", qty=5)
     assert _board(hub, {1: [0]})[0] == ["hers", "his"]

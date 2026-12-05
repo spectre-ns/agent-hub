@@ -1,57 +1,20 @@
-# A family medicine clinic. Everything clinical lives in this pack; the hub's core knows nothing about medicine.
+# Harbourview Family Medicine: one family clinic, the thin root of a practice that runs the clinic module (the records,
+# workflows, agents and roles of a family medicine practice) and shares its messages with the other trades
+# (correspondence). What is here is this practice's own: its name and place, its calendar's hours, the booking portal,
+# its people and its agents, and the demo data. The practice may name more modules in an overlay
+# (overlays/harbourview), or its own record kinds, views and workflows.
 #
 # The practice and its people are fictional.
 
-# 2: appointments and visits are one record, the Visit (an Encounter from booking to the end).
-# 3: a visit keeps what it is booked for (serviceType, read by the front desk), how soon (priority) and what was billed
-# (diagnosis) apart from the clinical reason; an urgent visit may be squeezed in over another; the front desk books
-# through the appointment request's red-flag screen.
-# 3.1: the lab feed and other services are sponsored by a member who reads what they write (seeded members only: a
-# practice installed before keeps its own until a policy owner changes them); the red-flag screen catches more ways
-# of saying an emergency; a desk booking from a calendar slot is booked at once only when the reason is plainly
-# routine, anything else goes to a nurse first, and to a nurse too if the screen itself fails.
-# 4.0: each clinic workflow walks a record of its own, and that record's state is where the work is, instead of
-# walking the patient: a renewal is a prescription request (MedicationRequest), a lab review its result
-# (Observation), a patient's question its message (Communication), a referral its ServiceRequest, a registration its
-# QuestionnaireResponse and a privacy request its Consent; the patient is the record's subject and the chart still
-# lists them. Runs open on version 3.1 move onto records of their own on their own (relink), keeping their steps.
-# missed-appointment and visit-documentation are retired: a late cancel or no-show is a step of the visit's own run,
-# and a visit filed after the fact is a visit created in progress. A prescription is issued only by its workflow or
-# by a physician's signature "I prescribe this medication as written", never by setting its status; a renewal for a
-# drug not on the chart is written in full, signed as written, faxed and told to the patient; a second renewal for
-# the same drug is flagged to the physician. A visit note's "Refer to" list makes referrals of their own.
-# 4.1: a visit is part of its patient (part_of): reached through and listed on their chart, never moved to another
-# patient; the calendar, the schedule and the desk still list every visit.
-# 4.2: a lab result is part of its patient too (Patient > Lab results > Lab result), and is called a lab result.
-# Its review reads "In review", its work is named for the result, and a visit a physician books from it names the
-# result it was booked for (Visit > Because of).
-# 4.3: prescriptions, reports, referrals and orders, claims and messages are parts of their patient too: every
-# 4.4: a referral is linked by hand to what was sent with its letter and to the specialist's report, and is
-# closed only with the report linked.
-# patient record is reached through the patient (Patient > Prescriptions > Prescription), and its address is under them.
-# 4.5: a call to the patient ends as "Patient reached" or "Could not reach" (the task's outcomes, <step>.outcome), a
-# red-flag call as what was done; no more "reached" box to leave unticked.
-# 5.0: a lab result's review is written as its states (to sort, in review, closed) and the edges between them, with
-# the automations on the edges; the physician's decision closes the result, and a call it asks for is a follow-up
-# (Task) of its own, walked by the patient-follow-up workflow.
-# 5.1: each record is keyed in its type, as an issue is in its project (PAT, VIS, LAB, RX...): VIS-12 is the 12th, and work on
-#  it shows that key.
-# 5.2: the agents name no model, so a practice that installs the pack gets the hub's default (a local Ollama model).
-# 5.3: fees are exact: a charge's amount and the fee steps are decimals kept to the cent, and the fee guard compares
-#  them exactly (no tolerance of a cent).
-# 5.4: the product is called Nova: the claim block's summary says Nova stays the system of record, not "the hub".
-# 5.5: [subject] is written [[subjects]] (a practice may name more than one; the patient is the main one, with its own
-#  search hint), the portal's sign-in date of birth is written as a check ([portal.identity] check, and the register
-#  form's autocomplete), and a lab result's flag says how its codes read (HH and LL critical, N normal). A practice
-#  installed before keeps its patient as its subject on its own; the rest waits for a policy owner's upgrade.
-# 5.6: the data class correspondence is the correspondence module's, shared with other trades; the pack requires it. The
-#  FHIR Communication stays this pack's own (it replaces the module's by id: a FHIR resource's standard, its handling
-#  lifecycle and its patient-question workflow are type-level, which a module's additions cannot give).
-version = "5.6"
+# 6.0: the clinical content moved into the clinic module (every id carries the clinic- prefix: the roles, data classes,
+# workflows, skills and blocks, and the actions clinic.*); a patient's message is the correspondence module's
+# Communication, extended by the clinic. This pack keeps the practice: settings, subjects, calendar, portal, labels,
+# members, agents and the demo. The two policy owners (practice manager, medical director) are named here.
+version = "6.0"
 
 [practice]
 requires_core = "1.1"
-requires = ["correspondence"]   # the shared data class (modules/correspondence)
+requires = ["clinic", "correspondence"]   # the clinical content, and the shared messages
 id = "harbourview"
 kind = "general-practice"
 name = "Harbourview Family Medicine"
@@ -59,11 +22,11 @@ jurisdiction = "Nova Scotia, Canada"
 privacy_law = "PHIA (Personal Health Information Act)"
 data_residency = "Canada"
 timezone = "America/Halifax"
-escalation_role = "practice-manager"
-shortcuts = ["start:appointment-request", "Encounter"]   # the top bar and sidebar
+escalation_role = "clinic-practice-manager"
+shortcuts = ["start:clinic-appointment-request", "Encounter"]   # the top bar and sidebar
 member_types = ["Practitioner"]   # a reference to Practitioner/<id> names a member of the practice
 message_class = "correspondence"  # the outbox shows a message to those who read this class...
-free_text_class = "clinical"      # ...and this one too when it quotes a patient's words or a clinician's answer
+free_text_class = "clinic-clinical"      # ...and this one too when it quotes a patient's words or a clinician's answer
 notes = """Agents here do administrative work: intake, scheduling, drafting, preparing, coding. Clinicians decide and
 sign; no agent ever signs a clinical decision. Drafts written by agents are labelled as drafts until a clinician signs."""
 # Said to every agent of this practice, in its system prompt.
@@ -76,17 +39,17 @@ agent_rules = [
 [practice.outbox.page]
 deadline_minutes = 5
 urgent = true
-deliver_role = "nurse"
+deliver_role = "clinic-nurse"
 task = "Phone {to}"
 
 [practice.outbox.fax]
 deadline_minutes = 120
-deliver_role = "front-desk"
+deliver_role = "clinic-front-desk"
 task = "Fax this to {to}"
 
 [practice.outbox.patient-portal]
 deadline_minutes = 240
-deliver_role = "front-desk"
+deliver_role = "clinic-front-desk"
 task = "Reach the patient another way"
 
 # ---------------------------------------------------------------------------------------------------------- subject
@@ -103,163 +66,12 @@ register_label = "Start new-patient intake"
 search_hint = "name, date of birth or health number"
 # The registration form is the Patient type's own (types/Patient.toml), which extends the core's Subject.
 
-# ------------------------------------------------------------------------------------------------------------ roles
-# A role is held by people, agents or both. Workflows name roles, never people.
-
-[[roles]]
-id = "physician"
-name = "Physician"
-description = "Sees patients, writes and signs notes, prescribes, reviews results, refers."
-
-[[roles]]
-id = "nurse"
-name = "Nurse"
-description = "Triage, follow-up calls, patient education."
-
-[[roles]]
-id = "front-desk"
-name = "Front desk"
-description = "Registers patients, accepts new patients, books and changes appointments."
-
-[[roles]]
-id = "scheduler"
-name = "Scheduler"
-description = "Finds and books appointment slots. Sees contact details and the calendar, never clinical notes."
-
-[[roles]]
-id = "intake-coordinator"
-name = "Intake coordinator"
-description = "Checks new-patient paperwork is complete and flags what a person should look at."
-
-[[roles]]
-id = "documentation-assistant"
-name = "Documentation assistant"
-description = "Drafts visit notes from the visit transcript for the physician to edit and sign."
-
-[[roles]]
-id = "clinical-assistant"
-name = "Clinical assistant"
-description = "Prepares renewals, sorts incoming results and drafts referral letters for a physician's decision."
-
-[[roles]]
-id = "billing"
-name = "Billing"
-description = "Codes visits and submits claims."
-
-[[roles]]
-id = "practice-manager"
-name = "Practice manager"
-description = "Runs the practice: owns its workflows and policies, manages the team, handles what goes wrong."
-
-[[roles]]
-id = "medical-director"
-name = "Medical director"
-description = """Owns clinical policy with the practice manager: approves workflow and block changes that touch clinical
-work, so no change waits on a single policy owner."""
-
-[[roles]]
-id = "patient-portal"
-name = "Patient portal"
-description = "The online portal: registers patients, takes their requests. A service, not a worker."
-
-[[roles]]
-id = "lab-interface"
-name = "Lab interface"
-description = "The laboratory feed: files results and starts their review. A service, not a worker."
-
-# ----------------------------------------------------------------------------------------------------- data classes
-# Permissions are granted per data class. Record types are FHIR R4 resources, so they can move to Medplum unchanged.
-
-[[data_classes]]
-id = "demographics"
-name = "Demographics and contact"
-record_types = ["Patient", "RelatedPerson", "Coverage"]
-
-[[data_classes]]
-id = "intake"
-name = "Intake forms"
-record_types = ["QuestionnaireResponse"]
-
-[[data_classes]]
-id = "visits"
-name = "Visits: bookings, and what billing needs"
-record_types = ["Encounter"]
-
-[[data_classes]]
-id = "clinical"
-name = "Clinical record"
-record_types = ["Composition", "Observation", "Condition", "AllergyIntolerance", "MedicationRequest",
-                "MedicationStatement", "ServiceRequest", "DiagnosticReport", "Immunization", "Task"]
-
-[[data_classes]]
-id = "billing"
-name = "Billing"
-record_types = ["ChargeItem", "Claim"]
-
-[[data_classes]]
-id = "privacy"
-name = "Consent directives (what a patient asked to have withheld)"
-record_types = ["Consent"]
-
-# ----------------------------------------------------------------------------------------------------------- grants
-# Writing a class implies reading it.
-
-[grants.physician]
-write = ["clinical", "visits", "correspondence"]
-read = ["demographics", "intake", "billing"]
-break_glass = true               # may open what a patient asked to withhold, in an emergency, with a reason (reviewed)
-
-[grants.nurse]
-write = ["clinical", "visits", "correspondence", "intake"]   # a nurse checks patients in and triages
-read = ["demographics"]
-break_glass = true
-
-[grants.front-desk]
-write = ["demographics", "visits", "correspondence"]
-read = ["intake"]
-
-[grants.scheduler]
-write = ["visits"]
-read = ["demographics"]          # never clinical: a scheduling agent does not read notes
-
-[grants.intake-coordinator]
-write = ["intake"]
-read = ["demographics", "visits"]
-
-[grants.documentation-assistant]
-read = ["clinical", "intake", "demographics", "visits"]   # drafts go back to the physician, never into the chart
-
-[grants.clinical-assistant]
-read = ["clinical", "demographics", "intake", "visits"]
-write = ["correspondence"]
-
-[grants.billing]
-write = ["billing"]
-read = ["visits", "demographics"]
-
-[grants.practice-manager]
-read = ["demographics", "billing", "visits"]
-write = ["privacy"]              # the privacy officer: records and changes a patient's consent directive
-policy_owner = true
-member_admin = true
-
-[grants.medical-director]
-read = ["clinical", "visits", "demographics", "privacy"]
-policy_owner = true              # a second policy owner: approvals never wait on one person
-
-[grants.patient-portal]
-# visits: written, never read, and only by a move the visit's own workflow waits on (a patient cancelling online)
-write = ["demographics", "intake", "correspondence", "visits"]
-
-[grants.lab-interface]
-write = ["clinical"]
-
 # --------------------------------------------------------------------------------------------------------- calendar
 # What the free-slots provider and the Schedule calendar read. The calendar is the practice's Booking types (a Visit
 # extends Booking: its booked start and end, the patient, the physicians); here only the hours, the slot size, and
 # whose time is booked (provider_role: one column each on the calendar).
 [calendar]
-provider_role = "physician"
+provider_role = "clinic-physician"
 slot_minutes = 15
 slot_stride = 2
 lookahead_days = 5
@@ -268,7 +80,7 @@ hours = { mon = ["09:00", "17:00"], tue = ["09:00", "17:00"], wed = ["09:00", "1
 
 # ----------------------------------------------------------------------------------------------------------- portal
 # The online booking portal (nova portal serve; docs/portal.md): what patients may book from the internet. It
-# acts as the portal member (patient-portal: it writes contact details, intake and messages, and starts the workflows
+# acts as the portal member (clinic-patient-portal: it writes contact details, intake and messages, and starts the workflows
 # that name it as a starter), never reads the chart, and books only by starting a workflow. The portal's pages are a
 # process of their own with a portal-scoped token of that member; this hub keeps the codes, sessions and the track.
 # Like every setting here, a change to [portal] on an existing hub waits for two policy owners (nova upgrade).
@@ -278,7 +90,7 @@ title = "Harbourview Family Medicine: book online"
 welcome = "Book a visit about forms or paperwork, or ask to be seen about something new. In an emergency, call 911."
 privacy = "What you give here is used only to arrange your care at Harbourview Family Medicine, under Nova Scotia's PHIA, and it stays in Canada."
 contact_line = "To change anything else, call the front desk."
-intake_workflow = "new-patient-intake"
+intake_workflow = "clinic-new-patient-intake"
 
 [portal.wording]
 booking = "Visit"
@@ -290,7 +102,7 @@ safety = "If this is an emergency, call 911 or go to the nearest emergency depar
 # A person who already has as many open as a kind allows (max_upcoming) may still write: nothing more is booked, but
 # what they wrote is screened at once and, unless it is plainly paperwork, goes to a nurse as a patient question.
 [portal.over_limit]
-workflow = "patient-question"
+workflow = "clinic-patient-question"
 input = "question"
 
 [portal.identity]
@@ -316,8 +128,8 @@ pending = { active = false }  # a request to join: no sign-in, no booking, until
 label = "A new concern"
 description = "Something new you would like to see a physician about. Tell us what it is; a nurse reads it first."
 mode = "request"
-workflow = "appointment-request"
-roles = ["physician"]
+workflow = "clinic-appointment-request"
+roles = ["clinic-physician"]
 minutes = 15
 horizon_days = 14
 slot = "optional"             # choose a time, or say what suits you
@@ -334,8 +146,8 @@ booking_kind = "new-concern"
 label = "Forms or paperwork"
 description = "A short visit for a form, a note or other paperwork."
 mode = "book"
-workflow = "appointment-request"   # the visit asked for with the time chosen: booked at once only if screened routine
-roles = ["physician"]
+workflow = "clinic-appointment-request"   # the visit asked for with the time chosen: booked at once only if screened routine
+roles = ["clinic-physician"]
 minutes = 15
 horizon_days = 21
 inputs = { kind = "forms", urgency = "routine" }
@@ -371,39 +183,6 @@ ChargeItem = "Charge"
 Claim = "Claim"
 Consent = "Consent directive"
 
-# ----------------------------------------------------------------------------------------------------------- events
-# Every event the practice's workflows listen for, with the fields it carries (they become the run's input).
-
-[[events]]
-id = "patient.registered"
-label = "A patient registered (desk or portal)"
-fields = []
-
-[[events]]
-id = "appointment.requested"
-label = "A patient asked for an appointment"
-fields = ["reason", "urgency", "preferences", "kind", "slot"]
-
-[[events]]
-id = "lab.result"
-label = "A lab result arrived"
-fields = ["test", "value", "unit", "range", "flag", "observation"]
-
-[[events]]
-id = "renewal.requested"
-label = "A patient or pharmacy asked for a prescription renewal"
-fields = ["medication", "pharmacy"]
-
-[[events]]
-id = "patient.question"
-label = "A patient sent a question through the portal"
-fields = ["question"]
-
-[[events]]
-id = "visit.ended"
-label = "A visit ended"
-fields = ["appointment", "visit_type", "minutes", "start", "end", "transcript"]
-
 # ---------------------------------------------------------------------------------------------------------- members
 # People first; every agent and service has a person as sponsor, accountable for what it does.
 
@@ -411,38 +190,38 @@ fields = ["appointment", "visit_type", "minutes", "start", "end", "transcript"]
 id = "rana"
 name = "Rana Haddad"
 title = "Practice manager"
-roles = ["practice-manager"]
+roles = ["clinic-practice-manager"]
 owner = true
 
 [[members]]
 id = "dr-amara"
 name = "Dr. Amara Okafor"
 title = "Family physician, medical director"
-roles = ["physician", "medical-director"]
+roles = ["clinic-physician", "clinic-medical-director"]
 
 [[members]]
 id = "dr-liam"
 name = "Dr. Liam Fraser"
 title = "Family physician"
-roles = ["physician"]
+roles = ["clinic-physician"]
 
 [[members]]
 id = "noor"
 name = "Noor Siddiqui"
 title = "Registered nurse"
-roles = ["nurse"]
+roles = ["clinic-nurse"]
 
 [[members]]
 id = "jo"
 name = "Jo Tremblay"
 title = "Front desk"
-roles = ["front-desk", "scheduler", "intake-coordinator"]
+roles = ["clinic-front-desk", "clinic-scheduler", "clinic-intake-coordinator"]
 
 [[members]]
 id = "sam"
 name = "Sam Comeau"
 title = "Billing clerk"
-roles = ["billing"]
+roles = ["clinic-billing"]
 
 [[members]]
 id = "intake-agent"
@@ -450,8 +229,8 @@ kind = "agent"
 name = "Intake agent"
 title = "Checks new-patient paperwork"
 sponsor = "jo"
-roles = ["intake-coordinator"]
-profile = { max_risk = "low", skills = ["intake-review"] }
+roles = ["clinic-intake-coordinator"]
+profile = { max_risk = "low", skills = ["clinic-intake-review"] }
 
 [[members]]
 id = "scheduling-agent"
@@ -459,8 +238,8 @@ kind = "agent"
 name = "Scheduling agent"
 title = "Proposes and books appointments"
 sponsor = "jo"
-roles = ["scheduler"]
-profile = { max_risk = "low", skills = ["slot-proposal"] }
+roles = ["clinic-scheduler"]
+profile = { max_risk = "low", skills = ["clinic-slot-proposal"] }
 
 [[members]]
 id = "scribe-agent"
@@ -468,8 +247,8 @@ kind = "agent"
 name = "Scribe agent"
 title = "Drafts visit notes for physicians"
 sponsor = "dr-amara"
-roles = ["documentation-assistant"]
-profile = { max_risk = "medium", skills = ["visit-note-draft"] }
+roles = ["clinic-documentation-assistant"]
+profile = { max_risk = "medium", skills = ["clinic-visit-note-draft"] }
 
 [[members]]
 id = "clinical-admin-agent"
@@ -477,8 +256,8 @@ kind = "agent"
 name = "Clinical admin agent"
 title = "Prepares renewals, sorts results, drafts referrals"
 sponsor = "dr-amara"
-roles = ["clinical-assistant"]
-profile = { max_risk = "medium", skills = ["renewal-prep", "lab-triage", "referral-letter", "patient-reply-draft"] }
+roles = ["clinic-clinical-assistant"]
+profile = { max_risk = "medium", skills = ["clinic-renewal-prep", "clinic-lab-triage", "clinic-referral-letter", "clinic-patient-reply-draft"] }
 
 [[members]]
 id = "billing-agent"
@@ -486,19 +265,29 @@ kind = "agent"
 name = "Billing agent"
 title = "Codes visits and submits routine claims"
 sponsor = "sam"
-roles = ["billing"]
-profile = { max_risk = "medium", skills = ["visit-coding", "claim-submit"] }
+roles = ["clinic-billing"]
+profile = { max_risk = "medium", skills = ["clinic-visit-coding", "clinic-claim-submit"] }
 
 [[members]]
 id = "portal"
 kind = "service"
 name = "Patient portal"
 sponsor = "jo"
-roles = ["patient-portal"]
+roles = ["clinic-patient-portal"]
 
 [[members]]
 id = "lab-feed"
 kind = "service"
 name = "Lab results feed"
 sponsor = "dr-amara"
-roles = ["lab-interface"]
+roles = ["clinic-lab-interface"]
+
+# ----------------------------------------------------------------------------------------------------- policy owners
+# Approvals never wait on one person: two roles own the practice's policies. The roles and what they read are the
+# clinic module's; that they own policy is this practice's say.
+[grants.clinic-practice-manager]
+policy_owner = true
+member_admin = true
+
+[grants.clinic-medical-director]
+policy_owner = true

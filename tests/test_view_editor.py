@@ -16,7 +16,7 @@ from test_web import call, server, token  # noqa: F401 - server is a fixture
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 DOC = {
-    "id": "front-desk-day", "title": "Front desk day", "summary": "What the desk needs", "roles": ["front-desk"],
+    "id": "front-desk-day", "title": "Front desk day", "summary": "What the desk needs", "roles": ["clinic-front-desk"],
     "widget": [
         {"kind": "count", "title": "Planned visits", "type": "Encounter",
          "filter": {"match": "all", "rules": [{"path": "status", "op": "==", "value": "planned"}]},
@@ -205,7 +205,7 @@ def test_an_item_widget_shows_what_a_step_wrote_only_to_who_may_read_it(hub, ser
     """The draft preview (and every dashboard) lists work items; their content follows the item page's rule."""
     from conftest import item_for
     patient = "Patient/" + next(r for r in hub.records.search() if r["resourceType"] == "Patient")["id"]
-    run = hub.engine.start(M(hub, "jo"), "patient-question", record=patient, inputs={"question": "My knee hurts"})
+    run = hub.engine.start(M(hub, "jo"), "clinic-patient-question", record=patient, inputs={"question": "My knee hurts"})
     iid = item_for(hub, run, "clinician")
     hub.db.items.set(iid, {"status": "done", "output": {"answer": "SECRET-CLINICAL-NOTE"}})
     source = ('id = "x"\ntitle = "x"\n[[widget]]\nkind = "table"\nsource = "items"\nstatus = ["done"]\n'
@@ -243,7 +243,7 @@ def test_the_editor_offers_the_fields_a_reference_reaches_and_a_table_s_columns(
     assert "2.50 CAD" in out["widgets"][0]["html"]
     _, out = call(server, "POST", "/api/views/draft", token(hub, "rana"), body={"doc": doc})
     w = json.loads(out)["widgets"][0]
-    assert w["note"] == "needs access to clinical records" and "line-chart" not in w["html"]
+    assert w["note"] == "needs access to clinic-clinical records" and "line-chart" not in w["html"]
 
 
 def test_the_editor_offers_a_tables_rows_to_count_and_previews_a_net(hub, server):

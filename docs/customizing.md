@@ -56,7 +56,7 @@ A **pack** makes a Nova install a kind of practice. Three ship in `packs/`:
 
 | Pack | What it is |
 |---|---|
-| `general-practice` | a family medicine clinic: visits, lab results, renewals, referrals, claims |
+| `general-practice` | one family medicine clinic, the thin root over the `clinic` module ([clinic.md](clinic.md)): visits, lab results, renewals, referrals, claims |
 | `accounting-office` | an accounting office: personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation (CSRS 4200), review (CSRE 2400) and audit (CAS) engagements |
 | `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the projects module's, and the pack names no module |
 
@@ -95,7 +95,7 @@ What an overlay may say:
 - **`[practice]` keys replace the base's one at a time.** Name what differs and leave the rest.
 - **Any other top-level key replaces the base's whole.** If you write `[[members]]`, you write every member; the
   same goes for `[[roles]]`, `[[data_classes]]` and `[grants.*]`.
-- **A definition replaces the base's by its id.** Put `workflows/lab-result.toml`, `skills/intake-review.toml`, a
+- **A definition replaces the base's by its id.** Put `workflows/lab-result.toml`, `skills/clinic-intake-review.toml`, a
   type, a block or a view in the overlay's directory, and it is used in place of the base's file with that id. A
   file with a new id is added.
 - **A type of its own can be a kind of one of the base's.** `types/Farmer.toml` with `extends = "Individual"` adds a
@@ -186,7 +186,7 @@ Add an agent and give it a profile:
 
 ```sh
 nova member add filing-agent "Filing agent" --kind agent --sponsor dr-amara --as rana
-nova member profile filing-agent --model ollama/qwen3.5:4b --max-risk low --skill intake-review --as rana
+nova member profile filing-agent --model ollama/qwen3.5:4b --max-risk low --skill clinic-intake-review --as rana
 nova member approve-profile filing-agent 2 --as dr-amara
 ```
 
@@ -237,7 +237,7 @@ The answer is checked against the output fields exactly like a form a person fil
 the skill with `skill = "return-prep"`, and any member with the role and the skill may take it: a person or an agent.
 
 For checks a schema cannot express, a pack's `pack.py` adds a **guard** for the skill: a Python function that
-returns the problems with an answer, whoever gave it. In the clinic pack, a guard refuses a claim whose amount does
+returns the problems with an answer, whoever gave it. In the clinic module, a guard refuses a claim whose amount does
 not match the fee schedule.
 
 ### Mentioning an agent

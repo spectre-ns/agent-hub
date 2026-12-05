@@ -1,0 +1,103 @@
+# Something to do for a patient that a review set going: calling them about a lab result. Its own record, so the
+# result it came from is closed once the call is asked for, and the call is worked, and found, on its own.
+# A visit a clinician asked for that was not held (missed or cancelled) comes back as one too, naming the visit: it
+# waits first on the clinician who asked for the visit (visit-missed), who decides what happens now.
+id = "Task"
+key = "FU"
+label = "Follow-up"
+plural = "Follow-ups"
+data_class = "clinic-clinical"
+standard = "fhir-r4"
+strict = true
+date = "authoredOn"
+active = "record.stage != 'done'"
+part_of = "subject"
+order = 45
+summary = "A call to a patient (or other follow-up) that a physician's review asked for."
+short_title = "{what}"
+# A follow-up is walked by its own workflow from asked for to done: its stage is where that work is.
+workflow = { id = "clinic-patient-follow-up", when = "record.stage == 'to-call'" }
+
+[[field]]
+name = "status"
+type = "choice"
+choices = ["requested", "in-progress", "completed", "cancelled", "entered-in-error"]
+required = true
+
+[[field]]
+name = "intent"
+type = "choice"
+choices = ["order"]
+advanced = true
+
+[[field]]
+name = "what"
+label = "What to do"
+path = "description"
+type = "string"
+required = true
+
+[[field]]
+name = "subject"
+label = "Patient"
+path = "for"
+type = "reference"
+target = ["Patient"]
+rel = "subject"
+required = true
+
+[[field]]
+name = "because_of"
+label = "Because of"
+path = "focus"
+type = "reference"
+target = ["Observation", "Condition", "MedicationRequest"]
+rel = "reason"
+help = "the result whose review asked for it (or the problem or prescription a visit was asked for)"
+
+[[field]]
+name = "visit"
+label = "Visit not held"
+path = "encounter"
+type = "reference"
+target = ["Encounter"]
+rel = "encounter"
+help = "the visit, booked to follow this up, that was missed or cancelled: the follow-up is about that"
+
+[[field]]
+name = "priority"
+type = "choice"
+choices = ["routine", "urgent"]
+labels = { routine = "Routine", urgent = "Urgent" }
+
+[[field]]
+name = "asked_by"
+label = "Asked by"
+path = "requester"
+type = "reference"
+target = ["Practitioner"]
+
+[[field]]
+name = "authoredOn"
+label = "Asked for"
+type = "datetime"
+
+[[field]]
+name = "note_text"
+label = "What the physician said"
+path = "note.0.text"
+type = "text"
+
+[[field]]
+name = "stage"
+label = "Stage"
+path = "businessStatus.text"
+type = "choice"
+choices = ["to-call", "not-reached", "visit-missed", "done"]
+
+# Its stages and the moves between them are the clinic-patient-follow-up workflow's (written as states and edges).
+[lifecycle]
+field = "stage"
+initial = "to-call"
+# its work cancelled, a follow-up stays where it is: the call is still to make
+abandoned = { to-call = "to-call", not-reached = "not-reached", visit-missed = "visit-missed" }

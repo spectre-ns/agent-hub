@@ -21,7 +21,7 @@ def _visit(hub, upto="onleave", family="MacLeod"):
     """A visit asked for at the desk, read by the nurse, booked by the scheduling agent, then checked in, triaged,
     started and stepped out of by hand: its run and its reference."""
     jo, noor, amara = M(hub, "jo"), M(hub, "noor"), M(hub, "dr-amara")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub, family),
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub, family),
                            inputs={"reason": "my knee hurts when I run", "kind": "new-concern"})
     ref = hub.engine.run(run["id"])["record"]
     if upto == "reading":
@@ -150,7 +150,7 @@ def test_a_move_by_hand_carries_what_the_workflow_ran_after_it(hub):
     """A no-show marked on the visit's page: the workflow follows the move and runs its policy. Those automations
     belong to that move, nested under it, though they ran after the record had already moved."""
     jo = M(hub, "jo")
-    run = hub.engine.start(jo, "appointment-request", record=_pat(hub), inputs={
+    run = hub.engine.start(jo, "clinic-appointment-request", record=_pat(hub), inputs={
         "reason": "a form for work", "kind": "forms", "slot": "2027-03-09T11:00|dr-amara"})
     ref = hub.engine.run(run["id"])["record"]
     _at_the_visit(hub, ref, 5)

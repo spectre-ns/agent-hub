@@ -12,7 +12,7 @@ from nova.engine import _item_doc
 from nova.hub import Denied
 from nova.web.server import App
 
-WF = "new-patient-intake"  # its steps: review ("Check the paperwork"), then the accept gate
+WF = "clinic-new-patient-intake"  # its steps: review ("Check the paperwork"), then the accept gate
 
 
 def _z(t):

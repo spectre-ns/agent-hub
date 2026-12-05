@@ -12,7 +12,7 @@ from nova.workflows import DefinitionError
 
 REQUEST = '''id = "Request"
 key = "REQ"
-data_class = "clinical"
+data_class = "clinic-clinical"
 followers = ["owner", "reviewers", "helper"]
 [[field]]
 name = "summary"

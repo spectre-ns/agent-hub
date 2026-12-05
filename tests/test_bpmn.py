@@ -45,7 +45,7 @@ def test_every_shipped_workflow_round_trips(path):
 
 
 def test_the_export_maps_each_kind_of_step():
-    wf = wfmod.parse((ROOT / "packs/general-practice/workflows/prescription-renewal.toml").read_text())
+    wf = wfmod.parse((ROOT / "modules/clinic/workflows/clinic-prescription-renewal.toml").read_text())
     root = ET.fromstring(bpmn.export_bpmn(wf))
     proc = root.find(B + "process")
     assert proc.find(f"{B}userTask[@id='decide']") is not None          # a decision
@@ -58,7 +58,7 @@ def test_the_export_maps_each_kind_of_step():
     due = proc.find(f"{B}boundaryEvent[@attachedToRef='decide']")
     assert due.get("cancelActivity") == "false" and due.find(f"{B}timerEventDefinition/{B}timeDuration").text == "P2D"
     lanes = {ln.get("name") for ln in proc.iter(B + "lane")}
-    assert {"Physician", "Clinical assistant", "Automatic"} <= lanes
+    assert {"Clinic physician", "Clinic clinical assistant", "Automatic"} <= lanes
     start = proc.find(f"{B}startEvent[@id='Start_event']/{B}messageEventDefinition")
     msg = root.find(f"{B}message[@id='{start.get('messageRef')}']")
     assert msg.get("name") == "renewal.requested"
@@ -83,7 +83,7 @@ summary = "A renewal is prepared, then a physician decides on it."
 record = "MedicationRequest"
 
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 
 [start]
 to = "requested"
@@ -93,9 +93,9 @@ id = "requested"
 [[state.work]]
 id = "prepare"
 title = "Prepare the renewal"
-role = "clinical-assistant"
+role = "clinic-clinical-assistant"
 due = "1d"
-skill = "renewal-prep"
+skill = "clinic-renewal-prep"
 
 [[state]]
 id = "deciding"
@@ -103,7 +103,7 @@ id = "deciding"
 id = "decide"
 title = "Decide on the renewal"
 kind = "gate"
-role = "physician"
+role = "clinic-physician"
 signer = "person"
 meaning = "I authorize this renewal"
 
@@ -215,7 +215,7 @@ def test_a_diagram_changed_in_another_tool_brings_back_its_title_summary_and_tri
     doc = tomllib.loads(out.source)
     assert out.problems == []
     assert doc["title"] == "Renewal of a prescription" and doc["summary"] == "A physician decides on each renewal."
-    assert doc["trigger"] == {"starters": ["physician"], "schedule": "daily 07:00", "event": "renewal.requested"}
+    assert doc["trigger"] == {"starters": ["clinic-physician"], "schedule": "daily 07:00", "event": "renewal.requested"}
     assert {k: doc[k] for k in WRITTEN} == {k: was[k] for k in WRITTEN}
 
     root, proc = _exported(SWEEP)   # a schedule changed in the tool, then one a workflow cannot keep, then none
@@ -242,9 +242,9 @@ def test_a_diagram_never_brings_back_its_steps():
         if f.get("targetRef") == "tell-declined":
             f.find(B + "conditionExpression").text = "decide.outcome in ['decline']"
     lanes = {ln.get("name"): ln for ln in proc.iter(B + "lane")}
-    ref = next(r for r in lanes["Clinical assistant"] if r.text == "prepare")
-    lanes["Clinical assistant"].remove(ref)
-    lanes["Physician"].append(ref)
+    ref = next(r for r in lanes["Clinic clinical assistant"] if r.text == "prepare")
+    lanes["Clinic clinical assistant"].remove(ref)
+    lanes["Clinic physician"].append(ref)
     proc.find(f"{B}boundaryEvent[@attachedToRef='prepare']/{B}timerEventDefinition/{B}timeDuration").text = "PT8H"
     proc.remove(prepare)
     proc.append(prepare)   # a tool may write the tasks in another order: none was added or removed
@@ -252,7 +252,7 @@ def test_a_diagram_never_brings_back_its_steps():
     assert not any(said in p for p in out.problems)
     assert tomllib.loads(out.source) == was
     step = wfmod.parse(out.source).step("prepare")
-    assert (step.title, step.role, step.due) == ("Prepare the renewal", "clinical-assistant", "1d")
+    assert (step.title, step.role, step.due) == ("Prepare the renewal", "clinic-clinical-assistant", "1d")
     assert wfmod.parse(out.source).step("tell-declined").when == "decide.outcome == 'decline'"
 
     ET.SubElement(proc, B + "userTask", {"id": "Activity_1", "name": "Call the patient"})  # drawn in the tool
@@ -350,7 +350,7 @@ def test_a_file_we_exported_that_lost_its_states_and_edges_is_refused_too():
     ext.text = json.dumps({k: v for k, v in json.loads(ext.text).items() if k not in WRITTEN})
     with pytest.raises(bpmn.BpmnError, match="states and the edges between them") as err:
         bpmn.import_bpmn(ET.tostring(root))
-    assert "Clinical assistant: Prepare the renewal" in err.value.problems
+    assert "Clinic clinical assistant: Prepare the renewal" in err.value.problems
     proc.remove(proc.find(B + "extensionElements"))
     with pytest.raises(bpmn.BpmnError, match="states and the edges between them"):
         bpmn.import_bpmn(ET.tostring(root))
@@ -428,8 +428,8 @@ def test_download_and_import_only_propose(hub):
     needs a different policy owner to approve, as for any edit."""
     app = App(hub, dev=False)
     rana = M(hub, "rana")
-    before = hub.workflow("referral")[1]["version"]
-    dl = app.page_workflow_bpmn({"me": rana, "query": {}, "path": "/workflows/referral/bpmn"}, "referral")
+    before = hub.workflow("clinic-referral")[1]["version"]
+    dl = app.page_workflow_bpmn({"me": rana, "query": {}, "path": "/workflows/clinic-referral/bpmn"}, "clinic-referral")
     assert isinstance(dl, Download) and "attachment" in dl[0]["Content-Disposition"]
     root = ET.fromstring(dl[1])
     root.find(f"{B}process").set("name", "Referral to a specialist")
@@ -437,13 +437,13 @@ def test_download_and_import_only_propose(hub):
     req = {**_upload(data), "me": rana}
     page = app.post_import_bpmn(req)
     assert "Imported from BPMN" in page and 'id="wf-editor"' in page and "Referral to a specialist" in page
-    assert hub.workflow("referral")[1]["version"] == before  # nothing installed
-    assert not [v for v in hub.versions("referral") if v["status"] == "proposed"]
+    assert hub.workflow("clinic-referral")[1]["version"] == before  # nothing installed
+    assert not [v for v in hub.versions("clinic-referral") if v["status"] == "proposed"]
     source = bpmn.import_bpmn(data, hub.pack).source
     out = hub.propose_workflow(rana, source, "imported from BPMN")
     with pytest.raises(Denied):
-        hub.approve_workflow(rana, "referral", out["version"])  # the proposer never approves
-    assert hub.workflow("referral")[1]["version"] == before
+        hub.approve_workflow(rana, "clinic-referral", out["version"])  # the proposer never approves
+    assert hub.workflow("clinic-referral")[1]["version"] == before
     with pytest.raises(Invalid):
         app.post_import_bpmn({**_upload(BILLION_LAUGHS.encode()), "me": rana})
     req = {**_upload(FOREIGN.encode(), "claims.bpmn"), "me": rana}
@@ -455,19 +455,19 @@ def test_download_and_import_only_propose(hub):
 
 def test_the_command_line_prints_toml_or_proposes(hub, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cli, "build_hub", lambda args, pack=None: hub)
-    cli.main(["workflow", "export-bpmn", "referral"])
+    cli.main(["workflow", "export-bpmn", "clinic-referral"])
     xml = capsys.readouterr().out
     f = tmp_path / "referral.bpmn"
     f.write_text(xml.replace('name="Referral"', 'name="Referral to a specialist"'))
-    before = hub.workflow("referral")[1]["version"]
+    before = hub.workflow("clinic-referral")[1]["version"]
     cli.main(["workflow", "import-bpmn", str(f)])
     toml_out = capsys.readouterr().out
     assert wfmod.parse(toml_out).title == "Referral to a specialist"
-    assert hub.workflow("referral")[1]["version"] == before
+    assert hub.workflow("clinic-referral")[1]["version"] == before
     cli.main(["workflow", "import-bpmn", str(f), "--propose", "--as", "rana"])
-    assert "proposed referral" in capsys.readouterr().out
-    assert hub.workflow("referral")[1]["version"] == before  # proposed, not in force
-    assert [v for v in hub.versions("referral") if v["status"] == "proposed"]
+    assert "proposed clinic-referral" in capsys.readouterr().out
+    assert hub.workflow("clinic-referral")[1]["version"] == before  # proposed, not in force
+    assert [v for v in hub.versions("clinic-referral") if v["status"] == "proposed"]
     g = tmp_path / "claims.bpmn"
     g.write_text(FOREIGN)
     with pytest.raises(SystemExit, match="error: A workflow here is written as its record's states and the edges"):

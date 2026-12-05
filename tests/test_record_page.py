@@ -136,7 +136,7 @@ def test_the_history_tells_the_steps_and_folds_what_the_member_may_not_read(hub,
 
 
 def test_work_is_cancelled_from_the_record_and_a_refusal_says_why_there(hub, server):
-    run = hub.engine.start(M(hub, "jo"), "appointment-request", record=_ellen(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_ellen(hub),
                            inputs={"reason": "a form for my employer", "kind": "forms", "urgency": "routine"})
     run = hub.engine.run(run["id"])
     back = addr(hub, run['record']) + "#work"
@@ -157,7 +157,7 @@ def test_work_is_cancelled_from_the_record_and_a_refusal_says_why_there(hub, ser
 
 
 def test_a_step_is_done_on_the_record_and_its_verbs_return_there(hub, server):
-    run = hub.engine.start(M(hub, "jo"), "appointment-request", record=_ellen(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_ellen(hub),
                            inputs={"reason": "a form for my employer", "kind": "forms", "urgency": "routine"})
     run = hub.engine.run(run["id"])
     iid = item_for(hub, run, "propose")
@@ -216,7 +216,7 @@ def test_a_lab_result_is_under_its_patient_in_its_crumbs(hub, server):
 
 def test_on_the_record_a_decision_leads_its_step_before_the_request_it_is_about(worked, server):
     hub = worked
-    run = next(r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "prescription-renewal"
+    run = next(r for r in hub.engine.runs(limit=1000) if r["workflow_id"] == "clinic-prescription-renewal"
                and r["steps"].get("decide", {}).get("state") == "active")
     page = call(server, "GET", f"/records/{run['record']}", token(hub, "dr-amara"))[1]
     step = page.split('class="rw-step"', 1)[1]
@@ -250,7 +250,7 @@ def test_a_decision_on_the_record_is_a_button_per_outcome_each_opening_its_own_d
     alone: the sentence it signs, what it sets going (booking a visit books one; filing it normal tells the patient),
     a comment and the signature. Deciding from it moves the work on and comes back to the record."""
     from tests.test_clinic_records import LAB, _pat
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "abnormal", "rationale": "low"})
@@ -286,7 +286,7 @@ def test_a_call_to_the_patient_ends_with_a_button_per_outcome_each_opening_its_d
     answer form trails under what the step reads. Not reached goes to a physician; refused, the dialog comes back
     with what was typed."""
     from tests.test_clinic_records import LAB, _pat
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "abnormal", "rationale": "low"})
@@ -326,7 +326,7 @@ def test_a_part_is_addressed_under_its_owner_layer_by_layer(hub, server):
     result is /patients/<id>/lab-results/<id>, a visit's note /patients/<id>/visits/<id>/notes/<id>. Its own
     address goes there; a part named under a record that does not own it is not found."""
     from tests.test_clinic_records import LAB, _pat
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     ref = hub.engine.run(run["id"])["record"]
     pid = hub.owner_of(hub.records.read(*ref.split("/", 1))).split("/", 1)[1]
@@ -438,7 +438,7 @@ def test_moving_a_type_under_another_proposes_a_required_reference_to_its_new_ow
 def _called_back(hub):
     """A lab result a physician sent on by "Call the patient": (its ref, the run that walked it)."""
     from tests.test_clinic_records import LAB, _pat
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     hub.engine.complete(M(hub, "clinical-admin-agent"), item_for(hub, run, "sort"),
                         {"category": "abnormal", "rationale": "low"})
@@ -570,7 +570,7 @@ def test_a_move_that_ran_nothing_shows_no_block(hub, server):
     """A result still in its sort has moved only by the lab's filing, which ran nothing on its edges: no block, and
     the work section is as it was."""
     from tests.test_clinic_records import LAB, _pat
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     ref = hub.engine.run(run["id"])["record"]
     page = call(server, "GET", f"/records/{ref}", token(hub, "dr-amara"))[1]
@@ -590,7 +590,7 @@ def test_open_work_s_own_address_goes_to_its_record_s_page_and_work_that_is_over
         except urllib.error.HTTPError as exc:
             return exc.code, exc.headers.get("Location", "")
 
-    run = hub.engine.start(M(hub, "jo"), "appointment-request", record=_ellen(hub),
+    run = hub.engine.start(M(hub, "jo"), "clinic-appointment-request", record=_ellen(hub),
                            inputs={"reason": "a form for my employer", "kind": "forms", "urgency": "routine"})
     run = hub.engine.run(run["id"])
     iid = item_for(hub, run, "propose")
@@ -701,7 +701,7 @@ def test_every_record_page_has_its_comments_and_a_comment_comes_back_to_that_pag
     assert f'id="{c["id"]}"' in page and "Parts are on order" in page
     assert _posted_to(server, f"{url}/comments/{c['id']}/reply", tok, {"body": "Thanks."}) == f"{url}#{c['id']}"
     # a part: read under its owner, and back there
-    run = hub.engine.start(M(hub, "lab-feed"), "lab-result-review", record=_pat(hub),
+    run = hub.engine.start(M(hub, "lab-feed"), "clinic-lab-result-review", record=_pat(hub),
                            inputs={**LAB, "value": "131", "flag": "abnormal"})
     lab = hub.engine.run(run["id"])["record"]
     pid = hub.owner_of(hub.records.read(*lab.split("/", 1))).split("/", 1)[1]
@@ -1071,7 +1071,7 @@ def test_a_value_naming_a_member_says_their_name_and_text_keeps_its_lines_and_it
     assert keep_dates("Report <FDA>, due 2026-12-26") == 'Report &lt;FDA&gt;, due <span class="nobr">2026-12-26</span>'
 
 
-GAUGE = ('id = "Gauge"\ndata_class = "clinical"\nflag = "{flag}"\n[[field]]\nname = "level"\ntype = "choice"\n'
+GAUGE = ('id = "Gauge"\ndata_class = "clinic-clinical"\nflag = "{flag}"\n[[field]]\nname = "level"\ntype = "choice"\n'
          'choices = ["normal", "high", "odd"]\n{tones}[[field]]\nname = "note"\n{note}')
 
 
@@ -1162,7 +1162,7 @@ HELPER_FLOW = """id = "job-check"
 title = "Check the job"
 record = "Job"
 [trigger]
-starters = ["physician"]
+starters = ["clinic-physician"]
 [start]
 to = "checking"
 [[state]]
@@ -1173,8 +1173,8 @@ tone = "waiting"
 id = "look"
 title = "Look the job over"
 kind = "task"
-role = "physician"
-context = ["record:clinical"]
+role = "clinic-physician"
+context = ["record:clinic-clinical"]
 [[state.work.fields]]
 name = "seen"
 type = "boolean"
