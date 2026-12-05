@@ -2004,7 +2004,7 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
             return None
         if owner == "":
             part = self.pack
-            if part.module is None and part.module_sha256:
+            if part.module is None and part.scripts is None and part.module_sha256:  # an overlay's code is its scripts
                 return self.pack_problem or "the practice pack's code is not running"
             return None
         part = next((m for m in self.pack.modules if m.id == owner), None)
@@ -2025,7 +2025,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         if near:
             return (f"data provider {name!r} is not loaded: " + "; ".join(f"the {m} {'connector' if m in self.connector_problems else 'module'} is not running ({mods[m]})"
                     for m in near))
-        if self.pack_problem and self.pack and self.pack.module is None and self.pack.module_sha256:
+        if self.pack_problem and self.pack and self.pack.module is None and self.pack.scripts is None \
+                and self.pack.module_sha256:
             return f"data provider {name!r} is not loaded: the practice pack's code is not running ({self.pack_problem})"
         have = sorted(self.pack.providers) if self.pack else []
         return (f"data provider {name!r} is not loaded: no installed module or pack provides it (is its module "

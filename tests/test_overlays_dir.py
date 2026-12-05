@@ -16,13 +16,19 @@ from nova import pack as packmod
 from nova.hub import Hub
 
 ROOT = Path(__file__).resolve().parent.parent
+MODS = Path(__file__).parent / "packs" / "base-modules"   # the module (gadgets) the overlays here stand on
+
+
+@pytest.fixture
+def modules_on_offer(monkeypatch):
+    monkeypatch.setattr(packmod, "MODULES_DIR", MODS)
 
 
 def _overlay(where: Path, name: str = "northside", base: str | None = "base") -> Path:
     d = where / name
     d.mkdir(parents=True)
-    (d / "pack.toml").write_text((f'base = "{base}"\n' if base else "") + '[practice]\nname = "Northside"\n'
-                                 'timezone = "America/Halifax"\n')
+    (d / "pack.toml").write_text((f'base = "{base}"\n' if base else "") + 'requires = ["gadgets"]\n[practice]\n'
+                                 'name = "Northside"\ntimezone = "America/Halifax"\n[[subjects]]\ntype = "Gadget"\n')
     return d
 
 
@@ -41,7 +47,7 @@ def test_the_same_name_in_two_overlay_directories_is_refused_too(tmp_path, monke
         packmod.find("northside")
 
 
-def test_a_practice_that_names_no_base_or_another_one_than_the_base_organization_is_refused(tmp_path):
+def test_a_practice_that_names_no_base_or_another_one_than_the_base_organization_is_refused(tmp_path, modules_on_offer):
     """No pack root any more: a practice says ``base = "base"``; it may not build on a pack, nor on another overlay."""
     d = _overlay(tmp_path / "a", base=None)
     with pytest.raises(ValueError, match="names no base"):
@@ -53,7 +59,7 @@ def test_a_practice_that_names_no_base_or_another_one_than_the_base_organization
     assert packmod.load(str(other), run_code=False).base == "base"
 
 
-def test_an_overlay_by_path_works_anywhere(tmp_path):
+def test_an_overlay_by_path_works_anywhere(tmp_path, modules_on_offer):
     for where in (tmp_path / "client" / "repo", tmp_path / "somewhere", tmp_path / "overlays"):
         d = _overlay(where)
         p = packmod.load(str(d), run_code=False, run_modules=False)

@@ -1,5 +1,5 @@
 """The install order is explicit: the modules a practice names, each after the ones it ``requires`` (whatever order
-they are listed in), then the practice itself (the base organization with its overlay, in a pack) last. A role or code
+they are listed in), then the practice itself (the base organization with its overlay) last. A role or code
 id two modules both bring still refuses the later one and leaves the practice as it was."""
 
 from pathlib import Path
@@ -85,7 +85,7 @@ def make_root(where: Path, modules, *, extra: str = "", requires=()) -> Path:
     listed = "[" + ", ".join(f'"{m}"' for m in modules) + "]"
     reqs = "[" + ", ".join(f'"{m}"' for m in requires) + "]"
     (d / "pack.toml").write_text(
-        f'modules = {listed}\n[practice]\nrequires_core = "1"\nid = "order"\nkind = "order"\nname = "Order"\n'
+        f'base = "base"\nmodules = {listed}\n[practice]\nrequires_core = "1"\nid = "order"\nkind = "order"\nname = "Order"\n'
         f'timezone = "America/Halifax"\nrequires = {reqs}\n\n[[members]]\nid = "lee"\nname = "Lee Fraser"\n'
         f'roles = ["{modules[0]}-lead"]\nowner = true\n[[members]]\nid = "kai"\nname = "Kai Murray"\n'
         f'roles = ["{modules[0]}-lead"]\nowner = true\n'

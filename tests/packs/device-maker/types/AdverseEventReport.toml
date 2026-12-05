@@ -11,6 +11,7 @@ plural = "Adverse event reports"
 data_class = "complaints"
 strict = true
 date = "due"
+title = "Adverse event report[, due {due}]"
 flag = "status"
 order = 41
 alert = true   # an open report shows on its device's page until it is filed

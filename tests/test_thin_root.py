@@ -166,10 +166,11 @@ def test_a_subject_naming_a_type_nobody_defines_is_refused_as_the_practice_loads
     (d / "pack.toml").write_text(cut + '\n[[subjects]]\ntype = "Widgit"\nlabel = "Widgit"\n')
     with pytest.raises(ValueError, match=r"Widgit: no record type.*did you mean 'Widget'"):
         packmod.load(str(d), run_code=False)
-    # an overlay on a pack is held to it too
+    # an overlay on the base organization is held to what it requires too
     (tmp_path / "northside").mkdir()
     (tmp_path / "northside" / "pack.toml").write_text(
-        f'base = "{THIN}"\n[[subjects]]\ntype = "Widget"\n[[subjects]]\ntype = "Boat"\n')
+        'base = "base"\nrequires = ["kit"]\n[practice]\ntimezone = "America/Halifax"\n'
+        '[[subjects]]\ntype = "Widget"\n[[subjects]]\ntype = "Boat"\n')
     with pytest.raises(ValueError, match="Boat: no record type"):
         packmod.load(str(tmp_path / "northside"), run_code=False, run_modules=False)
 

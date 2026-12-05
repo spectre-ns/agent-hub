@@ -155,8 +155,7 @@ def test_the_pack_pins_its_internet_table_and_an_overlay_may_set_it():
     # the researcher reads the company's code through the same server with the same read token, by tools of its own
     assert code["id"] == "github-code" and code["agents"] == [RESEARCHER] and code["auth_env"] == "GITHUB_READ_TOKEN"
     assert code["url"] == gh["url"] and not set(code["tools"]) & set(gh["tools"])
-    base = packmod.load("project-management", run_code=False, run_modules=False)
-    assert base.internet == {}  # the base says nothing: only an overlay (or a pack) names its web agents
+    assert packmod.load("harbourview", run_code=False, run_modules=False).internet == {}  # only an overlay that says so names web agents
     sch = [r for r in p.roles if r["id"] == RESEARCHER]
     assert sch and p.grants[RESEARCHER] == {"read": ["project-management", "project-management-work", "wiki", "directory", "relationships"]}
     (agent,) = [m for m in p.members if m["id"] == RESEARCHER]

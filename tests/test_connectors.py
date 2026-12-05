@@ -176,7 +176,7 @@ def test_a_badly_named_connector_is_refused_in_words(tmp_path, attach, message):
 
 def test_a_table_of_settings_must_be_tables(tmp_path):
     root = _overlay(tmp_path, attach="")
-    (root / "pack.toml").write_text('[connectors]\nbeacon = 3\n' + (root / "pack.toml").read_text())
+    (root / "pack.toml").write_text((root / "pack.toml").read_text() + '\n[connectors]\nbeacon = 3\n')
     with pytest.raises(ValueError, match="connectors.beacon is a table"):
         packmod.load(str(root), run_code=False)
 
