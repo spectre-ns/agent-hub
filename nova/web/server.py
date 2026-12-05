@@ -1131,15 +1131,13 @@ class App(CalendarPages, RecordWork, WorkPanel, RecordPages, JourneyPages, Dashb
             return mid
 
     def _pack_facts(self) -> list[tuple[str, str]]:
-        """The pack the practice runs, and for a custom overlay the pack it is built on (``pack.base``)."""
+        """The overlay the practice runs, on the base organization."""
         pack = self.hub.pack
         if pack is None:
             return []
-        if pack.base:
-            return [("Pack", f"{pack.name}: a custom overlay on the {pack.base} pack, version {pack.version}")]
-        return [("Pack", f"{pack.name}, version {pack.version}")]
+        return [("Overlay", f"{pack.name}, on the base organization, version {pack.version}")]
 
-    MODULE_REASONS = {"requires": "the {} pack builds on it", "overlay": "the {} overlay adds it",
+    MODULE_REASONS = {"requires": "the {} overlay requires it", "overlay": "the {} overlay adds it",
                       "module": "{} builds on it"}
 
     def module_reasons(self) -> dict[str, tuple[str, str]]:
