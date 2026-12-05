@@ -1,8 +1,9 @@
-"""What the practice says about SBIR (``[practice.contracts]``), checked, and the small clean-ups every other part uses.
+"""What the practice says about its contracts (``[practice.contracts]``), checked, and the small clean-ups every other part uses.
 
 The practice's table, as an overlay sets it::
 
     [practice.contracts]
+    name = "SBIR"                                     # what the practice calls these contracts: begins each batch's title ("SBIR topics: December 2026"); "Contract" when none
     stand_in = false                                  # true in a demo: no network, invented topics
     api = "https://api.www.sbir.gov/public/api"       # SBIR.gov's public API (no key)
     agencies = ["DOE", "NSF", "NASA"]                 # asked of the API one at a time; an export is kept to them too
@@ -22,7 +23,8 @@ from urllib.parse import urlsplit
 DEFAULT_API = "https://api.www.sbir.gov/public/api"
 MAX_TOPICS = 200            # the topics table holds at most this many rows
 DEFAULT_TOPICS = 30
-SPACE = "SBIR opportunities"   # the wiki page the batches sit under, when the practice names none
+NAME = "Contract"           # what the practice calls its contracts, when it names none
+SPACE = "{name} opportunities"   # the wiki page the batches sit under, when the practice names none
 PAGE_ROWS = 25              # solicitations asked for at a time (the API allows up to 50)
 MIN_ROWS = 5
 MAX_PAGES = 40              # pages read for one agency: a loop that never ends is no month's work
@@ -68,7 +70,7 @@ def _words(raw, key: str) -> list[str]:
 
 
 def settings(hub) -> dict:
-    """The practice's SBIR settings, checked and filled in. Raises ValueError, in words, for one that cannot work."""
+    """The practice's contract settings, checked and filled in. Raises ValueError, in words, for one that cannot work."""
     raw = (hub.practice or {}).get("contracts") or {}
     if not isinstance(raw, dict):
         raise ValueError("[practice.contracts] is a table")
@@ -84,9 +86,10 @@ def settings(hub) -> dict:
     if not 1 <= most <= MAX_TOPICS:
         raise ValueError(f"[practice.contracts] max_topics is a whole number from 1 to {MAX_TOPICS}")
     lead = str(raw.get("lead") or "").strip()
-    return {"api": api, "stand_in": raw.get("stand_in") is True, "agencies": _words(raw, "agencies"),
+    name = " ".join(str(raw.get("name") or NAME).split())[:40] or NAME
+    return {"name": name, "api": api, "stand_in": raw.get("stand_in") is True, "agencies": _words(raw, "agencies"),
             "programs": [p.upper() for p in _words(raw, "programs")], "keywords": _words(raw, "keywords"),
-            "max_topics": most, "lead": lead, "space": " ".join(str(raw.get("space") or SPACE).split()),
+            "max_topics": most, "lead": lead, "space": " ".join(str(raw.get("space") or SPACE.format(name=name)).split()),
             "company_pages": _words(raw, "company_pages")}
 
 

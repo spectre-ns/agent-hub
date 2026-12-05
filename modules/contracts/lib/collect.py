@@ -30,7 +30,7 @@ def _save(hub, state: dict) -> None:
 def held_keys(hub, batch_id: str) -> set:
     """The topics earlier batches already hold (a solicitation's number and the topic's), so a month never reviews one twice."""
     out = set()
-    for b in hub.records.search("SbirBatch", limit=None):
+    for b in hub.records.search("ContractBatch", limit=None):
         if b["id"] == batch_id:
             continue
         for r in b.get("topics") or []:
@@ -75,7 +75,7 @@ def write(hub, actor: dict, ref: str, built: dict) -> dict:
     checked later). Called with the tick's actor, or the workflow's."""
     rec = hub.records.read(*ref.split("/", 1))
     period = str(rec.get("period") or "month")
-    att = hub.add_file(actor, "SbirBatch", json.dumps(built["snapshot"], indent=1).encode(),
+    att = hub.add_file(actor, "ContractBatch", json.dumps(built["snapshot"], indent=1).encode(),
                        name=f"contracts-{period}-topics.json", content_type="application/json")
     hub.update_record(actor, ref, {**rec, "topics": built["rows"], "topic_count": len(built["rows"]),
                                    "left_out": built["left_out"], "narrowed_to": built["narrowed"],
@@ -113,9 +113,9 @@ def act_load_export(engine, run, step, params, actor):
     """``contracts.load-export``: the batch's ``loaded`` edge. Reads the attached export from the file store (a local read, so it
     is safe inside the transaction) and writes the same rows, counts and snapshot the clock's collection writes."""
     hub, ref = engine.hub, str(run.get("record") or "")
-    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
+    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("ContractBatch/") else None
     if not batch:
-        raise ValueError("contracts.load-export: the run is about an SBIR batch")
+        raise ValueError("contracts.load-export: the run is about a contract batch")
     out = write(hub, actor, ref, from_export(hub, batch))
     return {**out, "reference": ref, "summary": f"Read the export: {out['topics']} new topic(s)"
                                                 f"{', ' + str(out['left_out']) + ' left out' if out['left_out'] else ''}."}
@@ -190,7 +190,7 @@ def _failed(hub, batch: dict, state: dict, exc, now) -> dict:
     counted on the batch and waited out (``BACKOFF``) before the next ask; the third in a row says so in words, which ends the
     batch's wait. The batch's own three days bound all of it."""
     from datetime import timedelta
-    cf, ref = _lb().config, f"SbirBatch/{batch['id']}"
+    cf, ref = _lb().config, f"ContractBatch/{batch['id']}"
     keep = lambda st: _save(hub, {**_load(hub), batch["id"]: st})   # noqa: E731
     if too_large(exc) and state["rows"] > cf.MIN_ROWS:
         state["rows"] = max(cf.MIN_ROWS, state["rows"] // 2)
@@ -203,7 +203,7 @@ def _failed(hub, batch: dict, state: dict, exc, now) -> dict:
         keep({**state, "until": until.isoformat()})
         return {"batch": ref, "rate_limited_until": until.isoformat()}
     n = int(batch.get("fetch_failures") or 0) + 1
-    rec = hub.records.read("SbirBatch", batch["id"])
+    rec = hub.records.read("ContractBatch", batch["id"])
     change = {"fetch_failures": n}
     if n >= cf.FAILURES:
         change["fetch_error"] = (f"{why(exc)}. It failed {n} times in a row, so Nova has stopped asking. Attach the month's "
@@ -220,7 +220,7 @@ def _step(hub, cfg: dict, batch: dict, now) -> dict:
     fail on what comes back (a reply of the wrong shape included) is inside the one ``try``, so it is counted as any failed read."""
     from datetime import datetime
     cf, src = _lb().config, _lb().source
-    ref = f"SbirBatch/{batch['id']}"
+    ref = f"ContractBatch/{batch['id']}"
     agencies = cfg["agencies"] or [""]
     fresh = {"agency": 0, "start": 0, "rows": cf.PAGE_ROWS, "pages": 0, "found": [], "agencies": agencies}
     state = {**fresh, **(_load(hub).get(batch["id"]) or {})}
@@ -248,7 +248,7 @@ def _step(hub, cfg: dict, batch: dict, now) -> dict:
         return {"batch": ref, **out}
     _save(hub, {**_load(hub), batch["id"]: state})
     if int(batch.get("fetch_failures") or 0):   # a read that works ends a run of failures
-        hub.update_record(ACTOR, ref, {**hub.records.read("SbirBatch", batch["id"]), "fetch_failures": 0})
+        hub.update_record(ACTOR, ref, {**hub.records.read("ContractBatch", batch["id"]), "fetch_failures": 0})
     return {"batch": ref, "page": state["pages"]}
 
 
@@ -259,7 +259,7 @@ def collect(hub, now) -> dict:
         cfg = _lb().config.settings(hub)
     except ValueError:
         return {}   # the settings say what is wrong where they are used; a tick with nothing to do stays quiet
-    waiting = sorted((b for b in hub.records.search("SbirBatch", limit=None)
+    waiting = sorted((b for b in hub.records.search("ContractBatch", limit=None)
                       if b.get("status") == "pending" and not b.get("snapshot") and not b.get("fetch_error")),
                      key=lambda b: (str(b.get("period") or ""), b["id"]))
     if not waiting:
@@ -268,33 +268,33 @@ def collect(hub, now) -> dict:
     if cfg["stand_in"]:
         today = hub.engine.now().date()
         built = build(hub, cfg, batch, _lb().standin.solicitations(today), by_agency=False)
-        return {"batch": f"SbirBatch/{batch['id']}", **write(hub, ACTOR, f"SbirBatch/{batch['id']}", built)}
+        return {"batch": f"ContractBatch/{batch['id']}", **write(hub, ACTOR, f"ContractBatch/{batch['id']}", built)}
     return _step(hub, cfg, batch, now)
 
 
 # ------------------------------------------------------------------------------------------------ opening the month
 def act_open_batch(engine, run, step, params, actor):
-    """``contracts.open-batch``: the monthly workflow's one automation. Makes this month's batch ("SBIR topics: December 2026", keeper:
+    """``contracts.open-batch``: the monthly workflow's one automation. Makes this month's batch ("Contract topics: December 2026", the practice's ``name`` first, keeper:
     the lead the practice's settings name, when they hold the lead role; else whoever started the run, when that is a lead; else a
-    lead) in the practice's SBIR space (a wiki space found by its name or key, or made when it is not there), and does
+    lead) in the practice's contracts space (a wiki space found by its name or key, or made when it is not there), and does
     nothing when the month already has one. The batch's own workflow starts with it, and the clock's collection fills it."""
     hub, cf = engine.hub, _lb().config
     cfg = cf.settings(hub)
     period = cf.month_of(hub)
-    have = next((b for b in hub.records.search("SbirBatch", limit=None) if b.get("period") == period), None)
+    have = next((b for b in hub.records.search("ContractBatch", limit=None) if b.get("period") == period), None)
     if have:
-        ref = f"SbirBatch/{have['id']}"
+        ref = f"ContractBatch/{have['id']}"
         return {"reference": ref, "made": False, "summary": f"{cf.month_words(period)} already has its batch: nothing was made."}
     leads = {m["id"] for m in hub.active_holders("contracts-lead") if m.get("kind") == "person"}
     started = str(run.get("started_by") or "")
     owner = next((w for w in (cfg["lead"], started) if w in leads), None) or (sorted(leads)[0] if leads else None)
     if owner is None:
-        raise ValueError("no one holds the SBIR lead role, so there is no one to review the month's topics: give someone the "
+        raise ValueError("no one holds the contracts lead role, so there is no one to review the month's topics: give someone the "
                          "role (and name them as lead in [practice.contracts])")
     space = _lb().pages.ensure_space(hub, actor, cfg, owner)
-    made = hub.create_record(actor, "SbirBatch", {"title": f"SBIR topics: {cf.month_words(period)}", "period": period, "keeper": owner,
+    made = hub.create_record(actor, "ContractBatch", {"title": f"{cfg['name']} topics: {cf.month_words(period)}", "period": period, "keeper": owner,
                                                   **_lb().pages.under(space)}, run_id=run.get("id"))
-    ref = f"SbirBatch/{made['id']}"
+    ref = f"ContractBatch/{made['id']}"
     return {"reference": ref, "made": True, "summary": f"Opened the batch for {cf.month_words(period)}."}
 
 
@@ -304,9 +304,9 @@ def act_stop_collecting(engine, run, step, params, actor):
     stops asking, and a page that comes in late can no longer write topics on a batch the lead is about to load or close."""
     hub, cf = engine.hub, _lb().config
     ref = str(run.get("record") or "")
-    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
+    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("ContractBatch/") else None
     if not batch:
-        raise ValueError("contracts.stop-collecting: the run is about an SBIR batch")
+        raise ValueError("contracts.stop-collecting: the run is about a contract batch")
     _save(hub, {k: v for k, v in _load(hub).items() if k != batch["id"]})
     if batch.get("fetch_error") or batch.get("snapshot"):
         return {"summary": "Nothing more is asked of SBIR.gov for this batch."}

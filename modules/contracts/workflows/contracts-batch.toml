@@ -1,12 +1,12 @@
 id = "contracts-batch"
-title = "Review a month's SBIR topics"
-summary = """A month's batch of new SBIR topics, from collected to closed. The clock collects the topics (or, when SBIR.gov does not
+title = "Review a month's new topics"
+summary = """A month's batch of new topics, from collected to closed. The clock collects the topics (or, when SBIR.gov does not
 answer, the lead attaches the month's export and loads it); the analyst agent drafts a review of them against what the company
 has done; the lead reads it and keeps it (written on the batch's own page), has it redrafted once, or drops it; then the lead assigns the topics to pursue
 on that page (an @person in each topic's Assignee, in the page's editor) and accepts the batch, which makes a proposal for each assigned
 topic; or rejects the whole batch. The batch's status is where this
 work is. The agent only drafts: its words are text a stranger wrote, so nothing is written, made or moved before the lead decides."""
-record = "SbirBatch"
+record = "ContractBatch"
 
 # Started when the batch is made (the type names this workflow). Written as the batch's states and the edges between them, in the
 # order a pass goes through them: an edge back to an earlier state ends the pass, so the redraft is a second round forward

@@ -4362,8 +4362,8 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                                f"they are not a member of.")
 
     def records_words(self, rtype: str) -> str:
-        """What a refusal calls a type's records: its plural as the rest of the UI says it ("SBIR proposals"), never
-        the class name ("SbirProposal"). The type's id when it is not known."""
+        """What a refusal calls a type's records: its plural as the rest of the UI says it ("Service orders"), never
+        the class name ("ServiceOrder"). The type's id when it is not known."""
         rt = self.record_type_for_reading(rtype)
         return schema.mid_sentence(rt.plural) if rt is not None else rtype
 

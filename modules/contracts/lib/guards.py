@@ -107,7 +107,7 @@ def review_draft(values, ctx, hub) -> list[str]:
         problems.append("write the review: body is empty")
     if len(gaps) > MAX_GAPS:
         problems.append(f"gaps is longer than {MAX_GAPS} characters: say what you could not establish in a few sentences")
-    _, batch = _record(hub, ctx, "SbirBatch")
+    _, batch = _record(hub, ctx, "ContractBatch")
     if batch is None:
         return problems
     problems += _text_problems(title, _lb().collect.snapshot_links(hub, batch), _pages(ctx), MAX_BODY, "the headline")
@@ -162,7 +162,7 @@ def application_draft(values, ctx, hub) -> list[str]:
         problems.append("write the application: body is empty")
     if len(gaps) > MAX_GAPS:
         problems.append(f"gaps is longer than {MAX_GAPS} characters: say what you could not establish in a few sentences")
-    ref, prop = _record(hub, ctx, "SbirProposal")
+    ref, prop = _record(hub, ctx, "ContractProposal")
     if prop is not None:
         from nova import schema
         batch = schema.ref_of(prop.get("batch"))
@@ -189,7 +189,7 @@ def decision(values, ctx, hub) -> list[str]:
     step, outcome = _step(ctx), str(values.get("outcome") or "")
     if hub is None or DECISIONS.get(step) != outcome:
         return []
-    _, batch = _record(hub, ctx, "SbirBatch")
+    _, batch = _record(hub, ctx, "ContractBatch")
     if batch is None:
         return []
     if outcome == "loaded":
@@ -207,7 +207,7 @@ def keep_application(values, ctx, hub) -> list[str]:
     """Keeping the application is refused once the proposal's body is kept."""
     if hub is None or KEEPS.get(_step(ctx)) != values.get("outcome"):
         return []
-    _, prop = _record(hub, ctx, "SbirProposal")
+    _, prop = _record(hub, ctx, "ContractProposal")
     return ["The application is already kept on this page: choose Drop it."] if prop and _kept(hub, prop) else []
 
 
@@ -239,8 +239,8 @@ def start_allowed(values, ctx, hub=None) -> list[str]:
     if (ctx.get("by") or {}).get("kind") != "person":
         return []
     period = cf.month_of(hub)
-    have = next((b for b in hub.records.search("SbirBatch", limit=None) if b.get("period") == period), None)
+    have = next((b for b in hub.records.search("ContractBatch", limit=None) if b.get("period") == period), None)
     if have:
-        key = hub.key_of(f"SbirBatch/{have['id']}") or have["id"]
+        key = hub.key_of(f"ContractBatch/{have['id']}") or have["id"]
         return [f"{cf.month_words(period)} already has its batch ({key}): there is one a month. Open it to see where it is."]
     return []

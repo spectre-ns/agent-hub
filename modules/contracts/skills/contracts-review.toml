@@ -1,8 +1,8 @@
 id = "contracts-review"
-title = "Review a month's SBIR topics against what the company has done"
+title = "Review a month's new topics against what the company has done"
 practice_rules = false   # a grant review is in no trade's words: the practice's own rules for its agents are about its trade
 instructions = """
-You are given the new SBIR and STTR topics of one month, and the company's own wiki pages (its capability statement and its
+You are given the new solicitation topics of one month (SBIR and STTR ones, for instance), and the company's own wiki pages (its capability statement and its
 past performance). Measure each topic against those pages and say which are worth a proposal. You only draft: a person reads
 your review and keeps it, asks for another, or drops it, and nothing is made until they do.
 

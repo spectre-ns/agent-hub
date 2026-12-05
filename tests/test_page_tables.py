@@ -20,7 +20,7 @@ ADDRESS = ["DEMO-N02-02", "A cell with an address", "Docs", "2027-02-08", "weak"
 
 
 def RESOLVE(target):                                    # a page's own links: the words are the title unless the link has its own
-    return f"/records/SbirProposal/{target.lower()}", "DEMO-C01-01 Open-source workflow tools for reproducible scientific computing", True
+    return f"/records/ContractProposal/{target.lower()}", "DEMO-C01-01 Open-source workflow tools for reproducible scientific computing", True
 
 
 def table_md(rows=ROWS) -> str:

@@ -29,6 +29,9 @@ time, any other top-level key (``modules``, ``roles``, ``members``...) whole, an
 by its id. It brings no pack.py of its own (the code that runs is the base's, reviewed with it), and a base is not
 itself an overlay. So two clinics on general-practice can choose different modules.
 
+An overlay may also say a module's type's ``key``, ``label``, ``plural`` and ``summary`` (``[types.<TypeId>]``) without
+replacing the type (``_apply_type_words``): the practice chooses its own record keys and words for what a module brings.
+
 A **module** (``modules/<id>/module.toml``: document control, quality, product lifecycle...) has the same layout with
 ``[module]`` in place of ``[practice]``. It adds roles, data classes, grants, events, types, workflows, blocks, skills
 and views to whatever practice it is installed in; its workflow, block and view ids start with ``<module id>-``.
@@ -156,6 +159,7 @@ class Pack:
     connector_settings: dict = field(default_factory=dict)  # the overlay's ``[connectors.<id>]`` tables: id -> settings
     requires_by: dict = field(default_factory=dict)    # module id -> the overlay whose own ``requires`` names it
     on_base: bool = False                              # an overlay standing on the base organization
+    type_words: dict = field(default_factory=dict)     # the overlay's [types.<TypeId>]: key, label, plural, summary it sets on a module's type
 
     @property
     def name(self) -> str:
@@ -774,6 +778,8 @@ def _overlaid(docs: list[dict]) -> dict:
         for k, v in d.items():
             if k == "practice":
                 out["practice"] = {**out.get("practice", {}), **v}
+            elif k == "types" and isinstance(v, dict) and isinstance(out.get("types"), dict):
+                out["types"] = {**out["types"], **v}   # a type at a time, as [practice] is merged
             elif k not in ("base", "requires"):
                 out[k] = v
     out.pop("base", None)
@@ -930,6 +936,7 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         old = too_old(pack, {m.id: m.version for m in pack.modules})
         if old:
             raise ValueError(f"the practice {pack_dir.name} builds on {', '.join(old)}")
+        _apply_type_words(pack, doc.get("types"), f"the practice {pack_dir.name}")
     from .web_access import agree, read_actions, read_tables, unread_not_own
     declared, unreadable = read_tables(code)  # from the very bytes hashed above and run below
     unread_not_own(declared["UNREAD"], set(getattr(mod, "ACTIONS", {})) if mod is not None else read_actions(code),
@@ -978,6 +985,91 @@ def _load(pack_dir: Path, kind: str, expect_sha256: str | None, run_code: bool,
         from .web_access import check_pack
         check_pack(pack)  # an agent that reads outside words holds no write, and what it drafts goes to a person first
     return pack
+
+TYPE_WORDS = ("key", "label", "plural", "summary")   # what a practice may say of a type a module brings: [types.<TypeId>]
+_TYPE_KEY = re.compile(r"[A-Z][A-Z0-9]{0,7}")
+
+
+def type_with_words(src: str, words: dict, where: str) -> str:
+    """A type's TOML text with its own top-level ``key``, ``label``, ``plural`` and ``summary`` set to ``words`` (each
+    written on one line, in place of the line it had, or after ``id`` when it had none). Everything else in the text is
+    kept as it is. The result must read back as the same type with exactly those values, or this raises."""
+    lines, head_end = src.splitlines(), None
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("["):
+            head_end = i
+            break
+    head_end = len(lines) if head_end is None else head_end
+    for name, value in words.items():
+        line = f"{name} = {_toml_string(value)}"
+        at = next((i for i in range(head_end) if re.match(rf"{name}\s*=", lines[i])), None)
+        if at is not None:
+            lines[at] = line
+            continue
+        after = next((i for i in range(head_end) if re.match(r"id\s*=", lines[i])), None)
+        if after is None:
+            raise ValueError(f"{where}: the type has no id line")
+        lines.insert(after + 1, line)
+        head_end += 1
+    out = "\n".join(lines) + ("\n" if src.endswith("\n") else "")
+    try:
+        doc = tomllib.loads(out)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{where}: its {', '.join(words)} cannot be set this way ({exc}); replace the type by id "
+                         f"(types/<Id>.toml) instead") from None
+    if any(doc.get(k) != v for k, v in words.items()):
+        raise ValueError(f"{where}: its {', '.join(words)} cannot be set this way; replace the type by id "
+                         f"(types/<Id>.toml) instead")
+    return out
+
+
+def _toml_string(value: str) -> str:
+    import json
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _apply_type_words(pack: Pack, table, where: str) -> None:
+    """``[types.<TypeId>]`` in an overlay's pack.toml: the key (the prefix of its records' keys: SBIR-1), the label, the
+    plural and the summary of a type one of the practice's modules brings, set without replacing the type. What the
+    practice then defines under the type's id is the module's text with those words, so it is installed as the
+    overlay's replacement of the type, flagged (``Hub.overlay_overrides``) and left alone by a module upgrade, as any
+    replacement. A type the practice (or its base) defines itself, or one no module brings, is refused; so is a
+    replacement of the same type by id (say it there), a key another type given here has, and a bad key. Whether the
+    key is another family's, or differs from what the type's records were given, is checked when the type goes in
+    (``Catalog._key_problems``)."""
+    if table is None:
+        return
+    if not isinstance(table, dict) or not all(isinstance(v, dict) for v in table.values()):
+        raise ValueError(f"{where}: [types] holds one table for each type: [types.<TypeId>] key = \"...\"")
+    brought = {tid: m for m in pack.modules for tid in m.type_sources}
+    keys: dict[str, str] = {}
+    for tid, words in table.items():
+        at = f"{where}: [types.{tid}]"
+        if tid in pack.type_sources:
+            raise ValueError(f"{at}: the practice defines {tid} itself (types/{tid}.toml): change it there, not here")
+        if tid not in brought:
+            import difflib
+            near = difflib.get_close_matches(tid, sorted(brought), 1)
+            raise ValueError(f"{at}: no module the practice builds on brings a type of that id"
+                             + (f" (did you mean {near[0]!r}?)" if near else ""))
+        bad = sorted(set(words) - set(TYPE_WORDS))
+        if bad or not words:
+            raise ValueError(f"{at}: say {', '.join(TYPE_WORDS)} (not {', '.join(bad) or 'nothing'}); any other change "
+                             f"to a module's type is a replacement of it by id (types/{tid}.toml)")
+        for k, v in words.items():
+            if not isinstance(v, str) or not v.strip() or "\n" in v:
+                raise ValueError(f"{at}: {k} is a line of words")
+        if "key" in words:
+            if not _TYPE_KEY.fullmatch(words["key"]):
+                raise ValueError(f"{at}: key is one to eight capital letters and digits, starting with a letter "
+                                 f"(SBIR, CP), not {words['key']!r}")
+            if words["key"] in keys:
+                raise ValueError(f"{at}: key {words['key']} is also {keys[words['key']]}'s: two types of different "
+                                 f"families would have the same keys")
+            keys[words["key"]] = tid
+        pack.type_sources[tid] = type_with_words(brought[tid].type_sources[tid], {k: v.strip() for k, v in words.items()},
+                                                 at)
+    pack.type_words = {tid: dict(w) for tid, w in table.items()}
 
 
 TICK_ID = re.compile(r"[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*\Z")

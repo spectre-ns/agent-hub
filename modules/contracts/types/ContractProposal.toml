@@ -1,21 +1,21 @@
-# A proposal for one SBIR or STTR topic the lead picked from a batch, a page in the wiki tree under that batch. Its application is
+# A proposal for one solicitation topic (an SBIR or STTR one, for instance) the lead picked from a batch, a page in the wiki tree under that batch. Its application is
 # drafted by the analyst agent, kept by its SME as the page's own body, reviewed by the SME and a manager, submitted to the
 # agency and closed by the agency's answer, or withdrawn. Its status is where the proposal's own workflow, contracts-proposal, has it. The
 # topic's words are copied from the batch's row as they were read: written by a stranger, shown to people, and to an agent only
-# through the module's provider. Its class is contracts, so a reader who may not read SBIR sees it nowhere in the tree.
-id = "SbirProposal"
+# through the module's provider. Its class is contracts, so a reader who may not read the contracts class sees it nowhere in the tree.
+id = "ContractProposal"
 extends = "Page"        # a kind of Page, not of WikiPage: it keeps its own class, states and workflow
-owner = "SbirBatch"     # the batch it was picked from owns it; it sits under it
-key = "SBIR"
-label = "SBIR proposal"
-plural = "SBIR proposals"
+owner = "ContractBatch"     # the batch it was picked from owns it; it sits under it
+key = "CP"             # the practice chooses its own (the overlay says [types.ContractProposal] key = "SBIR", say)
+label = "Contract proposal"   # and its own words, in the overlay: [types.ContractProposal] label, plural, summary
+plural = "Contract proposals"
 data_class = "contracts"
 flag = "status"
 order = 51
 title = "{topic_number} {title}"
 parent = "batch"        # it sits under the batch it was picked from
 workflow = { id = "contracts-proposal" }
-summary = "A proposal for one SBIR topic: its application, SME and management review, submission and the agency's answer."
+summary = "A proposal for one solicitation topic: its application, SME and management review, submission and the agency's answer."
 
 [base]
 parent = "batch"
@@ -31,7 +31,7 @@ code = "contracts.owned-in-tree"   # owned by the batch it sits under
 name = "batch"
 label = "Batch"
 type = "reference"
-target = ["SbirBatch"]
+target = ["ContractBatch"]
 required = true
 rel = "from batch"
 back = "Proposals picked from it"

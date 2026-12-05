@@ -1,4 +1,4 @@
-"""The module's demo: the SBIR space page, the company's own sample pages under it (a capability statement and three
+"""The module's demo: the contracts space page, the company's own sample pages under it (a capability statement and three
 past-performance pages, general terms and invented projects for invented clients, no real agency, contract or award number) and
 two batches under the space: last month's, closed (SBIRB-1), and this month's, collected from the stand-in (SBIRB-2). Made only where the practice says ``stand_in = true`` in ``[practice.contracts]`` (nothing is read from SBIR.gov then),
 and only for what a practice has: it reaches its people by role and returns when it cannot."""
@@ -95,8 +95,8 @@ def _earlier_batch(hub, cfg: dict, lead: dict) -> None:
     engine._now = then.replace(year=year, month=month, day=min(then.day, 28))
     try:
         engine.start(lead, "contracts-monthly")
-        batch = next(b for b in hub.records.search("SbirBatch", limit=None) if b.get("period") == lb.config.month_of(hub))
-        ref = f"SbirBatch/{batch['id']}"
+        batch = next(b for b in hub.records.search("ContractBatch", limit=None) if b.get("period") == lb.config.month_of(hub))
+        ref = f"ContractBatch/{batch['id']}"
         lb.collect.write(hub, lb.collect.ACTOR, ref, lb.collect.build(hub, cfg, batch, lb.standin.earlier(then.date()), by_agency=False))
 
         def item(step):
@@ -140,12 +140,12 @@ def make(hub) -> None:
         pages[title] = hub.create_record(me, "WikiPage", data)
         return pages[title]
 
-    home = lb.pages.ensure_space(hub, me, cfg, lead["id"])   # the practice's SBIR space: each month's batch goes in it
+    home = lb.pages.ensure_space(hub, me, cfg, lead["id"])   # the practice's contracts space: each month's batch goes in it
     who = " ".join(str((hub.practice or {}).get("name") or "").split()) or "We"
     for title, body in pages_as(who).items():
         if title in cfg["company_pages"]:
             page(title, body, home)
-    if hub.records.search("SbirBatch", limit=1):   # a batch is made already
+    if hub.records.search("ContractBatch", limit=1):   # a batch is made already
         return
     _earlier_batch(hub, cfg, lead)
     hub.engine.start(lead, "contracts-monthly")

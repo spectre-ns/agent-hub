@@ -91,7 +91,7 @@ def current_text(hub, batch: dict) -> str:
     """The batch's body as it stands now: what a person is typing in the editor (saved only every little while) when someone
     has it open, else what is saved."""
     from nova.live import live_of
-    s = live_of(hub).session(f"SbirBatch/{batch['id']}", "body")
+    s = live_of(hub).session(f"ContractBatch/{batch['id']}", "body")
     if s and not s.get("ended") and isinstance(s.get("text"), str):
         return s["text"]
     return str(batch.get("body") or "")
@@ -102,7 +102,7 @@ def flush(hub, batch: dict) -> None:
     the body read next is the page the lead sees."""
     from nova.live import live_of
     live = live_of(hub)
-    s = live.session(f"SbirBatch/{batch['id']}", "body")
+    s = live.session(f"ContractBatch/{batch['id']}", "body")
     if s and not s.get("ended"):
         live.checkpoint(s, None, "the batch was accepted")
 
@@ -148,7 +148,7 @@ def problems(hub, batch: dict, text: str | None = None) -> tuple[list[tuple[dict
         if m is None or m.get("status") != "active" or m.get("kind") != "person":
             bad.append(f"@{mid} (for {ids[k]}) is not an active member of the practice: assign a person who is.")
         elif mid not in holders:
-            bad.append(f"@{mid} (for {ids[k]}) does not hold the SBIR subject-matter expert role: assign someone who does.")
+            bad.append(f"@{mid} (for {ids[k]}) does not hold the subject-matter expert role: assign someone who does.")
         out[k] = (mid, ids[k])
     if bad:
         return [], bad
@@ -203,9 +203,9 @@ def act_accept_batch(engine, run, step, params, actor):
     from nova.hub import Denied, Invalid, NotFound
     hub = engine.hub
     ref = str(run.get("record") or "")
-    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("SbirBatch/") else None
+    batch = hub.records.read(*ref.split("/", 1)) if ref.startswith("ContractBatch/") else None
     if not batch:
-        raise ValueError("contracts.accept-batch: the run is about an SBIR batch")
+        raise ValueError("contracts.accept-batch: the run is about a contract batch")
     flush(hub, batch)
     batch = hub.records.read(*ref.split("/", 1))
     picks, bad = problems(hub, batch, str(batch.get("body") or ""))
@@ -216,8 +216,8 @@ def act_accept_batch(engine, run, step, params, actor):
     for row, sme, ident in picks:
         data = {k: row[k] for k in PROPOSAL_FIELDS if row.get(k) not in (None, "")}
         data.update({"batch": {"reference": ref}, "sme": sme})
-        rec = hub.create_record(actor, "SbirProposal", data, run_id=run["id"], origin=origin)
-        pref = f"SbirProposal/{rec['id']}"
+        rec = hub.create_record(actor, "ContractProposal", data, run_id=run["id"], origin=origin)
+        pref = f"ContractProposal/{rec['id']}"
         made.append(pref)
         keys[_name(ident)] = hub.key_of(pref) or rec["id"]
     shown = ", ".join(keys.values())

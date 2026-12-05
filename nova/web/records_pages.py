@@ -3292,7 +3292,7 @@ class RecordPages:
 
     def _tree_tip(self, r: dict) -> str:
         """The tooltip of a row in a tree of pages: its full title (a narrow column cuts it short) and, for a kind with
-        a lifecycle, where it stands, in that kind's own words ("SBIR topics: November 2026 (Closed)"). It says what
+        a lifecycle, where it stands, in that kind's own words ("Topics: November 2026 (Closed)"). It says what
         the reader may see in the row already: the status only when the record gave it to them."""
         rt = self.hub.record_type(r.get("resourceType") or "")
         title = self.hub.title(r)

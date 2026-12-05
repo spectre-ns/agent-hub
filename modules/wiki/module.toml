@@ -29,7 +29,7 @@ name = "Wiki"
 #  linked by title ([[Title]]), seen only by whoever may read their kind. A wiki page, its tree and its Spaces column
 #  are as they were. It needs a core that has Page (1.16).
 # 13: the Wiki's "Spaces and pages" and "Recently changed" list every kind of page the reader may read (every_kind, so
-#  an SBIR batch shows beside the wiki pages, marked with its kind and its status), and a search of wiki pages finds
+#  a contracts batch shows beside the wiki pages, marked with its kind and its status), and a search of wiki pages finds
 #  them too. It needs a core that has every_kind (1.17).
 # 14: a space is a record of its own (WikiSpace): it has a name and says what it is for, and every wiki page is owned by one
 #  (a page at the top of its tree) or by the page it sits under. The navigator lists the spaces (not the top pages). A page's

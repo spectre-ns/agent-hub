@@ -1,4 +1,4 @@
-"""Telling people about a proposal: the SBIR lead when it is withdrawn, the lead and the managers when the agency answers.
+"""Telling people about a proposal: the contracts lead when it is withdrawn, the lead and the managers when the agency answers.
 
 Notices go to people only (``alert`` and the board never reach an agent). Each says the proposal's key and title and, for a
 withdrawal, the reason the person typed, or the agency's answer; nothing else of the record, because a notice's title may be
@@ -17,7 +17,7 @@ def _active_person(hub, mid) -> bool:
 
 
 def lead_ids(hub) -> list[str]:
-    """The SBIR lead: the person ``[practice.contracts] lead`` names when they are an active person, else each active person
+    """The contracts lead: the person ``[practice.contracts] lead`` names when they are an active person, else each active person
     holding ``contracts-lead``."""
     try:
         named = lib.config.settings(hub)["lead"]   # noqa: F821
@@ -41,7 +41,7 @@ def _name(hub, ref: str) -> str:
 
 
 def act_tell(engine, run, step, params, actor):
-    """``contracts.tell``: tells the SBIR lead, by a notice, that a proposal was withdrawn and why, or, with ``managers``, tells the
+    """``contracts.tell``: tells the contracts lead, by a notice, that a proposal was withdrawn and why, or, with ``managers``, tells the
     lead and each manager the agency's answer. ``reason`` is the person's own words; ``answer`` is what the agency said, in
     words. People only: a notice is never sent to an agent."""
     hub = engine.hub
@@ -63,4 +63,4 @@ def act_tell(engine, run, step, params, actor):
     if not who:   # nobody holds the lead's role on duty: the practice's escalation role, as for any late work
         engine.alert(run, step, _cap(text), role="contracts-lead")
     names = told[0] if len(told) == 1 else ", ".join(told[:-1]) + " and " + told[-1] if told else ""
-    return {"told": told, "summary": f"Sent a notice to {names}." if told else "No notice sent to a person: nobody on duty holds the SBIR lead's role."}
+    return {"told": told, "summary": f"Sent a notice to {names}." if told else "No notice sent to a person: nobody on duty holds the contracts lead's role."}
