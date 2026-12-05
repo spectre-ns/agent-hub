@@ -109,7 +109,7 @@ The `inventory-nonconformance` workflow walks it.
    The outcomes are:
    - **close**;
    - **close with corrective action**: only once a corrective action is linked (`[[link]]` `corrective-action`, to
-     any record type: a qms CAPA, or whatever a practice keeps one in);
+     any record, the core's Record: a qms CAPA, or whatever a practice keeps one in);
    - **reopen**: back to open, its stock held again.
 
    The disposition cannot be changed after it is signed.

@@ -361,8 +361,17 @@ required = true
   plural, slug and `abstract` are its own.
 - **It never changes what is its parent's.** Its data class, `[base]`, lifecycle, `[number]`, `reverses`,
   `covers`, `[period]`, `[closing]`, `[members]`, `[access]`, `part_of`, `parent`, `[consent]`, `[booking]`, `standard`, `strict`,
-  `subject`, `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature or link meaning what
+  `subject`, `active`, `date`, `flag` and `version` are the parent's; saying another is refused. A signature meaning what
   one of the parent's means is refused.
+- **Links are permitted by the type.** A type lists the link kinds it permits and the types each may point at:
+  `[links]` with `links.blocks = ["Story", "Bug"]` (or `links.blocks = { to = [...], many = false, back = "Blocked by" }`),
+  or `[[link]]` with `rel`, `to`, `many`, `label`, `help`, `back`; both are one list. A type under another has its
+  parent's links, adds its own, and may name a parent's rel again to narrow it: to some of its targets (or types under
+  them), or to a single one; never to more. The core checks each link when it is made and refuses an unpermitted one;
+  making or removing one is written on the track of both records, and each shows it (a backlink). A module's type
+  points only at the core's types (`Record` for any record), its own module's and those of the modules it requires;
+  `to = ["*"]` is for a practice's own types. A module's `extends/types/<Type>.toml` may add `[links]` or `[[link]]`
+  to a type another module owns, reaching as far as the adding module does.
 - **Its workflow is its own when it names one** (`workflow = { id = "..." }`), else its parent's: a kind of record that walks
   a workflow of its own (an epic among issues) names it, over the same lifecycle states, and neither its parent's workflow
   nor the scope record's choice of one (`workflow.from`) applies to it. The workflow must be about it (`record`), and its

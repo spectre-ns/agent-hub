@@ -1571,7 +1571,10 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
         import re as _re
         begin, end = self.EXT_BEGIN.format(mid), self.EXT_END.format(mid)
         src = _re.sub(rf"\n*{_re.escape(begin)}\n.*?\n{_re.escape(end)}\n?", "\n", src, flags=_re.S).rstrip() + "\n"
-        return src if fragment is None else f"{src}\n{begin}\n{fragment.strip()}\n{end}\n"
+        if fragment is None:
+            return src
+        fragment = schema.links_as_tables(fragment)  # a [links] table is added as [[link]]: the type may have its own
+        return f"{src}\n{begin}\n{fragment.strip()}\n{end}\n"
 
     def _own_text(self, src: str, mid: str) -> str:
         """A definition's text without what modules other than ``mid`` added to it."""
@@ -4815,8 +4818,11 @@ class Hub(CatalogMixin, CredentialsMixin, OutboxMixin, MovesMixin, ActivityMixin
                 if not there or not there.get("hand"):
                     raise NotFound(f"{ref} is not linked to {to} as {x['label'].lower()}")
                 self.db.links.delete({"_id": key})
-            self.track.append(member, "record.linked" if make else "record.unlinked", ref, cause=cause,
-                              run_id=run_id, data={"rel": rel, "to": to})
+            action = "record.linked" if make else "record.unlinked"
+            first = self.track.append(member, action, ref, cause=cause, run_id=run_id, data={"rel": rel, "to": to})
+            # and on the record it points at, which shows the link too (its backlink): the same change, its other end
+            self.track.append(member, action, to, cause=first, run_id=run_id,
+                              data={"rel": rel, "from": ref, "back": x.get("back") or x["label"]})
         return {"ref": ref, "rel": rel, "to": to, "changed": True}
 
     def _labels(self, types: list[str]) -> list[str]:
