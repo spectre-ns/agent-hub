@@ -303,7 +303,7 @@ def test_a_real_overlay_that_gives_the_web_agent_a_write_role_is_not_loaded(tmp_
     (d / "skills").mkdir()
     (d / "skills" / "projects-researcher.toml").write_text(
         (ROOT / "overlays" / "openteams" / "skills" / "projects-researcher.toml").read_text())
-    with pytest.raises(ValueError, match="the agent projects-researcher has internet access.*writes clients"):
+    with pytest.raises(ValueError, match="the agent projects-researcher has internet access.*writes crm-clients"):
         packmod.load(str(d), run_code=False, run_modules=False)
     # an MCP server for an agent that is not a web agent, in the same overlay, is refused too
     good = toml.replace('roles = ["projects-researcher", "director"]', 'roles = ["projects-researcher", "project-management-researcher"]')

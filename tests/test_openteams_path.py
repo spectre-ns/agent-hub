@@ -72,7 +72,7 @@ def tool_lines(h, who, cid):
 # ----------------------------------------------------------------------------------------------- the overlay loads
 def test_the_overlay_loads_with_every_module_it_names_and_the_hub_installs_them():
     p = packmod.load("openteams")  # the code runs: the review's rule on unread words reads the github module's table
-    assert [m.id for m in p.modules] == ["wiki", "project-management", "contracts", "dms", "crm", "github"]
+    assert [m.id for m in p.modules] == ["wiki", "contracts", "project-management", "dms", "crm", "github"]
     assert p.modules[-1].module is not None and hasattr(p.modules[-1].module, "demo_pulls")
     assert set(p.internet["agents"]) == {RESEARCHER, REVIEWER, "contracts-analyst"}
     assert RESEARCHER not in p.internet.get("only", {})   # the researcher has both web tools, search and fetch
@@ -112,7 +112,7 @@ def test_each_agent_has_a_title_that_says_what_it_does_and_the_skills_name_the_b
 
 
 def test_the_hub_has_the_modules_their_types_and_workflows(team):
-    assert [m.id for m in team.pack.modules] == ["wiki", "project-management", "contracts", "dms", "crm", "github"]
+    assert [m.id for m in team.pack.modules] == ["wiki", "contracts", "project-management", "dms", "crm", "github"]
     assert team.record_type("PullRequest") is not None
     for wid in ("project-management-epic-plan", "project-management-research-page", "github-follow", "github-review", "github-comment",
                 "project-management-epic-close"):

@@ -39,7 +39,7 @@ base = "project-management"
 
 # each listed after what it builds on: project-management (which carries planning an epic from a page and researching one) and
 # contracts need the wiki, github project-management
-modules = ["wiki", "project-management", "contracts", "dms", "crm", "github"]
+modules = ["wiki", "contracts", "project-management", "dms", "crm", "github"]
 
 # The practice decided to run the researcher (which plans too), the assistant and the pull request reviewer on
 # Anthropic's Opus (Claude, hosted outside Canada). The table names exactly the agents that use it. The

@@ -132,7 +132,7 @@ def test_a_pull_request_opened_on_the_page_moves_its_story_to_in_progress_and_a_
     assert code == 303 and read(gh, s)["status"] == "todo" and not prs(gh)      # nothing moves until the stand-in is read
     held = gh._lib.stage.held(gh)
     mine = next(r for r in held if r["repo"] == OPS)["pulls"]
-    assert [p["number"] for p in mine] == [101] and mine[0]["head"]["ref"] == "ops-1-retry-failed-uploads"
+    assert [p["number"] for p in mine] == [101] and mine[0]["head"]["ref"] == f"{key.lower()}-retry-failed-uploads"
     assert "Not in Nova yet" in call(ghweb, "GET", PAGE, lee)[1]
     code, _ = call(ghweb, "POST", PAGE, lee, form={"verb": "sync"})
     assert code == 303

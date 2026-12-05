@@ -1327,7 +1327,7 @@ class Engine:
         scope = {}
         if rt is not None and rt.key_from:
             found = self.hub.owner_scope(rec, None, rt) if rt.owner and rt.key_from["field"] == rt.owner["field"] else None
-            if found:   # keyed from its owner: the nearest owner with a code of its own (a story's project, not its epic)
+            if found:   # keyed from its owner: the nearest owner with a code of its own (a child's root, not its direct owner)
                 scope = found[1]
             else:
                 ref = self.hub.resolve_ref(schema.ref_of(schema.first(rec, rt.key_from["path"])))

@@ -107,7 +107,7 @@ def test_the_project_module_installs_on_it_beside_its_own_roles(monkeypatch):
 def test_the_overlay_is_the_pack_with_the_modules_its_company_runs_and_its_own_name():
     p = packmod.load(str(ROOT / "overlays" / OVERLAY))
     base = packmod.load(str(ROOT / "packs" / BASE))
-    assert [m.id for m in p.modules] == ["wiki", "project-management", "contracts", "dms", "crm", "github"]
+    assert [m.id for m in p.modules] == ["wiki", "contracts", "project-management", "dms", "crm", "github"]
     assert p.id == BASE and p.version == base.version  # the base's: an upgrade of it is what ships new versions
     assert p.practice["name"] == "OpenTeams" and p.practice["timezone"] == "America/Toronto"
     # the base's roles and grants, written again in the overlay with two more, each read-only: the researcher's (the work,
