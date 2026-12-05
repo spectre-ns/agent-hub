@@ -39,6 +39,7 @@ server, set `NOVA_DATABASE` to its URI. The database is named `nova` unless the 
 
 ```sh
 nova init --pack harbourview --demo   # Harbourview Family Medicine, a fictional clinic, with demo patients and open work
+# the same from an overlay, by example name or path: nova init --overlay harbourview --demo (then `nova overlay status`)
 nova agents run --once      # the agents take what is theirs in the inbox, then stop
 nova verify                 # check the track: its hash chain, seals and signatures
 ```
