@@ -2,10 +2,11 @@
 module, from a module installed later, in a hub that starts afterwards; and a step that reads one that is not loaded
 says why in words (never a bare TypeError)."""
 import shutil
+from pathlib import Path
 
 import pytest
 
-from conftest import M
+from conftest import M, clinic_overlay
 
 MODULE_TOML = '''[module]
 requires_core = "1.0"
@@ -65,7 +66,7 @@ tone = "done"
 
 @pytest.fixture
 def shelf(tmp_path, monkeypatch):
-    """A module of its own, in a modules directory the test may edit; and an overlay on general-practice that lists it."""
+    """A module of its own, in a modules directory the test may edit; and a clinic overlay that requires it."""
     from nova import pack as packmod
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     mods = tmp_path / "modules"
@@ -76,13 +77,8 @@ def shelf(tmp_path, monkeypatch):
     (mods / "shelf" / "module.toml").write_text(MODULE_TOML)
     (mods / "shelf" / "pack.py").write_text(PACK_PY)
     (mods / "shelf" / "workflows" / "shelf-check.toml").write_text(FLOW)
-    for name in ("clinic", "correspondence"):  # the modules general-practice runs
-        (mods / name).symlink_to(packmod.MODULES_DIR / name)
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
-    overlay = tmp_path / "packs" / "northside"
-    overlay.mkdir(parents=True)
-    base = packmod.find("general-practice")
-    (overlay / "pack.toml").write_text(f'base = "{base}"\nmodules = ["shelf"]\n[practice]\nname = "Northside"\n')
+    overlay = Path(clinic_overlay(tmp_path, requires=("clinic>=1", "correspondence>=1", "shelf")))
     return mods / "shelf", overlay
 
 
@@ -114,8 +110,9 @@ def test_a_module_installed_later_brings_its_providers(shelf, tmp_path):
     that starts afterwards."""
     from nova.hub import Hub
     state = tmp_path / "state"
-    hub = Hub(state, pack="general-practice")
-    hub.install("general-practice", demo=True)
+    overlay = clinic_overlay()
+    hub = Hub(state, pack=overlay)
+    hub.install(overlay, demo=True)
     assert "shelf-levels" not in hub.pack.providers
     hub.approve_module_code(M(hub, "dr-amara"), "shelf")
     hub.install_module(M(hub, "rana"), "shelf")

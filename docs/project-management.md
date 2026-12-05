@@ -19,7 +19,7 @@ and a workshop run the same module. It also carries two things that began as mod
 
 Who owns what is the type's `owner` (an epic names `Project`, a story `Epic`, a subtask `Story`); the core adds the required reference `owned_by` (shown as Under, and as Project, Epic or Story on each kind's form) and refuses an issue with none or with another kind of owner. Giving an issue to another owner is one change on the track (`record.owner_changed`): a story to another epic, an epic or a bug to another project.
 
-(Task is called Task on every page; its type is `ProjectTask`, since general practice has a `Task` of its own.)
+(Task is called Task on every page; its type is `ProjectTask`, since the clinic module has a `Task` of its own.)
 
 An issue has a summary, a description (markdown), an owner (its project, epic or story), a priority, an assignee, a reporter, labels, a component,
 a release, a sprint, a place in the order people give issues (by dragging), a due date, story points, an

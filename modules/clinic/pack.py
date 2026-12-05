@@ -773,7 +773,7 @@ STANDINS = {
 # ---------------------------------------------------------------------------------------------------------- demo
 def demo(hub) -> None:
     """The module makes no demo records of its own: a demo patient needs a practice's own people (who books, who
-    prescribes), so the demo is the practice's (packs/general-practice/pack.py)."""
+    prescribes), so the demo is the practice's (an overlay's scripts/demo.py, as overlays/harbourview)."""
     return None
 
 

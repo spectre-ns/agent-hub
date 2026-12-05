@@ -59,7 +59,7 @@ def test_a_key_that_is_not_type_level_is_refused():
 
 
 def test_the_clinic_message_is_the_correspondence_modules_with_the_clinic_added(tmp_path):
-    mods = {m.id: m for m in packmod.load("general-practice", run_code=False).modules}
+    mods = {m.id: m for m in packmod.load("harbourview", run_code=False).modules}
     assert "Communication" not in mods["clinic"].type_sources   # nothing replaces the module's type
     assert ("type", "Communication") in mods["clinic"].extensions
     assert "[also]" in mods["clinic"].extensions[("type", "Communication")]

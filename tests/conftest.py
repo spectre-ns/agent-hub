@@ -22,7 +22,7 @@ from nova.agents.runner import run_all_local  # noqa: E402
 from nova.hub import Hub  # noqa: E402
 
 # A block's wall clock is longer here: the parallel suite on every core can take more than the hub's few seconds just
-# to start the block's interpreter, and a block that overran fails closed (a general-practice request then goes to a
+# to start the block's interpreter, and a block that overran fails closed (a clinic request then goes to a
 # nurse's call-back), failing a test that is about something else. Its CPU allowance is longer too: when the machine is
 # short of memory, the time the kernel spends finding pages for the interpreter is charged to the block, and a 0.05 s
 # block was stopped for it. The CPU limit still stops a block that runs away.
@@ -281,6 +281,40 @@ def _toml_value(v) -> str:
     return json.dumps(v)
 
 
+def clinic_overlay(dest: Path | None = None, requires=("clinic>=1", "correspondence>=1")) -> str:
+    """The path of Harbourview as a clinic with only ``requires`` (by default the clinic module and the correspondence
+    module it shares messages with): overlays/harbourview as it is (its settings, people, agents, portal, calendar and
+    demo), without the other modules it runs. A minimal clinic for tests that want nothing else installed. Written once
+    into a directory named for what it holds, shared by every test process, or into ``dest`` (a directory the test
+    owns and may edit: its ``clinic-only/`` is the overlay)."""
+    import hashlib
+    import re
+    import shutil
+    import tempfile
+    src = Path(__file__).resolve().parent.parent / "overlays" / "harbourview"
+    toml = (src / "pack.toml").read_text()
+    toml, n = re.subn(r"(?m)^requires = \[[^\]]*\]", "requires = " + _toml_value(list(requires)), toml, count=1)
+    assert n == 1
+    demo = (src / "scripts" / "demo.py").read_text()
+    shared = dest is None
+    if shared:
+        key = hashlib.sha256((toml + demo).encode()).hexdigest()[:16]
+        dest = Path(tempfile.gettempdir()) / "nova-test-overlays" / f"clinic-only-{key}"
+    d = Path(dest) / "clinic-only"
+    if shared and (d / "pack.toml").exists():
+        return str(d)
+    d.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix="stage-", dir=d.parent))
+    (stage / "scripts").mkdir()
+    (stage / "pack.toml").write_text(toml)
+    (stage / "scripts" / "demo.py").write_text(demo)
+    try:
+        os.rename(stage, d)
+    except OSError:  # another process wrote the same bytes first
+        shutil.rmtree(stage, ignore_errors=True)
+    return str(d)
+
+
 def overlay_on(base_pack: str, modules=(), connectors=None) -> str:
     """The path of an overlay of the test pack ``base_pack`` that runs ``modules`` and attaches ``connectors`` (a dict:
     connector id -> its settings table), written once into a directory named for what it holds, shared by every test
@@ -379,7 +413,7 @@ def openteams_demo(monkeypatch):
 
 
 def _demo(h):
-    h.install("general-practice", demo=True)
+    h.install(clinic_overlay(), demo=True)
 
 
 def _worked(h):
@@ -392,10 +426,10 @@ def hub(monkeypatch, request):
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     monkeypatch.delenv("NOVA_ALLOW_EXTERNAL_MODELS", raising=False)
     if "worked" in request.fixturenames:  # the test wants the worked hub: copy that one, and worked() returns it
-        h = snapshot_hub("worked", "general-practice", _worked)
+        h = snapshot_hub("worked", clinic_overlay(), _worked)
         h._test_worked = True
         return h
-    return snapshot_hub("demo", "general-practice", _demo)
+    return snapshot_hub("demo", clinic_overlay(), _demo)
 
 
 @pytest.fixture

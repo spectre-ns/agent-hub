@@ -24,7 +24,7 @@ helm_extensions:
       image:
         repository: <registry>/nova
         tag: "0.1.0"
-      pack: general-practice
+      pack: harbourview
       secret:
         existingSecret: nova-secret
       hub:

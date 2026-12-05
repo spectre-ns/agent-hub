@@ -18,7 +18,7 @@ from nova.hub import Hub
 from nova.web.server import App, make_handler
 
 # the pack, the subject it names, and the path of its pages
-PACKS = [("general-practice", "Patient", "patients"), ("accounting-office", "Client", "clients")]
+PACKS = [("harbourview", "Patient", "patients"), ("accounting-office", "Client", "clients")]
 
 
 def _as_installed_before(hub):
@@ -116,7 +116,7 @@ def test_without_carrying_the_pinned_subject_an_old_hub_shows_a_placeholder_subj
     found."""
     if not carry:
         monkeypatch.setattr(Hub, "PACK_CONFIG_CARRIED", {})
-    state, copy, old = _earlier(tmp_path, monkeypatch, "general-practice")
+    state, copy, old = _earlier(tmp_path, monkeypatch, "harbourview")
     hub = Hub(state)
     httpd, get = _web(hub)
     try:
@@ -133,7 +133,7 @@ def test_without_carrying_the_pinned_subject_an_old_hub_shows_a_placeholder_subj
 def test_a_hub_that_ran_on_the_new_code_first_still_carries_its_subject(tmp_path, monkeypatch):
     """A hub opened by code that pinned ``subjects`` empty (it did not know ``subject``) is carried over too: the old
     ``subject`` is still there, and an empty ``subjects`` does not hide it."""
-    state, copy, old = _earlier(tmp_path, monkeypatch, "general-practice")
+    state, copy, old = _earlier(tmp_path, monkeypatch, "harbourview")
     hub = Hub(state)
     cfg = hub.db.get_setting("pack_config")
     hub.db.set_setting("pack_config", {**cfg, "subjects": [], "subject": old})

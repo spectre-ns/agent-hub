@@ -13,7 +13,7 @@ There are four ways to customize, from least effort to most. Start at the top an
 | You want to | Do this | You write |
 |---|---|---|
 | Change how a running practice works | [Use the settings pages](#1-change-a-running-practice-in-the-browser) | nothing: it is done in the browser |
-| Run your own practice on a pack that ships | [Write an overlay](#2-your-own-practice-on-a-shipped-pack-an-overlay) | one `pack.toml`, a few lines |
+| Run your own practice | [Write an overlay](#2-your-own-practice-on-a-shipped-pack-an-overlay) | one `pack.toml`, a few lines |
 | Add a capability any practice can install | [Write a module](#5-a-capability-any-practice-can-install-a-module) | a `module.toml`, types, views, workflows |
 | Set up a different kind of business | [Write a pack](#6-another-kind-of-business-a-pack) | a `pack.toml`, types, workflows, skills, a small `pack.py` |
 
@@ -52,21 +52,21 @@ reference for what a workflow can say.
 
 ## 2. Your own practice on a shipped pack: an overlay
 
-A **pack** makes a Nova install a kind of practice. Three ship in `packs/`:
+A **pack** makes a Nova install a kind of practice. Two ship in `packs/`:
 
 | Pack | What it is |
 |---|---|
-| `general-practice` | one family medicine clinic, the thin root over the `clinic` module ([clinic.md](clinic.md)): visits, lab results, renewals, referrals, claims |
 | `accounting-office` | a thin root: one fictional firm (its people, agents, portal and demo) over the accounting module (personal tax, bookkeeping, corporate year-end, GST/HST, payroll, and compilation, review and audit engagements; `docs/accounting.md`), the crm module (its clients) and the correspondence module |
 | `project-management` | an organisation whose work is projects (a software or open-source services company, an agency, a consultancy): clients, directors and the people who do the work; the work itself is the project-management module's, and the pack names no module |
 
-An **overlay** is a pack that names another as its base. It is how one clinic or one office gets its own name,
-people and modules without copying the shared pack. An overlay normally lives in its own repository, not in Nova's:
+An **overlay** is one practice: it names a base, the **base organization** (`base = "base"`, shipped with Nova, with no
+types of its own) or a pack, and the modules it requires. It is how one clinic or one office gets its own name, people and
+modules. An overlay normally lives in its own repository, not in Nova's:
 `overlays/` here holds examples and demos, which you can read and copy:
 
 | Overlay (in `overlays/`) | What it is |
 |---|---|
-| `harbourview` | an overlay on `general-practice`: one clinic's choice of modules |
+| `harbourview` | an overlay on the base organization: one family clinic. It requires the `clinic` module ([clinic.md](clinic.md): visits, lab results, renewals, referrals, claims) and `correspondence`, with document control, quality, the wiki, stock and projects, and brings its own people, agents, portal, calendar and demo (`scripts/demo.py`) |
 | `openteams` | an overlay on the base organization: a company that builds and supports open-source software, with the project-management (planning epics from wiki pages and research), wiki, contracts, document control and relationships modules and the GitHub connector, its people and its agents (the project-management module's two, a researcher that also plans, with internet access, and a pull request reviewer; the researcher, assistant and reviewer on hosted Opus) |
 | `tidewater-crm` | an overlay on `accounting-office`: the same firm with its agents on its own model in Canada and its own portal wording |
 
@@ -74,20 +74,22 @@ This is a complete overlay:
 
 ```toml
 # northside/pack.toml, in your own repository
-base = "general-practice"
-
-modules = ["wiki", "crm"]            # the modules this practice runs, installed with it
+base = "base"
+requires = ["clinic>=1", "correspondence>=1", "wiki>=14", "crm>=14"]   # the modules this practice runs (id and least version), installed with it
 
 [practice]
 id = "northside"
 name = "Northside Family Practice"
 timezone = "America/Toronto"
+
+[[subjects]]
+type = "Patient"                     # a type the clinic module brings
 ```
 
-Set it up like any pack:
+Set it up like any practice:
 
 ```sh
-nova init --pack northside --demo
+nova init --overlay northside --demo
 ```
 
 What an overlay may say:

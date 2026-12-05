@@ -1,7 +1,7 @@
 """Each clinic workflow walks its own record from open to closed: the record type names the workflow, creating the
 record starts it, the record's lifecycle state is where the work is, and the patient is the record's subject, never
 the workflow's record. The visit (Encounter) is in test_record_workflow.py; these are the rest of the
-general-practice pack's: a renewal request, a lab result, a patient's question, a referral, a registration and a
+clinic practice's: a renewal request, a lab result, a patient's question, a referral, a registration and a
 privacy directive."""
 import pytest
 

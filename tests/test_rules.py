@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from bson import json_util
 
-from conftest import M, a_space, acct, claim_run, item_for, quiet, run_of, snapshot_onto, visit_run
+from conftest import M, a_space, acct, claim_run, clinic_overlay, item_for, quiet, run_of, snapshot_onto, visit_run
 from test_accounting_office import firm  # noqa: F401 - firm is a fixture: the accounting firm's hub
 from device_maker import company  # noqa: F401 - company is a fixture: the device maker's hub (tests/device_maker.py)
 from nova.agents.runner import AgentRunner, LocalClient, Refused, run_all_local
@@ -1516,7 +1516,7 @@ def test_a_module_install_that_fails_leaves_the_practice_as_it_was(hub, monkeypa
 
 
 # ------------------------------------------------------------------------------------------- module lifecycle
-ROOT_MODULES = ("clinic", "correspondence")   # what the general-practice root requires: not what these tests install
+ROOT_MODULES = ("clinic", "correspondence")   # what the clinic overlay requires: not what these tests install
 
 
 @pytest.fixture
@@ -1592,7 +1592,7 @@ def test_a_practice_change_keeps_what_a_module_added_and_never_takes_it_over(hub
 
 
 def _practice_bundling_dms_site(mods, tmp_path):
-    """An overlay of the clinic pack that names dms and the dms-site module (which adds a field to dms's Document and a
+    """An overlay on the base organization that requires the clinic and names dms and the dms-site module (which adds a field to dms's Document and a
     widget to its documents view) in its own ``modules``, in the wrong order: it is installed with them."""
     m = _site_module(mods)
     (m / "extends" / "views").mkdir()
@@ -1600,8 +1600,9 @@ def _practice_bundling_dms_site(mods, tmp_path):
         '[[widget]]\nkind = "chart"\ntitle = "By site"\ntype = "Document"\ngroup_by = "site"\n')
     d = tmp_path / "overlays" / "northside"
     d.mkdir(parents=True)
-    (d / "pack.toml").write_text('base = "general-practice"\nmodules = ["dms-site", "dms"]\n'
-                                 '[practice]\nname = "Northside"\n')
+    (d / "pack.toml").write_text('base = "base"\nrequires = ["clinic>=1", "correspondence>=1"]\nmodules = ["dms-site", "dms"]\n'
+                                 '[practice]\nname = "Northside"\ntimezone = "America/Halifax"\n'
+                                 '[[subjects]]\ntype = "Patient"\n')
     return d
 
 
@@ -1618,8 +1619,8 @@ def test_a_module_a_practice_installs_with_adds_to_what_others_own_as_when_insta
     d = _practice_bundling_dms_site(mods, tmp_path)
     bundled = Hub(None, pack=str(d))
     bundled.install(str(d))
-    alone = Hub(None, pack="general-practice")  # the same modules, one by one
-    alone.install("general-practice", demo=False)
+    alone = Hub(None, pack=clinic_overlay())  # the same modules, one by one
+    alone.install(clinic_overlay(), demo=False)
     install(alone, "dms")
     install(alone, "dms-site")
     for h in (bundled, alone):
@@ -1721,8 +1722,8 @@ def test_changed_module_code_is_not_run_until_someone_upgrades_to_it(tmp_path, m
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
-    h = Hub(state, pack="general-practice")
-    h.install("general-practice", demo=True)
+    h = Hub(state, pack=clinic_overlay())
+    h.install(clinic_overlay(), demo=True)
     install(h, "dms")
     install(h, "qms")
     del h
@@ -1889,8 +1890,8 @@ def test_a_broken_file_in_a_module_never_stops_the_practice_starting(tmp_path, m
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
-    h = Hub(state, pack="general-practice")
-    h.install("general-practice", demo=True)
+    h = Hub(state, pack=clinic_overlay())
+    h.install(clinic_overlay(), demo=True)
     install(h, "dms")
     (mods / "dms" / "views" / "zz-draft.toml").write_text('title = "no id yet"\n')
     h = Hub(state)
@@ -2371,9 +2372,7 @@ def test_a_changed_practice_pack_waits_for_two_policy_owners(tmp_path, monkeypat
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    src = Path(packmod.find("general-practice", "practice"))
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(src, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     state = tmp_path / "state"
     hub = Hub(state, pack=str(copy))
     hub.install(str(copy))
@@ -2391,10 +2390,10 @@ def test_a_changed_practice_pack_waits_for_two_policy_owners(tmp_path, monkeypat
     hub.upgrade_pack(M(hub, "dr-amara"))
     hub = Hub(state)
     assert hub.pack_problem is None and hub.pack.calendar["slot_minutes"] == 5
-    code = copy / "pack.py"
+    code = copy / "scripts" / "demo.py"   # the overlay's code
     code.write_text(code.read_text() + "\nRAN = True\n")
     hub = Hub(state)
-    assert hub.pack_problem and not getattr(hub.pack.module, "RAN", False)  # changed code is not run
+    assert hub.pack_problem and not getattr(getattr(hub.pack.scripts, "demo", None), "RAN", False)  # changed code is not run
     assert hub.track.verify()["ok"]
 
 
@@ -2407,8 +2406,7 @@ def test_a_module_the_pack_lists_runs_only_the_code_that_was_installed(tmp_path,
     for name in ("dms", *ROOT_MODULES):
         shutil.copytree(packmod.MODULES_DIR / name, mods / name, ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     toml = copy / "pack.toml"
     state = tmp_path / "state"
     Hub(state, pack=str(copy)).install(str(copy))
@@ -2429,8 +2427,7 @@ def test_pack_data_classes_and_roles_are_under_change_control(tmp_path, monkeypa
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     state = tmp_path / "state"
     Hub(state, pack=str(copy)).install(str(copy))
     before = Hub(state).pack.data_classes
@@ -2501,8 +2498,7 @@ def test_a_reviewed_pack_upgrade_takes_break_glass_away(tmp_path, monkeypatch):
     assert mt.read_text().count("break_glass = true") == 2
     mt.write_text(mt.read_text().replace("break_glass = true", ""))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     toml = copy / "pack.toml"
     text = toml.read_text() + "\n[grants.clinic-physician]\nbreak_glass = true\n[grants.clinic-nurse]\nbreak_glass = true\n"
     toml.write_text(text)
@@ -2528,8 +2524,7 @@ def test_a_pack_upgrade_checks_a_new_workflow_against_the_data_classes_it_brings
     from nova import pack as packmod
     from nova.hub import Hub, Invalid
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     state = tmp_path / "state"
     Hub(state, pack=str(copy)).install(str(copy))
     toml = copy / "pack.toml"
@@ -2927,8 +2922,8 @@ def test_a_forged_event_is_never_sealed_or_trusted(tmp_path, monkeypatch):
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
-    hub = Hub(state, pack="general-practice")
-    hub.install("general-practice")
+    hub = Hub(state, pack=clinic_overlay())
+    hub.install(clinic_overlay())
     in_force = hub._pack_in_force()
     head = hub.db.events.find_one(sort=[("seq", -1)])
     raw = _raw_db()  # the database, opened by someone without the hub
@@ -2957,7 +2952,7 @@ def test_unreviewed_module_code_never_runs_when_install_is_refused(tmp_path, mon
     (mods / "dms" / "pack.py").write_text((mods / "dms" / "pack.py").read_text()
                                           + f"\nopen({str(marker)!r}, 'a').write('x')\n")
     state = tmp_path / "state"
-    Hub(state, pack="general-practice").install("general-practice")
+    Hub(state, pack=clinic_overlay()).install(clinic_overlay())
     hub = Hub(state)
     with pytest.raises(Denied):
         hub.install_module(M(hub, "rana"), "dms")
@@ -3010,12 +3005,12 @@ def test_pack_code_never_runs_without_a_sealed_record_of_it(tmp_path, monkeypatc
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(Path(packmod.find("general-practice", "practice")), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     state = tmp_path / "state"
     Hub(state, pack=str(copy)).install(str(copy))
     marker = tmp_path / "ran"
-    (copy / "pack.py").write_text((copy / "pack.py").read_text() + f"\nopen({str(marker)!r}, 'a').write('x')\n")
+    code = copy / "scripts" / "demo.py"
+    code.write_text(code.read_text() + f"\nopen({str(marker)!r}, 'a').write('x')\n")
     _strip_seals({"action": {"$regex": r"^practice\."}})
     _raw_db().settings.delete({"_id": "pack_config"})
     for _ in range(2):
@@ -3035,7 +3030,7 @@ def test_an_unsealed_install_row_never_stands_in_for_a_review(tmp_path, monkeypa
         shutil.copytree(packmod.MODULES_DIR / name, mods / name, ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
     state = tmp_path / "state"
-    Hub(state, pack="general-practice").install("general-practice")
+    Hub(state, pack=clinic_overlay()).install(clinic_overlay())
     hub = Hub(state)
     hub.approve_module_code(M(hub, "rana"), "dms")
     hub.install_module(M(hub, "dr-amara"), "dms")
@@ -3069,8 +3064,7 @@ def test_an_approved_pack_change_to_access_takes_effect(tmp_path, monkeypatch):
     assert given in mt.read_text()
     mt.write_text(mt.read_text().replace(given, '[grants.clinic-scheduler]\nwrite = ["clinic-visits"]'))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     toml = copy / "pack.toml"
     toml.write_text(toml.read_text() + '\n[grants.clinic-scheduler]\nread = ["clinic-demographics"]\n')
     state = tmp_path / "state"
@@ -3093,8 +3087,7 @@ def test_modules_the_pack_lists_are_installed_and_stay_installed(tmp_path, monke
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     toml = copy / "pack.toml"
     text = toml.read_text()
     assert "\nmodules = " not in text
@@ -3109,36 +3102,36 @@ def test_modules_the_pack_lists_are_installed_and_stay_installed(tmp_path, monke
     assert [m for m in Hub(state).installed_modules() if m not in ROOT_MODULES] == ["dms"]
 
 
-def test_a_custom_overlay_is_its_base_with_its_own_modules_and_changes(tmp_path, monkeypatch):
-    """A client's practice is a custom overlay on a shared pack: the base's code and definitions, with its own choice
-    of modules, its own [practice] keys and its own definitions by id. It runs no code of its own, builds on a pack
-    that is not an overlay itself, and a change to its base changes its digest, so it is reviewed."""
+def test_a_custom_overlay_is_the_base_organization_with_its_own_modules_and_changes(tmp_path, monkeypatch):
+    """A client's practice is a custom overlay on the base organization: the modules it requires and names, its own
+    [practice] keys and its own definitions by id. Its own code is scripts/ (no pack.py), it builds on the base
+    organization or on a pack that is not an overlay itself, and a change to its base changes its digest, so it is
+    reviewed."""
     import shutil
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    gp = packmod.load("general-practice", run_modules=False)
     hv = packmod.load("harbourview", run_modules=False)
-    assert [m.id for m in gp.modules] == ["clinic", "correspondence"]
     assert [m.id for m in hv.modules] == ["clinic", "correspondence", "dms", "qms", "wiki", "wiki-sop", "inventory",
                                           "project-management"]
-    assert hv.id == gp.id == "general-practice" and hv.version == gp.version and hv.subject_type == "Patient"
-    assert set(gp.type_sources) <= set(hv.type_sources) and set(gp.workflow_sources) <= set(hv.workflow_sources)
+    assert hv.id == "harbourview" and hv.base == "base" and hv.subject_type == "Patient"
+    assert hv.practice["timezone"] == "America/Halifax"
 
     base = tmp_path / "base"
-    shutil.copytree(packmod.find("general-practice"), base, ignore=shutil.ignore_patterns("__pycache__"))
-    other = tmp_path / "bayside"
-    (other / "workflows").mkdir(parents=True)
-    (other / "pack.toml").write_text(f'base = "{base}"\nmodules = ["dms"]\n[practice]\nname = "Bayside Clinic"\n')
+    shutil.copytree(packmod.find_base(), base, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(packmod, "BASE_DIR", base)
+    other = Path(clinic_overlay(tmp_path / "bayside-src", requires=("clinic>=1", "correspondence>=1", "dms>=11")))
+    toml = other / "pack.toml"
+    toml.write_text(toml.read_text().replace('name = "Harbourview Family Medicine"', 'name = "Bayside Clinic"', 1))
+    (other / "workflows").mkdir()
     wf = (packmod.MODULES_DIR / "clinic" / "workflows" / "clinic-lab-result-review.toml").read_text()  # the module's, re-worded by id
     (other / "workflows" / "clinic-lab-result-review.toml").write_text(wf.replace('title = "Lab result review"',
                                                                             'title = "Bayside result review"', 1))
     bay = packmod.load(str(other), run_modules=False)
     assert [m.id for m in bay.modules if m.id not in ROOT_MODULES] == ["dms"] and bay.practice["name"] == "Bayside Clinic"
-    assert bay.practice["timezone"] == gp.practice["timezone"]  # the keys it does not set are its base's
     assert 'title = "Bayside result review"' in bay.workflow_sources["clinic-lab-result-review"]
     before = packmod.digest(other)
-    (base / "pack.toml").write_text((base / "pack.toml").read_text() + "\n")
+    (base / "base.toml").write_text((base / "base.toml").read_text() + "\n")
     assert packmod.digest(other) != before
 
     (other / "pack.py").write_text("X = 1\n")
@@ -3186,12 +3179,12 @@ def _pack_with_marker(tmp_path, monkeypatch):
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(Path(packmod.find("general-practice", "practice")), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     state = tmp_path / "state"
     Hub(state, pack=str(copy)).install(str(copy))
     marker = tmp_path / "ran"
-    (copy / "pack.py").write_text((copy / "pack.py").read_text() + f"\nopen({str(marker)!r}, 'a').write('x')\n")
+    code = copy / "scripts" / "demo.py"   # the overlay's code
+    code.write_text(code.read_text() + f"\nopen({str(marker)!r}, 'a').write('x')\n")
     return state, marker, packmod.load(str(copy), run_code=False)
 
 
@@ -3205,9 +3198,8 @@ def test_pack_code_in_lib_runs_only_as_reviewed_with_pack_py(tmp_path, monkeypat
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(Path(packmod.find("general-practice", "practice")), copy,
-                    ignore=shutil.ignore_patterns("__pycache__"))
+    copy = tmp_path / "packs" / "lighthouse"   # a pack with code of its own (an overlay's is scripts/)
+    shutil.copytree(Path(__file__).parent / "packs" / "accounting", copy, ignore=shutil.ignore_patterns("__pycache__"))
     alone = hashlib.sha256((copy / "pack.py").read_bytes()).hexdigest()
     assert packmod.load(str(copy), run_code=False).module_sha256 == alone
     (copy / "lib").mkdir()
@@ -3295,8 +3287,7 @@ def test_a_reviewed_pack_change_to_a_screen_is_proposed_not_dropped(tmp_path, mo
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     state = tmp_path / "state"
     root = copy / "pack.toml"   # a root over the clinic module that gives its scheduler a grant of its own
     root.write_text(root.read_text() + '\n[grants.clinic-scheduler]\nread = ["clinic-demographics"]\n')
@@ -3681,8 +3672,8 @@ def test_a_backup_restores_and_the_loss_is_recorded_not_hidden(tmp_path, monkeyp
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     monkeypatch.delenv("NOVA_ANCHORS", raising=False)
     state, dest = tmp_path / "state", tmp_path / "backup"
-    hub = Hub(state, pack="general-practice")
-    hub.install("general-practice", demo=False)
+    hub = Hub(state, pack=clinic_overlay())
+    hub.install(clinic_overlay(), demo=False)
     hub.track.anchor()
     cli.main(["--state", str(state), "backup", str(dest)])
     # the database is copied out of MongoDB into the backup directory, beside the anchors and backup.json
@@ -3696,20 +3687,20 @@ def test_a_backup_restores_and_the_loss_is_recorded_not_hidden(tmp_path, monkeyp
     with pytest.raises(SystemExit):
         cli.main(["--state", str(state), "backup", str(dest)])  # never over an earlier backup
 
-    hub = Hub(state, pack="general-practice")
+    hub = Hub(state, pack=clinic_overlay())
     hub.add_member(M(hub, "rana"), {"id": "lost", "name": "Lost Later", "roles": ["clinic-front-desk"]})
     hub.track.anchor()
     with pytest.raises(SystemExit):
         cli.main(["--state", str(state), "restore", str(dest)])  # not over a hub without --force
     cli.main(["--state", str(state), "restore", str(dest), "--force"])
 
-    hub = Hub(state, pack="general-practice")
+    hub = Hub(state, pack=clinic_overlay())
     v = hub.verify()
     assert not v["ok"] and any("anchored" in p for p in v["problems"])  # the anchors remember what was lost
     with pytest.raises(Denied):
         hub.record_restore(M(hub, "jo"))
     cli.main(["--state", str(state), "track", "restored", "--as", "rana", "--note", "disk failed"])
-    hub = Hub(state, pack="general-practice")
+    hub = Hub(state, pack=clinic_overlay())
     v = hub.verify()
     assert v["ok"], v["problems"]
     ev = hub.track.list(limit=5000)
@@ -3728,10 +3719,10 @@ def test_a_forced_reinstall_sets_the_dropped_tracks_anchors_aside(tmp_path, monk
     monkeypatch.delenv("NOVA_ANCHORS", raising=False)
     state = tmp_path / "state"
     anchors = state / "track.anchors"
-    cli.main(["--state", str(state), "init", "--pack", "general-practice"])
+    cli.main(["--state", str(state), "init", "--overlay", clinic_overlay()])
     Hub(state).track.anchor()  # as serve and verify do
     old = anchors.read_text()
-    cli.main(["--state", str(state), "init", "--pack", "general-practice", "--force"])
+    cli.main(["--state", str(state), "init", "--overlay", clinic_overlay(), "--force"])
     kept = list(state.glob("track.anchors.replaced-*"))
     assert len(kept) == 1 and kept[0].read_text() == old and not anchors.exists()
     assert f"kept in {kept[0]}" in capsys.readouterr().out
@@ -3744,7 +3735,7 @@ def test_a_forced_reinstall_sets_the_dropped_tracks_anchors_aside(tmp_path, monk
     # the same state folder, another database: these anchors are not its track's, so they stay and still hold
     mine = anchors.read_text()
     monkeypatch.setenv("NOVA_DATABASE_NAME", "nova_0a1b2c3d4e5f")
-    cli.main(["--state", str(state), "init", "--pack", "general-practice", "--force"])
+    cli.main(["--state", str(state), "init", "--overlay", clinic_overlay(), "--force"])
     assert anchors.read_text() == mine and len(list(state.glob("track.anchors.replaced-*"))) == 1
     assert "will not verify against them" in capsys.readouterr().out
     v = Hub(state).verify()
@@ -7677,8 +7668,8 @@ def _two_processes(tmp_path, monkeypatch):
     """A served hub and a command line on the same database, as two Hub objects (each loads what the track says)."""
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    served = Hub(tmp_path / "served", pack="general-practice")
-    served.install("general-practice", demo=True)
+    served = Hub(tmp_path / "served", pack=clinic_overlay())
+    served.install(clinic_overlay(), demo=True)
     return served, Hub(tmp_path / "cli")
 
 
@@ -8410,7 +8401,7 @@ def test_a_hub_with_an_unknown_time_zone_refuses_to_open(tmp_path, monkeypatch):
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
-    Hub(state, pack="general-practice").install("general-practice")
+    Hub(state, pack=clinic_overlay()).install(clinic_overlay())
     h = Hub(state)
     assert h.engine.zone().key == "America/Halifax"
     h.db.set_setting("practice_local", {"timezone": "Mars/Base"})  # not through the settings page, which refuses it
@@ -8435,8 +8426,7 @@ def test_a_practice_pack_must_name_its_time_zone(tmp_path):
     import shutil
     from nova import pack as packmod
     from nova.clock import ZoneError
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(packmod.find("general-practice"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     toml = copy / "pack.toml"
     text = toml.read_text()
     toml.write_text(re.sub(r'(?m)^timezone = .*\n', "", text, count=1))
@@ -9009,7 +8999,7 @@ def test_a_hub_set_up_for_use_never_sets_a_passphrase_from_the_command_line(tmp_
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
     state = tmp_path / "state"
-    Hub(state, pack="general-practice").install("general-practice")
+    Hub(state, pack=clinic_overlay()).install(clinic_overlay())
     hub = Hub(state)
     assert not hub.is_demo()
     with pytest.raises(Denied, match="only a demo practice"):
@@ -9358,8 +9348,7 @@ def test_a_new_portal_setting_on_an_existing_hub_is_not_taken_from_disk(tmp_path
     from nova import pack as packmod
     from nova.hub import Hub
     monkeypatch.setenv("NOVA_SECRET", "test-secret")
-    copy = tmp_path / "packs" / "general-practice"
-    shutil.copytree(Path(packmod.find("general-practice", "practice")), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = Path(clinic_overlay(tmp_path))
     state = tmp_path / "state"
     Hub(state, pack=str(copy)).install(str(copy))
 

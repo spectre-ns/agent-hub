@@ -17,17 +17,19 @@ from nova.hub import Hub
 
 ROOT = Path(__file__).resolve().parent.parent
 IGNORE = shutil.ignore_patterns("__pycache__")
+PACK = ROOT / "tests" / "packs" / "neutral"   # a pack for an overlay to build on
 
 
-def _overlay(where: Path, name: str = "northside", base: str | None = "general-practice") -> Path:
+def _overlay(where: Path, name: str = "northside", base: str | None = str(PACK)) -> Path:
     d = where / name
     d.mkdir(parents=True)
     (d / "pack.toml").write_text((f'base = "{base}"\n' if base else "") + '[practice]\nname = "Northside"\n')
     return d
 
 
-def test_a_name_is_found_among_the_packs_and_among_the_overlays():
-    assert packmod.find("general-practice") == ROOT / "packs" / "general-practice"
+def test_a_name_is_found_among_the_packs_and_among_the_overlays(monkeypatch):
+    monkeypatch.setattr(packmod, "PACKS_DIR", PACK.parent)
+    assert packmod.find("neutral") == PACK
     for name in ("harbourview", "tidewater-crm", "openteams"):
         assert packmod.find(name) == ROOT / "overlays" / name
         assert not (ROOT / "packs" / name).exists()
@@ -37,7 +39,7 @@ def test_a_name_is_found_among_the_packs_and_among_the_overlays():
 
 def test_a_name_in_both_is_refused_not_picked(tmp_path, monkeypatch):
     packs, overlays = tmp_path / "packs", tmp_path / "overlays"
-    shutil.copytree(ROOT / "packs" / "general-practice", packs / "twin", ignore=IGNORE)
+    shutil.copytree(PACK, packs / "twin", ignore=IGNORE)
     _overlay(overlays, "twin")
     monkeypatch.setattr(packmod, "PACKS_DIR", packs)
     monkeypatch.setattr(packmod, "OVERLAYS_DIRS", [overlays])
@@ -58,21 +60,21 @@ def test_the_same_name_in_two_overlay_directories_is_refused_too(tmp_path, monke
 
 def test_a_pack_that_names_a_base_does_not_belong_among_the_packs(tmp_path, monkeypatch):
     packs = tmp_path / "packs"
-    shutil.copytree(ROOT / "packs" / "general-practice", packs / "general-practice", ignore=IGNORE)
+    shutil.copytree(PACK, packs / "neutral", ignore=IGNORE)
     shutil.copytree(ROOT / "overlays" / "harbourview", packs / "harbourview")
     monkeypatch.setattr(packmod, "PACKS_DIR", packs)
     monkeypatch.setattr(packmod, "OVERLAYS_DIRS", [tmp_path / "none"])
     for how in ("harbourview", str(packs / "harbourview")):
         with pytest.raises(ValueError, match="belongs among the overlays"):
             packmod.find(how)
-    assert packmod.find("general-practice").name == "general-practice"  # the pack itself is as it was
+    assert packmod.find("neutral").name == "neutral"  # the pack itself is as it was
 
 
 def test_an_overlay_directory_holds_overlays_only(tmp_path, monkeypatch):
     overlays = tmp_path / "overlays"
-    shutil.copytree(ROOT / "packs" / "general-practice", overlays / "clinic", ignore=IGNORE)
+    shutil.copytree(PACK, overlays / "yard", ignore=IGNORE)
     monkeypatch.setattr(packmod, "OVERLAYS_DIRS", [overlays])
-    for how in ("clinic", str(overlays / "clinic")):
+    for how in ("yard", str(overlays / "yard")):
         with pytest.raises(ValueError, match="is a pack, not an overlay"):
             packmod.find(how)
 
@@ -81,7 +83,7 @@ def test_an_overlay_by_path_works_anywhere(tmp_path):
     for where in (tmp_path / "client" / "repo", tmp_path / "packs", tmp_path / "overlays"):
         d = _overlay(where)
         p = packmod.load(str(d), run_code=False, run_modules=False)
-        assert p.base == "general-practice" and p.practice["name"] == "Northside" and p.name == str(d.resolve())
+        assert p.base == str(PACK) and p.practice["name"] == "Northside" and p.name == str(d.resolve())
         shutil.rmtree(d)
 
 
@@ -128,7 +130,7 @@ def test_a_hub_installed_from_an_overlay_s_old_place_opens_from_where_it_is_now(
 
     again = Hub(state)
     assert again.pack_problem is None and not again.module_problems
-    assert again.pack.subject_type == subject == "Patient" and again.pack.base == "general-practice"
+    assert again.pack.subject_type == subject == "Patient" and again.pack.base == "base"
     assert again._pack_in_force()["digest"] == forced["digest"] == again.pack.digest
     assert again.db.get_setting("pack") == str((new / "harbourview").resolve())  # remembered: found once
     assert again.track.verify()["ok"]
@@ -166,7 +168,7 @@ def test_an_overlay_on_the_base_organization_is_kept_among_the_overlays(tmp_path
     mods = Path(__file__).parent / "packs" / "base-modules"
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
     packs, overlays = tmp_path / "packs", tmp_path / "overlays"
-    (packs / "general-practice").mkdir(parents=True)
+    packs.mkdir(parents=True)
     for where in (packs, overlays):
         d = where / "shopfront"
         d.mkdir(parents=True)

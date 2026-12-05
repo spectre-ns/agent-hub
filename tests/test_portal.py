@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import M, item_for
+from conftest import M, clinic_overlay, item_for
 from nova import portal as portal_mod
 from nova.hub import Denied, Invalid
 from nova.portal import Clash, Portal, check_config
@@ -131,10 +131,8 @@ def test_a_question_in_a_persons_own_words_needs_a_screen(hub, kind):
 
 
 def test_a_bad_portal_stops_the_pack_loading(tmp_path):
-    import shutil
     from nova.pack import load as load_pack
-    dst = tmp_path / "general-practice"
-    shutil.copytree(ROOT / "packs" / "general-practice", dst)
+    dst = Path(clinic_overlay(tmp_path))
     toml = (dst / "pack.toml").read_text()
     (dst / "pack.toml").write_text(toml.replace('roles = ["clinic-physician"]', 'roles = ["astronaut"]', 1))
     with pytest.raises(ValueError, match=r"\[portal\].*astronaut"):
@@ -145,10 +143,8 @@ def test_the_type_that_signs_in_may_be_one_under_the_subject_type(tmp_path, monk
     """``[portal.identity] type`` names a type under the practice's subject type: its fields, its ``[base]`` and the
     workflows about the subject type are its own through the types above it. An abstract one is refused while people
     register online, since a registration is made as the type that signs in."""
-    import shutil
     from nova.pack import load as load_pack
-    dst = tmp_path / "general-practice"
-    shutil.copytree(ROOT / "packs" / "general-practice", dst)
+    dst = Path(clinic_overlay(tmp_path))
     (dst / "types").mkdir(exist_ok=True)
     (dst / "types" / "Resident.toml").write_text('id = "Resident"\nextends = "Patient"\nlabel = "Resident"\n'
                                                  '[[field]]\nname = "farm"\nlabel = "Farm"\n')

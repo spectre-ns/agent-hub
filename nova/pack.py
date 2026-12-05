@@ -27,7 +27,7 @@ A **custom overlay** is a practice pack that names another as its ``base = "<pac
 shared pack. It gets the base's code and every definition, and replaces what it has itself: a ``[practice]`` key at a
 time, any other top-level key (``modules``, ``roles``, ``members``...) whole, and a type, workflow, skill, block or view
 by its id. It brings no pack.py of its own (the code that runs is the base's, reviewed with it), and a base is not
-itself an overlay. So two clinics on general-practice can choose different modules.
+itself an overlay. So two clinics on the clinic module can choose different modules.
 
 An overlay may also say a module's type's ``key``, ``label``, ``plural`` and ``summary`` (``[types.<TypeId>]``) without
 replacing the type (``_apply_type_words``): the practice chooses its own record keys and words for what a module brings.

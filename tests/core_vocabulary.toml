@@ -18,7 +18,7 @@ hand = [
 
 # A general word that a pack happens to use as an id. The core says it in its general sense.
 [generic]
-portal = "the portal is a feature of the core; general-practice gives its portal member this id"
+portal = "the portal is a feature of the core; a clinic overlay gives its portal member this id"
 profile = "an agent's profile is a record of the core; the accounting packs have a data class called this"
 clients = "OAuth and MCP clients"
 Clients = "OAuth and MCP clients"

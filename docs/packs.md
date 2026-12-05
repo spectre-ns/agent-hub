@@ -1,11 +1,11 @@
 # Packs: setting up another kind of practice
 
 A pack is a directory that makes a Nova install a particular kind of practice: a family clinic, a dental office, a law firm,
-an accountancy. `packs/general-practice` (a thin root over the `modules/clinic` module) is the example. `tests/packs/accounting` is a minimal one, about 300
+an accountancy. `packs/accounting-office` (a thin root over the `modules/accounting` module) is the example. `tests/packs/accounting` is a minimal one, about 300
 lines in all.
 
 [Customizing Nova](customizing.md) says when to write a pack, and when an overlay (your own practice on a
-pack that ships, `base = "<pack>"`) or a module is enough.
+pack that ships, `base = "<pack>"`, or the base organization, `base = "base"`) or a module is enough.
 
 ```
 pack.toml          the practice, its subject, roles, data classes and grants, seed members, calendar

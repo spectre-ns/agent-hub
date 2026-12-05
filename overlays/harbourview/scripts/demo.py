@@ -1,17 +1,17 @@
-"""Harbourview Family Medicine: its demo. Fictional patients and some work in progress, written for this practice's own
-members (Jo at the front desk, Dr. Okafor, the lab feed...) so every inbox has something in it. The clinic module's own
-code (actions, guards, stand-ins, summaries) is the module's; this is one practice's."""
+"""Harbourview Family Medicine's demo: fictional patients and some work in progress, written for this practice's own
+members (Jo at the front desk, Dr. Okafor, the lab feed...) so every inbox has something in it. It runs after the
+modules' own demos. The clinic module's own code (actions, guards, stand-ins, summaries, the signing text of a
+prescription) is the module's; this is one practice's."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-RX_SIGNED = "I prescribe this medication as written"   # the clinic module's signing text for a prescription
 
-
-def summarize(rec: dict) -> str:
-    """The practice names what no module did (it is asked last): a record is at least its kind."""
-    return rec.get("resourceType") or "record"
+def _rx_signed(hub) -> str:
+    """What a physician signs to issue a prescription written by hand: the clinic module's own text."""
+    clinic = next(m for m in hub.pack.modules if m.id == "clinic")
+    return clinic.module.RX_SIGNED
 
 
 # ---------------------------------------------------------------------------------------------------------- demo
@@ -54,6 +54,7 @@ def _order(subj, text, dosage, qty, unit, repeats, days, authored, gp="dr-amara"
 def demo(hub):
     """Fictional patients and some work in progress, so every inbox has something in it."""
     jo, amara, portal, lab = (hub.member(m) for m in ("jo", "dr-amara", "portal", "lab-feed"))
+    rx_signed = _rx_signed(hub)
     now = hub.engine.now().replace(second=0, microsecond=0)  # the practice's wall time, as its calendar keeps it
     today = now.date()
 
@@ -74,7 +75,7 @@ def demo(hub):
         "onsetDateTime": ago(400), "recordedDate": ago(400), "recorder": {"reference": "Practitioner/dr-liam"}})
     rx = hub.create_record(liam, "MedicationRequest", {**_order(nref, "Sertraline 50 mg daily", "1 tablet by mouth daily",
                                                                 30, "tablet", 2, 30, ago(60)), "status": "draft"})
-    hub.sign_record(liam, f"MedicationRequest/{rx['id']}", RX_SIGNED)
+    hub.sign_record(liam, f"MedicationRequest/{rx['id']}", rx_signed)
     hub.create_record(rana, "Consent", {
         "patient": nref, "status": "active", "received": ago(30),
         "request": "Only Dr. Fraser should see my mental-health care. Not the front desk, not other staff.",
@@ -90,12 +91,12 @@ def demo(hub):
     ref = f"Patient/{ellen['id']}"
     subj = {"reference": ref}
     # the chart's history came from the practice's old system: imported as it was, in the states it had reached
-    imported = {"id": "import:general-practice", "kind": "automation", "name": "Chart import", "status": "active"}
+    imported = {"id": "import:harbourview", "kind": "automation", "name": "Chart import", "status": "active"}
     for order in (_order(subj, "Ramipril 5 mg daily", "1 capsule by mouth once daily", 90, "capsule", 3, 90, ago(170)),
                   _order(subj, "Atorvastatin 20 mg daily", "1 tablet by mouth once daily at bedtime", 90, "tablet", 3,
                          90, ago(170))):
         rx = hub.create_record(amara, "MedicationRequest", {**order, "status": "draft"})  # written, then signed
-        hub.sign_record(amara, f"MedicationRequest/{rx['id']}", RX_SIGNED)  # issued by its prescriber's signature
+        hub.sign_record(amara, f"MedicationRequest/{rx['id']}", rx_signed)  # issued by its prescriber's signature
     hub.create_record(amara, "AllergyIntolerance", {
         "patient": subj, "clinicalStatus": _cc("active", ALLERGY_STATUS),
         "verificationStatus": _cc("confirmed", "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification"),

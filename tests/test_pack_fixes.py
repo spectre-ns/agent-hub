@@ -1,7 +1,7 @@
 """A running hub runs a module only as it was reviewed and installed, and swaps modules in whole."""
 import shutil
 
-from conftest import M
+from conftest import M, clinic_overlay
 
 
 def _served(tmp_path, monkeypatch):
@@ -13,8 +13,9 @@ def _served(tmp_path, monkeypatch):
     for name in ("dms", "clinic", "correspondence"):  # the module under test, and the ones the practice runs
         shutil.copytree(packmod.MODULES_DIR / name, mods / name, ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(packmod, "MODULES_DIR", mods)
-    served = Hub(tmp_path / "served", pack="general-practice")
-    served.install("general-practice", demo=True)
+    overlay = clinic_overlay()
+    served = Hub(tmp_path / "served", pack=overlay)
+    served.install(overlay, demo=True)
     return served, Hub(tmp_path / "cli"), mods / "dms"
 
 
